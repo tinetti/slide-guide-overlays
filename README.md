@@ -1,10 +1,14 @@
-# iRon - lightweight overlays for iRacing <!-- omit in toc -->
+# slide-guide-overlays - lightweight overlays for iRacing <!-- omit in toc -->
 
-This project provides a few lightweight overlays for iRacing. Included are: a relative display with optional minimap, a dashboard with fuel calculator, a throttle/brake input graph, and a standings display.
+This project provides a few lightweight overlays for iRacing. Included are: a relative display with optional minimap, a dashboard with fuel calculator, a throttle/brake input graph, a standings display, and slip angle visualizations.
 
-I created iRon for my own personal use. As such, its feature set is limited to what I considered sensible in practice given the way I use iRacing. I don't currently plan to extend it further. That said, I'm making it available in the hope it might be useful to others in the iRacing community, either for direct use or as a starting point for other homebrew overlays.
+This is a fork of the original [iRon project by L. E. Spalt](https://github.com/lespalt/iRon) with additional features and overlays. The project's code base aims to be small, easy to modify, and free of external dependencies.
 
-The project's code base aims to be small, easy to modify, and free of external dependencies.
+## Attribution
+
+This project is based on **iRon** by **L. E. Spalt** (https://github.com/lespalt/iRon).
+
+The original iRon project provided the foundation overlay system, iRacing SDK integration, and core overlays. This fork extends the original work with additional features like slip angle analysis overlays.
 
 # Contents <!-- omit in toc -->
 
@@ -26,7 +30,9 @@ The project's code base aims to be small, easy to modify, and free of external d
 
 ## Where to Download
 
-The latest binary release can be found [here](https://github.com/lespalt/iRon/releases/latest).
+This is a modified version of iRon. For the original iRon releases, visit [https://github.com/lespalt/iRon/releases](https://github.com/lespalt/iRon/releases).
+
+To use this fork, you'll need to build from source (see "Building from source" below).
 
 ## Overlays
 
@@ -68,9 +74,9 @@ No screenshot for this one, because all it is is a blank rectangle. Can be usefu
 
 ## Installing & Running
 
-The app does not require installation. Just copy the executable to a folder of your choice. Make sure the folder is not write protected, as iRon will attempt to save its configuration file in the working directory.
+The app does not require installation. Just copy the executable to a folder of your choice. Make sure the folder is not write protected, as the application will attempt to save its configuration file in the working directory.
 
-To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. A console window will pop up, indicating that iRon is running. Once you're in the car in iRacing, the overlays should show up, and you can configure things to your liking. I recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but I haven't tested it.
+To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. A console window will pop up, indicating that the overlays are running. Once you're in the car in iRacing, the overlays should show up, and you can configure things to your liking. We recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but this hasn't been extensively tested.
 
 ---
 
@@ -80,7 +86,7 @@ To place and resize the overlays, press ALT-j. This will enter a mode in which y
 
 Overlays can be switched on and off at runtime using the hotkeys displayed during startup. All hotkeys are configurable.
 
-Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that iRon created and experiment by editing the (hopefully mostly self-explanatory) parameters. You can do that while the app is running -- the changes will take effect immediately whenever the file is saved.
+Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that the application created and experiment by editing the (hopefully mostly self-explanatory) parameters. You can do that while the app is running -- the changes will take effect immediately whenever the file is saved.
 
 _Note that currently, the config file will be created only after the overlays have been "touched" for the first time, usually by dragging or resizing them._
 

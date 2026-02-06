@@ -80,7 +80,7 @@ bool Config::save()
     if( !ok ) {
         char s[1024];
         GetCurrentDirectory( sizeof(s), s );
-        printf("Could not save config file! Please make sure iRon is started from a directory for which it has write permissions. The current directory is: %s.\n", s);
+        printf("Could not save config file! Please make sure the application is started from a directory for which it has write permissions. The current directory is: %s.\n", s);
     }
     return ok;
 }

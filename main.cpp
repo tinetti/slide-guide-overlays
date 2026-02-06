@@ -42,6 +42,8 @@ SOFTWARE.
 #include "OverlayStandings.h"
 #include "OverlayDebug.h"
 #include "OverlayDDU.h"
+#include "OverlaySlipAngle.h"
+#include "OverlaySlipAngleFrontRear.h"
 
 enum class Hotkey
 {
@@ -50,7 +52,9 @@ enum class Hotkey
     DDU,
     Inputs,
     Relative,
-    Cover
+    Cover,
+    SlipAngle,
+    SlipAngleFR
 };
 
 static void registerHotkeys()
@@ -61,6 +65,8 @@ static void registerHotkeys()
     UnregisterHotKey( NULL, (int)Hotkey::Inputs );
     UnregisterHotKey( NULL, (int)Hotkey::Relative );
     UnregisterHotKey( NULL, (int)Hotkey::Cover );
+    UnregisterHotKey( NULL, (int)Hotkey::SlipAngle );
+    UnregisterHotKey( NULL, (int)Hotkey::SlipAngleFR );
 
     UINT vk, mod;
 
@@ -81,6 +87,12 @@ static void registerHotkeys()
 
     if( parseHotkey( g_cfg.getString("OverlayCover","toggle_hotkey","ctrl-4"),&mod,&vk) )
         RegisterHotKey( NULL, (int)Hotkey::Cover, mod, vk );
+
+    if( parseHotkey( g_cfg.getString("OverlaySlipAngle","toggle_hotkey","ctrl-5"),&mod,&vk) )
+        RegisterHotKey( NULL, (int)Hotkey::SlipAngle, mod, vk );
+
+    if( parseHotkey( g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","ctrl-6"),&mod,&vk) )
+        RegisterHotKey( NULL, (int)Hotkey::SlipAngleFR, mod, vk );
 }
 
 static void handleConfigChange( std::vector<Overlay*> overlays, ConnectionStatus status )
@@ -120,7 +132,8 @@ int main()
     registerHotkeys();
 
     printf("\n====================================================================================\n");
-    printf("Welcome to iRon! This app provides a few simple overlays for iRacing.\n\n");
+    printf("Welcome to slide-guide-overlays! This app provides overlays for iRacing.\n");
+    printf("Based on iRon by L. E. Spalt (https://github.com/lespalt/iRon)\n\n");
     printf("NOTE: Most overlays are only active when iRacing is running and the car is on track.\n\n");
     printf("Current hotkeys:\n");
     printf("    Move and resize overlays:     %s\n", g_cfg.getString("General","ui_edit_hotkey","").c_str() );
@@ -129,11 +142,13 @@ int main()
     printf("    Toggle inputs overlay:        %s\n", g_cfg.getString("OverlayInputs","toggle_hotkey","").c_str() );
     printf("    Toggle relative overlay:      %s\n", g_cfg.getString("OverlayRelative","toggle_hotkey","").c_str() );
     printf("    Toggle cover overlay:         %s\n", g_cfg.getString("OverlayCover","toggle_hotkey","").c_str() );
-    printf("\niRon will generate a file called \'config.json\' in its current directory. This file\n"\
-           "stores your settings. You can edit the file at any time, even while iRon is running,\n"\
+    printf("    Toggle slip angle overlay:    %s\n", g_cfg.getString("OverlaySlipAngle","toggle_hotkey","").c_str() );
+    printf("    Toggle slip F/R overlay:      %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","").c_str() );
+    printf("\nThis app will generate a file called \'config.json\' in its current directory. This file\n"\
+           "stores your settings. You can edit the file at any time, even while running,\n"\
            "to customize your overlays and hotkeys.\n\n");
-    printf("To exit iRon, simply close this console window.\n\n");
-    printf("For the latest version or to submit bug reports, go to:\n\n        https://github.com/lespalt/iRon\n\n");
+    printf("To exit, simply close this console window.\n\n");
+    printf("Original iRon project: https://github.com/lespalt/iRon\n\n");
     printf("\nHappy Racing!\n");
     printf("====================================================================================\n\n");
 
@@ -144,6 +159,8 @@ int main()
     overlays.push_back( new OverlayInputs() );
     overlays.push_back( new OverlayStandings() );
     overlays.push_back( new OverlayDDU() );
+    overlays.push_back( new OverlaySlipAngle() );
+    overlays.push_back( new OverlaySlipAngleFrontRear() );
 #ifdef _DEBUG
     overlays.push_back( new OverlayDebug() );
 #endif
@@ -245,8 +262,14 @@ int main()
                     case (int)Hotkey::Cover:
                         g_cfg.setBool( "OverlayCover", "enabled", !g_cfg.getBool("OverlayCover","enabled",true) );
                         break;
+                    case (int)Hotkey::SlipAngle:
+                        g_cfg.setBool( "OverlaySlipAngle", "enabled", !g_cfg.getBool("OverlaySlipAngle","enabled",true) );
+                        break;
+                    case (int)Hotkey::SlipAngleFR:
+                        g_cfg.setBool( "OverlaySlipAngleFrontRear", "enabled", !g_cfg.getBool("OverlaySlipAngleFrontRear","enabled",true) );
+                        break;
                     }
-                    
+
                     g_cfg.save();
                     handleConfigChange( overlays, status );
                 }
