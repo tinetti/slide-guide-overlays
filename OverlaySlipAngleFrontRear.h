@@ -46,20 +46,20 @@ class OverlaySlipAngleFrontRear : public Overlay
 
         virtual float2 getDefaultSize()
         {
-            return float2(400,200);
+            return float2(200,800);  // Much taller for more history
         }
 
         virtual void onConfigChanged()
         {
-            // Width might have changed, reset tracker values
-            m_frontSlipVtx.resize( m_width );
-            m_rearSlipVtx.resize( m_width );
-            for( int i=0; i<m_width; ++i )
+            // Height represents time (vertical scroll), reset tracker values
+            m_frontSlipVtx.resize( m_height );
+            m_rearSlipVtx.resize( m_height );
+            for( int i=0; i<m_height; ++i )
             {
-                m_frontSlipVtx[i].x = float(i);
-                m_frontSlipVtx[i].y = 0.5f; // Start at center (0 degrees)
-                m_rearSlipVtx[i].x = float(i);
-                m_rearSlipVtx[i].y = 0.5f;
+                m_frontSlipVtx[i].y = float(i);
+                m_frontSlipVtx[i].x = 0.5f; // Start at center (0 degrees)
+                m_rearSlipVtx[i].y = float(i);
+                m_rearSlipVtx[i].x = 0.5f;
             }
         }
 
@@ -130,18 +130,19 @@ class OverlaySlipAngleFrontRear : public Overlay
             normFront = std::min( 1.0f, std::max( 0.0f, normFront ) );
             normRear = std::min( 1.0f, std::max( 0.0f, normRear ) );
 
-            // Advance vertices
-            for( int i=0; i<(int)m_frontSlipVtx.size()-1; ++i )
-                m_frontSlipVtx[i].y = m_frontSlipVtx[i+1].y;
-            m_frontSlipVtx[(int)m_frontSlipVtx.size()-1].y = normFront;
+            // Advance vertices (shift downward, new values at top)
+            for( int i=(int)m_frontSlipVtx.size()-1; i>0; --i )
+                m_frontSlipVtx[i].x = m_frontSlipVtx[i-1].x;
+            m_frontSlipVtx[0].x = normFront;
 
-            for( int i=0; i<(int)m_rearSlipVtx.size()-1; ++i )
-                m_rearSlipVtx[i].y = m_rearSlipVtx[i+1].y;
-            m_rearSlipVtx[(int)m_rearSlipVtx.size()-1].y = normRear;
+            for( int i=(int)m_rearSlipVtx.size()-1; i>0; --i )
+                m_rearSlipVtx[i].x = m_rearSlipVtx[i-1].x;
+            m_rearSlipVtx[0].x = normRear;
 
             const float thickness = g_cfg.getFloat( m_name, "line_thickness", 2.0f );
+            // Transform vertices: x = horizontal position (slip angle), y = time (vertical scroll)
             auto vtx2coord = [&]( const float2& v )->float2 {
-                return float2( v.x+0.5f, h-0.5f*thickness - v.y*(h-thickness) );
+                return float2( 0.5f*thickness + v.x*(w-thickness), v.y+0.5f );
             };
 
             // Create paths
@@ -168,22 +169,22 @@ class OverlaySlipAngleFrontRear : public Overlay
             // Begin rendering
             m_renderTarget->BeginDraw();
 
-            // Draw center line (0 degrees)
-            float centerY = h * 0.5f;
+            // Draw center line (0 degrees) - now vertical
+            float centerX = w * 0.5f;
             m_brush->SetColor( g_cfg.getFloat4( m_name, "centerline_col", float4(0.5f,0.5f,0.5f,0.4f) ) );
-            m_renderTarget->DrawLine( float2(0, centerY), float2(w, centerY), m_brush.Get(), 1.0f );
+            m_renderTarget->DrawLine( float2(centerX, 0), float2(centerX, h), m_brush.Get(), 1.0f );
 
-            // Draw warning zones
+            // Draw warning zones (left and right of center)
             bool showWarningZones = g_cfg.getBool( m_name, "show_warning_zones", true );
             if( showWarningZones )
             {
                 float warningThreshold = g_cfg.getFloat( m_name, "warning_threshold", 0.7f );
-                float warningY1 = h * (0.5f - warningThreshold * 0.5f);
-                float warningY2 = h * (0.5f + warningThreshold * 0.5f);
+                float warningX1 = w * (0.5f - warningThreshold * 0.5f);
+                float warningX2 = w * (0.5f + warningThreshold * 0.5f);
 
                 m_brush->SetColor( g_cfg.getFloat4( m_name, "warning_zone_col", float4(0.8f,0.2f,0.1f,0.15f) ) );
-                m_renderTarget->FillRectangle( D2D1::RectF(0, 0, w, warningY1), m_brush.Get() );
-                m_renderTarget->FillRectangle( D2D1::RectF(0, warningY2, w, h), m_brush.Get() );
+                m_renderTarget->FillRectangle( D2D1::RectF(0, 0, warningX1, h), m_brush.Get() );
+                m_renderTarget->FillRectangle( D2D1::RectF(warningX2, 0, w, h), m_brush.Get() );
             }
 
             // Draw slip angle lines
@@ -193,7 +194,7 @@ class OverlaySlipAngleFrontRear : public Overlay
             m_brush->SetColor( g_cfg.getFloat4( m_name, "rear_slip_col", float4(0.3f,0.8f,1.0f,0.9f) ) ); // Cyan
             m_renderTarget->DrawGeometry( rearPath.Get(), m_brush.Get(), thickness );
 
-            // Draw labels and values
+            // Draw labels and values (at top since newest data is at top)
             bool showValues = g_cfg.getBool( m_name, "show_current_values", true );
             if( showValues )
             {
@@ -206,22 +207,22 @@ class OverlaySlipAngleFrontRear : public Overlay
                     16.0f, L"en-us", &textFormat
                 );
 
-                // Background
+                // Background (at bottom of display)
                 m_brush->SetColor( float4(0,0,0,0.75f) );
-                m_renderTarget->FillRectangle( D2D1::RectF(5, 5, 155, 60), m_brush.Get() );
+                m_renderTarget->FillRectangle( D2D1::RectF(5, h-65, w-5, h-5), m_brush.Get() );
 
                 // Front slip (red)
                 char buf[64];
                 sprintf( buf, "F: %+.1f°", m_lastFrontSlip );
                 m_brush->SetColor( g_cfg.getFloat4( m_name, "front_slip_col", float4(1.0f,0.3f,0.3f,0.9f) ) );
-                drawText( buf, textFormat.Get(), float2(10, 10), float2(140, 20) );
+                drawText( buf, textFormat.Get(), float2(10, h-60), float2(w-20, 20) );
 
                 // Rear slip (cyan)
                 sprintf( buf, "R: %+.1f°", m_lastRearSlip );
                 m_brush->SetColor( g_cfg.getFloat4( m_name, "rear_slip_col", float4(0.3f,0.8f,1.0f,0.9f) ) );
-                drawText( buf, textFormat.Get(), float2(10, 32), float2(140, 20) );
+                drawText( buf, textFormat.Get(), float2(10, h-35), float2(w-20, 20) );
 
-                // Show oversteer/understeer indicator
+                // Show oversteer/understeer indicator (at top)
                 bool showBalance = g_cfg.getBool( m_name, "show_balance_indicator", true );
                 if( showBalance && fabs(vx) > 5.0f ) // Only show when moving
                 {
@@ -237,8 +238,12 @@ class OverlaySlipAngleFrontRear : public Overlay
                         balanceCol = float4(1.0f,0.3f,0.3f,0.9f); // Red
                     }
 
+                    // Background for balance indicator
+                    m_brush->SetColor( float4(0,0,0,0.75f) );
+                    m_renderTarget->FillRectangle( D2D1::RectF(5, 5, w-5, 30), m_brush.Get() );
+
                     m_brush->SetColor( balanceCol );
-                    drawText( balanceStr, textFormat.Get(), float2(w - 100, 10), float2(90, 20) );
+                    drawText( balanceStr, textFormat.Get(), float2(10, 8), float2(w-20, 20) );
                 }
             }
 
