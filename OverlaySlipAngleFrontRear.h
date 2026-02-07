@@ -99,17 +99,23 @@ class OverlaySlipAngleFrontRear : public Overlay
             float vx_front = vx;
             float vx_rear = vx;
 
-            // Calculate slip angles
-            // Slip angle = angle between wheel direction and velocity direction
-            // For rear: wheels point straight ahead (in car frame)
-            float rearSlipAngleRad = atan2(vy_rear, vx_rear);
+            // Velocity threshold to avoid noise when stationary
+            const float minVelocity = 1.0f; // m/s
 
-            // For front: wheels are steered, so subtract steering angle
-            float frontSlipAngleRad = atan2(vy_front, vx_front) - roadWheelAngle;
+            float frontSlipAngleDeg = 0.0f;
+            float rearSlipAngleDeg = 0.0f;
 
-            // Convert to degrees
-            float frontSlipAngleDeg = frontSlipAngleRad * 180.0f / (float)M_PI;
-            float rearSlipAngleDeg = rearSlipAngleRad * 180.0f / (float)M_PI;
+            // Calculate slip angles only if moving
+            float velocityMagnitude = sqrtf(vx*vx + vy*vy);
+            if (velocityMagnitude > minVelocity)
+            {
+                // Calculate slip angles
+                float rearSlipAngleRad = atan2(vy_rear, vx_rear);
+                float frontSlipAngleRad = atan2(vy_front, vx_front) - roadWheelAngle;
+                
+                frontSlipAngleDeg = frontSlipAngleRad * 180.0f / (float)M_PI;
+                rearSlipAngleDeg = rearSlipAngleRad * 180.0f / (float)M_PI;
+            }
 
             // Store raw values for display
             m_lastFrontSlip = frontSlipAngleDeg;

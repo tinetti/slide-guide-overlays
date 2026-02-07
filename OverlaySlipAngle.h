@@ -72,11 +72,19 @@ class OverlaySlipAngle : public Overlay
             float vx = ir_VelocityX.getFloat();  // Forward velocity (m/s)
             float vy = ir_VelocityY.getFloat();  // Lateral velocity (m/s)
 
-            // Calculate slip angle in radians, then convert to degrees
-            // atan2(vy, vx) gives the angle of the velocity vector
-            // Positive slip angle = sliding to the right
-            float slipAngleRad = atan2(vy, vx);
-            float slipAngleDeg = slipAngleRad * 180.0f / (float)M_PI;
+            // Velocity threshold to avoid noise when stationary (m/s)
+            const float minVelocity = 1.0f; // ~3.6 km/h or ~2.2 mph
+            float velocityMagnitude = sqrtf(vx*vx + vy*vy);
+
+            float slipAngleDeg = 0.0f;
+
+            // Only calculate slip angle if car is moving above threshold
+            if (velocityMagnitude > minVelocity)
+            {
+                float slipAngleRad = atan2(vy, vx);
+                slipAngleDeg = slipAngleRad * 180.0f / (float)M_PI;
+            }
+            // else: slipAngleDeg remains 0.0f when stationary
 
             // Get configurable range (default ±20 degrees)
             float maxAngle = g_cfg.getFloat( m_name, "max_angle_deg", 20.0f );

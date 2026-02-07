@@ -438,7 +438,7 @@ bool irsdkCVar::checkIdx()
 			m_idx = irsdkClient::instance().getVarIdx(m_name);
 		}
 
-		return true;
+		return m_idx >= 0;
 	}
 
 	return false;
