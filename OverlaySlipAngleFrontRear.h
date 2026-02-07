@@ -29,6 +29,7 @@ SOFTWARE.
 #include "iracing.h"
 #include <cmath>
 #include <algorithm>
+#include <functional>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -54,6 +55,8 @@ class OverlaySlipAngleFrontRear : public Overlay
         float4 COLOR_NEUTRAL = float4(0.3f, 0.3f, 1.0f, 0.9f);       // Blue
         float4 COLOR_UNDERSTEER = float4(1.0f, 0.3f, 0.3f, 0.9f);    // Red
         float4 COLOR_OVERSTEER = float4(0.3f, 1.0f, 0.3f, 0.9f);     // Green
+        float4 COLOR_UNDERSTEER_FILL = float4(1.0f, 0.0f, 0.0f, 0.4f); // Red fill
+        float4 COLOR_OVERSTEER_FILL = float4(0.0f, 1.0f, 0.0f, 0.4f);  // Green fill
 
         virtual float2 getDefaultSize()
         {
@@ -68,12 +71,14 @@ class OverlaySlipAngleFrontRear : public Overlay
                 // Height represents time (vertical scroll), reset tracker values
                 m_frontSlipVtx.resize( m_height );
                 m_rearSlipVtx.resize( m_height );
+                m_balanceHistory.resize( m_height ); // Store balance for transparency
                 for( int i=0; i<m_height; ++i )
                 {
                     m_frontSlipVtx[i].y = float(i);
                     m_frontSlipVtx[i].x = 0.5f; // Start at center (0 degrees)
                     m_rearSlipVtx[i].y = float(i);
                     m_rearSlipVtx[i].x = 0.5f;
+                    m_balanceHistory[i] = 0.0f; // Neutral
                 }
             }
         }
@@ -88,6 +93,8 @@ class OverlaySlipAngleFrontRear : public Overlay
                 m_frontSlipVtx.resize( 1 );
             if( m_rearSlipVtx.empty() )
                 m_rearSlipVtx.resize( 1 );
+            if( m_balanceHistory.empty() )
+                m_balanceHistory.resize( 1 );
 
             // Get telemetry data
             float vx = ir_VelocityX.getFloat();        // Forward velocity at CG (m/s)
@@ -136,6 +143,9 @@ class OverlaySlipAngleFrontRear : public Overlay
             m_lastFrontSlip = frontSlipAngleDeg;
             m_lastRearSlip = rearSlipAngleDeg;
 
+            // Calculate balance (positive = understeer, negative = oversteer)
+            float balance = fabs(frontSlipAngleDeg) - fabs(rearSlipAngleDeg);
+
             // Get configurable range
             float maxAngle = g_cfg.getFloat( m_name, "max_angle_deg", 15.0f );
 
@@ -147,12 +157,14 @@ class OverlaySlipAngleFrontRear : public Overlay
 
             // Advance vertices (shift downward, new values at top)
             for( int i=(int)m_frontSlipVtx.size()-1; i>0; --i )
+            {
                 m_frontSlipVtx[i].x = m_frontSlipVtx[i-1].x;
-            m_frontSlipVtx[0].x = normFront;
-
-            for( int i=(int)m_rearSlipVtx.size()-1; i>0; --i )
                 m_rearSlipVtx[i].x = m_rearSlipVtx[i-1].x;
+                m_balanceHistory[i] = m_balanceHistory[i-1];
+            }
+            m_frontSlipVtx[0].x = normFront;
             m_rearSlipVtx[0].x = normRear;
+            m_balanceHistory[0] = balance;
 
             const float thickness = g_cfg.getFloat( m_name, "line_thickness", 2.0f );
             // Transform vertices: x = horizontal position (slip angle), y = time (vertical scroll)
@@ -186,6 +198,14 @@ class OverlaySlipAngleFrontRear : public Overlay
                 rearSink->AddLine( vtx2coord(m_rearSlipVtx[i]) );
             rearSink->EndFigure( D2D1_FIGURE_END_OPEN );
             rearSink->Close();
+
+            // Create filled path for understeer (red, under front line)
+            Microsoft::WRL::ComPtr<ID2D1PathGeometry1> understeerFillPath;
+            createBalanceFillPath( understeerFillPath, true, vtx2coord, w );
+
+            // Create filled path for oversteer (green, under rear line)
+            Microsoft::WRL::ComPtr<ID2D1PathGeometry1> oversteerFillPath;
+            createBalanceFillPath( oversteerFillPath, false, vtx2coord, w );
 
             // Begin rendering
             m_renderTarget->BeginDraw();
@@ -227,6 +247,23 @@ class OverlaySlipAngleFrontRear : public Overlay
                 m_brush->SetColor( g_cfg.getFloat4( m_name, "warning_zone_col", COLOR_WARNING_ZONE ) );
                 m_renderTarget->FillRectangle( D2D1::RectF(0, 0, warningX1, h), m_brush.Get() );
                 m_renderTarget->FillRectangle( D2D1::RectF(warningX2, 0, w, h), m_brush.Get() );
+            }
+
+            // Draw balance fills (before lines)
+            bool showBalanceFill = g_cfg.getBool( m_name, "show_balance_fill", true );
+            if( showBalanceFill )
+            {
+                if( understeerFillPath )
+                {
+                    m_brush->SetColor( g_cfg.getFloat4( m_name, "understeer_fill_col", COLOR_UNDERSTEER_FILL ) );
+                    m_renderTarget->FillGeometry( understeerFillPath.Get(), m_brush.Get() );
+                }
+
+                if( oversteerFillPath )
+                {
+                    m_brush->SetColor( g_cfg.getFloat4( m_name, "oversteer_fill_col", COLOR_OVERSTEER_FILL ) );
+                    m_renderTarget->FillGeometry( oversteerFillPath.Get(), m_brush.Get() );
+                }
             }
 
             // Draw slip angle lines
@@ -296,8 +333,76 @@ class OverlaySlipAngleFrontRear : public Overlay
 
         std::vector<float2> m_frontSlipVtx;
         std::vector<float2> m_rearSlipVtx;
+        std::vector<float> m_balanceHistory; // Positive = understeer, negative = oversteer
         float m_lastFrontSlip = 0.0f;
         float m_lastRearSlip = 0.0f;
+
+        // Create filled geometry for understeer (red) or oversteer (green)
+        void createBalanceFillPath( Microsoft::WRL::ComPtr<ID2D1PathGeometry1>& path, 
+                            bool isUndersteer,
+                            std::function<float2(const float2&)> vtx2coord, 
+                            float w )
+        {
+            float centerX = w * 0.5f;
+            float balanceThreshold = g_cfg.getFloat( m_name, "balance_fill_threshold_deg", 1.0f );
+            
+            // Build filled segments
+            std::vector<std::pair<int, int>> segments; // start, end pairs
+            
+            for( int i = 0; i < (int)m_balanceHistory.size(); ++i )
+            {
+                bool shouldFill = isUndersteer ? (m_balanceHistory[i] > balanceThreshold) 
+                                               : (m_balanceHistory[i] < -balanceThreshold);
+                
+                if( shouldFill )
+                {
+                    // Find or extend segment
+                    if( segments.empty() || segments.back().second != i-1 )
+                    {
+                        // Start new segment
+                        segments.push_back( std::make_pair(i, i) );
+                    }
+                    else
+                    {
+                        // Extend current segment
+                        segments.back().second = i;
+                    }
+                }
+            }
+            
+            if( segments.empty() )
+                return;
+            
+            // Create path geometry with all segments
+            m_d2dFactory->CreatePathGeometry( &path );
+            Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+            path->Open( &sink );
+            
+            for( const auto& seg : segments )
+            {
+                int start = seg.first;
+                int end = seg.second;
+                
+                // Choose which line to fill under
+                const std::vector<float2>& lineVtx = isUndersteer ? m_frontSlipVtx : m_rearSlipVtx;
+                
+                // Start from center line
+                sink->BeginFigure( D2D1::Point2F(centerX, start+0.5f), D2D1_FIGURE_BEGIN_FILLED );
+                
+                // Trace along slip line
+                for( int i = start; i <= end; ++i )
+                {
+                    float2 coord = vtx2coord( lineVtx[i] );
+                    sink->AddLine( coord );
+                }
+                
+                // Return to center line
+                sink->AddLine( D2D1::Point2F(centerX, end+0.5f) );
+                sink->EndFigure( D2D1_FIGURE_END_CLOSED );
+            }
+            
+            sink->Close();
+        }
 
         void drawText( const char* str, IDWriteTextFormat* fmt, float2 pos, float2 size )
         {
