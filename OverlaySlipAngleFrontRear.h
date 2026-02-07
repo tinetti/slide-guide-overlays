@@ -44,6 +44,17 @@ class OverlaySlipAngleFrontRear : public Overlay
 
     protected:
 
+        // Color constants
+        float4 COLOR_FRONT_SLIP = float4(1.0f, 0.3f, 0.3f, 0.9f);    // Red
+        float4 COLOR_REAR_SLIP = float4(0.0f, 1.0f, 0.0f, 0.9f);     // Green
+        float4 COLOR_CENTERLINE = float4(0.5f, 0.5f, 0.5f, 0.4f);    // Gray
+        float4 COLOR_WARNING_ZONE = float4(0.8f, 0.2f, 0.1f, 0.15f); // Red tint
+        float4 COLOR_TARGET_ZONE = float4(0.0f, 1.0f, 0.0f, 0.1f);   // Faint green
+        float4 COLOR_TEXT_BACKGROUND = float4(0.0f, 0.0f, 0.0f, 0.75f); // Semi-transparent black
+        float4 COLOR_NEUTRAL = float4(0.3f, 0.3f, 1.0f, 0.9f);       // Blue
+        float4 COLOR_UNDERSTEER = float4(1.0f, 0.3f, 0.3f, 0.9f);    // Red
+        float4 COLOR_OVERSTEER = float4(0.3f, 1.0f, 0.3f, 0.9f);     // Green
+
         virtual float2 getDefaultSize()
         {
             return float2(200,800);  // Much taller for more history
@@ -51,15 +62,19 @@ class OverlaySlipAngleFrontRear : public Overlay
 
         virtual void onConfigChanged()
         {
-            // Height represents time (vertical scroll), reset tracker values
-            m_frontSlipVtx.resize( m_height );
-            m_rearSlipVtx.resize( m_height );
-            for( int i=0; i<m_height; ++i )
+            // Only reset if height actually changed
+            if( m_frontSlipVtx.size() != (size_t)m_height )
             {
-                m_frontSlipVtx[i].y = float(i);
-                m_frontSlipVtx[i].x = 0.5f; // Start at center (0 degrees)
-                m_rearSlipVtx[i].y = float(i);
-                m_rearSlipVtx[i].x = 0.5f;
+                // Height represents time (vertical scroll), reset tracker values
+                m_frontSlipVtx.resize( m_height );
+                m_rearSlipVtx.resize( m_height );
+                for( int i=0; i<m_height; ++i )
+                {
+                    m_frontSlipVtx[i].y = float(i);
+                    m_frontSlipVtx[i].x = 0.5f; // Start at center (0 degrees)
+                    m_rearSlipVtx[i].y = float(i);
+                    m_rearSlipVtx[i].x = 0.5f;
+                }
             }
         }
 
@@ -145,6 +160,12 @@ class OverlaySlipAngleFrontRear : public Overlay
                 return float2( 0.5f*thickness + v.x*(w-thickness), v.y+0.5f );
             };
 
+            // Helper function to convert slip angle in degrees to screen X coordinate
+            auto angleToScreenX = [&]( float angleDeg ) -> float {
+                float normalized = 0.5f - (angleDeg / (2.0f * maxAngle));
+                return 0.5f*thickness + normalized*(w-thickness);
+            };
+
             // Create paths
             Microsoft::WRL::ComPtr<ID2D1PathGeometry1> frontPath;
             Microsoft::WRL::ComPtr<ID2D1GeometrySink>  frontSink;
@@ -169,9 +190,30 @@ class OverlaySlipAngleFrontRear : public Overlay
             // Begin rendering
             m_renderTarget->BeginDraw();
 
+            // Draw target zones (optimal slip angle ranges)
+            bool showTargetZones = g_cfg.getBool( m_name, "show_target_zones", true );
+            if( showTargetZones )
+            {
+                // Configurable target zone range (default 5-10 degrees)
+                float targetMin = g_cfg.getFloat( m_name, "target_zone_min_deg", 5.0f );
+                float targetMax = g_cfg.getFloat( m_name, "target_zone_max_deg", 10.0f );
+                
+                // Right side (positive slip angle)
+                float targetX1_right = angleToScreenX( targetMax );  // Inner edge (closer to center)
+                float targetX2_right = angleToScreenX( targetMin );  // Outer edge
+                
+                // Left side (negative slip angle)
+                float targetX1_left = angleToScreenX( -targetMin );  // Outer edge
+                float targetX2_left = angleToScreenX( -targetMax );  // Inner edge (closer to center)
+                
+                m_brush->SetColor( g_cfg.getFloat4( m_name, "target_zone_col", COLOR_TARGET_ZONE ) );
+                m_renderTarget->FillRectangle( D2D1::RectF(targetX1_right, 0, targetX2_right, h), m_brush.Get() );
+                m_renderTarget->FillRectangle( D2D1::RectF(targetX1_left, 0, targetX2_left, h), m_brush.Get() );
+            }
+
             // Draw center line (0 degrees) - now vertical
             float centerX = w * 0.5f;
-            m_brush->SetColor( g_cfg.getFloat4( m_name, "centerline_col", float4(0.5f,0.5f,0.5f,0.4f) ) );
+            m_brush->SetColor( g_cfg.getFloat4( m_name, "centerline_col", COLOR_CENTERLINE ) );
             m_renderTarget->DrawLine( float2(centerX, 0), float2(centerX, h), m_brush.Get(), 1.0f );
 
             // Draw warning zones (left and right of center)
@@ -182,16 +224,16 @@ class OverlaySlipAngleFrontRear : public Overlay
                 float warningX1 = w * (0.5f - warningThreshold * 0.5f);
                 float warningX2 = w * (0.5f + warningThreshold * 0.5f);
 
-                m_brush->SetColor( g_cfg.getFloat4( m_name, "warning_zone_col", float4(0.8f,0.2f,0.1f,0.15f) ) );
+                m_brush->SetColor( g_cfg.getFloat4( m_name, "warning_zone_col", COLOR_WARNING_ZONE ) );
                 m_renderTarget->FillRectangle( D2D1::RectF(0, 0, warningX1, h), m_brush.Get() );
                 m_renderTarget->FillRectangle( D2D1::RectF(warningX2, 0, w, h), m_brush.Get() );
             }
 
             // Draw slip angle lines
-            m_brush->SetColor( g_cfg.getFloat4( m_name, "front_slip_col", float4(1.0f,0.3f,0.3f,0.9f) ) ); // Red
+            m_brush->SetColor( g_cfg.getFloat4( m_name, "front_slip_col", COLOR_FRONT_SLIP ) );
             m_renderTarget->DrawGeometry( frontPath.Get(), m_brush.Get(), thickness );
 
-            m_brush->SetColor( g_cfg.getFloat4( m_name, "rear_slip_col", float4(0.3f,0.8f,1.0f,0.9f) ) ); // Cyan
+            m_brush->SetColor( g_cfg.getFloat4( m_name, "rear_slip_col", COLOR_REAR_SLIP ) );
             m_renderTarget->DrawGeometry( rearPath.Get(), m_brush.Get(), thickness );
 
             // Draw labels and values (at top since newest data is at top)
@@ -208,18 +250,18 @@ class OverlaySlipAngleFrontRear : public Overlay
                 );
 
                 // Background (at bottom of display)
-                m_brush->SetColor( float4(0,0,0,0.75f) );
+                m_brush->SetColor( COLOR_TEXT_BACKGROUND );
                 m_renderTarget->FillRectangle( D2D1::RectF(5, h-65, w-5, h-5), m_brush.Get() );
 
                 // Front slip (red)
                 char buf[64];
                 sprintf( buf, "F: %+.1f°", m_lastFrontSlip );
-                m_brush->SetColor( g_cfg.getFloat4( m_name, "front_slip_col", float4(1.0f,0.3f,0.3f,0.9f) ) );
+                m_brush->SetColor( g_cfg.getFloat4( m_name, "front_slip_col", COLOR_FRONT_SLIP ) );
                 drawText( buf, textFormat.Get(), float2(10, h-60), float2(w-20, 20) );
 
-                // Rear slip (cyan)
+                // Rear slip (green)
                 sprintf( buf, "R: %+.1f°", m_lastRearSlip );
-                m_brush->SetColor( g_cfg.getFloat4( m_name, "rear_slip_col", float4(0.3f,0.8f,1.0f,0.9f) ) );
+                m_brush->SetColor( g_cfg.getFloat4( m_name, "rear_slip_col", COLOR_REAR_SLIP ) );
                 drawText( buf, textFormat.Get(), float2(10, h-35), float2(w-20, 20) );
 
                 // Show oversteer/understeer indicator (at top)
@@ -228,18 +270,18 @@ class OverlaySlipAngleFrontRear : public Overlay
                 {
                     float balance = fabs(m_lastFrontSlip) - fabs(m_lastRearSlip);
                     const char* balanceStr = "Neutral";
-                    float4 balanceCol = float4(0.5f,0.8f,0.5f,0.9f); // Green
+                    float4 balanceCol = COLOR_NEUTRAL;
 
                     if( balance > 1.5f ) {
                         balanceStr = "Understeer";
-                        balanceCol = float4(1.0f,0.8f,0.3f,0.9f); // Orange
+                        balanceCol = COLOR_UNDERSTEER;
                     } else if( balance < -1.5f ) {
                         balanceStr = "Oversteer";
-                        balanceCol = float4(1.0f,0.3f,0.3f,0.9f); // Red
+                        balanceCol = COLOR_OVERSTEER;
                     }
 
                     // Background for balance indicator
-                    m_brush->SetColor( float4(0,0,0,0.75f) );
+                    m_brush->SetColor( COLOR_TEXT_BACKGROUND );
                     m_renderTarget->FillRectangle( D2D1::RectF(5, 5, w-5, 30), m_brush.Get() );
 
                     m_brush->SetColor( balanceCol );
