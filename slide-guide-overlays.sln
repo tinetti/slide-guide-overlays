@@ -5,6 +5,8 @@ VisualStudioVersion = 17.0.32014.148
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "iron", "iron.vcxproj", "{74CC4F41-58B4-4B1C-8F5D-19ABADCE940B}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "slide-guide-xr-layer", "xr_layer\xr_layer.vcxproj", "{95CA7BB9-8BB1-4BE7-B5F5-F7A34F6FF276}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -15,6 +17,10 @@ Global
 		{74CC4F41-58B4-4B1C-8F5D-19ABADCE940B}.Debug|x64.Build.0 = Debug|x64
 		{74CC4F41-58B4-4B1C-8F5D-19ABADCE940B}.Release|x64.ActiveCfg = Release|x64
 		{74CC4F41-58B4-4B1C-8F5D-19ABADCE940B}.Release|x64.Build.0 = Release|x64
+		{95CA7BB9-8BB1-4BE7-B5F5-F7A34F6FF276}.Debug|x64.ActiveCfg = Debug|x64
+		{95CA7BB9-8BB1-4BE7-B5F5-F7A34F6FF276}.Debug|x64.Build.0 = Debug|x64
+		{95CA7BB9-8BB1-4BE7-B5F5-F7A34F6FF276}.Release|x64.ActiveCfg = Release|x64
+		{95CA7BB9-8BB1-4BE7-B5F5-F7A34F6FF276}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

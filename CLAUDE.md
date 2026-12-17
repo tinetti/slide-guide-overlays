@@ -63,7 +63,7 @@ There are no tests, linters, or CI. Verifying a change means building and runnin
 - Abstract base class for all overlay windows
 - Each overlay is a transparent, layered window using DirectX composition
 - DirectX pipeline: D3D11 device → DXGI swap chain → D2D1 render target → DComposition visual
-- UI edit mode (shift-ctrl-r by default) allows dragging and resizing overlays
+- UI edit mode, labeled "Move & resize" for users (ctrl-shift-m by default), allows dragging and resizing overlays
 - Window positions/sizes saved to config automatically
 - Derived classes implement `onUpdate()` for rendering logic
 
@@ -79,6 +79,17 @@ Overlays use Direct2D for rendering.
 Besides `onUpdate()`, overlays can override `onEnable`/`onDisable`, `onConfigChanged` (re-read `g_cfg` values here, not every frame), `onSessionChanged`, `getDefaultSize`, `hasCustomBackground`, and the `canEnableWhile*` predicates.
 
 The math behind the slip angle overlay is documented in `SLIP_ANGLE_FRONT_REAR.md`.
+
+### VR (OpenXR API layer)
+
+The solution has a second project, `xr_layer/xr_layer.vcxproj` (output `slide-guide-xr-layer.dll`, built into the same `x64\<Config>\` folder as the exe, along with its manifest `XR_APILAYER_slideguide_overlay.json` and `install-vr-layer.ps1` / `uninstall-vr-layer.ps1`). It is an implicit OpenXR API layer registered under `HKLM\SOFTWARE\Khronos\OpenXR\1\ApiLayers\Implicit`, so it works with any OpenXR runtime (SteamVR, Oculus/Meta, WMR...). iRacing's native Oculus/OpenVR modes are not supported.
+
+- The exe side is `VrPublisher` (owned by `Overlay`, created when `canShowInVr()` is true and `vr_enabled` is set). In `Overlay::update()`, before `Present`, it copies the swap chain back buffer into a named, NT-handle-shared D3D11 texture with a keyed mutex (key 0), and writes placement plus a heartbeat into the named file mapping described in `VrShared.h`. Only one overlay may publish (single mapping name).
+- The layer (`xr_layer/layer.cpp`) only activates in processes named `iRacingSim*` with a D3D11 session. In `xrEndFrame` it opens the texture by name on iRacing's device, copies it into its own `XrSwapchain` (prefers `B8G8R8A8_UNORM_SRGB`) and appends a quad in the `LOCAL` reference space. It never blocks: the keyed mutex is acquired with timeout 0. It hides the quad if the heartbeat is older than 1s. It logs to `%TEMP%\slide-guide-xr-layer.log`.
+- The layer DLL has no dependencies beyond kernel32 (it uses iRacing's own D3D device), and must stay that way.
+- `VrShared.h` is the protocol. The exe and the DLL loaded into iRacing can be different builds (the DLL is locked while iRacing runs), so only append fields to `VrSharedHeader` and treat 0 as "not set". The mapping is a fixed `VR_SHARED_MAPPING_SIZE` (4096) so newer layers can map it. Bump `VR_SHARED_VERSION` only for incompatible changes.
+- `openxr/` holds the vendored OpenXR SDK headers (release-1.1.65, Apache-2.0).
+- Verifying VR changes needs a headset. Without one, the most you can check is that both projects build and that the DLL exports `xrNegotiateLoaderApiLayerInterface`.
 
 ### Rendering Pipeline
 
@@ -162,8 +173,10 @@ The `get*()` calls insert the default into the in-memory JSON when a key is miss
 Hotkeys are global and use Windows `RegisterHotKey()` API. Format: "modifier-key" where modifier is `ctrl`, `alt`, `shift` and key is a letter or special key name.
 
 Default hotkeys:
-- `shift-ctrl-r` - Toggle UI edit mode
+- `ctrl-shift-m` - Toggle UI edit mode ("Move & resize"; config key `General.ui_edit_hotkey`)
 - `shift-ctrl-s` - Toggle front/rear slip angle overlay
+- `ctrl-shift-w` - Exit the app (`General.exit_hotkey`); saves pending VR panel nudges first, then deletes the overlays so the VR panel is hidden
+- While UI edit mode is on (only then, since they're global and would steal arrows from iRacing): arrows move the VR panel, ctrl-up/down move it away/closer, shift-left/right change its width (`vr_width`), shift-up/down its height (`vr_height`; 0 = follow window aspect, pinned on the first resize), shift-ctrl-up/down its tilt (`vr_pitch`, ±90°). These are the `VrNudgeKeys` table in `main.cpp`, registered by `registerVrNudgeHotkeys()` with ids from `Hotkey::VrFirst`. Nudges change only the in-memory config, which is saved once on leaving edit mode, because every `g_cfg.save()` triggers a full config reload.
 - `shift-ctrl-]` / `shift-ctrl-[` - Step the slip overlay's `scroll_speed` (pixels per frame, 0.1–8) up / down by `scroll_speed_step` (default 0.05); each press logs the new value to the console
 
 Punctuation keys are mapped through `VkKeyScanA`, so they follow the active keyboard layout.
@@ -195,4 +208,4 @@ Check `canEnableWhileNotDriving()` and `canEnableWhileDisconnected()` in overlay
 
 ### UI Edit Mode
 
-When enabled (shift-ctrl-r), overlays become draggable and resizable. The bottom-right corner is a resize handle. Positions are saved to config on mouse release. When exiting edit mode, iRacing window is automatically brought to foreground.
+When enabled (ctrl-shift-m), overlays become draggable and resizable. The bottom-right corner is a resize handle. Positions are saved to config on mouse release. When exiting edit mode, iRacing window is automatically brought to foreground.

@@ -33,6 +33,7 @@ SOFTWARE.
 #include <dwrite.h>
 #include <wrl.h>
 #include "util.h"
+#include "VrPublisher.h"
 
 class Overlay
 {
@@ -59,6 +60,10 @@ class Overlay
         void            setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindowPos=true );
         void            saveWindowPosAndSize();
 
+        // Move the VR panel by (dx,dy,dz) meters, grow it by dw (width) / dh (height) meters, and tilt it by
+        // dpitch degrees. Updates the in-memory config only (caller saves). Returns false if this overlay isn't shown in VR.
+        bool            nudgeVr( float dx, float dy, float dz, float dw, float dh, float dpitch );
+
     protected:
 
         virtual void    onEnable();
@@ -68,8 +73,11 @@ class Overlay
         virtual void    onSessionChanged();
         virtual float2  getDefaultSize();
         virtual bool    hasCustomBackground();
+        virtual bool    canShowInVr() const;  // true => mirrored into VR via the OpenXR layer (only one overlay may return true)
 
         std::string     m_name;
+        VrPublisher*    m_vr = nullptr;
+        VrPlacement     m_vrPlacement;
         HWND            m_hwnd = 0;
         bool            m_enabled = false;
         bool            m_uiEditEnabled = false;

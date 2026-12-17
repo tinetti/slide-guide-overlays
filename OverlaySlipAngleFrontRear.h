@@ -64,6 +64,11 @@ protected:
         return float2(800, 400);  // Wide and tall for clear visibility
     }
 
+    virtual bool canShowInVr() const
+    {
+        return true;
+    }
+
     virtual void onConfigChanged()
     {
         // Scroll speed in pixels per frame: one sample is added per frame, spaced this far apart

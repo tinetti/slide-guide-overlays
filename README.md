@@ -17,6 +17,7 @@ The original iRon project provided the foundation overlay system, iRacing SDK in
   - [*Slip Angle Front/Rear*](#slip-angle-frontrear)
 - [Installing & Running](#installing--running)
 - [Configuration](#configuration)
+- [VR (OpenXR)](#vr-openxr)
 - [Building from source](#building-from-source)
 - [Dependencies](#dependencies)
 - [Bug reports and feature requests](#bug-reports-and-feature-requests)
@@ -42,19 +43,53 @@ Shows the front and rear axle slip angles separately, so you can see which end o
 
 The app does not require installation. Just copy the executable to a folder of your choice. Make sure the folder is not write protected, as the application will attempt to save its configuration file in the working directory.
 
-To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. A console window will pop up, indicating that the overlays are running. Once you're in the car in iRacing, the overlays should show up, and you can configure things to your liking. We recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but this hasn't been extensively tested.
+To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. A console window will pop up, indicating that the overlays are running. To quit, press ctrl-shift-w or close that window. Once you're in the car in iRacing, the overlays should show up, and you can configure things to your liking. We recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but this hasn't been extensively tested.
 
 ---
 
 ## Configuration
 
-To place and resize the overlays, press shift-ctrl-r. This will enter a mode in which you can move overlays around with the mouse and resize them by dragging their bottom-right corner. Press shift-ctrl-r again to go back to normal mode.
+To place and resize the overlays, press ctrl-shift-m ("Move & resize"). This will enter a mode in which you can move overlays around with the mouse and resize them by dragging their bottom-right corner. Press ctrl-shift-m again to go back to normal mode.
 
 Overlays can be switched on and off at runtime using the hotkeys displayed during startup. All hotkeys are configurable.
 
 Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that the application created and experiment by editing the (hopefully mostly self-explanatory) parameters. You can do that while the app is running -- the changes will take effect immediately whenever the file is saved.
 
 _Note that currently, the config file will be created only after the overlays have been "touched" for the first time, usually by dragging or resizing them._
+
+---
+
+## VR (OpenXR)
+
+The slip angle overlay can also be shown inside the headset. This works through an OpenXR API layer (`slide-guide-xr-layer.dll`) that the OpenXR loader puts into iRacing, so it works with any OpenXR runtime: SteamVR, Oculus/Meta (Quest Link, Air Link, Rift), Windows Mixed Reality, Pimax, Varjo and others.
+
+1. Build the solution. The exe, `slide-guide-xr-layer.dll`, `XR_APILAYER_slideguide_overlay.json` and the install scripts all end up in `x64\Release`.
+2. In that folder, run `install-vr-layer.ps1` once (right-click → Run with PowerShell). It asks for administrator rights and registers the layer machine-wide. Run it again if you move the folder; run `uninstall-vr-layer.ps1` to remove it.
+3. Start iRacing in **OpenXR** mode (iRacing's native Oculus and OpenVR modes are not supported). For Oculus/Meta headsets, set Meta Quest Link (Oculus) as the active OpenXR runtime, or use SteamVR's.
+4. Run `slide-guide-overlays.exe` as usual. The overlay appears in VR whenever it's showing on the desktop.
+
+The panel is fixed in the cockpit, relative to your recentered head position. To place it from inside the headset, press ctrl-shift-m to enter move & resize mode, then:
+
+- **Arrow keys:** move it left, right, up and down
+- **Ctrl-up / ctrl-down:** move it farther away or closer
+- **Shift-right / shift-left:** make it wider or narrower
+- **Shift-up / shift-down:** make it taller or shorter
+- **Shift-ctrl-up / shift-ctrl-down:** tilt it so its face turns up (top away from you) or down
+
+Each press moves or resizes it 1 cm, or tilts it 1° (`vr_move_step`, `vr_resize_step` and `vr_rotate_step` under `General`), and holding a key repeats. The arrow keys only belong to the overlay while this mode is on. Press ctrl-shift-m again to leave it, which saves the placement.
+
+You can also edit the placement directly in `config.json` under `OverlaySlipAngleFrontRear` (changes apply live):
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `vr_enabled` | `true` | Mirror the overlay into VR |
+| `vr_pos_x` / `vr_pos_y` / `vr_pos_z` | `0` / `-0.25` / `-0.6` | Position in meters: right / up / back (negative z is forward) |
+| `vr_yaw` | `0` | Degrees; positive turns the panel to face right (for a panel on your left) |
+| `vr_pitch` | `20` | Degrees; positive tilts the top away so a low panel faces up at you |
+| `vr_width` | `0.3` | Panel width in meters |
+| `vr_height` | `0` | Panel height in meters; `0` follows the window's aspect ratio. Set automatically the first time you resize in move & resize mode |
+
+The panel's resolution is the desktop window's size, so a larger window gives a sharper panel. If nothing shows up, check `%TEMP%\slide-guide-xr-layer.log`, which the layer writes each time iRacing starts. The exe must run on the same GPU as iRacing. To disable the layer without uninstalling it, set the environment variable `DISABLE_XR_APILAYER_SLIDEGUIDE_OVERLAY=1`.
 
 ---
 
@@ -68,7 +103,7 @@ This app is built with Visual Studio 2022. The free version should suffice, thou
 
 There are no runtime dependencies other than standard Windows components like DirectX.  Those should already be present on most if not all systems that can run iRacing.
 
-Build dependencies (most notably the iRacing SDK and picojson) are kept to a minimum and are included in the repository.
+Build dependencies (most notably the iRacing SDK, picojson and the OpenXR SDK headers in `openxr/`) are kept to a minimum and are included in the repository.
 
 ---
 

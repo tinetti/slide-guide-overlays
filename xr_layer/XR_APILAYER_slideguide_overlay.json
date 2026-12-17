@@ -1,0 +1,11 @@
+{
+    "file_format_version": "1.0.0",
+    "api_layer": {
+        "name": "XR_APILAYER_slideguide_overlay",
+        "library_path": ".\\slide-guide-xr-layer.dll",
+        "api_version": "1.0",
+        "implementation_version": "1",
+        "description": "Shows the slide-guide-overlays slip angle overlay inside iRacing in VR",
+        "disable_environment": "DISABLE_XR_APILAYER_SLIDEGUIDE_OVERLAY"
+    }
+}

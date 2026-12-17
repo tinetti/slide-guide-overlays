@@ -5,4 +5,5 @@ Debug/
 Release/
 sessionYaml.txt
 config.json
+dist/
 

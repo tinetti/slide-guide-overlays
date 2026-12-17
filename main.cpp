@@ -44,8 +44,44 @@ enum class Hotkey
     UiEdit,
     SlipAngleFR,
     ScrollFaster,
-    ScrollSlower
+    ScrollSlower,
+    Exit,
+
+    // Only registered while UI edit mode is on, since they take the arrow keys from every app
+    VrFirst = 100
 };
+
+// UI edit mode keys for the VR panel: arrows move it, ctrl-up/down move it away/closer,
+// shift-left/right change its width, shift-up/down its height, and shift-ctrl-up/down tilt it
+// (up = face turns upward, top away from you)
+struct VrNudgeKey { UINT mod; UINT vk; float dx, dy, dz, dw, dh, dpitch; const char* label; };
+static const VrNudgeKey VrNudgeKeys[] =
+{
+    { 0,                     VK_LEFT,  -1, 0, 0, 0, 0, 0,  "left" },
+    { 0,                     VK_RIGHT,  1, 0, 0, 0, 0, 0,  "right" },
+    { 0,                     VK_UP,     0, 1, 0, 0, 0, 0,  "up" },
+    { 0,                     VK_DOWN,   0,-1, 0, 0, 0, 0,  "down" },
+    { MOD_CONTROL,           VK_UP,     0, 0,-1, 0, 0, 0,  "ctrl-up" },
+    { MOD_CONTROL,           VK_DOWN,   0, 0, 1, 0, 0, 0,  "ctrl-down" },
+    { MOD_SHIFT,             VK_RIGHT,  0, 0, 0, 1, 0, 0,  "shift-right" },
+    { MOD_SHIFT,             VK_LEFT,   0, 0, 0,-1, 0, 0,  "shift-left" },
+    { MOD_SHIFT,             VK_UP,     0, 0, 0, 0, 1, 0,  "shift-up" },
+    { MOD_SHIFT,             VK_DOWN,   0, 0, 0, 0,-1, 0,  "shift-down" },
+    { MOD_SHIFT|MOD_CONTROL, VK_UP,     0, 0, 0, 0, 0, 1,  "shift-ctrl-up" },
+    { MOD_SHIFT|MOD_CONTROL, VK_DOWN,   0, 0, 0, 0, 0,-1,  "shift-ctrl-down" },
+};
+static const int VrNudgeKeyCount = (int)(sizeof(VrNudgeKeys) / sizeof(VrNudgeKeys[0]));
+
+static void registerVrNudgeHotkeys( bool on )
+{
+    for( int i = 0; i < VrNudgeKeyCount; ++i )
+    {
+        UnregisterHotKey( NULL, (int)Hotkey::VrFirst + i );
+        // No MOD_NOREPEAT: holding a key keeps nudging
+        if( on && !RegisterHotKey( NULL, (int)Hotkey::VrFirst + i, VrNudgeKeys[i].mod, VrNudgeKeys[i].vk ) )
+            printf( "Could not register %s for VR panel adjustment (in use by another app?)\n", VrNudgeKeys[i].label );
+    }
+}
 
 static void registerHotkeys()
 {
@@ -53,10 +89,11 @@ static void registerHotkeys()
     UnregisterHotKey( NULL, (int)Hotkey::SlipAngleFR );
     UnregisterHotKey( NULL, (int)Hotkey::ScrollFaster );
     UnregisterHotKey( NULL, (int)Hotkey::ScrollSlower );
+    UnregisterHotKey( NULL, (int)Hotkey::Exit );
 
     UINT vk, mod;
 
-    if( parseHotkey( g_cfg.getString("General","ui_edit_hotkey","shift-ctrl-r"),&mod,&vk) )
+    if( parseHotkey( g_cfg.getString("General","ui_edit_hotkey","ctrl-shift-m"),&mod,&vk) )
         RegisterHotKey( NULL, (int)Hotkey::UiEdit, mod, vk );
 
     if( parseHotkey( g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","shift-ctrl-s"),&mod,&vk) )
@@ -67,6 +104,9 @@ static void registerHotkeys()
 
     if( parseHotkey( g_cfg.getString("OverlaySlipAngleFrontRear","scroll_slower_hotkey","shift-ctrl-["),&mod,&vk) )
         RegisterHotKey( NULL, (int)Hotkey::ScrollSlower, mod, vk );
+
+    if( parseHotkey( g_cfg.getString("General","exit_hotkey","ctrl-shift-w"),&mod,&vk) )
+        RegisterHotKey( NULL, (int)Hotkey::Exit, mod, vk );
 }
 
 // Step the slip overlay's scroll speed (pixels per frame) up or down by a small fixed amount
@@ -124,15 +164,17 @@ int main()
     printf("Based on iRon by L. E. Spalt (https://github.com/lespalt/iRon)\n\n");
     printf("NOTE: Most overlays are only active when iRacing is running and the car is on track.\n\n");
     printf("Current hotkeys:\n");
-    printf("    Move and resize overlays:     %s\n", g_cfg.getString("General","ui_edit_hotkey","").c_str() );
+    printf("    Move & resize:                %s\n", g_cfg.getString("General","ui_edit_hotkey","").c_str() );
+    printf("      (in this mode, VR panel:    arrows move, ctrl-up/down away/closer, shift-left/right width, shift-up/down height, shift-ctrl-up/down tilt)\n" );
     printf("    Toggle slip F/R overlay:      %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","").c_str() );
     printf("    Scroll slip overlay faster:   %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_faster_hotkey","").c_str() );
     printf("    Scroll slip overlay slower:   %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_slower_hotkey","").c_str() );
+    printf("    Exit:                         %s\n", g_cfg.getString("General","exit_hotkey","").c_str() );
     printf("    Current slip overlay scroll_speed: %.3f px/frame\n", g_cfg.getFloat("OverlaySlipAngleFrontRear","scroll_speed",OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED) );
     printf("\nThis app will generate a file called \'config.json\' in its current directory. This file\n"\
            "stores your settings. You can edit the file at any time, even while running,\n"\
            "to customize your overlays and hotkeys.\n\n");
-    printf("To exit, simply close this console window.\n\n");
+    printf("To exit, press %s or close this console window.\n\n", g_cfg.getString("General","exit_hotkey","").c_str() );
     printf("Original iRon project: https://github.com/lespalt/iRon\n\n");
     printf("\nHappy Racing!\n");
     printf("====================================================================================\n\n");
@@ -146,9 +188,11 @@ int main()
 
     ConnectionStatus  status   = ConnectionStatus::UNKNOWN;
     bool              uiEdit   = false;
+    bool              vrNudged = false;  // VR panel moved in edit mode but not yet saved
+    bool              quit     = false;
     unsigned          frameCnt = 0;
 
-    while( true )
+    while( !quit )
     {
         ConnectionStatus prevStatus       = status;
         SessionType      prevSessionType  = ir_session.sessionType;
@@ -211,16 +255,44 @@ int main()
             // Handle hotkeys
             if( msg.message == WM_HOTKEY )
             {
-                if( msg.wParam == (int)Hotkey::UiEdit )
+                if( msg.wParam == (int)Hotkey::Exit )
+                {
+                    if( vrNudged )
+                        g_cfg.save();  // don't lose VR panel placement made in move & resize mode
+                    quit = true;
+                    break;
+                }
+                else if( msg.wParam == (int)Hotkey::UiEdit )
                 {
                     uiEdit = !uiEdit;
                     for( Overlay* o : overlays )
                         o->enableUiEdit( uiEdit );
 
+                    registerVrNudgeHotkeys( uiEdit );
+                    if( uiEdit )
+                        printf( "Move & resize mode: arrows move the VR panel, ctrl-up/down move it away/closer, shift-left/right set its width, shift-up/down its height, shift-ctrl-up/down tilt it\n" );
+
+                    // Persist VR panel nudges once, on leaving edit mode (each save triggers a config reload)
+                    if( !uiEdit && vrNudged )
+                    {
+                        g_cfg.save();
+                        vrNudged = false;
+                    }
+
                     // When we're exiting edit mode, attempt to make iRacing the foreground window again for best perf
                     // without the user having to manually click into iRacing.
                     if( !uiEdit )
                         giveFocusToIracing();
+                }
+                else if( msg.wParam >= (int)Hotkey::VrFirst && msg.wParam < (int)Hotkey::VrFirst + VrNudgeKeyCount )
+                {
+                    const VrNudgeKey& k = VrNudgeKeys[msg.wParam - (int)Hotkey::VrFirst];
+                    const float move = g_cfg.getFloat( "General", "vr_move_step", 0.01f );
+                    const float size = g_cfg.getFloat( "General", "vr_resize_step", 0.01f );
+                    const float turn = g_cfg.getFloat( "General", "vr_rotate_step", 1.0f );
+                    for( Overlay* o : overlays )
+                        if( o->nudgeVr( k.dx * move, k.dy * move, k.dz * move, k.dw * size, k.dh * size, k.dpitch * turn ) )
+                            vrNudged = true;
                 }
                 else
                 {
@@ -249,6 +321,9 @@ int main()
         frameCnt++;
     }
 
+    printf( "Exiting.\n" );
+
+    // Closes the overlay windows and tells the VR layer to hide the panel
     for( Overlay* o : overlays )
         delete o;
 }

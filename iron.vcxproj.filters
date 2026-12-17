@@ -15,6 +15,7 @@
     <ClCompile Include="Config.cpp" />
     <ClCompile Include="Overlay.cpp" />
     <ClCompile Include="OverlayDebug.cpp" />
+    <ClCompile Include="VrPublisher.cpp" />
   </ItemGroup>
   <ItemGroup>
     <Filter Include="irsdk">
@@ -38,6 +39,8 @@
     <ClInclude Include="util.h" />
     <ClInclude Include="OverlayDebug.h" />
     <ClInclude Include="OverlaySlipAngleFrontRear.h" />
+    <ClInclude Include="VrPublisher.h" />
+    <ClInclude Include="VrShared.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="LICENSE" />

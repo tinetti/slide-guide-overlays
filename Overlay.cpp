@@ -25,6 +25,8 @@ SOFTWARE.
 
 #include <windows.h>
 #include <windowsx.h>
+#include <stdio.h>
+#include <math.h>
 #include "Overlay.h"
 #include "Config.h"
 
@@ -217,6 +219,9 @@ void Overlay::enable( bool on )
     {
         onDisable();
 
+        delete m_vr;  // tells the layer to hide the quad
+        m_vr = nullptr;
+
         m_dwriteFactory.Reset();
         m_compositionVisual.Reset();
         m_compositionTarget.Reset();
@@ -267,6 +272,35 @@ void Overlay::configChanged()
     const int h = g_cfg.getInt(m_name,"window_size_y", (int)defaultSize.y);
     setWindowPosAndSize( x, y, w, h );
 
+    // VR mirroring
+    if( canShowInVr() )
+    {
+        const VrPlacement def;
+        m_vrPlacement.posX     = g_cfg.getFloat( m_name, "vr_pos_x", def.posX );
+        m_vrPlacement.posY     = g_cfg.getFloat( m_name, "vr_pos_y", def.posY );
+        m_vrPlacement.posZ     = g_cfg.getFloat( m_name, "vr_pos_z", def.posZ );
+        m_vrPlacement.yawDeg   = g_cfg.getFloat( m_name, "vr_yaw", def.yawDeg );
+        m_vrPlacement.pitchDeg = g_cfg.getFloat( m_name, "vr_pitch", def.pitchDeg );
+        m_vrPlacement.widthM   = std::max( 0.02f, g_cfg.getFloat( m_name, "vr_width", def.widthM ) );
+        m_vrPlacement.heightM  = g_cfg.getFloat( m_name, "vr_height", def.heightM );  // <= 0: follow the window's aspect ratio
+
+        const bool vrOn = g_cfg.getBool( m_name, "vr_enabled", true );
+        if( vrOn && !m_vr )
+        {
+            m_vr = new VrPublisher();
+            if( !m_vr->isValid() )
+            {
+                delete m_vr;
+                m_vr = nullptr;
+            }
+        }
+        else if( !vrOn && m_vr )
+        {
+            delete m_vr;
+            m_vr = nullptr;
+        }
+    }
+
     onConfigChanged();
 }
 
@@ -316,6 +350,14 @@ void Overlay::update()
         m_renderTarget->EndDraw();
     }
 
+    // Mirror the finished frame into VR. With the flip model, buffer 0 is the current back buffer.
+    if( m_vr )
+    {
+        ComPtr<ID3D11Texture2D> backBuffer;
+        if( SUCCEEDED(m_swapChain->GetBuffer( 0, IID_PPV_ARGS(&backBuffer) )) )
+            m_vr->publish( m_d3dDevice.Get(), backBuffer.Get(), m_width, m_height, m_vrPlacement );
+    }
+
     HRCHECK(m_swapChain->Present( 1, 0 ));
 }
 
@@ -356,6 +398,56 @@ void Overlay::saveWindowPosAndSize()
     g_cfg.save();
 }
 
+bool Overlay::nudgeVr( float dx, float dy, float dz, float dw, float dh, float dpitch )
+{
+    if( !canShowInVr() )
+        return false;
+
+    // Start from the config, not m_vrPlacement, which is only loaded while the overlay is enabled
+    const VrPlacement def;
+    VrPlacement& p = m_vrPlacement;
+    p.posX    = g_cfg.getFloat( m_name, "vr_pos_x", def.posX ) + dx;
+    p.posY    = g_cfg.getFloat( m_name, "vr_pos_y", def.posY ) + dy;
+    p.posZ    = std::min( -0.05f, g_cfg.getFloat( m_name, "vr_pos_z", def.posZ ) + dz );  // keep it in front of you
+    p.widthM  = g_cfg.getFloat( m_name, "vr_width", def.widthM );
+    p.heightM = g_cfg.getFloat( m_name, "vr_height", def.heightM );
+    p.pitchDeg = std::min( 90.0f, std::max( -90.0f, g_cfg.getFloat( m_name, "vr_pitch", def.pitchDeg ) + dpitch ) );
+    p.pitchDeg = roundf( p.pitchDeg * 10.0f ) / 10.0f;
+
+    if( dw != 0 || dh != 0 )
+    {
+        // Width and height resize independently, so pin the height first if it was following the aspect ratio
+        if( p.heightM <= 0 )
+        {
+            const float2 defSize = getDefaultSize();
+            const float winW = m_width  > 0 ? (float)m_width  : (float)g_cfg.getInt( m_name, "window_size_x", (int)defSize.x );
+            const float winH = m_height > 0 ? (float)m_height : (float)g_cfg.getInt( m_name, "window_size_y", (int)defSize.y );
+            p.heightM = p.widthM * winH / std::max( 1.0f, winW );
+        }
+        p.widthM  = std::max( 0.02f, p.widthM + dw );
+        p.heightM = std::max( 0.02f, p.heightM + dh );
+    }
+
+    // Round so repeated steps don't drift (e.g. 0.29999)
+    auto r = []( float v ) { return roundf( v * 1000.0f ) / 1000.0f; };
+    p.posX = r(p.posX); p.posY = r(p.posY); p.posZ = r(p.posZ); p.widthM = r(p.widthM);
+    if( p.heightM > 0 )
+        p.heightM = r(p.heightM);
+
+    g_cfg.setFloat( m_name, "vr_pos_x", p.posX );
+    g_cfg.setFloat( m_name, "vr_pos_y", p.posY );
+    g_cfg.setFloat( m_name, "vr_pos_z", p.posZ );
+    g_cfg.setFloat( m_name, "vr_width", p.widthM );
+    g_cfg.setFloat( m_name, "vr_height", p.heightM );
+    g_cfg.setFloat( m_name, "vr_pitch", p.pitchDeg );
+
+    if( p.heightM > 0 )
+        printf( "VR panel: x %.3f  y %.3f  z %.3f  width %.3f  height %.3f m  pitch %.1f deg\n", p.posX, p.posY, p.posZ, p.widthM, p.heightM, p.pitchDeg );
+    else
+        printf( "VR panel: x %.3f  y %.3f  z %.3f  width %.3f m (height follows window)  pitch %.1f deg\n", p.posX, p.posY, p.posZ, p.widthM, p.pitchDeg );
+    return true;
+}
+
 bool Overlay::canEnableWhileNotDriving() const
 {
     return false;
@@ -373,4 +465,5 @@ void Overlay::onConfigChanged() {}
 void Overlay::onSessionChanged() {}
 float2 Overlay::getDefaultSize() { return float2(400,300); }
 bool Overlay::hasCustomBackground() { return false; }
+bool Overlay::canShowInVr() const { return false; }
 
