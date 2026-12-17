@@ -282,7 +282,7 @@ void Overlay::update()
 
     const float w = (float)m_width;
     const float h = (float)m_height;
-    const float cornerRadius = g_cfg.getFloat( m_name, "corner_radius", m_name=="OverlayInputs"?2.0f:6.0f );
+    const float cornerRadius = g_cfg.getFloat( m_name, "corner_radius", 6.0f );
 
     // Clear/draw background
     if( !hasCustomBackground() )

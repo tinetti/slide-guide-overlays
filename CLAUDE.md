@@ -4,15 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**slide-guide-overlays** is a lightweight Windows overlay application for iRacing that provides real-time telemetry displays including:
-- Relative positioning with optional minimap
-- Dashboard (DDU) with fuel calculator
-- Throttle/brake/steering input graphs
-- Standings display
-- Cover overlay (blank rectangle to hide in-game UI)
-- Slip angle visualization overlays (body slip angle and front/rear axle analysis)
+**slide-guide-overlays** is a lightweight Windows overlay application for iRacing that shows a single real-time overlay: front and rear axle slip angles, for understeer/oversteer analysis.
 
-This project is a fork of the original **iRon** by **L. E. Spalt** (https://github.com/lespalt/iRon). The original iRon project provided the foundation overlay system, iRacing SDK integration, and core overlays. This fork extends the original work with additional features like slip angle analysis.
+This project is a fork of the original **iRon** by **L. E. Spalt** (https://github.com/lespalt/iRon). The original iRon project provided the foundation overlay system and iRacing SDK integration. Its original overlays (relative, DDU, inputs, standings, cover) and this fork's body slip angle overlay have been removed; they can be recovered from git history (before the `feat/streamline` branch).
 
 The codebase is designed to be small, easy to modify, and free of external dependencies beyond what ships with Windows and iRacing.
 
@@ -20,15 +14,20 @@ The codebase is designed to be small, easy to modify, and free of external depen
 
 This project uses Visual Studio 2022 and MSBuild.
 
-**Building the project:**
-```bash
-# From Visual Studio Developer Command Prompt or PowerShell
-msbuild iron.sln /p:Configuration=Release /p:Platform=x64
+**Building the project** (solution is `slide-guide-overlays.sln`; the project file is still named `iron.vcxproj`):
+```powershell
+# From a Visual Studio Developer PowerShell / Command Prompt (msbuild is not on the plain PATH)
+msbuild slide-guide-overlays.sln /p:Configuration=Release /p:Platform=x64
 ```
 
+There are no tests, linters, or CI. Verifying a change means building and running the exe against a live iRacing session (most overlays only render while DRIVING).
+
 **Build configurations:**
-- Debug|x64 - Debug build with debug symbols, MultiThreadedDebug runtime
+- Debug|x64 - Debug build with debug symbols, MultiThreadedDebug runtime; also enables `OverlayDebug` and appends every session YAML string to `sessionYaml.txt` in the working directory (useful for finding YAML paths to parse)
 - Release|x64 - Optimized release build with MultiThreaded runtime, profiling enabled
+- Win32 configurations exist in the project but lack `PICOJSON_USE_RVALUE_REFERENCE=0`; use x64
+
+**New source files must be added to `iron.vcxproj`** (and `iron.vcxproj.filters`) by hand — the project does not glob.
 
 **Important preprocessor definitions:**
 - `NOMINMAX` - Prevents Windows min/max macros from interfering
@@ -70,18 +69,16 @@ msbuild iron.sln /p:Configuration=Release /p:Platform=x64
 
 ### Overlay Implementations
 
-Each overlay is implemented as a header-only class inheriting from `Overlay`:
+Each overlay is a class inheriting from `Overlay`:
 
-- **OverlayCover.h** - Blank colored rectangle to hide in-game UI elements
-- **OverlayRelative.h** - Relative position display with optional minimap
-- **OverlayDDU.h** - Dashboard with fuel calculator, lap times, session info
-- **OverlayInputs.h** - Moving graph of throttle/brake/steering inputs
-- **OverlayStandings.h** - Full field standings with iRating/SR
-- **OverlaySlipAngle.h** - Body slip angle visualization (angle between car heading and velocity)
-- **OverlaySlipAngleFrontRear.h** - Front and rear axle slip angles for understeer/oversteer analysis
-- **OverlayDebug.h** - Debug overlay (only in Debug builds)
+- **OverlaySlipAngleFrontRear.h** - Front and rear axle slip angles for understeer/oversteer analysis (header-only)
+- **OverlayDebug.h/.cpp** - Debug overlay (only instantiated in Debug builds); also defines `dbg()`, so it must stay in the build
 
-All overlay implementations are self-contained in their headers and use Direct2D for rendering.
+Overlays use Direct2D for rendering.
+
+Besides `onUpdate()`, overlays can override `onEnable`/`onDisable`, `onConfigChanged` (re-read `g_cfg` values here, not every frame), `onSessionChanged`, `getDefaultSize`, `hasCustomBackground`, and the `canEnableWhile*` predicates.
+
+The math behind the slip angle overlay is documented in `SLIP_ANGLE_FRONT_REAR.md`.
 
 ### Rendering Pipeline
 
@@ -101,7 +98,6 @@ Direct2D resources managed by base Overlay class:
 
 Header-only utilities including:
 - `float2`, `float4` - Vector types for coordinates and colors
-- `dbg()` - Debug logging macro
 - `parseHotkey()` - Parses hotkey strings like "ctrl-space"
 - Text rendering helpers
 - Color conversion utilities
@@ -124,8 +120,9 @@ Header-only utilities including:
 1. Create `OverlayYourName.h` based on an existing overlay
 2. Inherit from `Overlay` class
 3. Override `onUpdate()` to implement rendering
-4. Instantiate in `main.cpp` and add to `overlays` vector
-5. Add hotkey enum and registration in `main.cpp`
+4. Add the header to `iron.vcxproj` / `iron.vcxproj.filters`
+5. Instantiate in `main.cpp` and add to `overlays` vector
+6. For a toggle hotkey, touch all four places in `main.cpp`: the `Hotkey` enum, `registerHotkeys()` (both Unregister and Register), the startup `printf` list, and the `WM_HOTKEY` switch. Toggling works by flipping the overlay's `enabled` config key, saving, and calling `handleConfigChange()`.
 
 ### Accessing Telemetry Data
 
@@ -158,7 +155,7 @@ float opacity = g_cfg.getFloat("OverlayName", "opacity", 0.8f);
 float4 color = g_cfg.getFloat4("OverlayName", "color", float4(1,1,1,1));
 ```
 
-Config file is auto-created and changes are detected automatically.
+The `get*()` calls insert the default into the in-memory JSON when a key is missing, so calling them is how new settings appear in `config.json`. They only reach disk on `g_cfg.save()` (triggered by hotkey toggles and by moving/resizing an overlay), so a fresh install has no `config.json` until then. The file is loaded from and saved to the current working directory. A file watcher thread sets a flag; the main loop reloads and calls `configChanged()` on every overlay. `config.json` is gitignored.
 
 ### Hotkeys
 
@@ -166,12 +163,6 @@ Hotkeys are global and use Windows `RegisterHotKey()` API. Format: "modifier-key
 
 Default hotkeys:
 - `alt-j` - Toggle UI edit mode
-- `ctrl-space` - Toggle standings
-- `ctrl-1` - Toggle DDU
-- `ctrl-2` - Toggle inputs
-- `ctrl-3` - Toggle relative
-- `ctrl-4` - Toggle cover
-- `ctrl-5` - Toggle body slip angle overlay
 - `ctrl-6` - Toggle front/rear slip angle overlay
 
 ## Code Style Notes
@@ -202,11 +193,3 @@ Check `canEnableWhileNotDriving()` and `canEnableWhileDisconnected()` in overlay
 ### UI Edit Mode
 
 When enabled (ALT-j), overlays become draggable and resizable. The bottom-right corner is a resize handle. Positions are saved to config on mouse release. When exiting edit mode, iRacing window is automatically brought to foreground.
-
-### Fuel Calculator (DDU)
-
-Estimates fuel consumption based on last 4 green-flag laps without pit stops, adds 5% safety margin. These parameters are configurable in config.json.
-
-### Buddy List
-
-Relative and Standings overlays can highlight specific drivers (buddies) in green by adding their names to a string array in config.json.

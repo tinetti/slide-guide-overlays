@@ -246,7 +246,7 @@ The default values are reasonable approximations, but for **maximum accuracy**, 
 
 ## Comparison with Body Slip Angle
 
-**Body slip angle** (Ctrl+5) shows:
+**Body slip angle** (a single whole-car angle; this project no longer has an overlay for it) shows:
 - Overall car attitude
 - Simple, single value
 - Good for basic sliding indication

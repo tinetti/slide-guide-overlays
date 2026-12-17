@@ -159,19 +159,13 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Config.h" />
-    <ClInclude Include="OverlayCover.h" />
-    <ClInclude Include="OverlayDDU.h" />
     <ClInclude Include="OverlayDebug.h" />
-    <ClInclude Include="OverlayInputs.h" />
     <ClInclude Include="iracing.h" />
     <ClInclude Include="irsdk\irsdk_client.h" />
     <ClInclude Include="irsdk\irsdk_defines.h" />
     <ClInclude Include="irsdk\yaml_parser.h" />
     <ClInclude Include="Overlay.h" />
-    <ClInclude Include="OverlayRelative.h" />
-    <ClInclude Include="OverlaySlipAngle.h" />
     <ClInclude Include="OverlaySlipAngleFrontRear.h" />
-    <ClInclude Include="OverlayStandings.h" />
     <ClInclude Include="picojson.h" />
     <ClInclude Include="util.h" />
   </ItemGroup>

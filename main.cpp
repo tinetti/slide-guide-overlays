@@ -36,60 +36,24 @@ SOFTWARE.
 #include <windows.h>
 #include "iracing.h"
 #include "Config.h"
-#include "OverlayCover.h"
-#include "OverlayRelative.h"
-#include "OverlayInputs.h"
-#include "OverlayStandings.h"
 #include "OverlayDebug.h"
-#include "OverlayDDU.h"
-#include "OverlaySlipAngle.h"
 #include "OverlaySlipAngleFrontRear.h"
 
 enum class Hotkey
 {
     UiEdit,
-    Standings,
-    DDU,
-    Inputs,
-    Relative,
-    Cover,
-    SlipAngle,
     SlipAngleFR
 };
 
 static void registerHotkeys()
 {
     UnregisterHotKey( NULL, (int)Hotkey::UiEdit );
-    UnregisterHotKey( NULL, (int)Hotkey::Standings );
-    UnregisterHotKey( NULL, (int)Hotkey::DDU );
-    UnregisterHotKey( NULL, (int)Hotkey::Inputs );
-    UnregisterHotKey( NULL, (int)Hotkey::Relative );
-    UnregisterHotKey( NULL, (int)Hotkey::Cover );
-    UnregisterHotKey( NULL, (int)Hotkey::SlipAngle );
     UnregisterHotKey( NULL, (int)Hotkey::SlipAngleFR );
 
     UINT vk, mod;
 
     if( parseHotkey( g_cfg.getString("General","ui_edit_hotkey","alt-j"),&mod,&vk) )
         RegisterHotKey( NULL, (int)Hotkey::UiEdit, mod, vk );
-
-    if( parseHotkey( g_cfg.getString("OverlayStandings","toggle_hotkey","ctrl-space"),&mod,&vk) )
-        RegisterHotKey( NULL, (int)Hotkey::Standings, mod, vk );
-
-    if( parseHotkey( g_cfg.getString("OverlayDDU","toggle_hotkey","ctrl-1"),&mod,&vk) )
-        RegisterHotKey( NULL, (int)Hotkey::DDU, mod, vk );
-
-    if( parseHotkey( g_cfg.getString("OverlayInputs","toggle_hotkey","ctrl-2"),&mod,&vk) )
-        RegisterHotKey( NULL, (int)Hotkey::Inputs, mod, vk );
-
-    if( parseHotkey( g_cfg.getString("OverlayRelative","toggle_hotkey","ctrl-3"),&mod,&vk) )
-        RegisterHotKey( NULL, (int)Hotkey::Relative, mod, vk );
-
-    if( parseHotkey( g_cfg.getString("OverlayCover","toggle_hotkey","ctrl-4"),&mod,&vk) )
-        RegisterHotKey( NULL, (int)Hotkey::Cover, mod, vk );
-
-    if( parseHotkey( g_cfg.getString("OverlaySlipAngle","toggle_hotkey","ctrl-5"),&mod,&vk) )
-        RegisterHotKey( NULL, (int)Hotkey::SlipAngle, mod, vk );
 
     if( parseHotkey( g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","ctrl-6"),&mod,&vk) )
         RegisterHotKey( NULL, (int)Hotkey::SlipAngleFR, mod, vk );
@@ -137,12 +101,6 @@ int main()
     printf("NOTE: Most overlays are only active when iRacing is running and the car is on track.\n\n");
     printf("Current hotkeys:\n");
     printf("    Move and resize overlays:     %s\n", g_cfg.getString("General","ui_edit_hotkey","").c_str() );
-    printf("    Toggle standings overlay:     %s\n", g_cfg.getString("OverlayStandings","toggle_hotkey","").c_str() );
-    printf("    Toggle DDU overlay:           %s\n", g_cfg.getString("OverlayDDU","toggle_hotkey","").c_str() );
-    printf("    Toggle inputs overlay:        %s\n", g_cfg.getString("OverlayInputs","toggle_hotkey","").c_str() );
-    printf("    Toggle relative overlay:      %s\n", g_cfg.getString("OverlayRelative","toggle_hotkey","").c_str() );
-    printf("    Toggle cover overlay:         %s\n", g_cfg.getString("OverlayCover","toggle_hotkey","").c_str() );
-    printf("    Toggle slip angle overlay:    %s\n", g_cfg.getString("OverlaySlipAngle","toggle_hotkey","").c_str() );
     printf("    Toggle slip F/R overlay:      %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","").c_str() );
     printf("\nThis app will generate a file called \'config.json\' in its current directory. This file\n"\
            "stores your settings. You can edit the file at any time, even while running,\n"\
@@ -154,12 +112,6 @@ int main()
 
     // Create overlays
     std::vector<Overlay*> overlays;
-    overlays.push_back( new OverlayCover() );
-    overlays.push_back( new OverlayRelative() );
-    overlays.push_back( new OverlayInputs() );
-    overlays.push_back( new OverlayStandings() );
-    overlays.push_back( new OverlayDDU() );
-    overlays.push_back( new OverlaySlipAngle() );
     overlays.push_back( new OverlaySlipAngleFrontRear() );
 #ifdef _DEBUG
     overlays.push_back( new OverlayDebug() );
@@ -247,24 +199,6 @@ int main()
                 {
                     switch( msg.wParam )
                     {
-                    case (int)Hotkey::Standings:
-                        g_cfg.setBool( "OverlayStandings", "enabled", !g_cfg.getBool("OverlayStandings","enabled",true) );
-                        break;
-                    case (int)Hotkey::DDU:
-                        g_cfg.setBool( "OverlayDDU", "enabled", !g_cfg.getBool("OverlayDDU","enabled",true) );
-                        break;
-                    case (int)Hotkey::Inputs:
-                        g_cfg.setBool( "OverlayInputs", "enabled", !g_cfg.getBool("OverlayInputs","enabled",true) );
-                        break;
-                    case (int)Hotkey::Relative:
-                        g_cfg.setBool( "OverlayRelative", "enabled", !g_cfg.getBool("OverlayRelative","enabled",true) );
-                        break;
-                    case (int)Hotkey::Cover:
-                        g_cfg.setBool( "OverlayCover", "enabled", !g_cfg.getBool("OverlayCover","enabled",true) );
-                        break;
-                    case (int)Hotkey::SlipAngle:
-                        g_cfg.setBool( "OverlaySlipAngle", "enabled", !g_cfg.getBool("OverlaySlipAngle","enabled",true) );
-                        break;
                     case (int)Hotkey::SlipAngleFR:
                         g_cfg.setBool( "OverlaySlipAngleFrontRear", "enabled", !g_cfg.getBool("OverlaySlipAngleFrontRear","enabled",true) );
                         break;

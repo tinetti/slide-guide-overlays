@@ -1,6 +1,6 @@
 # slide-guide-overlays - lightweight overlays for iRacing <!-- omit in toc -->
 
-This project provides a few lightweight overlays for iRacing. Included are: a relative display with optional minimap, a dashboard with fuel calculator, a throttle/brake input graph, a standings display, and slip angle visualizations.
+This project provides a lightweight front/rear axle slip angle overlay for iRacing, for analyzing understeer and oversteer in real time.
 
 This is a fork of the original [iRon project by L. E. Spalt](https://github.com/lespalt/iRon) with additional features and overlays. The project's code base aims to be small, easy to modify, and free of external dependencies.
 
@@ -14,11 +14,7 @@ The original iRon project provided the foundation overlay system, iRacing SDK in
 
 - [Where to Download](#where-to-download)
 - [Overlays](#overlays)
-  - [*Relative*](#relative)
-  - [*DDU*](#ddu)
-  - [*Inputs*](#inputs)
-  - [*Standings*](#standings)
-  - [*Cover*](#cover)
+  - [*Slip Angle Front/Rear*](#slip-angle-frontrear)
 - [Installing & Running](#installing--running)
 - [Configuration](#configuration)
 - [Building from source](#building-from-source)
@@ -36,39 +32,9 @@ To use this fork, you'll need to build from source (see "Building from source" b
 
 ## Overlays
 
-### *Relative*
+### *Slip Angle Front/Rear*
 
-Like the *Relative* box in iRacing, but with additional information such as license, iRating, and laps driven since the last pit stop. You can also highlight your friends by adding their names to a buddy list.
-
-At the top is an optional minimap. It can be set to either relative mode (own car fixed in the center) or absolute mode (start/finish line fixed in the center).
-
-![relative](https://github.com/lespalt/iRon/blob/main/relative.png?raw=true)
-
-### *DDU*
-
-A dashboard that concentrates important pieces of information for which you would otherwise have to flip through various boxes in iRacing.
-
-The fuel calculator shows the estimated remaining laps, remaining amount of fuel, estimated fuel used per lap, estimated _additional_ fuel required to finish the race, and the fuel amount that is scheduled to be added on the next pit stop. To compute the estimated fuel consumption, the last 4 laps under green and without pit stops are taken into account, and a 5% safety margin is added. These parameters can be customized.
-
-![ddu](https://github.com/lespalt/iRon/blob/main/ddu.png?raw=true)
-
-### *Inputs*
-
-Shows throttle/brake/steering in a moving graph. I find it useful to practice consistent braking.
-
-![inputs](https://github.com/lespalt/iRon/blob/main/inputs.png?raw=true)
-
-### *Standings*
-
-Shows the standings of the entire field, including safety rating, iRating, and number of laps since the last pit stop ("pit age"). I usually leave this off by default and switch it on during cautions. Or glimpse at it pre-race to get a sense of the competition level.
-
-Like the "Relative" overlay, this will highlight buddies in green (Dale Jr. in the example below).
-
-![standings](https://github.com/lespalt/iRon/blob/main/standings.png?raw=true)
-
-### *Cover*
-
-No screenshot for this one, because all it is is a blank rectangle. Can be useful to cover up distracting in-game dashboards, like the one in the next-gen NASCAR.
+Shows the front and rear axle slip angles separately, so you can see which end of the car is sliding more (understeer vs. oversteer). Toggle it with ctrl-6. The car geometry (CG-to-axle distances, steering ratio) is configurable per car; see [SLIP_ANGLE_FRONT_REAR.md](SLIP_ANGLE_FRONT_REAR.md) for the math and tuning guide.
 
 ---
 
