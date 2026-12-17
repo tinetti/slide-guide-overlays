@@ -47,17 +47,17 @@ public:
 protected:
 
     // Color constants
-    float4 COLOR_FRONT_SLIP = float4(1.0f, 0.3f, 0.3f, 0.9f);    // Red
-    float4 COLOR_REAR_SLIP = float4(0.0f, 1.0f, 0.0f, 0.9f);     // Green
+    float4 COLOR_FRONT_SLIP = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
+    float4 COLOR_REAR_SLIP = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
     float4 COLOR_CENTERLINE = float4(0.5f, 0.5f, 0.5f, 0.4f);    // Gray
     float4 COLOR_WARNING_ZONE = float4(0.8f, 0.2f, 0.1f, 0.15f); // Red tint
     float4 COLOR_TARGET_ZONE = float4(0.0f, 1.0f, 0.0f, 0.1f);   // Faint green
     float4 COLOR_TEXT_BACKGROUND = float4(0.0f, 0.0f, 0.0f, 0.75f); // Semi-transparent black
     float4 COLOR_NEUTRAL = float4(0.3f, 0.3f, 1.0f, 0.9f);       // Blue
-    float4 COLOR_UNDERSTEER = float4(1.0f, 0.3f, 0.3f, 0.9f);    // Red
-    float4 COLOR_OVERSTEER = float4(0.3f, 1.0f, 0.3f, 0.9f);     // Green
-    float4 COLOR_UNDERSTEER_FILL = float4(1.0f, 0.0f, 0.0f, 0.4f); // Red fill
-    float4 COLOR_OVERSTEER_FILL = float4(0.0f, 1.0f, 0.0f, 0.4f);  // Green fill
+    float4 COLOR_UNDERSTEER = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
+    float4 COLOR_OVERSTEER = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
+    float4 COLOR_UNDERSTEER_FILL = float4(1.0f, 0.5f, 0.0f, 0.4f); // Orange fill
+    float4 COLOR_OVERSTEER_FILL = float4(0.2f, 0.5f, 1.0f, 0.4f);  // Blue fill
 
     virtual float2 getDefaultSize()
     {
