@@ -191,6 +191,12 @@ void Config::setInt( const std::string& component, const std::string& key, int v
     pjcomp[key].set<double>( d );
 }
 
+void Config::setFloat( const std::string& component, const std::string& key, float v )
+{
+    picojson::object& pjcomp = m_pj[component].get<picojson::object>();
+    pjcomp[key].set<double>( double(v) );
+}
+
 void Config::setBool( const std::string& component, const std::string& key, bool v )
 {
     picojson::object& pjcomp = m_pj[component].get<picojson::object>();

@@ -49,6 +49,7 @@ class Config
         std::vector<std::string>    getStringVec( const std::string& component, const std::string& key, const std::vector<std::string>& defaultVal );
 
         void                        setInt( const std::string& component, const std::string& key, int v );
+        void                        setFloat( const std::string& component, const std::string& key, float v );
         void                        setBool( const std::string& component, const std::string& key, bool v );
 
     private:

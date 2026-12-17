@@ -81,7 +81,8 @@ Note: Front slip angle subtracts the steering angle because the front wheels are
 
 ## Default Configuration
 
-- **Hotkey**: `Ctrl+6`
+- **Hotkey**: `Ctrl+Shift+S`
+- **Scroll speed**: `Ctrl+Shift+]` faster, `Ctrl+Shift+[` slower (`scroll_speed`, pixels per frame, default 0.35 to match iRacing's graphs, range 0.1–8; each press changes it by `scroll_speed_step`, default 0.05, and prints the new value in the console)
 - **Size**: 400x200 pixels
 - **Range**: ±15 degrees
 - **Front color**: Red (#FF4D4D)
@@ -94,7 +95,11 @@ Edit `config.json`:
 ```json
 "OverlaySlipAngleFrontRear": {
     "enabled": true,
-    "toggle_hotkey": "ctrl-6",
+    "toggle_hotkey": "shift-ctrl-s",
+    "scroll_faster_hotkey": "shift-ctrl-]",
+    "scroll_slower_hotkey": "shift-ctrl-[",
+    "scroll_speed": 0.35,
+    "scroll_speed_step": 0.05,
 
     // Car geometry (IMPORTANT - tune these for accuracy!)
     "cg_to_front_axle_m": 1.3,      // Distance from CG to front axle (meters)
@@ -251,7 +256,7 @@ The default values are reasonable approximations, but for **maximum accuracy**, 
 - Simple, single value
 - Good for basic sliding indication
 
-**Front/Rear slip angles** (Ctrl+6) show:
+**Front/Rear slip angles** (Ctrl+Shift+S) show:
 - Which end is sliding more
 - Understeer/oversteer diagnosis
 - Setup tuning information

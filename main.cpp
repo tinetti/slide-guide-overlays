@@ -42,21 +42,45 @@ SOFTWARE.
 enum class Hotkey
 {
     UiEdit,
-    SlipAngleFR
+    SlipAngleFR,
+    ScrollFaster,
+    ScrollSlower
 };
 
 static void registerHotkeys()
 {
     UnregisterHotKey( NULL, (int)Hotkey::UiEdit );
     UnregisterHotKey( NULL, (int)Hotkey::SlipAngleFR );
+    UnregisterHotKey( NULL, (int)Hotkey::ScrollFaster );
+    UnregisterHotKey( NULL, (int)Hotkey::ScrollSlower );
 
     UINT vk, mod;
 
-    if( parseHotkey( g_cfg.getString("General","ui_edit_hotkey","alt-j"),&mod,&vk) )
+    if( parseHotkey( g_cfg.getString("General","ui_edit_hotkey","shift-ctrl-r"),&mod,&vk) )
         RegisterHotKey( NULL, (int)Hotkey::UiEdit, mod, vk );
 
-    if( parseHotkey( g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","ctrl-6"),&mod,&vk) )
+    if( parseHotkey( g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","shift-ctrl-s"),&mod,&vk) )
         RegisterHotKey( NULL, (int)Hotkey::SlipAngleFR, mod, vk );
+
+    if( parseHotkey( g_cfg.getString("OverlaySlipAngleFrontRear","scroll_faster_hotkey","shift-ctrl-]"),&mod,&vk) )
+        RegisterHotKey( NULL, (int)Hotkey::ScrollFaster, mod, vk );
+
+    if( parseHotkey( g_cfg.getString("OverlaySlipAngleFrontRear","scroll_slower_hotkey","shift-ctrl-["),&mod,&vk) )
+        RegisterHotKey( NULL, (int)Hotkey::ScrollSlower, mod, vk );
+}
+
+// Step the slip overlay's scroll speed (pixels per frame) up or down by a small fixed amount
+static void stepScrollSpeed( bool faster )
+{
+    const float step = g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed_step", 0.05f );
+    const float cur  = g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED );
+
+    float next = cur + (faster ? step : -step);
+    next = roundf( next * 1000.0f ) / 1000.0f;  // keep repeated steps from drifting (e.g. 0.9999)
+    next = std::min( OverlaySlipAngleFrontRear::MAX_SCROLL_SPEED, std::max( OverlaySlipAngleFrontRear::MIN_SCROLL_SPEED, next ) );
+
+    g_cfg.setFloat( "OverlaySlipAngleFrontRear", "scroll_speed", next );
+    printf( "Slip overlay scroll_speed: %.3f px/frame\n", next );
 }
 
 static void handleConfigChange( std::vector<Overlay*> overlays, ConnectionStatus status )
@@ -102,6 +126,9 @@ int main()
     printf("Current hotkeys:\n");
     printf("    Move and resize overlays:     %s\n", g_cfg.getString("General","ui_edit_hotkey","").c_str() );
     printf("    Toggle slip F/R overlay:      %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","").c_str() );
+    printf("    Scroll slip overlay faster:   %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_faster_hotkey","").c_str() );
+    printf("    Scroll slip overlay slower:   %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_slower_hotkey","").c_str() );
+    printf("    Current slip overlay scroll_speed: %.3f px/frame\n", g_cfg.getFloat("OverlaySlipAngleFrontRear","scroll_speed",OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED) );
     printf("\nThis app will generate a file called \'config.json\' in its current directory. This file\n"\
            "stores your settings. You can edit the file at any time, even while running,\n"\
            "to customize your overlays and hotkeys.\n\n");
@@ -201,6 +228,12 @@ int main()
                     {
                     case (int)Hotkey::SlipAngleFR:
                         g_cfg.setBool( "OverlaySlipAngleFrontRear", "enabled", !g_cfg.getBool("OverlaySlipAngleFrontRear","enabled",true) );
+                        break;
+                    case (int)Hotkey::ScrollFaster:
+                        stepScrollSpeed( true );
+                        break;
+                    case (int)Hotkey::ScrollSlower:
+                        stepScrollSpeed( false );
                         break;
                     }
 

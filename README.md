@@ -34,7 +34,7 @@ To use this fork, you'll need to build from source (see "Building from source" b
 
 ### *Slip Angle Front/Rear*
 
-Shows the front and rear axle slip angles separately, so you can see which end of the car is sliding more (understeer vs. oversteer). Toggle it with ctrl-6. The car geometry (CG-to-axle distances, steering ratio) is configurable per car; see [SLIP_ANGLE_FRONT_REAR.md](SLIP_ANGLE_FRONT_REAR.md) for the math and tuning guide.
+Shows the front and rear axle slip angles separately, so you can see which end of the car is sliding more (understeer vs. oversteer). Toggle it with shift-ctrl-s. Make the graph scroll faster or slower with shift-ctrl-] and shift-ctrl-[. The car geometry (CG-to-axle distances, steering ratio) is configurable per car; see [SLIP_ANGLE_FRONT_REAR.md](SLIP_ANGLE_FRONT_REAR.md) for the math and tuning guide.
 
 ---
 
@@ -48,7 +48,7 @@ To use it, simply run the executable. It doesn't matter whether you do this befo
 
 ## Configuration
 
-To place and resize the overlays, press ALT-j. This will enter a mode in which you can move overlays around with the mouse and resize them by dragging their bottom-right corner. Press ALT-j again to go back to normal mode.
+To place and resize the overlays, press shift-ctrl-r. This will enter a mode in which you can move overlays around with the mouse and resize them by dragging their bottom-right corner. Press shift-ctrl-r again to go back to normal mode.
 
 Overlays can be switched on and off at runtime using the hotkeys displayed during startup. All hotkeys are configurable.
 

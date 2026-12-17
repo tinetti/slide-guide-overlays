@@ -429,7 +429,18 @@ inline bool parseHotkey( const std::string& desc, UINT* mod, UINT* vk )
 
     if( key.length() == 1 )
     {
-        *vk = key[0];
+        const char c = key[0];
+        if( (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') )
+        {
+            *vk = c;
+            return true;
+        }
+
+        // Punctuation like '[' or ']' maps to layout-dependent VK_OEM_* codes
+        const SHORT scan = VkKeyScanA( c );
+        if( scan == -1 )
+            return false;
+        *vk = LOBYTE( scan );
         return true;
     }
 

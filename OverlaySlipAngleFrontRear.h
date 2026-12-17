@@ -66,22 +66,42 @@ protected:
 
     virtual void onConfigChanged()
     {
-        // Only reset if width actually changed (width now represents time/history)
-        if (m_frontSlipVtx.size() != (size_t)m_width)
+        // Scroll speed in pixels per frame: one sample is added per frame, spaced this far apart
+        m_scrollSpeed = std::min(MAX_SCROLL_SPEED, std::max(MIN_SCROLL_SPEED, g_cfg.getFloat(m_name, "scroll_speed", DEFAULT_SCROLL_SPEED)));
+
+        // Enough samples to span the window width at the current spacing
+        const int n = std::max(2, (int)ceilf(float(m_width - 1) / m_scrollSpeed) + 1);
+        resizeHistory(n);
+    }
+
+public:
+
+    static constexpr float DEFAULT_SCROLL_SPEED = 0.35f; // Tuned by eye to match iRacing's own graph scroll rate
+    static constexpr float MIN_SCROLL_SPEED = 0.1f;
+    static constexpr float MAX_SCROLL_SPEED = 8.0f;
+
+protected:
+
+    // Resize the sample history, keeping the newest samples (right side) and padding older ones with neutral values
+    void resizeHistory(int n)
+    {
+        if (m_frontSlipVtx.size() == (size_t)n)
+            return;
+
+        std::vector<float2> front(n), rear(n);
+        std::vector<float> balance(n);
+        const int oldN = (int)m_frontSlipVtx.size();
+        for (int i = 0; i < n; ++i)
         {
-            // Width represents time (horizontal scroll), reset tracker values
-            m_frontSlipVtx.resize(m_width);
-            m_rearSlipVtx.resize(m_width);
-            m_balanceHistory.resize(m_width); // Store balance for transparency
-            for (int i = 0; i < m_width; ++i)
-            {
-                m_frontSlipVtx[i].x = float(i);
-                m_frontSlipVtx[i].y = 1.0f; // Start at bottom (0 degrees absolute)
-                m_rearSlipVtx[i].x = float(i);
-                m_rearSlipVtx[i].y = 1.0f;
-                m_balanceHistory[i] = 0.0f; // Neutral
-            }
+            const int src = oldN - n + i;
+            const bool have = src >= 0;
+            front[i] = float2(float(i), have ? m_frontSlipVtx[src].y : 1.0f); // 1.0 = bottom (0 degrees absolute)
+            rear[i] = float2(float(i), have ? m_rearSlipVtx[src].y : 1.0f);
+            balance[i] = have ? m_balanceHistory[src] : 0.0f;                // Neutral
         }
+        m_frontSlipVtx.swap(front);
+        m_rearSlipVtx.swap(rear);
+        m_balanceHistory.swap(balance);
     }
 
     virtual void onUpdate()
@@ -170,9 +190,10 @@ protected:
         m_balanceHistory[lastIdx] = balance;
 
         const float thickness = g_cfg.getFloat(m_name, "line_thickness", 2.0f);
-        // Transform vertices: x = time (horizontal scroll), y = absolute slip angle (vertical position)
+        // Transform vertices: x = time (horizontal scroll, newest sample at the right edge), y = absolute slip angle (vertical position)
+        const float newestIdx = float(lastIdx);
         auto vtx2coord = [&](const float2& v)->float2 {
-            return float2(v.x + 0.5f, 0.5f * thickness + v.y * (h - thickness));
+            return float2(w - 0.5f - (newestIdx - v.x) * m_scrollSpeed, 0.5f * thickness + v.y * (h - thickness));
             };
 
         // Helper function to convert absolute slip angle in degrees to screen Y coordinate
@@ -269,7 +290,7 @@ protected:
         m_brush->SetColor(g_cfg.getFloat4(m_name, "rear_slip_col", COLOR_REAR_SLIP));
         m_renderTarget->DrawGeometry(rearPath.Get(), m_brush.Get(), thickness);
 
-        // Draw labels and values (compact upper right corner)
+        // Draw labels and values (compact upper left corner)
         bool showValues = g_cfg.getBool(m_name, "show_current_values", true);
         if (showValues)
         {
@@ -300,13 +321,13 @@ protected:
                 }
             }
 
-            // Compact background in upper right corner (wider and shorter)
+            // Compact background in upper left corner (wider and shorter)
             float bgWidth = 250.0f;
             float bgHeight = 55.0f;
             m_brush->SetColor(COLOR_TEXT_BACKGROUND);
-            m_renderTarget->FillRectangle(D2D1::RectF(w - bgWidth - 5, 5, w - 5, bgHeight), m_brush.Get());
+            m_renderTarget->FillRectangle(D2D1::RectF(5, 5, 5 + bgWidth, bgHeight), m_brush.Get());
 
-            float textX = w - bgWidth + 5;
+            float textX = 15.0f;
             float textY = 10.0f;
             float lineHeight = 22.0f;
 
@@ -347,6 +368,7 @@ protected:
     std::vector<float> m_balanceHistory; // Positive = understeer, negative = oversteer
     float m_lastFrontSlip = 0.0f;
     float m_lastRearSlip = 0.0f;
+    float m_scrollSpeed = DEFAULT_SCROLL_SPEED; // Pixels per frame
 
     // Create filled geometry for understeer (red) or oversteer (green)
     void createBalanceFillPath(Microsoft::WRL::ComPtr<ID2D1PathGeometry1>& path,

@@ -63,7 +63,7 @@ There are no tests, linters, or CI. Verifying a change means building and runnin
 - Abstract base class for all overlay windows
 - Each overlay is a transparent, layered window using DirectX composition
 - DirectX pipeline: D3D11 device → DXGI swap chain → D2D1 render target → DComposition visual
-- UI edit mode (ALT-j by default) allows dragging and resizing overlays
+- UI edit mode (shift-ctrl-r by default) allows dragging and resizing overlays
 - Window positions/sizes saved to config automatically
 - Derived classes implement `onUpdate()` for rendering logic
 
@@ -162,8 +162,11 @@ The `get*()` calls insert the default into the in-memory JSON when a key is miss
 Hotkeys are global and use Windows `RegisterHotKey()` API. Format: "modifier-key" where modifier is `ctrl`, `alt`, `shift` and key is a letter or special key name.
 
 Default hotkeys:
-- `alt-j` - Toggle UI edit mode
-- `ctrl-6` - Toggle front/rear slip angle overlay
+- `shift-ctrl-r` - Toggle UI edit mode
+- `shift-ctrl-s` - Toggle front/rear slip angle overlay
+- `shift-ctrl-]` / `shift-ctrl-[` - Step the slip overlay's `scroll_speed` (pixels per frame, 0.1–8) up / down by `scroll_speed_step` (default 0.05); each press logs the new value to the console
+
+Punctuation keys are mapped through `VkKeyScanA`, so they follow the active keyboard layout.
 
 ## Code Style Notes
 
@@ -192,4 +195,4 @@ Check `canEnableWhileNotDriving()` and `canEnableWhileDisconnected()` in overlay
 
 ### UI Edit Mode
 
-When enabled (ALT-j), overlays become draggable and resizable. The bottom-right corner is a resize handle. Positions are saved to config on mouse release. When exiting edit mode, iRacing window is automatically brought to foreground.
+When enabled (shift-ctrl-r), overlays become draggable and resizable. The bottom-right corner is a resize handle. Positions are saved to config on mouse release. When exiting edit mode, iRacing window is automatically brought to foreground.
