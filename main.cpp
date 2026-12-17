@@ -149,12 +149,14 @@ static void giveFocusToIracing()
 
 int main()
 {
-    // Bump priority up so we get time from the sim
-    SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
-
     // Load the config and watch it for changes
     g_cfg.load();
     g_cfg.watchForChanges();
+
+    // High priority used to be the default (inherited from iRon, to get time from the sim), but
+    // in VR iRacing is often CPU bound and we shouldn't compete with it. Opt-in, read at startup.
+    if( g_cfg.getBool( "General", "high_priority", false ) )
+        SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
 
     // Register global hotkeys
     registerHotkeys();

@@ -3,10 +3,11 @@
 // Protocol shared between the overlay exe (producer) and the OpenXR API layer DLL that is
 // loaded into iRacing (consumer). Kept free of any project headers so both sides can include it.
 //
-// The exe owns a named file mapping holding a VrSharedHeader, plus a named, NT-handle-shared
-// D3D11 texture (B8G8R8A8_UNORM, premultiplied alpha, guarded by a keyed mutex using key 0).
-// Each frame the exe copies its rendered overlay into the texture and bumps frameSeq. The layer
-// copies the texture into an XrSwapchain and submits it as a quad layer in iRacing's LOCAL space.
+// The exe owns a named file mapping holding a VrSharedHeader, plus two named, NT-handle-shared
+// D3D11 textures (B8G8R8A8_UNORM, premultiplied alpha, each guarded by a keyed mutex using key 0).
+// The exe copies its rendered overlay into one texture, waits (without blocking) for that copy
+// to finish on the GPU, then publishes it via latestTex and frameSeq. The layer copies the
+// latest texture into an XrSwapchain and submits it as a quad layer in iRacing's LOCAL space.
 
 #include <stdint.h>
 
@@ -41,6 +42,16 @@ struct VrSharedHeader
     // Added after v1 shipped; fields are only ever appended (an older layer just ignores them),
     // and the exe sizes the mapping VR_SHARED_MAPPING_SIZE so newer layers can always map it.
     float    heightM;    // panel height; <= 0 means follow the texture's aspect ratio
+
+    // Double buffering (added after heightM). The producer writes into the texture that is not
+    // the latest one and only publishes it (latestTex, then frameSeq) once its GPU copy has
+    // finished, so the layer never makes iRacing's GPU wait on the producer's work. Valid only
+    // while bufferedGen == textureGen: an older producer bumps textureGen without touching these,
+    // and must then be treated as single-buffered (texName only, the layer copies whenever
+    // frameSeq changes).
+    wchar_t  texName2[VR_SHARED_TEXNAME_LEN];  // second texture, same size and format as texName
+    volatile uint32_t latestTex;     // 0 => texName, 1 => texName2 holds frame frameSeq
+    volatile uint32_t bufferedGen;   // == textureGen when texName2 / latestTex are valid
 };
 #pragma pack(pop)
 
