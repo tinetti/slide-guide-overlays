@@ -27,6 +27,8 @@ There are no tests, linters, or CI. Verifying a change means building and runnin
 - Release|x64 - Optimized release build with MultiThreaded runtime, profiling enabled
 - Win32 configurations exist in the project but lack `PICOJSON_USE_RVALUE_REFERENCE=0`; use x64
 
+**Installer:** after building Release|x64, run `installer\build-installer.ps1`. It writes `x64\SlideGuideOverlaysSetup.exe` and builds nothing itself. The package is made with IExpress (ships with Windows; no WiX or Inno Setup on purpose). It extracts to temp and runs `setup.cmd` → `setup.ps1`, which asks (as the user) whether to add a desktop shortcut, then re-runs itself elevated (`-Elevated`, one UAC prompt) to install for all users to `%ProgramFiles%\Slide Guide Overlays`: an all-users Start menu shortcut, the optional Public desktop shortcut, an HKLM Add/Remove Programs entry that runs `uninstall.ps1` (same user-then-elevated pattern), and the VR layer registration via the installed `install-vr-layer.ps1`. Back as the user it migrates `config.json` from the old per-user install (`%LOCALAPPDATA%\Programs\SlideGuideOverlays`) and removes that install. Since Program Files isn't writable, the app's `chooseConfigFolder()` (`main.cpp`) switches the working directory to `%APPDATA%\SlideGuideOverlays` whenever the starting working directory isn't writable. Keep these scripts ASCII-only (Windows PowerShell 5.1 misreads UTF-8 without a BOM), and keep `setup.cmd` going through `Sysnative` so the layer registration isn't written by a 32-bit PowerShell into WOW6432Node. The exe is unsigned: Defender's machine-learning detection has flagged it (`Sabsik.FL.A!ml`), and SmartScreen warns about it.
+
 **New source files must be added to `iron.vcxproj`** (and `iron.vcxproj.filters`) by hand — the project does not glob.
 
 **Important preprocessor definitions:**
@@ -166,7 +168,7 @@ float opacity = g_cfg.getFloat("OverlayName", "opacity", 0.8f);
 float4 color = g_cfg.getFloat4("OverlayName", "color", float4(1,1,1,1));
 ```
 
-The `get*()` calls insert the default into the in-memory JSON when a key is missing, so calling them is how new settings appear in `config.json`. They only reach disk on `g_cfg.save()` (triggered by hotkey toggles and by moving/resizing an overlay), so a fresh install has no `config.json` until then. The file is loaded from and saved to the current working directory. A file watcher thread sets a flag; the main loop reloads and calls `configChanged()` on every overlay. `config.json` is gitignored.
+The `get*()` calls insert the default into the in-memory JSON when a key is missing, so calling them is how new settings appear in `config.json`. They only reach disk on `g_cfg.save()` (triggered by hotkey toggles and by moving/resizing an overlay), so a fresh install has no `config.json` until then. The file is loaded from and saved to the current working directory (`%APPDATA%\SlideGuideOverlays` if the starting one isn't writable, e.g. Program Files). A file watcher thread sets a flag; the main loop reloads and calls `configChanged()` on every overlay. `config.json` is gitignored.
 
 ### Hotkeys
 
@@ -176,7 +178,7 @@ Default hotkeys:
 - `ctrl-shift-m` - Toggle UI edit mode ("Move & resize"; config key `General.ui_edit_hotkey`)
 - `shift-ctrl-s` - Toggle front/rear slip angle overlay
 - `ctrl-shift-w` - Exit the app (`General.exit_hotkey`); saves pending VR panel nudges first, then deletes the overlays so the VR panel is hidden
-- While UI edit mode is on (only then, since they're global and would steal arrows from iRacing): arrows move the VR panel, ctrl-up/down move it away/closer, shift-left/right change its width (`vr_width`), shift-up/down its height (`vr_height`; 0 = follow window aspect, pinned on the first resize), shift-ctrl-up/down its tilt (`vr_pitch`, ±90°). These are the `VrNudgeKeys` table in `main.cpp`, registered by `registerVrNudgeHotkeys()` with ids from `Hotkey::VrFirst`. Nudges change only the in-memory config, which is saved once on leaving edit mode, because every `g_cfg.save()` triggers a full config reload.
+- While UI edit mode is on (only then, since they're global and would steal arrows from iRacing): arrows move the VR panel, ctrl-up/down move it away/closer, shift-left/right change its width (`vr_width`), shift-up/down its height (`vr_height`; 0 = follow window aspect, pinned on the first resize), shift-ctrl-up/down its tilt (`vr_pitch`, ±90°), shift-ctrl-left/right its horizontal turn (`vr_yaw`, ±90°, right = face turns right). Both rotation steps are `General.vr_rotate_step` degrees. These are the `VrNudgeKeys` table in `main.cpp`, registered by `registerVrNudgeHotkeys()` with ids from `Hotkey::VrFirst`. Nudges change only the in-memory config, which is saved once on leaving edit mode, because every `g_cfg.save()` triggers a full config reload.
 - `shift-ctrl-]` / `shift-ctrl-[` - Step the slip overlay's `scroll_speed` (pixels per frame, 0.1–8) up / down by `scroll_speed_step` (default 0.05); each press logs the new value to the console
 
 Punctuation keys are mapped through `VkKeyScanA`, so they follow the active keyboard layout.

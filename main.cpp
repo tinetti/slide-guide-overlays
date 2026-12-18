@@ -52,23 +52,26 @@ enum class Hotkey
 };
 
 // UI edit mode keys for the VR panel: arrows move it, ctrl-up/down move it away/closer,
-// shift-left/right change its width, shift-up/down its height, and shift-ctrl-up/down tilt it
-// (up = face turns upward, top away from you)
-struct VrNudgeKey { UINT mod; UINT vk; float dx, dy, dz, dw, dh, dpitch; const char* label; };
+// shift-left/right change its width, shift-up/down its height, shift-ctrl-up/down tilt it
+// (up = face turns upward, top away from you) and shift-ctrl-left/right turn it (right = face
+// turns to the right, left edge away from you)
+struct VrNudgeKey { UINT mod; UINT vk; float dx, dy, dz, dw, dh, dpitch, dyaw; const char* label; };
 static const VrNudgeKey VrNudgeKeys[] =
 {
-    { 0,                     VK_LEFT,  -1, 0, 0, 0, 0, 0,  "left" },
-    { 0,                     VK_RIGHT,  1, 0, 0, 0, 0, 0,  "right" },
-    { 0,                     VK_UP,     0, 1, 0, 0, 0, 0,  "up" },
-    { 0,                     VK_DOWN,   0,-1, 0, 0, 0, 0,  "down" },
-    { MOD_CONTROL,           VK_UP,     0, 0,-1, 0, 0, 0,  "ctrl-up" },
-    { MOD_CONTROL,           VK_DOWN,   0, 0, 1, 0, 0, 0,  "ctrl-down" },
-    { MOD_SHIFT,             VK_RIGHT,  0, 0, 0, 1, 0, 0,  "shift-right" },
-    { MOD_SHIFT,             VK_LEFT,   0, 0, 0,-1, 0, 0,  "shift-left" },
-    { MOD_SHIFT,             VK_UP,     0, 0, 0, 0, 1, 0,  "shift-up" },
-    { MOD_SHIFT,             VK_DOWN,   0, 0, 0, 0,-1, 0,  "shift-down" },
-    { MOD_SHIFT|MOD_CONTROL, VK_UP,     0, 0, 0, 0, 0, 1,  "shift-ctrl-up" },
-    { MOD_SHIFT|MOD_CONTROL, VK_DOWN,   0, 0, 0, 0, 0,-1,  "shift-ctrl-down" },
+    { 0,                     VK_LEFT,  -1, 0, 0, 0, 0, 0, 0,  "left" },
+    { 0,                     VK_RIGHT,  1, 0, 0, 0, 0, 0, 0,  "right" },
+    { 0,                     VK_UP,     0, 1, 0, 0, 0, 0, 0,  "up" },
+    { 0,                     VK_DOWN,   0,-1, 0, 0, 0, 0, 0,  "down" },
+    { MOD_CONTROL,           VK_UP,     0, 0,-1, 0, 0, 0, 0,  "ctrl-up" },
+    { MOD_CONTROL,           VK_DOWN,   0, 0, 1, 0, 0, 0, 0,  "ctrl-down" },
+    { MOD_SHIFT,             VK_RIGHT,  0, 0, 0, 1, 0, 0, 0,  "shift-right" },
+    { MOD_SHIFT,             VK_LEFT,   0, 0, 0,-1, 0, 0, 0,  "shift-left" },
+    { MOD_SHIFT,             VK_UP,     0, 0, 0, 0, 1, 0, 0,  "shift-up" },
+    { MOD_SHIFT,             VK_DOWN,   0, 0, 0, 0,-1, 0, 0,  "shift-down" },
+    { MOD_SHIFT|MOD_CONTROL, VK_UP,     0, 0, 0, 0, 0, 1, 0,  "shift-ctrl-up" },
+    { MOD_SHIFT|MOD_CONTROL, VK_DOWN,   0, 0, 0, 0, 0,-1, 0,  "shift-ctrl-down" },
+    { MOD_SHIFT|MOD_CONTROL, VK_RIGHT,  0, 0, 0, 0, 0, 0, 1,  "shift-ctrl-right" },
+    { MOD_SHIFT|MOD_CONTROL, VK_LEFT,   0, 0, 0, 0, 0, 0,-1,  "shift-ctrl-left" },
 };
 static const int VrNudgeKeyCount = (int)(sizeof(VrNudgeKeys) / sizeof(VrNudgeKeys[0]));
 
@@ -147,8 +150,35 @@ static void giveFocusToIracing()
         SetForegroundWindow( hwnd );
 }
 
+// config.json (and the config watcher) use the working directory. When it isn't writable, as
+// when the app is started from its install folder in Program Files, switch to
+// %APPDATA%\SlideGuideOverlays instead. A writable working directory (e.g. the build output
+// folder) keeps working as before.
+static void chooseConfigFolder()
+{
+    HANDLE h = CreateFileA( "slide-guide-write-test.tmp", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                            FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL );
+    if( h != INVALID_HANDLE_VALUE )
+    {
+        CloseHandle( h );
+        return;
+    }
+
+    char appdata[MAX_PATH];
+    const DWORD n = GetEnvironmentVariableA( "APPDATA", appdata, MAX_PATH );
+    if( n == 0 || n >= MAX_PATH )
+        return;
+
+    const std::string dir = std::string( appdata ) + "\\SlideGuideOverlays";
+    CreateDirectoryA( dir.c_str(), NULL );
+    if( !SetCurrentDirectoryA( dir.c_str() ) )
+        printf( "Could not use %s for settings.\n", dir.c_str() );
+}
+
 int main()
 {
+    chooseConfigFolder();
+
     // Load the config and watch it for changes
     g_cfg.load();
     g_cfg.watchForChanges();
@@ -167,15 +197,19 @@ int main()
     printf("NOTE: Most overlays are only active when iRacing is running and the car is on track.\n\n");
     printf("Current hotkeys:\n");
     printf("    Move & resize:                %s\n", g_cfg.getString("General","ui_edit_hotkey","").c_str() );
-    printf("      (in this mode, VR panel:    arrows move, ctrl-up/down away/closer, shift-left/right width, shift-up/down height, shift-ctrl-up/down tilt)\n" );
+    printf("      (in this mode, VR panel:    arrows move, ctrl-up/down away/closer, shift-left/right width, shift-up/down height, shift-ctrl-up/down tilt, shift-ctrl-left/right turn)\n" );
     printf("    Toggle slip F/R overlay:      %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","").c_str() );
     printf("    Scroll slip overlay faster:   %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_faster_hotkey","").c_str() );
     printf("    Scroll slip overlay slower:   %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_slower_hotkey","").c_str() );
     printf("    Exit:                         %s\n", g_cfg.getString("General","exit_hotkey","").c_str() );
     printf("    Current slip overlay scroll_speed: %.3f px/frame\n", g_cfg.getFloat("OverlaySlipAngleFrontRear","scroll_speed",OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED) );
-    printf("\nThis app will generate a file called \'config.json\' in its current directory. This file\n"\
-           "stores your settings. You can edit the file at any time, even while running,\n"\
-           "to customize your overlays and hotkeys.\n\n");
+    {
+        char cwd[MAX_PATH] = {};
+        GetCurrentDirectoryA( MAX_PATH, cwd );
+        printf("\nYour settings are stored in \'config.json\' in %s\n"\
+               "(created the first time a setting is saved). You can edit the file at any time,\n"\
+               "even while running, to customize your overlays and hotkeys.\n\n", cwd);
+    }
     printf("To exit, press %s or close this console window.\n\n", g_cfg.getString("General","exit_hotkey","").c_str() );
     printf("Original iRon project: https://github.com/lespalt/iRon\n\n");
     printf("\nHappy Racing!\n");
@@ -272,7 +306,7 @@ int main()
 
                     registerVrNudgeHotkeys( uiEdit );
                     if( uiEdit )
-                        printf( "Move & resize mode: arrows move the VR panel, ctrl-up/down move it away/closer, shift-left/right set its width, shift-up/down its height, shift-ctrl-up/down tilt it\n" );
+                        printf( "Move & resize mode: arrows move the VR panel, ctrl-up/down move it away/closer, shift-left/right set its width, shift-up/down its height, shift-ctrl-up/down tilt it, shift-ctrl-left/right turn it\n" );
 
                     // Persist VR panel nudges once, on leaving edit mode (each save triggers a config reload)
                     if( !uiEdit && vrNudged )
@@ -293,7 +327,7 @@ int main()
                     const float size = g_cfg.getFloat( "General", "vr_resize_step", 0.01f );
                     const float turn = g_cfg.getFloat( "General", "vr_rotate_step", 1.0f );
                     for( Overlay* o : overlays )
-                        if( o->nudgeVr( k.dx * move, k.dy * move, k.dz * move, k.dw * size, k.dh * size, k.dpitch * turn ) )
+                        if( o->nudgeVr( k.dx * move, k.dy * move, k.dz * move, k.dw * size, k.dh * size, k.dpitch * turn, k.dyaw * turn ) )
                             vrNudged = true;
                 }
                 else

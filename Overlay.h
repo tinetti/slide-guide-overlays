@@ -60,9 +60,9 @@ class Overlay
         void            setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindowPos=true );
         void            saveWindowPosAndSize();
 
-        // Move the VR panel by (dx,dy,dz) meters, grow it by dw (width) / dh (height) meters, and tilt it by
-        // dpitch degrees. Updates the in-memory config only (caller saves). Returns false if this overlay isn't shown in VR.
-        bool            nudgeVr( float dx, float dy, float dz, float dw, float dh, float dpitch );
+        // Move the VR panel by (dx,dy,dz) meters, grow it by dw (width) / dh (height) meters, tilt it by
+        // dpitch degrees and turn it by dyaw degrees (positive = face turns right). Updates the in-memory config only (caller saves). Returns false if this overlay isn't shown in VR.
+        bool            nudgeVr( float dx, float dy, float dz, float dw, float dh, float dpitch, float dyaw );
 
     protected:
 

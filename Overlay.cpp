@@ -398,7 +398,7 @@ void Overlay::saveWindowPosAndSize()
     g_cfg.save();
 }
 
-bool Overlay::nudgeVr( float dx, float dy, float dz, float dw, float dh, float dpitch )
+bool Overlay::nudgeVr( float dx, float dy, float dz, float dw, float dh, float dpitch, float dyaw )
 {
     if( !canShowInVr() )
         return false;
@@ -413,6 +413,8 @@ bool Overlay::nudgeVr( float dx, float dy, float dz, float dw, float dh, float d
     p.heightM = g_cfg.getFloat( m_name, "vr_height", def.heightM );
     p.pitchDeg = std::min( 90.0f, std::max( -90.0f, g_cfg.getFloat( m_name, "vr_pitch", def.pitchDeg ) + dpitch ) );
     p.pitchDeg = roundf( p.pitchDeg * 10.0f ) / 10.0f;
+    p.yawDeg   = std::min( 90.0f, std::max( -90.0f, g_cfg.getFloat( m_name, "vr_yaw", def.yawDeg ) + dyaw ) );
+    p.yawDeg   = roundf( p.yawDeg * 10.0f ) / 10.0f;
 
     if( dw != 0 || dh != 0 )
     {
@@ -440,11 +442,12 @@ bool Overlay::nudgeVr( float dx, float dy, float dz, float dw, float dh, float d
     g_cfg.setFloat( m_name, "vr_width", p.widthM );
     g_cfg.setFloat( m_name, "vr_height", p.heightM );
     g_cfg.setFloat( m_name, "vr_pitch", p.pitchDeg );
+    g_cfg.setFloat( m_name, "vr_yaw", p.yawDeg );
 
     if( p.heightM > 0 )
-        printf( "VR panel: x %.3f  y %.3f  z %.3f  width %.3f  height %.3f m  pitch %.1f deg\n", p.posX, p.posY, p.posZ, p.widthM, p.heightM, p.pitchDeg );
+        printf( "VR panel: x %.3f  y %.3f  z %.3f  width %.3f  height %.3f m  pitch %.1f  yaw %.1f deg\n", p.posX, p.posY, p.posZ, p.widthM, p.heightM, p.pitchDeg, p.yawDeg );
     else
-        printf( "VR panel: x %.3f  y %.3f  z %.3f  width %.3f m (height follows window)  pitch %.1f deg\n", p.posX, p.posY, p.posZ, p.widthM, p.pitchDeg );
+        printf( "VR panel: x %.3f  y %.3f  z %.3f  width %.3f m (height follows window)  pitch %.1f  yaw %.1f deg\n", p.posX, p.posY, p.posZ, p.widthM, p.pitchDeg, p.yawDeg );
     return true;
 }
 
