@@ -7,3 +7,4 @@ sessionYaml.txt
 config.json
 dist/
 
+relay/target/
