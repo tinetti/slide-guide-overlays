@@ -93,7 +93,7 @@ float p95(std::vector<float> samples);
 
 Config keys (read via `g_cfg` in `team_init` and on config change):
 - `General.team_key` (string, default `""`; handed out by owner; never printed)
-- `General.relay_host` (default `"tinetti.net"`), `General.relay_port` (default `47800`)
+- `General.relay_host` (default `"slideguide.tinetti.net"`), `General.relay_port` (default `47800`)
 - `General.team_vars` (string array, default `[]`): extra irsdk var names; resolved with the irsdk var lookup (`irsdk_varNameToIndex` / an `irsdkCVar` per name), unknown names logged once and skipped
 
 **Implementation steps**:

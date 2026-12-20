@@ -104,7 +104,7 @@ Sends this PC's slip inputs to a UDP relay (`relay/`, Rust; wire format in `docs
 
 - `General.team_key` (default empty = module off, no socket): shared team key; never print it
 - `General.team_name` (default empty): name sent to teammates; empty = the local user's iRacing name (the `DriverInfo:Drivers` entry whose `UserID` is `DriverUserID`, converted from CP-1252 to UTF-8), or `User <id>` while not driving a car. Cut to 32 characters
-- `General.relay_host` / `General.relay_port` (default `tinetti.net` / `47800`)
+- `General.relay_host` / `General.relay_port` (default `slideguide.tinetti.net` / `47800`; LAN clients need split DNS for that name, since the owner's router has no NAT hairpinning)
 - `General.team_vars` (string array, default empty): extra irsdk vars to send (`Name` or `Name[i]`); unknown ones and ones that don't fit in 1200 bytes are reported once on the console
 - Every 30 s while DRIVING: `team: hz=... sent=... echoes=... p95_ms=... peers=...` on the console, also appended to `telemetry-latency.log` (working directory) when there were echoes. p95 is the relay echo round trip
 

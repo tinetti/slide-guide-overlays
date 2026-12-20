@@ -24,6 +24,8 @@ Generate a key with e.g. `openssl rand -hex 32`, typed straight into the editor.
 
 Forward UDP port 47800 on the router to the server.
 
+DNS: clients default to `slideguide.tinetti.net`. Point its public A record at the WAN IP. The router has no NAT hairpinning, so LAN clients must resolve the same name to the server's LAN IP (split DNS: a local DNS override, or a hosts-file entry on each LAN PC).
+
 ## Teammates
 
 Give each teammate the key over a private channel (not chat logs or email threads you keep); they put it in their app config. Rotating means editing the env file, `systemctl restart team-relay`, and redistributing.

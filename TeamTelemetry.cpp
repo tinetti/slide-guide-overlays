@@ -321,7 +321,7 @@ SlipGeom readSlipGeom( const std::string& section )
 void team_init()
 {
     const std::string key = g_cfg.getString( "General", "team_key", "" );
-    const std::string host = g_cfg.getString( "General", "relay_host", "tinetti.net" );
+    const std::string host = g_cfg.getString( "General", "relay_host", "slideguide.tinetti.net" );
     const int port = g_cfg.getInt( "General", "relay_port", 47800 );
     g_nameOverride = g_cfg.getString( "General", "team_name", "" );
 
