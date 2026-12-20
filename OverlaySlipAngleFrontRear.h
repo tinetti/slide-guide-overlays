@@ -74,8 +74,8 @@ protected:
         // Scroll speed in pixels per frame: one sample is added per frame, spaced this far apart
         m_scrollSpeed = std::min(MAX_SCROLL_SPEED, std::max(MIN_SCROLL_SPEED, g_cfg.getFloat(m_name, "scroll_speed", DEFAULT_SCROLL_SPEED)));
 
-        // Enough samples to span the window width at the current spacing
-        const int n = std::max(2, (int)ceilf(float(m_width - 1) / m_scrollSpeed) + 1);
+        // Enough samples to span the widest surface (screen window or VR panel) at the current spacing
+        const int n = std::max(2, (int)ceilf(float(getMaxSurfaceWidth() - 1) / m_scrollSpeed) + 1);
         resizeHistory(n);
     }
 
@@ -109,11 +109,9 @@ protected:
         m_balanceHistory.swap(balance);
     }
 
-    virtual void onUpdate()
+    // Once per frame: read telemetry and advance the history
+    virtual void onTick()
     {
-        const float w = (float)m_width;
-        const float h = (float)m_height;
-
         // Make code below safe against indexing
         if (m_frontSlipVtx.empty())
             m_frontSlipVtx.resize(1);
@@ -168,6 +166,7 @@ protected:
         // Store raw values for display
         m_lastFrontSlip = frontSlipAngleDeg;
         m_lastRearSlip = rearSlipAngleDeg;
+        m_lastVx = vx;
 
         // Calculate balance (positive = understeer, negative = oversteer)
         float balance = fabs(frontSlipAngleDeg) - fabs(rearSlipAngleDeg);
@@ -193,6 +192,18 @@ protected:
         m_frontSlipVtx[lastIdx].y = normFront;
         m_rearSlipVtx[lastIdx].y = normRear;
         m_balanceHistory[lastIdx] = balance;
+    }
+
+    // Once per surface (screen window, VR panel): draw the history, newest sample at the right edge
+    virtual void onUpdate()
+    {
+        const float w = (float)m_width;
+        const float h = (float)m_height;
+        const float vx = m_lastVx;
+        const float maxAngle = g_cfg.getFloat(m_name, "max_angle_deg", 15.0f);
+        const int lastIdx = (int)m_frontSlipVtx.size() - 1;
+        if (lastIdx < 0)
+            return;
 
         const float thickness = g_cfg.getFloat(m_name, "line_thickness", 2.0f);
         // Transform vertices: x = time (horizontal scroll, newest sample at the right edge), y = absolute slip angle (vertical position)
@@ -373,6 +384,7 @@ protected:
     std::vector<float> m_balanceHistory; // Positive = understeer, negative = oversteer
     float m_lastFrontSlip = 0.0f;
     float m_lastRearSlip = 0.0f;
+    float m_lastVx = 0.0f;
     float m_scrollSpeed = DEFAULT_SCROLL_SPEED; // Pixels per frame
 
     // Create filled geometry for understeer (red) or oversteer (green)

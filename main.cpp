@@ -43,6 +43,7 @@ enum class Hotkey
 {
     UiEdit,
     SlipAngleFR,
+    SlipAngleFRVr,
     ScrollFaster,
     ScrollSlower,
     Exit,
@@ -90,6 +91,7 @@ static void registerHotkeys()
 {
     UnregisterHotKey( NULL, (int)Hotkey::UiEdit );
     UnregisterHotKey( NULL, (int)Hotkey::SlipAngleFR );
+    UnregisterHotKey( NULL, (int)Hotkey::SlipAngleFRVr );
     UnregisterHotKey( NULL, (int)Hotkey::ScrollFaster );
     UnregisterHotKey( NULL, (int)Hotkey::ScrollSlower );
     UnregisterHotKey( NULL, (int)Hotkey::Exit );
@@ -101,6 +103,9 @@ static void registerHotkeys()
 
     if( parseHotkey( g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","shift-ctrl-s"),&mod,&vk) )
         RegisterHotKey( NULL, (int)Hotkey::SlipAngleFR, mod, vk );
+
+    if( parseHotkey( g_cfg.getString("OverlaySlipAngleFrontRear","vr_toggle_hotkey","shift-ctrl-h"),&mod,&vk) )
+        RegisterHotKey( NULL, (int)Hotkey::SlipAngleFRVr, mod, vk );
 
     if( parseHotkey( g_cfg.getString("OverlaySlipAngleFrontRear","scroll_faster_hotkey","shift-ctrl-]"),&mod,&vk) )
         RegisterHotKey( NULL, (int)Hotkey::ScrollFaster, mod, vk );
@@ -134,13 +139,23 @@ static void handleConfigChange( std::vector<Overlay*> overlays, ConnectionStatus
 
     for( Overlay* o : overlays )
     {
-        o->enable( g_cfg.getBool(o->getName(),"enabled",true) && (
+        const bool allowed =
             status == ConnectionStatus::DRIVING ||
             status == ConnectionStatus::CONNECTED && o->canEnableWhileNotDriving() ||
-            status == ConnectionStatus::DISCONNECTED && o->canEnableWhileDisconnected()
-            ));
-        o->configChanged();
+            status == ConnectionStatus::DISCONNECTED && o->canEnableWhileDisconnected();
+        const bool screen = o->wantsScreen();
+        const bool vr = o->wantsVr();
+        o->enable( allowed && (screen || vr) );
+        o->configChanged();  // creates/destroys the screen window and the VR panel
     }
+}
+
+// Flip a bool config key of the slip overlay and log the new state
+static void toggleSlipSetting( const char* key, const char* what )
+{
+    const bool on = !g_cfg.getBool( "OverlaySlipAngleFrontRear", key, true );
+    g_cfg.setBool( "OverlaySlipAngleFrontRear", key, on );
+    printf( "Slip overlay %s: %s\n", what, on ? "on" : "off" );
 }
 
 static void giveFocusToIracing()
@@ -198,7 +213,8 @@ int main()
     printf("Current hotkeys:\n");
     printf("    Move & resize:                %s\n", g_cfg.getString("General","ui_edit_hotkey","").c_str() );
     printf("      (in this mode, VR panel:    arrows move, ctrl-up/down away/closer, shift-left/right width, shift-up/down height, shift-ctrl-up/down tilt, shift-ctrl-left/right turn)\n" );
-    printf("    Toggle slip F/R overlay:      %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","").c_str() );
+    printf("    Toggle slip overlay (screen): %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","").c_str() );
+    printf("    Toggle slip overlay (VR):     %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","vr_toggle_hotkey","").c_str() );
     printf("    Scroll slip overlay faster:   %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_faster_hotkey","").c_str() );
     printf("    Scroll slip overlay slower:   %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_slower_hotkey","").c_str() );
     printf("    Exit:                         %s\n", g_cfg.getString("General","exit_hotkey","").c_str() );
@@ -335,7 +351,10 @@ int main()
                     switch( msg.wParam )
                     {
                     case (int)Hotkey::SlipAngleFR:
-                        g_cfg.setBool( "OverlaySlipAngleFrontRear", "enabled", !g_cfg.getBool("OverlaySlipAngleFrontRear","enabled",true) );
+                        toggleSlipSetting( "screen_enabled", "on screen" );
+                        break;
+                    case (int)Hotkey::SlipAngleFRVr:
+                        toggleSlipSetting( "vr_enabled", "in VR" );
                         break;
                     case (int)Hotkey::ScrollFaster:
                         stepScrollSpeed( true );

@@ -52,6 +52,9 @@ class Config
         void                        setFloat( const std::string& component, const std::string& key, float v );
         void                        setBool( const std::string& component, const std::string& key, bool v );
 
+        // Removes a bool key; returns true and its value in *v if it was there (for migrating old keys)
+        bool                        takeBool( const std::string& component, const std::string& key, bool* v );
+
     private:
 
         picojson::object&           getOrInsertComponent( const std::string& component, bool* existed=nullptr );

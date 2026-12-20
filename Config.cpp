@@ -203,6 +203,22 @@ void Config::setBool( const std::string& component, const std::string& key, bool
     pjcomp[key].set<bool>( v );
 }
 
+bool Config::takeBool( const std::string& component, const std::string& key, bool* v )
+{
+    auto cit = m_pj.find( component );
+    if( cit == m_pj.end() || !cit->second.is<picojson::object>() )
+        return false;
+    picojson::object& comp = cit->second.get<picojson::object>();
+    auto it = comp.find( key );
+    if( it == comp.end() )
+        return false;
+    const bool ok = it->second.is<bool>();
+    if( ok && v )
+        *v = it->second.get<bool>();
+    comp.erase( it );
+    return ok;
+}
+
 picojson::object& Config::getOrInsertComponent( const std::string& component, bool* existed )
 {
     auto it = m_pj.insert(std::make_pair(component,picojson::object()));
