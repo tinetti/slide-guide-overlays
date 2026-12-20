@@ -7,6 +7,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "iron", "iron.vcxproj", "{74
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "slide-guide-xr-layer", "xr_layer\xr_layer.vcxproj", "{95CA7BB9-8BB1-4BE7-B5F5-F7A34F6FF276}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "telemetry-tests", "tests\telemetry-tests.vcxproj", "{E9231DA3-158E-4A7A-9547-4CA7C3AF50C8}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -21,6 +23,10 @@ Global
 		{95CA7BB9-8BB1-4BE7-B5F5-F7A34F6FF276}.Debug|x64.Build.0 = Debug|x64
 		{95CA7BB9-8BB1-4BE7-B5F5-F7A34F6FF276}.Release|x64.ActiveCfg = Release|x64
 		{95CA7BB9-8BB1-4BE7-B5F5-F7A34F6FF276}.Release|x64.Build.0 = Release|x64
+		{E9231DA3-158E-4A7A-9547-4CA7C3AF50C8}.Debug|x64.ActiveCfg = Debug|x64
+		{E9231DA3-158E-4A7A-9547-4CA7C3AF50C8}.Debug|x64.Build.0 = Debug|x64
+		{E9231DA3-158E-4A7A-9547-4CA7C3AF50C8}.Release|x64.ActiveCfg = Release|x64
+		{E9231DA3-158E-4A7A-9547-4CA7C3AF50C8}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

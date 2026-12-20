@@ -1,0 +1,14 @@
+[Unit]
+Description=Team telemetry UDP relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/team-relay/env
+ExecStart=/usr/local/bin/team-relay
+DynamicUser=yes
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

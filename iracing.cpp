@@ -413,6 +413,8 @@ ConnectionStatus ir_tick()
 
         // Driver/car info
         parseYamlInt( sessionYaml, "DriverInfo:DriverCarIdx:", &ir_session.driverCarIdx );
+        parseYamlInt( sessionYaml, "DriverInfo:DriverUserID:", &ir_session.localUserId );
+        ir_session.localUserName.clear();
         parseYamlFloat( sessionYaml, "DriverInfo:DriverCarFuelMaxLtr:", &ir_session.fuelMaxLtr );
         parseYamlFloat( sessionYaml, "DriverInfo:DriverCarIdleRPM:", &ir_session.rpmIdle );
         parseYamlFloat( sessionYaml, "DriverInfo:DriverCarRedLine:", &ir_session.rpmRedline );
@@ -438,6 +440,11 @@ ConnectionStatus ir_tick()
             // Remove line breaks in user names if we find any (saw this happen once)
             for( char& c : car.userName )
                 c = (c=='\n'||c=='\r') ? ' ' : c;
+
+            int userId = 0;
+            sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}UserID:", carIdx );
+            if( parseYamlInt( sessionYaml, path, &userId ) && userId == ir_session.localUserId )
+                ir_session.localUserName = car.userName;
 
             sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}CarNumber:", carIdx );
             parseYamlStr( sessionYaml, path, car.carNumberStr );

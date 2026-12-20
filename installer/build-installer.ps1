@@ -6,7 +6,10 @@
 # install (see setup.ps1). The exe is unsigned, so SmartScreen will warn about an unknown publisher.
 
 param(
-    [string]$Configuration = 'Release'
+    [string]$Configuration = 'Release',
+    # Optional file holding the 64-hex-char team relay key; setup.ps1 writes it to General.team_key.
+    # Anyone with the resulting installer can read the key and join the relay.
+    [string]$TeamKeyFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,6 +49,15 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
 }
 $version = "$(Get-Date -Format 'yyyy.MM.dd') ($commit)"
 Set-Content -Path (Join-Path $stage 'version.txt') -Value $version -Encoding Ascii
+
+if ($TeamKeyFile) {
+    if (-not (Test-Path $TeamKeyFile)) { throw "Team key file not found: $TeamKeyFile" }
+    if ((Get-Content -Raw -Path $TeamKeyFile).Trim() -notmatch '^[0-9a-fA-F]{64}$') {
+        throw "Team key file $TeamKeyFile must hold exactly 64 hex characters (key not shown)."
+    }
+    # Written straight from file to file so the key never sits in a variable or the console
+    Set-Content -Path (Join-Path $stage 'team_key.txt') -Value (Get-Content -Raw -Path $TeamKeyFile).Trim() -NoNewline -Encoding Ascii
+}
 
 # IExpress directive file
 $files = Get-ChildItem $stage -File | Select-Object -ExpandProperty Name
@@ -97,6 +109,7 @@ if (Test-Path $target) { Remove-Item $target -Force }
 # contain spaces either
 if ($sed -match ' ') { throw "IExpress can't take a path with spaces: $sed. Move the repo to a path without spaces." }
 $p = Start-Process -FilePath (Join-Path $env:windir 'System32\iexpress.exe') -ArgumentList '/N', '/Q', $sed -Wait -PassThru
+Remove-Item (Join-Path $stage 'team_key.txt') -Force -ErrorAction SilentlyContinue
 if (-not (Test-Path $target)) { throw "IExpress did not produce $target (exit code $($p.ExitCode))." }
 
 Write-Host "Built $target"

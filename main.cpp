@@ -38,6 +38,8 @@ SOFTWARE.
 #include "Config.h"
 #include "OverlayDebug.h"
 #include "OverlaySlipAngleFrontRear.h"
+#include "OverlaySlipAngleRemote.h"
+#include "TeamTelemetry.h"
 
 enum class Hotkey
 {
@@ -131,10 +133,11 @@ static void handleConfigChange( std::vector<Overlay*> overlays, ConnectionStatus
     registerHotkeys();
 
     ir_handleConfigChange();
+    team_init();
 
     for( Overlay* o : overlays )
     {
-        o->enable( g_cfg.getBool(o->getName(),"enabled",true) && (
+        o->enable( g_cfg.getBool(o->getName(),"enabled",o->enabledByDefault()) && (
             status == ConnectionStatus::DRIVING ||
             status == ConnectionStatus::CONNECTED && o->canEnableWhileNotDriving() ||
             status == ConnectionStatus::DISCONNECTED && o->canEnableWhileDisconnected()
@@ -182,6 +185,7 @@ int main()
     // Load the config and watch it for changes
     g_cfg.load();
     g_cfg.watchForChanges();
+    team_init();
 
     // High priority used to be the default (inherited from iRon, to get time from the sim), but
     // in VR iRacing is often CPU bound and we shouldn't compete with it. Opt-in, read at startup.
@@ -218,6 +222,7 @@ int main()
     // Create overlays
     std::vector<Overlay*> overlays;
     overlays.push_back( new OverlaySlipAngleFrontRear() );
+    overlays.push_back( new OverlaySlipAngleRemote() );
 #ifdef _DEBUG
     overlays.push_back( new OverlayDebug() );
 #endif
@@ -235,6 +240,7 @@ int main()
 
         // Refresh connection and session info
         status = ir_tick();
+        team_tick( status );
         if( status != prevStatus )
         {
             if( status == ConnectionStatus::DISCONNECTED )
@@ -362,4 +368,6 @@ int main()
     // Closes the overlay windows and tells the VR layer to hide the panel
     for( Overlay* o : overlays )
         delete o;
+
+    team_shutdown();
 }

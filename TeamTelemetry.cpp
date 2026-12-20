@@ -1,0 +1,603 @@
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <bcrypt.h>
+#include <stdio.h>
+#include <string.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include "TeamTelemetry.h"
+#include "Config.h"
+#include "iracing.h"
+
+// ---------------------------------------------------------------------------------------------
+// Pure codec
+// ---------------------------------------------------------------------------------------------
+
+bool hmacSha256( const std::string& key, const uint8_t* data, size_t len, uint8_t out[32] )
+{
+    static BCRYPT_ALG_HANDLE alg = []() -> BCRYPT_ALG_HANDLE {
+        BCRYPT_ALG_HANDLE h = NULL;
+        return BCRYPT_SUCCESS( BCryptOpenAlgorithmProvider( &h, BCRYPT_SHA256_ALGORITHM, NULL, BCRYPT_ALG_HANDLE_HMAC_FLAG ) ) ? h : NULL;
+    }();
+    if( !alg )
+        return false;
+
+    BCRYPT_HASH_HANDLE h = NULL;
+    if( !BCRYPT_SUCCESS( BCryptCreateHash( alg, &h, NULL, 0, (PUCHAR)key.data(), (ULONG)key.size(), 0 ) ) )
+        return false;
+    const bool ok = BCRYPT_SUCCESS( BCryptHashData( h, (PUCHAR)data, (ULONG)len, 0 ) ) &&
+                    BCRYPT_SUCCESS( BCryptFinishHash( h, out, 32, 0 ) );
+    BCryptDestroyHash( h );
+    return ok;
+}
+
+static picojson::value num( double d )
+{
+    return picojson::value( std::isfinite( d ) ? d : 0.0 );  // picojson throws on NaN/inf
+}
+
+static std::string encodeBody( const Packet& p, size_t nvars )
+{
+    picojson::object o;
+    o["v"] = picojson::value( 1.0 );
+    o["name"] = picojson::value( p.name );
+    o["seq"] = num( (double)p.seq );
+    o["ts"] = num( (double)p.ts );
+    if( p.echo )
+    {
+        o["echo"] = picojson::value( true );
+        return picojson::value( o ).serialize();
+    }
+    o["driving"] = picojson::value( p.driving );
+
+    picojson::object slip, geom, vars;
+    slip["VelocityX"] = num( p.slip.vx );
+    slip["VelocityY"] = num( p.slip.vy );
+    slip["YawRate"] = num( p.slip.yawRate );
+    slip["SteeringWheelAngle"] = num( p.slip.steer );
+    geom["cg_to_front_axle_m"] = num( p.geom.cgToFront );
+    geom["cg_to_rear_axle_m"] = num( p.geom.cgToRear );
+    geom["steering_ratio"] = num( p.geom.steeringRatio );
+    for( size_t i = 0; i < nvars; ++i )
+        vars[p.vars[i].first] = num( p.vars[i].second );
+    o["slip"] = picojson::value( slip );
+    o["geom"] = picojson::value( geom );
+    o["vars"] = picojson::value( vars );
+    const char* prev = picojson::fractional_format();
+    picojson::fractional_format() = "%.9g";  // round-trips any float; config.json keeps its 2 decimals
+    const std::string body = picojson::value( o ).serialize();
+    picojson::fractional_format() = prev;
+    return body;
+}
+
+std::string encodePacket( const Packet& p, const std::string& key, std::vector<std::string>* dropped )
+{
+    const size_t maxBody = TEAM_MAX_DATAGRAM - TEAM_TAG_LEN;
+    size_t n = p.vars.size();
+    std::string body = encodeBody( p, n );
+    if( body.size() > maxBody )
+    {
+        // The body only grows with the number of vars kept: binary search the most that fit (0 always does)
+        size_t lo = 0, hi = n;
+        while( hi - lo > 1 )
+        {
+            const size_t mid = (lo + hi) / 2;
+            if( encodeBody( p, mid ).size() <= maxBody )
+                lo = mid;
+            else
+                hi = mid;
+        }
+        n = lo;
+        body = encodeBody( p, n );
+        if( dropped )
+            for( size_t i = n; i < p.vars.size(); ++i )
+                dropped->push_back( p.vars[i].first );
+    }
+
+    uint8_t tag[TEAM_TAG_LEN];
+    if( !hmacSha256( key, (const uint8_t*)body.data(), body.size(), tag ) )
+        return std::string();
+    return std::string( (const char*)tag, TEAM_TAG_LEN ) + body;
+}
+
+static bool getNum( const picojson::object& o, const char* k, double& out )
+{
+    picojson::object::const_iterator it = o.find( k );
+    if( it == o.end() || !it->second.is<double>() )
+        return false;
+    out = it->second.get<double>();
+    return true;
+}
+
+static bool getNum( const picojson::object& o, const char* k, float& out )
+{
+    double d;
+    if( !getNum( o, k, d ) )
+        return false;
+    out = (float)d;
+    return true;
+}
+
+static const picojson::object* getObj( const picojson::object& o, const char* k )
+{
+    picojson::object::const_iterator it = o.find( k );
+    return it != o.end() && it->second.is<picojson::object>() ? &it->second.get<picojson::object>() : NULL;
+}
+
+static size_t utf8Chars( const std::string& s )
+{
+    size_t n = 0;
+    for( unsigned char c : s )
+        n += (c & 0xC0) != 0x80;
+    return n;
+}
+
+bool decodePacket( const uint8_t* buf, size_t len, const std::string& key, Packet& out )
+{
+    if( len <= TEAM_TAG_LEN || len > TEAM_MAX_DATAGRAM )
+        return false;
+
+    uint8_t tag[TEAM_TAG_LEN];
+    if( !hmacSha256( key, buf + TEAM_TAG_LEN, len - TEAM_TAG_LEN, tag ) )
+        return false;
+    uint8_t diff = 0;  // constant time
+    for( size_t i = 0; i < TEAM_TAG_LEN; ++i )
+        diff |= tag[i] ^ buf[i];
+    if( diff )
+        return false;
+
+    picojson::value v;
+    std::string err;
+    const char* first = (const char*)buf + TEAM_TAG_LEN;
+    const char* last = (const char*)buf + len;
+    picojson::parse( v, first, last, &err );
+    if( !err.empty() || !v.is<picojson::object>() )
+        return false;
+    const picojson::object& o = v.get<picojson::object>();
+
+    Packet p;
+    double d;
+    if( !getNum( o, "v", d ) || d != 1.0 )
+        return false;
+
+    picojson::object::const_iterator name = o.find( "name" );
+    if( name == o.end() || !name->second.is<std::string>() )
+        return false;
+    p.name = name->second.get<std::string>();
+    const size_t chars = utf8Chars( p.name );
+    if( chars < 1 || chars > 32 )
+        return false;
+
+    if( !getNum( o, "seq", d ) || d < 0 || d > 9007199254740991.0 )
+        return false;
+    p.seq = (uint64_t)d;
+
+    if( getNum( o, "ts", d ) && d >= 0 && d < 1.8e19 )
+        p.ts = (uint64_t)d;
+
+    picojson::object::const_iterator echo = o.find( "echo" );
+    p.echo = echo != o.end() && echo->second.is<bool>() && echo->second.get<bool>();
+
+    if( !p.echo )
+    {
+        picojson::object::const_iterator driving = o.find( "driving" );
+        p.driving = driving != o.end() && driving->second.is<bool>() && driving->second.get<bool>();
+
+        const picojson::object* slip = getObj( o, "slip" );
+        const picojson::object* geom = getObj( o, "geom" );
+        if( !slip || !geom ||
+            !getNum( *slip, "VelocityX", p.slip.vx ) || !getNum( *slip, "VelocityY", p.slip.vy ) ||
+            !getNum( *slip, "YawRate", p.slip.yawRate ) || !getNum( *slip, "SteeringWheelAngle", p.slip.steer ) ||
+            !getNum( *geom, "cg_to_front_axle_m", p.geom.cgToFront ) || !getNum( *geom, "cg_to_rear_axle_m", p.geom.cgToRear ) ||
+            !getNum( *geom, "steering_ratio", p.geom.steeringRatio ) )
+            return false;
+
+        if( const picojson::object* vars = getObj( o, "vars" ) )
+            for( const auto& kv : *vars )
+                if( kv.second.is<double>() )
+                    p.vars.push_back( std::make_pair( kv.first, kv.second.get<double>() ) );
+    }
+
+    out = p;
+    return true;
+}
+
+float p95( std::vector<float> samples )
+{
+    if( samples.empty() )
+        return -1.0f;
+    std::sort( samples.begin(), samples.end() );
+    const size_t rank = (95 * samples.size() + 99) / 100;  // nearest rank, ceil(0.95 n)
+    return samples[rank - 1];
+}
+
+bool peerAccept( PeerTable& peers, const Packet& p, double now )
+{
+    PeerTable::iterator it = peers.find( p.name );
+    if( it != peers.end() && p.seq <= it->second.last.seq )
+        return false;
+    Peer& peer = peers[p.name];
+    peer.last = p;
+    peer.lastSeen = now;
+    return true;
+}
+
+static std::string cutToWireLimit( std::string s )
+{
+    size_t cut = 0, chars = 0;  // cut before the 33rd UTF-8 sequence
+    while( cut < s.size() && !(((unsigned char)s[cut] & 0xC0) != 0x80 && ++chars > 32) )
+        cut++;
+    s.resize( cut );
+    return s;
+}
+
+std::string teamWireName( const std::string& cp1252 )
+{
+    std::string out;
+    const int nw = MultiByteToWideChar( 1252, 0, cp1252.data(), (int)cp1252.size(), NULL, 0 );
+    if( nw > 0 )
+    {
+        std::wstring w( nw, L'\0' );
+        MultiByteToWideChar( 1252, 0, cp1252.data(), (int)cp1252.size(), &w[0], nw );
+        out.resize( WideCharToMultiByte( CP_UTF8, 0, w.data(), nw, NULL, 0, NULL, NULL ) );
+        WideCharToMultiByte( CP_UTF8, 0, w.data(), nw, &out[0], (int)out.size(), NULL, NULL );
+    }
+    return cutToWireLimit( out );
+}
+
+const Peer* drivingPeer( const PeerTable& peers, double now )
+{
+    const Peer* best = NULL;
+    for( const auto& kv : peers )
+        if( kv.second.last.driving && now - kv.second.lastSeen < 1.0 && (!best || kv.second.lastSeen > best->lastSeen) )
+            best = &kv.second;
+    return best;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Runtime
+// ---------------------------------------------------------------------------------------------
+
+namespace
+{
+    struct TeamVar
+    {
+        std::string label;      // as configured, e.g. "Throttle" or "CarIdxLap[3]"
+        irsdkCVar   cvar;
+        int         entry = 0;
+        bool        warned = false;
+    };
+
+    bool                    g_wsa = false;
+    SOCKET                  g_sock = INVALID_SOCKET;
+    std::string             g_key;
+    std::string             g_host;
+    int                     g_port = 0;
+    sockaddr_in             g_addr = {};
+    bool                    g_resolved = false;
+    bool                    g_resolveFailLogged = false;
+    double                  g_resolveAt = 0;
+    std::vector<TeamVar>    g_vars;
+    bool                    g_droppedWarned = false;
+    PeerTable               g_peers;
+    std::string             g_myName;
+    std::string             g_nameOverride;
+    uint64_t                g_seq = 0;
+    double                  g_nextSend = 0;
+    double                  g_nextKeepalive = 0;
+    double                  g_statsStart = 0;
+    unsigned                g_sent = 0;
+    std::vector<float>      g_rttMs;
+}
+
+static double nowSec()
+{
+    return std::chrono::duration<double>( std::chrono::steady_clock::now().time_since_epoch() ).count();
+}
+
+static uint64_t nowUs()
+{
+    return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>( std::chrono::steady_clock::now().time_since_epoch() ).count();
+}
+
+static void closeSocket()
+{
+    if( g_sock != INVALID_SOCKET )
+        closesocket( g_sock );
+    g_sock = INVALID_SOCKET;
+}
+
+SlipGeom readSlipGeom( const std::string& section )
+{
+    SlipGeom g;
+    g.cgToFront = g_cfg.getFloat( section, "cg_to_front_axle_m", g.cgToFront );
+    g.cgToRear = g_cfg.getFloat( section, "cg_to_rear_axle_m", g.cgToRear );
+    g.steeringRatio = g_cfg.getFloat( section, "steering_ratio", g.steeringRatio );
+    return g;
+}
+
+void team_init()
+{
+    const std::string key = g_cfg.getString( "General", "team_key", "" );
+    const std::string host = g_cfg.getString( "General", "relay_host", "slideguide.tinetti.net" );
+    const int port = g_cfg.getInt( "General", "relay_port", 47800 );
+    g_nameOverride = g_cfg.getString( "General", "team_name", "" );
+
+    g_vars.clear();
+    g_droppedWarned = false;
+    for( const std::string& label : g_cfg.getStringVec( "General", "team_vars", std::vector<std::string>() ) )
+    {
+        TeamVar v;
+        v.label = label;
+        const size_t br = label.find( '[' );
+        v.cvar.setVarName( label.substr( 0, br ).c_str() );
+        if( br != std::string::npos )
+            v.entry = atoi( label.c_str() + br + 1 );
+        g_vars.push_back( v );
+    }
+
+    if( key.empty() )
+    {
+        if( g_sock != INVALID_SOCKET )
+            printf( "team: telemetry disabled (General.team_key is empty)\n" );
+        team_shutdown();
+        return;
+    }
+
+    if( key != g_key )
+        g_peers.clear();
+    if( !g_seq )  // wall-clock ms, so seq keeps rising across app restarts (the relay never forgets last_seq)
+        g_seq = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::system_clock::now().time_since_epoch() ).count();
+    g_key = key;
+
+    if( !g_wsa )
+    {
+        WSADATA wsa;
+        if( WSAStartup( MAKEWORD(2,2), &wsa ) != 0 )
+        {
+            printf( "team: could not initialize Winsock; telemetry disabled\n" );
+            return;
+        }
+        g_wsa = true;
+    }
+
+    if( g_sock == INVALID_SOCKET )
+    {
+        g_sock = socket( AF_INET, SOCK_DGRAM, IPPROTO_UDP );
+        sockaddr_in any = {};
+        any.sin_family = AF_INET;
+        u_long nonBlocking = 1;
+        if( g_sock == INVALID_SOCKET ||
+            bind( g_sock, (const sockaddr*)&any, sizeof(any) ) != 0 ||   // so recvfrom works before the first send
+            ioctlsocket( g_sock, FIONBIO, &nonBlocking ) != 0 )
+        {
+            printf( "team: could not create UDP socket (error %d); telemetry disabled\n", WSAGetLastError() );
+            closeSocket();
+            return;
+        }
+        g_host.clear();  // forces a resolve and the "active" message below
+    }
+
+    if( host != g_host || port != g_port )
+    {
+        g_host = host;
+        g_port = port;
+        g_resolved = false;
+        g_resolveFailLogged = false;
+        g_resolveAt = 0;
+        printf( "team: telemetry active, relay %s:%d\n", g_host.c_str(), g_port );
+    }
+}
+
+void team_shutdown()
+{
+    closeSocket();
+    if( g_wsa )
+        WSACleanup();
+    g_wsa = false;
+    g_key.clear();
+    g_host.clear();
+    g_resolved = false;
+    g_peers.clear();
+}
+
+// shortcut: getaddrinfo blocks the main loop while it runs (fast when cached or for an IP literal); move it to a thread if slow DNS ever shows up as stutter.
+static void resolveRelay( double now )
+{
+    if( now < g_resolveAt )  // re-resolved every 5 min so a changed relay IP is picked up; the old address is kept on failure
+        return;
+
+    addrinfo hints = {};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo* res = NULL;
+    char port[16];
+    sprintf( port, "%d", g_port );
+    if( getaddrinfo( g_host.c_str(), port, &hints, &res ) == 0 && res && res->ai_addrlen <= sizeof(g_addr) )
+    {
+        memcpy( &g_addr, res->ai_addr, res->ai_addrlen );
+        g_resolved = true;
+        g_resolveFailLogged = false;
+        g_resolveAt = now + 300.0;
+    }
+    else
+    {
+        if( !g_resolveFailLogged )
+            printf( "team: could not resolve relay host %s; retrying every 30 s\n", g_host.c_str() );
+        g_resolveFailLogged = true;
+        g_resolveAt = now + 30.0;
+    }
+    if( res )
+        freeaddrinfo( res );
+}
+
+static void receive( double now )
+{
+    uint8_t buf[TEAM_MAX_DATAGRAM + 1];  // one extra byte so oversized datagrams are seen as such
+    for( ;; )
+    {
+        const int n = recvfrom( g_sock, (char*)buf, (int)sizeof(buf), 0, NULL, NULL );
+        if( n == SOCKET_ERROR )
+        {
+            const int e = WSAGetLastError();
+            if( e == WSAECONNRESET || e == WSAEMSGSIZE )  // ICMP port unreachable from an earlier send, or an oversized datagram
+                continue;
+            break;  // WSAEWOULDBLOCK (drained) or anything else: try again next tick
+        }
+
+        Packet p;
+        if( !decodePacket( buf, (size_t)n, g_key, p ) )
+            continue;
+
+        if( p.name == g_myName )
+        {
+            const uint64_t us = nowUs();
+            if( p.echo && p.ts && p.ts <= us )
+                g_rttMs.push_back( (us - p.ts) / 1000.0f );
+        }
+        else if( !p.echo )
+            peerAccept( g_peers, p, now );
+    }
+}
+
+static void sendPacket( bool driving )
+{
+    if( !g_resolved || g_myName.empty() )
+        return;
+
+    Packet p;
+    p.driving = driving;
+    p.name = g_myName;
+    p.seq = ++g_seq;
+    p.ts = nowUs();
+    p.geom = readSlipGeom( "OverlaySlipAngleFrontRear" );  // this PC's tuning for the car being driven
+    if( driving )
+    {
+        p.slip.vx = ir_VelocityX.getFloat();
+        p.slip.vy = ir_VelocityY.getFloat();
+        p.slip.yawRate = ir_YawRate.getFloat();
+        p.slip.steer = ir_SteeringWheelAngle.getFloat();
+
+        for( TeamVar& v : g_vars )
+        {
+            if( !v.cvar.isValid() || v.entry < 0 || v.entry >= v.cvar.getCount() )
+            {
+                if( !v.warned )
+                    printf( "team: unknown irsdk var '%s' in General.team_vars, skipped\n", v.label.c_str() );
+                v.warned = true;
+                continue;
+            }
+            p.vars.push_back( std::make_pair( v.label, v.cvar.getDouble( v.entry ) ) );
+        }
+    }
+
+    std::vector<std::string> dropped;
+    const std::string d = encodePacket( p, g_key, &dropped );
+    if( !dropped.empty() && !g_droppedWarned )
+    {
+        printf( "team: packet over %u bytes, not sending these General.team_vars:", (unsigned)TEAM_MAX_DATAGRAM );
+        for( const std::string& name : dropped )
+            printf( " %s", name.c_str() );
+        printf( "\n" );
+        g_droppedWarned = true;
+    }
+
+    if( !d.empty() && sendto( g_sock, d.data(), (int)d.size(), 0, (const sockaddr*)&g_addr, sizeof(g_addr) ) != SOCKET_ERROR && driving )
+        g_sent++;
+}
+
+static void printStats( bool driving, double now )
+{
+    // Windows only cover time spent driving, so hz is the real send rate
+    if( !driving || g_statsStart == 0 )
+    {
+        g_statsStart = now;
+        g_sent = 0;
+        g_rttMs.clear();
+        return;
+    }
+    if( now - g_statsStart < 30.0 )
+        return;
+
+    unsigned peers = 0;
+    for( const auto& kv : g_peers )
+        peers += now - kv.second.lastSeen < 10.0;
+
+    const float p = p95( g_rttMs );
+    char p95Str[32] = "n/a";
+    if( p >= 0 )
+        sprintf( p95Str, "%.1f", p );
+
+    char line[256];
+    sprintf( line, "team: hz=%.1f sent=%u echoes=%u p95_ms=%s peers=%u",
+        g_sent / (now - g_statsStart), g_sent, (unsigned)g_rttMs.size(), p95Str, peers );
+    printf( "%s\n", line );
+
+    // No echoes: console only, so the log's latency check never reads "n/a" as 0
+    if( p >= 0 )
+    {
+        if( FILE* f = fopen( "telemetry-latency.log", "a" ) )
+        {
+            fprintf( f, "%s\n", line );
+            fclose( f );
+        }
+    }
+
+    g_statsStart = now;
+    g_sent = 0;
+    g_rttMs.clear();
+}
+
+void team_tick( ConnectionStatus status )
+{
+    if( g_sock == INVALID_SOCKET )
+        return;
+
+    const double now = nowSec();
+    const bool driving = status == ConnectionStatus::DRIVING;
+
+    // The local user, not the car's current driver (in team sessions those differ for a spectating teammate)
+    if( !g_nameOverride.empty() )
+        g_myName = cutToWireLimit( g_nameOverride );  // config.json is already UTF-8
+    else if( !ir_session.localUserName.empty() )
+        g_myName = teamWireName( ir_session.localUserName );
+    else
+        g_myName = ir_session.localUserId > 0 ? "User " + std::to_string( ir_session.localUserId ) : "";
+
+    receive( now );
+    resolveRelay( now );
+
+    if( driving )
+    {
+        if( now - g_nextSend > 0.1 )  // just started driving or the loop stalled: restart the schedule instead of bursting
+            g_nextSend = now;
+        if( now >= g_nextSend )
+        {
+            sendPacket( true );
+            g_nextSend += 0.05;
+        }
+    }
+    else if( now >= g_nextKeepalive )
+    {
+        sendPacket( false );  // clears our DRIVING flag on viewers and keeps the relay's NAT mapping, so we can receive
+        g_nextKeepalive = now + 1.0;
+    }
+
+    printStats( driving, now );
+}
+
+bool team_drivingTeammate( SlipInputs& in, SlipGeom& geom, std::string& name )
+{
+    const Peer* p = drivingPeer( g_peers, nowSec() );
+    if( !p )
+    {
+        name.clear();
+        return false;
+    }
+    in = p->last.slip;
+    geom = p->last.geom;
+    name = p->last.name;
+    return true;
+}

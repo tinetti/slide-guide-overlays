@@ -7,3 +7,6 @@ sessionYaml.txt
 config.json
 dist/
 
+relay/target/
+team_key.txt
+*team_key*.txt

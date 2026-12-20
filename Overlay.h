@@ -45,6 +45,7 @@ class Overlay
         std::string     getName() const;
         virtual bool    canEnableWhileNotDriving() const;
         virtual bool    canEnableWhileDisconnected() const;
+        virtual bool    enabledByDefault() const { return true; }  // default of the "enabled" config key
 
         void            enable( bool on );
         bool            isEnabled() const;

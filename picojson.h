@@ -134,6 +134,13 @@ enum { INDENT_WIDTH = 2, DEFAULT_MAX_DEPTHS = 100 };
 
 struct null {};
 
+// Format for non-integral numbers. "%.2f" keeps hand-edited config.json tidy; TeamTelemetry
+// swaps in a full-precision format while it serializes a packet (single-threaded main loop).
+inline const char *&fractional_format() {
+  static const char *f = "%.2f";
+  return f;
+}
+
 class value {
 public:
   typedef std::vector<value> array;
@@ -494,7 +501,7 @@ inline std::string value::to_str() const {
     char buf[256];
     double tmp;
     //SNPRINTF(buf, sizeof(buf), fabs(u_.number_) < (1ULL << 53) && modf(u_.number_, &tmp) == 0 ? "%.f" : "%.17g", u_.number_);  // lespalt: replaced with line below since we don't want/need too much precision clutter in a hand-edited json file
-    SNPRINTF(buf, sizeof(buf), fabs(u_.number_) < (1ULL << 53) && modf(u_.number_, &tmp) == 0 ? "%.f" : "%.2f", u_.number_);
+    SNPRINTF(buf, sizeof(buf), fabs(u_.number_) < (1ULL << 53) && modf(u_.number_, &tmp) == 0 ? "%.f" : fractional_format(), u_.number_);
 #if PICOJSON_USE_LOCALE
     char *decimal_point = localeconv()->decimal_point;
     if (strcmp(decimal_point, ".") != 0) {

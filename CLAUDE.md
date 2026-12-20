@@ -20,14 +20,18 @@ This project uses Visual Studio 2022 and MSBuild.
 msbuild slide-guide-overlays.sln /p:Configuration=Release /p:Platform=x64
 ```
 
-There are no tests, linters, or CI. Verifying a change means building and running the exe against a live iRacing session (most overlays only render while DRIVING).
+There are no linters or CI. The only automated tests cover the team telemetry codec (`tests/telemetry-tests.vcxproj`, also in the solution; it checks the HMAC against `testdata/hmac_vector.txt`, shared with the relay's Rust tests):
+```powershell
+msbuild tests\telemetry-tests.vcxproj /p:Configuration=Release /p:Platform=x64 && x64\Release\telemetry-tests.exe
+```
+Anything else is verified by building and running the exe against a live iRacing session (most overlays only render while DRIVING).
 
 **Build configurations:**
 - Debug|x64 - Debug build with debug symbols, MultiThreadedDebug runtime; also enables `OverlayDebug` and appends every session YAML string to `sessionYaml.txt` in the working directory (useful for finding YAML paths to parse)
 - Release|x64 - Optimized release build with MultiThreaded runtime, profiling enabled
 - Win32 configurations exist in the project but lack `PICOJSON_USE_RVALUE_REFERENCE=0`; use x64
 
-**Installer:** after building Release|x64, run `installer\build-installer.ps1`. It writes `x64\SlideGuideOverlaysSetup.exe` and builds nothing itself. The package is made with IExpress (ships with Windows; no WiX or Inno Setup on purpose). It extracts to temp and runs `setup.cmd` → `setup.ps1`, which asks (as the user) whether to add a desktop shortcut, then re-runs itself elevated (`-Elevated`, one UAC prompt) to install for all users to `%ProgramFiles%\Slide Guide Overlays`: an all-users Start menu shortcut, the optional Public desktop shortcut, an HKLM Add/Remove Programs entry that runs `uninstall.ps1` (same user-then-elevated pattern), and the VR layer registration via the installed `install-vr-layer.ps1`. Back as the user it migrates `config.json` from the old per-user install (`%LOCALAPPDATA%\Programs\SlideGuideOverlays`) and removes that install. Since Program Files isn't writable, the app's `chooseConfigFolder()` (`main.cpp`) switches the working directory to `%APPDATA%\SlideGuideOverlays` whenever the starting working directory isn't writable. Keep these scripts ASCII-only (Windows PowerShell 5.1 misreads UTF-8 without a BOM), and keep `setup.cmd` going through `Sysnative` so the layer registration isn't written by a 32-bit PowerShell into WOW6432Node. The exe is unsigned: Defender's machine-learning detection has flagged it (`Sabsik.FL.A!ml`), and SmartScreen warns about it.
+**Installer:** after building Release|x64, run `installer\build-installer.ps1`. It writes `x64\SlideGuideOverlaysSetup.exe` and builds nothing itself. The package is made with IExpress (ships with Windows; no WiX or Inno Setup on purpose). It extracts to temp and runs `setup.cmd` → `setup.ps1`, which asks (as the user) whether to add a desktop shortcut, then re-runs itself elevated (`-Elevated`, one UAC prompt) to install for all users to `%ProgramFiles%\Slide Guide Overlays`: an all-users Start menu shortcut, the optional Public desktop shortcut, an HKLM Add/Remove Programs entry that runs `uninstall.ps1` (same user-then-elevated pattern), and the VR layer registration via the installed `install-vr-layer.ps1`. Back as the user it migrates `config.json` from the old per-user install (`%LOCALAPPDATA%\Programs\SlideGuideOverlays`) and removes that install. Since Program Files isn't writable, the app's `chooseConfigFolder()` (`main.cpp`) switches the working directory to `%APPDATA%\SlideGuideOverlays` whenever the starting working directory isn't writable. `build-installer.ps1 -TeamKeyFile <path>` bakes a 64-hex team relay key into the package as `team_key.txt` (deleted from staging after the build; `team_key*.txt` is gitignored), and `setup.ps1` writes it to `General.team_key` in the user's `config.json` unless a key is already set. Anyone with that installer can extract the key and join the relay, so only hand it to people you'd give the key to. Keep these scripts ASCII-only (Windows PowerShell 5.1 misreads UTF-8 without a BOM), and keep `setup.cmd` going through `Sysnative` so the layer registration isn't written by a 32-bit PowerShell into WOW6432Node. The exe is unsigned: Defender's machine-learning detection has flagged it (`Sabsik.FL.A!ml`), and SmartScreen warns about it.
 
 **New source files must be added to `iron.vcxproj`** (and `iron.vcxproj.filters`) by hand — the project does not glob.
 
@@ -73,7 +77,8 @@ There are no tests, linters, or CI. Verifying a change means building and runnin
 
 Each overlay is a class inheriting from `Overlay`:
 
-- **OverlaySlipAngleFrontRear.h** - Front and rear axle slip angles for understeer/oversteer analysis (header-only)
+- **OverlaySlipAngleFrontRear.h** - Front and rear axle slip angles for understeer/oversteer analysis (header-only). Its inputs come from the virtual `readInputs(SlipInputs&, SlipGeom&)` (irsdk vars plus its own geometry config by default; returning false draws a neutral sample)
+- **OverlaySlipAngleRemote.h** - The same overlay fed by the teammate currently driving, via the team relay (below), computed with their geometry and labelled with their name. Config section `OverlaySlipAngleRemote`; `enabled` defaults to false (`Overlay::enabledByDefault()`); can be enabled while not driving; never shown in VR
 - **OverlayDebug.h/.cpp** - Debug overlay (only instantiated in Debug builds); also defines `dbg()`, so it must stay in the build
 
 Overlays use Direct2D for rendering.
@@ -92,6 +97,18 @@ The solution has a second project, `xr_layer/xr_layer.vcxproj` (output `slide-gu
 - `VrShared.h` is the protocol. The exe and the DLL loaded into iRacing can be different builds (the DLL is locked while iRacing runs), so only append fields to `VrSharedHeader` and treat 0 as "not set". The mapping is a fixed `VR_SHARED_MAPPING_SIZE` (4096) so newer layers can map it. Bump `VR_SHARED_VERSION` only for incompatible changes.
 - `openxr/` holds the vendored OpenXR SDK headers (release-1.1.65, Apache-2.0).
 - Verifying VR changes needs a headset. Without one, the most you can check is that both projects build and that the DLL exports `xrNegotiateLoaderApiLayerInterface`.
+
+### Team telemetry (`TeamTelemetry.h/.cpp`)
+
+Sends this PC's slip inputs to a UDP relay (`relay/`, Rust; wire format in `docs/ideation/team-telemetry-relay/spec-phase-1.md`) and receives teammates'. Each datagram is a 32-byte HMAC-SHA256 tag (BCrypt) over a picojson body, at most 1200 bytes. `main.cpp` calls `team_init()` at startup and on every config change, `team_tick(status)` right after `ir_tick()` (non-blocking socket: drains received packets; sends at 20 Hz while DRIVING, 1 Hz keepalive otherwise so the relay keeps the NAT mapping) and `team_shutdown()` on exit. No threads.
+
+- `General.team_key` (default empty = module off, no socket): shared team key; never print it
+- `General.team_name` (default empty): name sent to teammates; empty = the local user's iRacing name (the `DriverInfo:Drivers` entry whose `UserID` is `DriverUserID`, converted from CP-1252 to UTF-8), or `User <id>` while not driving a car. Cut to 32 characters
+- `General.relay_host` / `General.relay_port` (default `slideguide.tinetti.net` / `47800`; LAN clients need split DNS for that name, since the owner's router has no NAT hairpinning)
+- `General.team_vars` (string array, default empty): extra irsdk vars to send (`Name` or `Name[i]`); unknown ones and ones that don't fit in 1200 bytes are reported once on the console
+- Every 30 s while DRIVING: `team: hz=... sent=... echoes=... p95_ms=... peers=...` on the console, also appended to `telemetry-latency.log` (working directory) when there were echoes. p95 is the relay echo round trip
+
+Note that this repo's `picojson.h` is patched to write non-integral numbers with 2 decimals (`picojson::fractional_format()`); `encodeBody` switches it to `%.9g` while serializing a packet so slip inputs keep full float precision.
 
 ### Rendering Pipeline
 

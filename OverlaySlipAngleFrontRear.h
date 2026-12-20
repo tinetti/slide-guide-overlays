@@ -27,6 +27,7 @@ SOFTWARE.
 #include "Overlay.h"
 #include "Config.h"
 #include "iracing.h"
+#include "TeamTelemetry.h"
 #include <cmath>
 #include <algorithm>
 #include <functional>
@@ -45,6 +46,24 @@ public:
     }
 
 protected:
+
+    OverlaySlipAngleFrontRear( const char* name )
+        : Overlay(name)
+    {
+    }
+
+    // Inputs for the next sample. Returns false when there are none (a neutral sample is drawn).
+    virtual bool readInputs( SlipInputs& in, SlipGeom& geom )
+    {
+        in.vx = ir_VelocityX.getFloat();        // Forward velocity at CG (m/s)
+        in.vy = ir_VelocityY.getFloat();        // Lateral velocity at CG (m/s)
+        in.yawRate = ir_YawRate.getFloat();     // Yaw rate (rad/s)
+        in.steer = ir_SteeringWheelAngle.getFloat(); // Steering wheel angle (rad)
+
+        // Car geometry (configurable, with reasonable defaults); can be tuned per car for accuracy
+        geom = readSlipGeom( m_name );
+        return true;
+    }
 
     // Color constants
     float4 COLOR_FRONT_SLIP = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
@@ -122,17 +141,21 @@ protected:
         if (m_balanceHistory.empty())
             m_balanceHistory.resize(1);
 
-        // Get telemetry data
-        float vx = ir_VelocityX.getFloat();        // Forward velocity at CG (m/s)
-        float vy = ir_VelocityY.getFloat();        // Lateral velocity at CG (m/s)
-        float yawRate = ir_YawRate.getFloat();     // Yaw rate (rad/s)
-        float steerWheelAngle = ir_SteeringWheelAngle.getFloat(); // Steering wheel angle (rad)
-
-        // Car geometry parameters (configurable, with reasonable defaults)
-        // These can be tuned per car for accuracy, or left as estimates
-        float cgToFrontAxle = g_cfg.getFloat(m_name, "cg_to_front_axle_m", 1.3f);    // meters
-        float cgToRearAxle = g_cfg.getFloat(m_name, "cg_to_rear_axle_m", 1.4f);      // meters
-        float steeringRatio = g_cfg.getFloat(m_name, "steering_ratio", 14.0f);       // wheel turns to road wheel turns
+        // Get telemetry data; with none, zero velocity below yields a neutral (0 degree) sample
+        SlipInputs in;
+        SlipGeom geom;
+        if (!readInputs(in, geom))
+        {
+            in = SlipInputs();
+            geom = SlipGeom();
+        }
+        float vx = in.vx;
+        float vy = in.vy;
+        float yawRate = in.yawRate;
+        float steerWheelAngle = in.steer;
+        float cgToFrontAxle = geom.cgToFront;     // meters
+        float cgToRearAxle = geom.cgToRear;       // meters
+        float steeringRatio = geom.steeringRatio; // wheel turns to road wheel turns
 
         // Calculate actual road wheel angle from steering wheel angle
         float roadWheelAngle = steerWheelAngle / steeringRatio;
@@ -328,13 +351,21 @@ protected:
 
             // Compact background in upper left corner (wider and shorter)
             float bgWidth = 250.0f;
-            float bgHeight = 55.0f;
+            float lineHeight = 22.0f;
+            float bgHeight = 55.0f + (m_teammate.empty() ? 0.0f : lineHeight);
             m_brush->SetColor(COLOR_TEXT_BACKGROUND);
             m_renderTarget->FillRectangle(D2D1::RectF(5, 5, 5 + bgWidth, bgHeight), m_brush.Get());
 
             float textX = 15.0f;
             float textY = 10.0f;
-            float lineHeight = 22.0f;
+
+            // Whose data this is (remote overlay)
+            if (!m_teammate.empty())
+            {
+                m_brush->SetColor(float4(1, 1, 1, 0.9f));
+                drawText(m_teammate.c_str(), textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
+                textY += lineHeight;
+            }
 
             // Front slip (red) - show with sign and absolute value
             char buf[64];
@@ -374,6 +405,7 @@ protected:
     float m_lastFrontSlip = 0.0f;
     float m_lastRearSlip = 0.0f;
     float m_scrollSpeed = DEFAULT_SCROLL_SPEED; // Pixels per frame
+    std::string m_teammate; // Drawn above the readout when set (remote overlay)
 
     // Create filled geometry for understeer (red) or oversteer (green)
     void createBalanceFillPath(Microsoft::WRL::ComPtr<ID2D1PathGeometry1>& path,

@@ -80,6 +80,8 @@ struct Session
     SessionType     sessionType = SessionType::UNKNOWN;
     Car             cars[IR_MAX_CARS];
     int             driverCarIdx = -1;
+    int             localUserId = 0;     // DriverInfo:DriverUserID, the user running this sim
+    std::string     localUserName;       // that user's Drivers entry (CP-1252); empty while they aren't driving a car
     int             sof = 0;
     int             subsessionId = 0;
     int             isFixedSetup = 0;
