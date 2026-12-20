@@ -1,0 +1,71 @@
+#pragma once
+
+// Team telemetry over the UDP relay (wire format v1, docs/ideation/team-telemetry-relay/spec-phase-1.md):
+// a 32-byte HMAC-SHA256 tag over the JSON body, then the body. The pure codec part has no
+// iRacing or overlay dependencies so tests/telemetry_tests.cpp can exercise it.
+
+#include <stdint.h>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+enum class ConnectionStatus;
+
+static const size_t TEAM_MAX_DATAGRAM = 1200;
+static const size_t TEAM_TAG_LEN = 32;
+
+struct SlipInputs { float vx = 0, vy = 0, yawRate = 0, steer = 0; };                    // VelocityX, VelocityY, YawRate, SteeringWheelAngle
+struct SlipGeom { float cgToFront = 1.3f, cgToRear = 1.4f, steeringRatio = 14.0f; };   // JSON keys = the overlay's config keys
+
+struct Packet
+{
+    bool        echo = false;
+    bool        driving = false;
+    std::string name;
+    uint64_t    seq = 0;     // < 2^53 so JSON doubles carry it exactly
+    uint64_t    ts = 0;     // sender clock, microseconds
+    SlipInputs  slip;
+    SlipGeom    geom;
+    std::vector<std::pair<std::string,double>> vars;
+};
+
+struct Peer
+{
+    Packet  last;
+    double  lastSeen = 0;   // seconds, same clock as the `now` passed in
+};
+typedef std::map<std::string, Peer> PeerTable;
+
+bool        hmacSha256( const std::string& key, const uint8_t* data, size_t len, uint8_t out[32] );
+
+// Tag + JSON body. If it would exceed TEAM_MAX_DATAGRAM, trailing vars are dropped until it fits and
+// their names are returned in `dropped`. Echo packets carry only v, echo, name, seq and ts.
+std::string encodePacket( const Packet& p, const std::string& key, std::vector<std::string>* dropped );
+
+// Verifies the MAC over the body bytes as received, then requires v==1 and a 1..32 character name;
+// telemetry (non-echo) packets also need numeric seq and slip/geom fields. Unknown keys are ignored.
+bool        decodePacket( const uint8_t* buf, size_t len, const std::string& key, Packet& out );
+
+// Nearest-rank 95th percentile; -1 if there are no samples.
+float       p95( std::vector<float> samples );
+
+// Replay rule shared with the relay: accept iff the sender is new or seq is higher than its last
+// accepted one (kept forever; senders seed seq from wall-clock ms so a restart still goes up).
+// Accepted packets are stored.
+bool        peerAccept( PeerTable& peers, const Packet& p, double now );
+
+// iRacing's CP-1252 user name as UTF-8, cut to the wire limit of 32 characters (never mid-sequence).
+std::string teamWireName( const std::string& cp1252 );
+
+// Most recently seen peer that is driving and was heard from within the last second, or null.
+const Peer* drivingPeer( const PeerTable& peers, double now );
+
+// Geometry from a slip overlay config section (cg_to_front_axle_m, cg_to_rear_axle_m, steering_ratio)
+SlipGeom    readSlipGeom( const std::string& section );
+
+// Runtime. Inactive (no socket, no log) while General.team_key is empty.
+void        team_init();                                // (re)reads General.team_*; call at startup and on config change
+void        team_tick( ConnectionStatus status );       // once per main loop iteration, after ir_tick()
+void        team_shutdown();
+bool        team_drivingTeammate( SlipInputs& in, SlipGeom& geom, std::string& name );

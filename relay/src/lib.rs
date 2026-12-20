@@ -14,7 +14,7 @@ type HmacSha256 = Hmac<Sha256>;
 pub struct Header {
     pub v: u32,
     pub name: String,
-    pub seq: u32,
+    pub seq: u64,
     #[serde(default)]
     pub ts: u64,
 }
@@ -40,13 +40,13 @@ pub fn verify(key: &[u8], pkt: &[u8]) -> Option<Header> {
 
 struct Peer {
     addr: SocketAddr,
-    last_seq: u32,
     last_seen: Instant,
 }
 
 pub struct Relay {
     key: Vec<u8>,
     peers: HashMap<Vec<u8>, Peer>,
+    last_seq: HashMap<Vec<u8>, u64>, // never expires, so a replay after peer expiry is still rejected
 }
 
 impl Relay {
@@ -54,6 +54,7 @@ impl Relay {
         Relay {
             key,
             peers: HashMap::new(),
+            last_seq: HashMap::new(),
         }
     }
 
@@ -62,26 +63,16 @@ impl Relay {
             return;
         };
         let name = h.name.as_bytes().to_vec();
-        match self.peers.get_mut(&name) {
-            Some(p) if now.duration_since(p.last_seen) <= PEER_TTL => {
-                if h.seq <= p.last_seq {
-                    return;
-                }
-                p.addr = from;
-                p.last_seq = h.seq;
-                p.last_seen = now;
-            }
-            _ => {
-                println!("peer joined: {}", h.name);
-                self.peers.insert(
-                    name.clone(),
-                    Peer {
-                        addr: from,
-                        last_seq: h.seq,
-                        last_seen: now,
-                    },
-                );
-            }
+        if self.last_seq.get(&name).is_some_and(|&l| h.seq <= l) {
+            return;
+        }
+        self.last_seq.insert(name.clone(), h.seq);
+        let peer = Peer {
+            addr: from,
+            last_seen: now,
+        };
+        if self.peers.insert(name.clone(), peer).is_none() {
+            println!("peer joined: {}", h.name);
         }
         let body =
             serde_json::json!({"v":1,"echo":true,"name":h.name,"seq":h.seq,"ts":h.ts}).to_string();
@@ -146,7 +137,7 @@ mod tests {
         p
     }
 
-    fn tel(name: &str, seq: u32) -> Vec<u8> {
+    fn tel(name: &str, seq: u64) -> Vec<u8> {
         pkt(
             KEY,
             &format!(r#"{{"v":1,"name":"{name}","seq":{seq},"ts":77,"vars":{{}}}}"#),
@@ -262,8 +253,28 @@ mod tests {
         r.handle(&relay, &tel("A", 1), a.local_addr().unwrap(), t1);
         recv(&a).unwrap();
         assert!(recv(&b).is_none());
-        r.handle(&relay, &tel("B", 1), b.local_addr().unwrap(), t1);
-        assert!(recv(&b).is_some()); // echo: seq=1 accepted after expiry
+        r.handle(&relay, &tel("B", 10), b.local_addr().unwrap(), t1);
+        assert!(recv(&b).is_some()); // echo: B rejoins with a higher seq
         assert!(recv(&a).is_some());
+    }
+
+    #[test]
+    fn replay_after_expiry_rejected() {
+        let (relay, a, b) = (sock(), sock(), sock());
+        let mut r = Relay::new(KEY.to_vec());
+        let t0 = Instant::now();
+        r.handle(&relay, &tel("A", 1), a.local_addr().unwrap(), t0);
+        recv(&a).unwrap();
+        r.handle(&relay, &tel("B", 9), b.local_addr().unwrap(), t0);
+        recv(&b).unwrap();
+        recv(&a).unwrap();
+        let t1 = t0 + Duration::from_secs(11);
+        r.expire(t1);
+        r.handle(&relay, &tel("A", 2), a.local_addr().unwrap(), t1);
+        recv(&a).unwrap();
+        r.handle(&relay, &tel("B", 9), b.local_addr().unwrap(), t1); // captured packet replayed
+        assert!(recv(&b).is_none() && recv(&a).is_none());
+        r.handle(&relay, &tel("B", 1_766_000_000_000), b.local_addr().unwrap(), t1); // restart: wall-clock seq
+        assert!(recv(&b).is_some() && recv(&a).is_some());
     }
 }

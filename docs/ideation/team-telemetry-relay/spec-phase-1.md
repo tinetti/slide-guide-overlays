@@ -48,11 +48,11 @@ Telemetry body (sender = the app):
 - `geom`: the sender's own slip-overlay geometry config, so the viewer computes slip with the teammate's car geometry.
 - `vars`: user-configured extra irsdk vars, name to number (array vars as `Name[i]`). The sender drops vars that would push the datagram past 1200 bytes and prints a console warning.
 - `ts`: sender clock in µs. Only the sender interprets it, through the echo.
-- `seq`: u32, starts at 1 each time the app starts.
+- `seq`: u64 below 2^53 (exact as a JSON double), seeded from wall-clock milliseconds since the Unix epoch when the app starts, then +1 per packet, so it keeps rising across restarts.
 
 **Echo body** (relay to sender only, signed by the relay with the team key): `{"v":1,"echo":true,"name":...,"seq":...,"ts":...}`, with name, seq and ts copied from the received packet. The sender computes RTT = now − ts and reports it as-is as the latency figure. It is not halved: sender→relay→viewer is two relay legs, like the round trip. **The latency gate (`telemetry-latency.log`) is checked on the DRIVER's PC.** The viewer never sees echoes.
 
-**Replay rule**: the relay keeps `last_seq` per `name`. It accepts a packet iff `seq > last_seq`, or the peer is new or expired (an app restart resets seq to 1). An equal or lower seq from a live peer is dropped. Receivers apply the same rule.
+**Replay rule**: the relay keeps `last_seq` per `name` for its whole lifetime, separately from the peer table (peer address and liveness still expire after 10 s). It accepts a packet iff the name is new or `seq > last_seq`; an equal or lower seq is dropped even after the peer expired, so a captured packet cannot be replayed later. A restarted app is accepted because its seq is seeded from wall-clock time. Receivers apply the same rule.
 
 The relay parses only `v`, `name` and `seq` (serde_json into a small struct, unknown fields ignored). It treats `vars` as opaque.
 
@@ -83,7 +83,7 @@ The relay parses only `v`, `name` and `seq` (serde_json into a small struct, unk
 
 ```rust
 pub const MAX_PACKET: usize = 1200;
-#[derive(Deserialize)] pub struct Header { pub v: u32, pub name: String, pub seq: u32, #[serde(default)] pub ts: u64 }
+#[derive(Deserialize)] pub struct Header { pub v: u32, pub name: String, pub seq: u64, #[serde(default)] pub ts: u64 }
 pub fn sign(key: &[u8], body: &[u8]) -> [u8; 32];
 pub fn verify(key: &[u8], pkt: &[u8]) -> Option<Header>; // len 33..=1200, constant-time MAC check (Mac::verify_slice) BEFORE parsing JSON, then v==1, 1..=32-char name
 ```
@@ -99,7 +99,7 @@ pub fn verify(key: &[u8], pkt: &[u8]) -> Option<Header>; // len 33..=1200, const
 
 ### Relay loop (`Relay`)
 
-**Overview**: `HashMap<Vec<u8> /*name*/, Peer { addr, last_seq, last_seen: Instant }>`.
+**Overview**: `HashMap<Vec<u8> /*name*/, Peer { addr, last_seen: Instant }>` plus a never-expiring `HashMap<Vec<u8>, u64>` of `last_seq` per name.
 
 ```rust
 impl Relay {
@@ -133,7 +133,8 @@ Unit runs `/usr/local/bin/team-relay`; README states the owner runs `cargo build
 | `hmac_reject` | Wrong key, flipped body byte, short and oversize packets dropped; no forward, no echo |
 | `forward` | A's packet reaches B byte-identical; A gets a valid signed JSON echo with its name, seq and ts; A does not get its own packet |
 | `replay_reject` | Same or lower seq from live peer dropped; higher accepted |
-| `peer_expiry` | Peer silent >10 s is removed and not forwarded to; returns with seq=1 accepted |
+| `peer_expiry` | Peer silent >10 s is removed and not forwarded to; returns with a higher seq accepted |
+| `replay_after_expiry_rejected` | After expiry, a replayed old seq is dropped; a wall-clock-seeded seq is accepted |
 
 ### Manual Testing
 
@@ -151,7 +152,7 @@ Unit runs `/usr/local/bin/team-relay`; README states the owner runs `cargo build
 
 | Component | Failure Mode | Trigger | Impact | Mitigation |
 | --------- | ------------ | ------- | ------ | ---------- |
-| Replay | Restarted app blocked | App restarts within 10 s, seq resets to 1 | Up to 10 s no data | Accept; documented. Expiry clears it |
+| Replay | Restarted app blocked | Wall clock set back on the sender | No data until seq passes the old one | Accept; documented |
 | Replay | Captured packet replayed after expiry | Attacker on path resends old packet after peer expired | One stale frame shown | Accept: authenticity not secrecy is the goal; data is slip numbers |
 | Peer table | Name collision | Two teammates same userName | Packets dropped as replays | iRacing names are unique per account; accept |
 | Fan-out | Amplification | Unauthenticated flood | None: unverified packets never forwarded | MAC check first |

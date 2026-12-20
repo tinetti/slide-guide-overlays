@@ -64,7 +64,7 @@ struct SlipInputs { float vx = 0, vy = 0, yawRate = 0, steer = 0; }; // Velocity
 struct SlipGeom { float cgToFront = 1.3f, cgToRear = 1.4f, steeringRatio = 14.0f; };   // JSON keys = the overlay's config keys
 struct Packet {
     bool echo = false; bool driving = false; std::string name;
-    uint32_t seq = 0; uint64_t ts = 0; SlipInputs slip; SlipGeom geom;
+    uint64_t seq = 0; uint64_t ts = 0; SlipInputs slip; SlipGeom geom;
     std::vector<std::pair<std::string,double>> vars;
 };
 bool  hmacSha256(const std::string& key, const uint8_t* data, size_t len, uint8_t out[32]); // BCryptOpenAlgorithmProvider(BCRYPT_SHA256_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG)
@@ -148,7 +148,7 @@ The base `readInputs(SlipInputs&, SlipGeom&)` fills geom from the local config k
 | `roundtrip` | JSON encode/decode preserves all fields incl. slip, geom, vars, driving |
 | `cap_1200` | Oversized var list: trailing vars dropped and reported, datagram ≤1200 and decodes |
 | `reject` | Bad MAC, wrong key, every truncation, malformed JSON, `v:2`, empty/33-char name, missing `slip` |
-| `replay` | Peer table rejects equal/lower seq, accepts after 10 s silence |
+| `replay` | Peer table rejects equal/lower seq, rejects replays even after 10 s silence |
 | `p95` | Known distributions, empty input |
 
 ### Manual Testing

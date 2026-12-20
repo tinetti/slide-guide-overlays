@@ -20,7 +20,11 @@ This project uses Visual Studio 2022 and MSBuild.
 msbuild slide-guide-overlays.sln /p:Configuration=Release /p:Platform=x64
 ```
 
-There are no tests, linters, or CI. Verifying a change means building and running the exe against a live iRacing session (most overlays only render while DRIVING).
+There are no linters or CI. The only automated tests cover the team telemetry codec (`tests/telemetry-tests.vcxproj`, also in the solution; it checks the HMAC against `testdata/hmac_vector.txt`, shared with the relay's Rust tests):
+```powershell
+msbuild tests\telemetry-tests.vcxproj /p:Configuration=Release /p:Platform=x64 && x64\Release\telemetry-tests.exe
+```
+Anything else is verified by building and running the exe against a live iRacing session (most overlays only render while DRIVING).
 
 **Build configurations:**
 - Debug|x64 - Debug build with debug symbols, MultiThreadedDebug runtime; also enables `OverlayDebug` and appends every session YAML string to `sessionYaml.txt` in the working directory (useful for finding YAML paths to parse)
@@ -73,7 +77,8 @@ There are no tests, linters, or CI. Verifying a change means building and runnin
 
 Each overlay is a class inheriting from `Overlay`:
 
-- **OverlaySlipAngleFrontRear.h** - Front and rear axle slip angles for understeer/oversteer analysis (header-only)
+- **OverlaySlipAngleFrontRear.h** - Front and rear axle slip angles for understeer/oversteer analysis (header-only). Its inputs come from the virtual `readInputs(SlipInputs&, SlipGeom&)` (irsdk vars plus its own geometry config by default; returning false draws a neutral sample)
+- **OverlaySlipAngleRemote.h** - The same overlay fed by the teammate currently driving, via the team relay (below), computed with their geometry and labelled with their name. Config section `OverlaySlipAngleRemote`; `enabled` defaults to false (`Overlay::enabledByDefault()`); can be enabled while not driving; never shown in VR
 - **OverlayDebug.h/.cpp** - Debug overlay (only instantiated in Debug builds); also defines `dbg()`, so it must stay in the build
 
 Overlays use Direct2D for rendering.
@@ -92,6 +97,18 @@ The solution has a second project, `xr_layer/xr_layer.vcxproj` (output `slide-gu
 - `VrShared.h` is the protocol. The exe and the DLL loaded into iRacing can be different builds (the DLL is locked while iRacing runs), so only append fields to `VrSharedHeader` and treat 0 as "not set". The mapping is a fixed `VR_SHARED_MAPPING_SIZE` (4096) so newer layers can map it. Bump `VR_SHARED_VERSION` only for incompatible changes.
 - `openxr/` holds the vendored OpenXR SDK headers (release-1.1.65, Apache-2.0).
 - Verifying VR changes needs a headset. Without one, the most you can check is that both projects build and that the DLL exports `xrNegotiateLoaderApiLayerInterface`.
+
+### Team telemetry (`TeamTelemetry.h/.cpp`)
+
+Sends this PC's slip inputs to a UDP relay (`relay/`, Rust; wire format in `docs/ideation/team-telemetry-relay/spec-phase-1.md`) and receives teammates'. Each datagram is a 32-byte HMAC-SHA256 tag (BCrypt) over a picojson body, at most 1200 bytes. `main.cpp` calls `team_init()` at startup and on every config change, `team_tick(status)` right after `ir_tick()` (non-blocking socket: drains received packets; sends at 20 Hz while DRIVING, 1 Hz keepalive otherwise so the relay keeps the NAT mapping) and `team_shutdown()` on exit. No threads.
+
+- `General.team_key` (default empty = module off, no socket): shared team key; never print it
+- `General.team_name` (default empty): name sent to teammates; empty = the local user's iRacing name (the `DriverInfo:Drivers` entry whose `UserID` is `DriverUserID`, converted from CP-1252 to UTF-8), or `User <id>` while not driving a car. Cut to 32 characters
+- `General.relay_host` / `General.relay_port` (default `tinetti.net` / `47800`)
+- `General.team_vars` (string array, default empty): extra irsdk vars to send (`Name` or `Name[i]`); unknown ones and ones that don't fit in 1200 bytes are reported once on the console
+- Every 30 s while DRIVING: `team: hz=... sent=... echoes=... p95_ms=... peers=...` on the console, also appended to `telemetry-latency.log` (working directory) when there were echoes. p95 is the relay echo round trip
+
+Note that this repo's `picojson.h` is patched to write non-integral numbers with 2 decimals (`picojson::fractional_format()`); `encodeBody` switches it to `%.9g` while serializing a packet so slip inputs keep full float precision.
 
 ### Rendering Pipeline
 
