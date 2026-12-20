@@ -10,15 +10,16 @@ It verifies each packet with the team key, drops replays, echoes a signed reply 
 
 ## Install (owner, on the server)
 
-    sudo install -m 0755 relay/target/release/team-relay /usr/local/bin/team-relay
-    sudo install -m 0644 relay/team-relay.service /etc/systemd/system/team-relay.service
-    sudo install -d -m 0700 /etc/team-relay
-    sudo install -m 0600 /dev/null /etc/team-relay/env
-    sudoedit /etc/team-relay/env     # one line: TEAM_KEY=<long random string>
-    sudo systemctl daemon-reload && sudo systemctl enable --now team-relay
-    systemctl status team-relay
+Needs `cargo` and `sudo`. From a checkout on the server:
 
-Generate a key with e.g. `openssl rand -hex 32`, typed straight into the editor. Optional `BIND=host:port` in the same file (default `0.0.0.0:47800`).
+    relay/install.sh
+
+The first run installs the binary and the unit, creates an empty `/etc/team-relay/env` (mode 0600) and stops. Fill in the key with `sudoedit /etc/team-relay/env` (one line: `TEAM_KEY=<key>`; generate it with `openssl rand -hex 32`, typed straight into the editor), then run the script again. It enables and restarts the service and checks that it is listening on UDP 47800. Run it again after a `git pull` to upgrade. Optional `BIND=host:port` in the same file (default `0.0.0.0:47800`).
+
+Deploy checklist:
+1. `relay/install.sh`, set the key, `relay/install.sh` again
+2. Forward UDP 47800 to the server and set DNS (below)
+3. From outside the LAN, check that a client's console shows `team: ... echoes=N` with N > 0 while driving
 
 ## Network
 
