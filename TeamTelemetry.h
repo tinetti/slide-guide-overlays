@@ -5,6 +5,7 @@
 // iRacing or overlay dependencies so tests/telemetry_tests.cpp can exercise it.
 
 #include <stdint.h>
+#include <deque>
 #include <map>
 #include <string>
 #include <utility>
@@ -61,6 +62,13 @@ std::string teamWireName( const std::string& cp1252 );
 // Most recently seen peer that is driving and was heard from within the last second, or null.
 const Peer* drivingPeer( const PeerTable& peers, double now );
 
+// The relay echoes only seq and ts, so my own relayed telemetry is the packet I sent with that seq.
+// Moves it from `sent` (ascending seq) to `self`, discarding older ones whose echo was lost; false if it isn't there.
+bool        echoAccept( std::deque<Packet>& sent, const Packet& echo, Peer& self, double now );
+
+// Whose telemetry the remote overlay shows: the driving teammate, else `self` while I'm driving, else null.
+const Peer* viewedPeer( const PeerTable& peers, const Peer& self, double now );
+
 // Geometry from a slip overlay config section (cg_to_front_axle_m, cg_to_rear_axle_m, steering_ratio)
 SlipGeom    readSlipGeom( const std::string& section );
 
@@ -68,4 +76,4 @@ SlipGeom    readSlipGeom( const std::string& section );
 void        team_init();                                // (re)reads General.team_*; call at startup and on config change
 void        team_tick( ConnectionStatus status );       // once per main loop iteration, after ir_tick()
 void        team_shutdown();
-bool        team_drivingTeammate( SlipInputs& in, SlipGeom& geom, std::string& name );
+bool        team_viewedDriver( SlipInputs& in, SlipGeom& geom, std::string& name );

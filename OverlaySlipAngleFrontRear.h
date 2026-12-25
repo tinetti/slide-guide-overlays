@@ -65,6 +65,9 @@ protected:
         return true;
     }
 
+    // Drawn in the upper left corner above the readout; returns the height used.
+    virtual float drawHeader( IDWriteTextFormat* fmt ) { return 0.0f; }
+
     // Color constants
     float4 COLOR_FRONT_SLIP = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
     float4 COLOR_REAR_SLIP = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
@@ -318,19 +321,21 @@ protected:
         m_brush->SetColor(g_cfg.getFloat4(m_name, "rear_slip_col", COLOR_REAR_SLIP));
         m_renderTarget->DrawGeometry(rearPath.Get(), m_brush.Get(), thickness);
 
-        // Draw labels and values (compact upper left corner)
-        bool showValues = g_cfg.getBool(m_name, "show_current_values", true);
+        Microsoft::WRL::ComPtr<IDWriteTextFormat> textFormat;
+        m_dwriteFactory->CreateTextFormat(
+            L"Consolas", NULL,
+            DWRITE_FONT_WEIGHT_BOLD,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            16.0f, L"en-us", &textFormat
+        );
+        const float headerHeight = drawHeader(textFormat.Get());
+
+        // Draw labels and values (compact upper left corner).
+        // Not the old "show_current_values" key: existing config.json files have its former default (true) saved.
+        bool showValues = g_cfg.getBool(m_name, "show_readout", false);
         if (showValues)
         {
-            Microsoft::WRL::ComPtr<IDWriteTextFormat> textFormat;
-            m_dwriteFactory->CreateTextFormat(
-                L"Consolas", NULL,
-                DWRITE_FONT_WEIGHT_BOLD,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                16.0f, L"en-us", &textFormat
-            );
-
             // Calculate balance for display
             float balance = fabs(m_lastFrontSlip) - fabs(m_lastRearSlip);
             const char* balanceStr = "Neutral";
@@ -352,20 +357,11 @@ protected:
             // Compact background in upper left corner (wider and shorter)
             float bgWidth = 250.0f;
             float lineHeight = 22.0f;
-            float bgHeight = 55.0f + (m_teammate.empty() ? 0.0f : lineHeight);
             m_brush->SetColor(COLOR_TEXT_BACKGROUND);
-            m_renderTarget->FillRectangle(D2D1::RectF(5, 5, 5 + bgWidth, bgHeight), m_brush.Get());
+            m_renderTarget->FillRectangle(D2D1::RectF(5, 5 + headerHeight, 5 + bgWidth, 55 + headerHeight), m_brush.Get());
 
             float textX = 15.0f;
-            float textY = 10.0f;
-
-            // Whose data this is (remote overlay)
-            if (!m_teammate.empty())
-            {
-                m_brush->SetColor(float4(1, 1, 1, 0.9f));
-                drawText(m_teammate.c_str(), textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
-                textY += lineHeight;
-            }
+            float textY = 10.0f + headerHeight;
 
             // Front slip (red) - show with sign and absolute value
             char buf[64];
@@ -405,7 +401,6 @@ protected:
     float m_lastFrontSlip = 0.0f;
     float m_lastRearSlip = 0.0f;
     float m_scrollSpeed = DEFAULT_SCROLL_SPEED; // Pixels per frame
-    std::string m_teammate; // Drawn above the readout when set (remote overlay)
 
     // Create filled geometry for understeer (red) or oversteer (green)
     void createBalanceFillPath(Microsoft::WRL::ComPtr<ID2D1PathGeometry1>& path,
