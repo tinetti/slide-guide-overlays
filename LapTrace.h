@@ -21,11 +21,7 @@ public:
     {
         if( !valid( pct ) )
             return false;
-        if( m_data.empty() )
-        {
-            m_data.resize( LAP_BINS );
-            m_known.resize( LAP_BINS );
-        }
+        allocate();
 
         double step = (double)pct - m_prevPct;
         if( step <= -0.5 )
@@ -53,10 +49,24 @@ public:
     // False where the car hasn't been
     bool at( float pct, RowData& out ) const
     {
-        if( !valid( pct ) || m_data.empty() || !m_known[bin( pct )] )
+        return valid( pct ) && getBin( bin( pct ), out );
+    }
+
+    // Number of bins with a value
+    int filled() const { return (int)std::count( m_known.begin(), m_known.end(), true ); }
+
+    // By bin, 0 to LAP_BINS - 1, to write and read files. False where the car hasn't been.
+    bool getBin( int i, RowData& out ) const
+    {
+        if( m_data.empty() || !m_known[i] )
             return false;
-        out = m_data[bin( pct )];
+        out = m_data[i];
         return true;
+    }
+    void setBin( int i, const RowData& d )
+    {
+        allocate();
+        put( i, d );
     }
 
     void clear() { *this = LapTrace(); }
@@ -65,6 +75,14 @@ private:
 
     static bool valid( float pct ) { return pct >= 0 && pct < 1; }  // not NAN either
     static int bin( float pct ) { return std::min( LAP_BINS - 1, (int)( pct * LAP_BINS ) ); }
+
+    void allocate()
+    {
+        if( !m_data.empty() )
+            return;
+        m_data.resize( LAP_BINS );
+        m_known.resize( LAP_BINS );
+    }
 
     void put( int i, const RowData& d )
     {
@@ -90,7 +108,7 @@ private:
         return d;
     }
 
-    std::vector<RowData> m_data;    // LAP_BINS, allocated by the first sample: about 300 KB
+    std::vector<RowData> m_data;    // LAP_BINS, allocated by the first value: about 300 KB
     std::vector<bool>    m_known;
     RowData              m_prev;
     float                m_prevPct = 0;

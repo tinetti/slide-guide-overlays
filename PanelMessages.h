@@ -16,11 +16,12 @@ static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, SetPlace, LineUp, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, SetPlace, LineUp, UseLap, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Vr, LineUp
     float       speed = 0;  // ScrollSpeed: within the limits above
-    std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name.
+    std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others
+    std::string from;       // UseLap: "best", "mine" or "teammate"
     std::string place;      // SetPlace, LineUp: one of PLACE_IDS
     Place       row;        // SetPlace: what it shows, or off
 };
@@ -40,6 +41,7 @@ struct PanelState
     std::string teamName;           // as set by the user, UTF-8
     std::array<Place,4> places;     // in the order of PLACE_IDS
     std::vector<DriverEntry> drivers;
+    std::string reference;          // label of the reference lap, UTF-8; empty without one
     std::string myName;             // not sent: only places with someone else get a "linedUp"
 };
 
@@ -49,9 +51,11 @@ struct PanelState
 //   {"cmd":"vr","on":true}
 //   {"cmd":"scrollSpeed","value":0.35}
 //   {"cmd":"teamName","value":"Jane"}
-//   {"cmd":"place","place":"above1","graph":"brake","who":"mate","name":"Pauly"}     name: 1 to 128 bytes, ignored for "me"
+//   {"cmd":"place","place":"above1","graph":"brake","who":"mate","name":"Pauly"}     name: 1 to 128 bytes, ignored for "me" and "reference"
 //   {"cmd":"place","place":"above1","graph":"off"}
 //   {"cmd":"lineUp","place":"above1","on":false}
+//   {"cmd":"useLap","from":"best"}      or "mine": the user's last lap
+//   {"cmd":"useLap","from":"teammate","name":"Pauly"}     their last lap; name: 1 to 128 bytes
 //   {"cmd":"exit"}
 bool        parsePanelCommand( const std::string& json, PanelCommand& out );
 
@@ -61,8 +65,11 @@ std::string placeCommandJson( const std::string& id, const Place& p );
 // The "lineUp" command above, for one of PLACE_IDS
 std::string lineUpCommandJson( const std::string& id, bool on );
 
+// The "useLap" command above; `name` only for "teammate"
+std::string useLapCommandJson( const std::string& from, const std::string& name = std::string() );
+
 std::string panelStateJson( const PanelState& s );
 
 // Everyone a place can show: the user, then the names heard from and those in the places sorted by name,
-// then the user as echoed by the relay, if their name is known. Leaves out names that the command would reject.
+// then the user as echoed by the relay, if their name is known, then the reference lap. Leaves out names that the command would reject.
 std::vector<DriverEntry> driverEntries( const std::vector<std::string>& names, const std::array<Place,4>& places, const std::string& myName );

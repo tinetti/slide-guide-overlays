@@ -284,6 +284,10 @@ bool peerAccept( PeerTable& peers, const Packet& p, double now )
         peer.traceTrack = p.lap.track;
         peer.trace.add( p.lap.pct, p.data, p.ts / 1e6 );
     }
+    if( p.driving )
+        peer.recorder.add( p.lap, p.data, p.geom, p.ts / 1e6 );
+    else
+        peer.recorder.interrupt();
     return true;
 }
 
@@ -763,6 +767,18 @@ void team_tick( ConnectionStatus status )
 RowSource team_row( const std::string& name, const LapPos& mine, bool linedUp, RowData& data, SlipGeom& geom )
 {
     return rowSource( peerByName( g_peers, g_self, g_myName, name, nowSec() ), mine, linedUp && name != g_myName, data, geom );
+}
+
+std::vector<std::pair<std::string,const Lap*>> team_lastLaps( const std::string& track )
+{
+    std::vector<std::pair<std::string,const Lap*>> laps;
+    for( const auto& kv : g_peers )
+    {
+        const Lap* lap = kv.second.recorder.last();
+        if( lap && lap->track == track && kv.first != g_myName )
+            laps.push_back( std::make_pair( kv.first, lap ) );
+    }
+    return laps;
 }
 
 std::vector<std::string> team_names()

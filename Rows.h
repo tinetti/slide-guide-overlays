@@ -128,7 +128,7 @@ static const size_t MAX_DRIVER_NAME = 128;  // bytes: 32 characters, the limit f
 struct Place
 {
     std::string graph;          // graph id; empty = off
-    std::string who;            // "me" or "mate"
+    std::string who;            // "me", "mate" or "reference" (ReferenceLap.h)
     std::string name;           // mate: UTF-8, 1 to 128 bytes. The user's own name = their data as echoed by the relay
     bool        linedUp = true; // mate: show what they did where the user is now, not what they do now
 };
@@ -163,7 +163,7 @@ inline Place placeFromConfig( const std::map<std::string,std::string>& section )
     Place p = { get( "graph" ), get( "who" ), get( "name" ) };
     if( !graphLabel( p.graph ) )
         return Place();
-    if( p.who == "me" )
+    if( p.who == "me" || p.who == "reference" )
         return { p.graph, p.who, "" };
     p.linedUp = get( "lined_up" ) != "off";
     return p.who == "mate" && validDriverName( p.name ) ? p : Place();

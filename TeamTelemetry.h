@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 #include "LapTrace.h"
+#include "ReferenceLap.h"
 #include "Rows.h"
 
 enum class ConnectionStatus;
@@ -37,6 +38,7 @@ struct Peer
     double  lastSeen = 0;   // seconds, same clock as the `now` passed in
     LapTrace    trace;      // what they did where on `traceTrack`. Large: never copy a Peer per frame
     std::string traceTrack; // not in `last`, because packets sent while not driving have no position
+    LapRecorder recorder;   // their complete laps
 };
 typedef std::map<std::string, Peer> PeerTable;
 
@@ -56,7 +58,7 @@ float       p95( std::vector<float> samples );
 
 // Replay rule shared with the relay: accept iff the sender is new or seq is higher than its last
 // accepted one (kept forever; senders seed seq from wall-clock ms so a restart still goes up).
-// Accepted packets are stored, and added to the sender's trace by the sender's clock.
+// Accepted packets are stored, and added to the sender's trace and laps by the sender's clock.
 bool        peerAccept( PeerTable& peers, const Packet& p, double now );
 
 // iRacing's CP-1252 user name as UTF-8, cut to the wire limit of 32 characters (never mid-sequence).
@@ -103,6 +105,7 @@ void        team_shutdown();
 bool        localRowData( RowData& out );               // the user's own data straight from iRacing; false unless on track
 LapPos      team_myLapPos();                            // the user's own position, invalid when iRacing has none
 RowSource   team_row( const std::string& name, const LapPos& mine, bool linedUp, RowData& data, SlipGeom& geom );  // rowSource() for this driver; my own name is always live
+std::vector<std::pair<std::string,const Lap*>> team_lastLaps( const std::string& track );   // teammates with a complete lap there, by name; good until the next team_tick()
 std::vector<std::string> team_names();                  // heard from this session, plus my own name; sorted
 std::string team_myName();                              // name sent to teammates, or empty while unknown
 bool        team_isSetUp();                             // General.team_key is set

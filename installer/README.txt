@@ -51,6 +51,19 @@ MORE GRAPHS
     the car, as long as iRacing is running.
   - Teammates stacked in an older version are carried over once, up to four.
 
+REFERENCE LAP
+  Choose "Reference lap" as the driver of a place to compare with a whole lap,
+  also when you drive alone. The row shows what was done on that lap at the spot
+  on track where you are now.
+  - It is your best lap for this track and car. There is none until you finish a
+    complete lap with a time from iRacing while the app runs, without the pits
+    or a reset. A faster lap replaces it.
+  - To use another lap, click the three lines on the overlay and open "Reference
+    lap": "Use my last lap", or a teammate's last lap. It is saved until you
+    choose another one. "My best lap" goes back to your best.
+  - A teammate's lap is offered after they finished one on this track. They need
+    an up-to-date version of this app.
+
 HOTKEYS
   ctrl-shift-m       Move & resize mode (drag the overlay; drag the bottom-right
                      corner to resize). While it's on, the arrow keys move the
@@ -71,9 +84,10 @@ VR
 FILES
   Installed to C:\Program Files\Slide Guide Overlays. Settings are saved in
   %APPDATA%\SlideGuideOverlays\config.json (created the first time you change
-  a setting). Installing a newer version keeps your settings.
+  a setting). Laps are saved in %LOCALAPPDATA%\SlideGuideOverlays\laps.
+  Installing a newer version keeps both.
 
 UNINSTALL
   Settings > Apps > Installed apps > Slide Guide Overlays > Uninstall.
   Close iRacing and exit Slide Guide (right-click its icon near the clock)
-  first. You're asked whether to delete your settings too.
+  first. You're asked whether to delete your settings and saved laps too.

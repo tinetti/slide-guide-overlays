@@ -52,13 +52,22 @@ There are four places around your own slip graph: two above it and two below. Ea
 | Lap delta | 2 seconds each way against that driver's **own** best lap; faster goes up |
 | Yaw rate | 60 degrees per second each way |
 
-- The drivers are you, every teammate heard from since you started the app, everyone in a place now, and "My relayed data": your own data as the team receives it, to check your connection. Your own graphs ("Me") need no team sharing.
+- The drivers are you, every teammate heard from since you started the app, everyone in a place now, "My relayed data": your own data as the team receives it, to check your connection, and the reference lap (see below). Your own graphs ("Me") and the reference lap need no team sharing.
 - **Lined up:** a teammate's row shows what they did at the spot on track where you are now, the last time they passed it, so both graphs show the same corner above each other. It is on to begin with. Switch it off per place, in the overlay's menu or the Slide Guide window, to see what they are doing right now. "My relayed data" is always live.
 - When a row can't be lined up, its label says so. "(live)": you are on pit road or out of the car, or iRacing gives no position. "(live, other track)": the teammate is on another track or layout. "(live, needs the new version)": the teammate has to update this app. "(not here yet)", with a flat line: they haven't been at this spot since you started the app.
 - Your own slip graph keeps its place and size; the overlay grows around it. If it is near the top of the screen, a row above it can end up partly or completely off the screen. The overlay doesn't move by itself: use the places below, or drag it down.
 - A teammate who isn't driving keeps the row, with a dimmed label and a flat line. A teammate on an older version of this app only has slip angle, steering, speed and yaw rate; the label of the other graphs says so.
 - While a place shows a teammate, the overlay stays up when you leave the car, as long as iRacing is running, so you can watch their stint.
 - Teammates stacked in an earlier version are carried over once, as slip angle graphs. There are four places, so of a longer stack the rest is left out.
+
+#### The reference lap
+
+Choose "Reference lap" as the driver of a place to compare with a whole lap, also when you drive alone. Its row shows what was done on that lap at the spot on track where you are now, for any of the graphs, and you can use it in several places at once. The label says whose lap it is and its time.
+
+- To begin with it is your best lap for this track, layout and car. The app records your laps while it runs, so there is none until you finish your first one: from the start line to the start line, without a reset, a tow or the pits, and with a time from iRacing. Going off track doesn't rule a lap out. A faster lap replaces it.
+- To compare with another lap, click the three lines on the overlay and open "Reference lap" at the bottom of the menu. "Use my last lap" and "Use Pauly's last lap" save that lap, and it stays the reference until you save another one. "My best lap" deletes the saved lap and goes back to your best. Your best lap is kept all along.
+- A teammate's lap is offered once they have driven a complete lap on this track while you were both running the app. They need an up-to-date version of this app.
+- Laps are kept in `%LOCALAPPDATA%\SlideGuideOverlays\laps`, at most two files per track and car. To use another folder, set `laps_folder` under `General` in config.json to its full path. Don't put it inside the settings folder: every lap would reload the settings.
 
 ---
 

@@ -38,6 +38,7 @@ SOFTWARE.
 #include "Config.h"
 #include "OverlayDebug.h"
 #include "OverlaySlipAngleFrontRear.h"
+#include "ReferenceLap.h"
 #include "TeamTelemetry.h"
 #include "ControlPanel.h"
 #include "PanelMessages.h"
@@ -270,6 +271,7 @@ static std::string buildPanelState( const std::vector<Overlay*>& overlays, Conne
     s.places = OverlaySlipAngleFrontRear::readPlaces();
     s.myName = team_myName();
     s.drivers = driverEntries( team_names(), s.places, s.myName );
+    s.reference = laps_referenceLabel();
     return panelStateJson( s );
 }
 
@@ -388,6 +390,7 @@ int main()
         // Refresh connection and session info
         status = ir_tick();
         team_tick( status );
+        laps_tick( status );
         if( status != prevStatus )
         {
             if( status == ConnectionStatus::DISCONNECTED )
@@ -478,6 +481,13 @@ int main()
             else if( cmd.type == PanelCommand::MoveResize )
             {
                 setUiEdit( cmd.on );
+            }
+            else if( cmd.type == PanelCommand::UseLap )  // changes files, not settings
+            {
+                if( cmd.from == "best" )
+                    laps_useBest();
+                else
+                    laps_useLast( cmd.text );
             }
             else
             {

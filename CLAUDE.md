@@ -20,7 +20,7 @@ This project uses Visual Studio 2022 and MSBuild.
 msbuild slide-guide-overlays.sln /p:Configuration=Release /p:Platform=x64
 ```
 
-There are no linters or CI. The unit tests cover the team telemetry codec, the rows (`Rows.h`, `LapTrace.h`, `StackLayout.h`) and the management window's messages (`tests/telemetry-tests.vcxproj`, also in the solution; it checks the HMAC against `testdata/hmac_vector.txt`, shared with the relay's Rust tests):
+There are no linters or CI. The unit tests cover the team telemetry codec, the rows (`Rows.h`, `LapTrace.h`, `StackLayout.h`), reference laps (`ReferenceLap.h`) and the management window's messages (`tests/telemetry-tests.vcxproj`, also in the solution; it checks the HMAC against `testdata/hmac_vector.txt`, shared with the relay's Rust tests):
 ```powershell
 msbuild tests\telemetry-tests.vcxproj /p:Configuration=Release /p:Platform=x64 && x64\Release\telemetry-tests.exe
 ```
@@ -29,10 +29,10 @@ From the Mac, `tests/sim-pc.sh` syncs the working tree (not HEAD, never ignored 
 ```bash
 tests/sim-pc.sh build
 tests/sim-pc.sh unit
-tests/sim-pc.sh smoke toggles   # or status, window, settings, move, places, graphs, lineup, menu, choices: drives the real window; SMOKE_FORCE_FAIL=1 proves failures are reported
+tests/sim-pc.sh smoke toggles   # or status, window, settings, move, places, graphs, lineup, menu, choices, reference: drives the real window; SMOKE_FORCE_FAIL=1 proves failures are reported
 tests/sim-pc.sh installer       # builds the package and checks both installer file lists agree and the override rule
 ```
-The smoke cases (`tests/smoke.ps1`) run as a temporary scheduled task in John's logged-in desktop session with a scratch `config.json`. `places`, `graphs`, `lineup` and `menu` simulate an iRacing session through its shared memory (`FakeSim`), and `lineup` and `menu` use the real mouse. They refuse to start while iRacing or the app is running, and never stop a process they didn't start.
+The smoke cases (`tests/smoke.ps1`) run as a temporary scheduled task in John's logged-in desktop session with a scratch `config.json`. `places`, `graphs`, `lineup`, `menu` and `reference` simulate an iRacing session through its shared memory (`FakeSim`; its config needs `$LapsSetting`, or its laps end up in John's real laps folder), and `lineup`, `menu` and `reference` use the real mouse. They refuse to start while iRacing or the app is running, and never stop a process they didn't start.
 
 Anything else is verified by building and running the exe against a live iRacing session (most overlays only render while DRIVING).
 
@@ -79,7 +79,7 @@ magick $t/{16,20,24,32,40,48,64,128,256}.png icon/app.ico
 **Management window (`ControlPanel.cpp/h`, `PanelMessages.cpp/h`, `ui/panel.html`)**
 - The "Slide Guide" window: a WebView2 page (embedded as `RCDATA` by `app.rc`) with a switch for the overlay, driver and graph for each of the four places, Move & resize, VR on/off, scroll speed, team name, iRacing/teammate status and Exit, plus a tray icon. Closing it hides it and shuts the web view down (no `msedgewebview2` processes left); opening it recreates the web view
 - **Threading rule:** the window runs on its own STA thread. Only the main thread touches `g_cfg`, `ir_session`, team state, overlays and picojson. The threads exchange opaque UTF-8 JSON strings: `panel_poll()` returns commands from the page or tray, `panel_setState()` sends state (built at most 4 times a second, sent when it changes). Post, never send, between them
-- Commands are validated by `parsePanelCommand()`. Setting commands do what a hotkey does: set the value, save, `handleConfigChange()`. `place` (from the page or the overlay's menu) sets or clears one `Place_*` section, and `lineUp` switches its `lined_up` (ignored and logged for a place without a teammate). `moveResize` and the hotkey share `setUiEdit()` in `main.cpp`. The page doesn't overwrite or rebuild a control while it has focus. The page shows names with `textContent` only, because they arrive over the network
+- Commands are validated by `parsePanelCommand()`. Setting commands do what a hotkey does: set the value, save, `handleConfigChange()`. `place` (from the page or the overlay's menu) sets or clears one `Place_*` section, and `lineUp` switches its `lined_up` (ignored and logged for a place without a teammate). `useLap` picks the reference lap; it changes lap files and no setting, so it neither saves nor reloads. `moveResize` and the hotkey share `setUiEdit()` in `main.cpp`. The page doesn't overwrite or rebuild a control while it has focus. The page shows names with `textContent` only, because they arrive over the network
 - `ui/panel.html` opened in a normal browser shows sample state, for layout work
 - `webview2/` holds the vendored SDK header and x64 loader DLL (1.0.4443.33). The DLL is loaded at run time from the exe's folder, copied to the output folder by `iron.vcxproj`, and must be in both `$binFiles` (`build-installer.ps1`) and `$Files` (`setup.ps1`). Without the loader or runtime there is one message box; overlays, hotkeys and the tray icon keep working
 - Browser data is in `%LOCALAPPDATA%\SlideGuideOverlays\WebView2`, never in the settings folder (the config watcher is recursive)
@@ -114,6 +114,7 @@ Each overlay is a class inheriting from `Overlay`:
   - **Carry-over:** at startup `carryOverStack()` turns `StackedTeammates` from earlier versions (name to `"above"` or `"below"`) into places and removes it, unless a place is already set
   - **Row rule:** the saved position, size and VR placement always describe the user's own row. The whole window and VR panel are calculated from it (`StackLayout.h`) and never saved, so changing the places doesn't move or resize the user's own graph
   - While a place shows a mate, the overlay is also shown when iRacing is connected but the user isn't on track
+  - **Reference lap:** a place with `who` = `reference` (no `name`) shows `laps_reference()` at the user's position, with that lap's own geometry, also on pit road; there is no Lined up toggle for it. The history restarts when `laps_version()` changes, so two laps are never in one curve. It doesn't count for `canEnableWhileNotDriving()`
   - **Menu button:** three lines in the lower left corner of the user's own row (`isButton()` / `onButton()`; `windowProc` handles the click in and outside of Move & resize). The menu opens on the management window's thread through `panel_showStackMenu()`, because a native menu blocks the thread it runs on and the main loop must keep drawing and sending. Its owner is a hidden window, because an owner comes to the front and the Slide Guide window would cover iRacing. The main thread passes finished `MenuEntry` trees, each choice with its own command (`placeCommandJson()`), which that thread queues as an opaque string. The drivers in the menu and on the page come from `driverEntries()`
 - **OverlayDebug.h/.cpp** - Debug overlay (only instantiated in Debug builds); also defines `dbg()`, so it must stay in the build
 
@@ -133,6 +134,14 @@ The solution has a second project, `xr_layer/xr_layer.vcxproj` (output `slide-gu
 - `VrShared.h` is the protocol. The exe and the DLL loaded into iRacing can be different builds (the DLL is locked while iRacing runs), so only append fields to `VrSharedHeader` and treat 0 as "not set". The mapping is a fixed `VR_SHARED_MAPPING_SIZE` (4096) so newer layers can map it. Bump `VR_SHARED_VERSION` only for incompatible changes.
 - `openxr/` holds the vendored OpenXR SDK headers (release-1.1.65, Apache-2.0).
 - Verifying VR changes needs a headset. Without one, the most you can check is that both projects build and that the DLL exports `xrNegotiateLoaderApiLayerInterface`.
+
+### Reference laps (`ReferenceLap.h/.cpp`)
+
+`LapRecorder` finds complete laps in a stream of samples: from line to line in steps that `LapTrace::add()` says continue, off pit road, with at least 95% of the positions known. iRacing publishes the lap time 0.2 to 0.33 s after the line, so a finished lap waits up to 3 s for a `LapLastLapTime` within 0.5 s of the measured time; an unchanged value counts only after 1.5 s (two equal laps). The user's recorder is fed each frame by `laps_tick()` (main loop, after `team_tick()`; needs no team key), with `SessionTime` as the clock, and each `Peer` has one, fed by `peerAccept()`.
+
+- `LapStore` holds the best and the saved lap for one track (with layout) and car (`CarPath`). The reference is the saved lap if there is one, otherwise the best: there is no setting for it. Everything takes the folder, track and car as parameters, so the tests can use it
+- Files: `<track>__<car>.best.lap` and `.saved.lap`, binary (layout in `ReferenceLap.cpp`; change the magic when it changes). Track and car are checked again after reading. Damaged files are ignored and logged, not deleted
+- `General.laps_folder` (default empty = `%LOCALAPPDATA%\SlideGuideOverlays\laps`): full path, read when the track or car changes. Never in the settings folder, because the config watcher is recursive. `uninstall.ps1` asks before deleting the laps
 
 ### Team telemetry (`TeamTelemetry.h/.cpp`)
 

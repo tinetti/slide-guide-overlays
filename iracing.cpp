@@ -420,6 +420,12 @@ ConnectionStatus ir_tick()
         // Driver/car info
         parseYamlInt( sessionYaml, "DriverInfo:DriverCarIdx:", &ir_session.driverCarIdx );
         parseYamlInt( sessionYaml, "DriverInfo:DriverUserID:", &ir_session.localUserId );
+        ir_session.carPath.clear();
+        sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}CarPath:", ir_session.driverCarIdx );
+        parseYamlStr( sessionYaml, path, ir_session.carPath );
+        for( char& c : ir_session.carPath )
+            if( c < 0x20 || c > 0x7e )
+                c = '_';
         ir_session.localUserName.clear();
         parseYamlFloat( sessionYaml, "DriverInfo:DriverCarFuelMaxLtr:", &ir_session.fuelMaxLtr );
         parseYamlFloat( sessionYaml, "DriverInfo:DriverCarIdleRPM:", &ir_session.rpmIdle );

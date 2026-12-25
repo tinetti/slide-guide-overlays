@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Builds and tests this working tree on the Sim PC (Windows) over SSH.
-#   tests/sim-pc.sh build | unit | installer | smoke <toggles|status|window|settings|move|places|graphs|lineup|menu|choices>
+#   tests/sim-pc.sh build | unit | installer | smoke <toggles|status|window|settings|move|places|graphs|lineup|menu|choices|reference>
 # SIM_PC overrides the host. SMOKE_FORCE_FAIL=1 flips one smoke assertion, to prove a failure is reported.
 set -euo pipefail
 
-usage() { echo "usage: tests/sim-pc.sh build | unit | installer | smoke <toggles|status|window|settings|move|places|graphs|lineup|menu|choices>" >&2; exit 2; }
+usage() { echo "usage: tests/sim-pc.sh build | unit | installer | smoke <toggles|status|window|settings|move|places|graphs|lineup|menu|choices|reference>" >&2; exit 2; }
 
 cmd="${1:-}"
 args=("$cmd")
@@ -12,7 +12,7 @@ case "$cmd" in
     build|unit|installer) [ $# -eq 1 ] || usage ;;
     smoke)
         [ $# -eq 2 ] || usage
-        case "$2" in toggles|status|window|settings|move|places|graphs|lineup|menu|choices) ;; *) usage ;; esac
+        case "$2" in toggles|status|window|settings|move|places|graphs|lineup|menu|choices|reference) ;; *) usage ;; esac
         args+=("$2")
         if [ "${SMOKE_FORCE_FAIL:-}" = 1 ]; then args+=(-ForceFail); fi ;;
     *) usage ;;

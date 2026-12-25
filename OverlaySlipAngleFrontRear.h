@@ -27,6 +27,7 @@ SOFTWARE.
 #include "Overlay.h"
 #include "Config.h"
 #include "iracing.h"
+#include "ReferenceLap.h"
 #include "Rows.h"
 #include "StackLayout.h"
 #include "TeamTelemetry.h"
@@ -68,7 +69,7 @@ public:
         return PtInRect( &r, p ) != FALSE;
     }
 
-    // The menu to choose what each place shows
+    // The menu to choose what each place shows, and the reference lap
     virtual void onButton( bool down )
     {
         if( down )
@@ -115,6 +116,7 @@ public:
             }
             menu.push_back( place );
         }
+        menu.push_back( referenceMenu() );
         panel_showStackMenu( menu );
     }
 
@@ -147,6 +149,38 @@ protected:
         e.checked = p == current;
         e.radio = true;
         return e;
+    }
+
+    // Which lap is the reference
+    static MenuEntry referenceMenu()
+    {
+        MenuEntry menu;
+        menu.label = "Reference lap";
+        menu.separatorBefore = true;
+        const auto add = [&]( const std::string& label, const Lap* lap, const std::string& command ) -> MenuEntry&
+        {
+            MenuEntry e;
+            e.label = label + " (" + ( lap ? lapTimeText( lap->time ) : "none yet" ) + ")";
+            e.command = command;
+            menu.children.push_back( e );
+            return menu.children.back();
+        };
+
+        if( laps_isSaved() )
+        {
+            MenuEntry saved;
+            saved.label = laps_referenceLabel();
+            saved.checked = true;
+            menu.children.push_back( saved );
+        }
+        MenuEntry& best = add( "My best lap", laps_best(), useLapCommandJson( "best" ) );
+        best.checked = !laps_isSaved();
+        best.radio = true;
+        if( laps_last() )
+            add( "Use my last lap", laps_last(), useLapCommandJson( "mine" ) );
+        for( const auto& kv : team_lastLaps( ir_session.trackName ) )
+            add( "Use " + kv.first + "'s last lap", kv.second, useLapCommandJson( "teammate", kv.first ) );
+        return menu;
     }
 
     virtual void getStack( int& above, int& below ) const
@@ -253,6 +287,7 @@ protected:
         float lastFrontSlip = 0.0f;
         float lastRearSlip = 0.0f;
         bool showingSample = false; // The history holds made-up driving
+        unsigned lapVersion = 0; // laps_version() of the reference lap in the history
         bool linedUp = false; // The history is a teammate's at the user's spots, not what they did at the time
     };
 
@@ -364,9 +399,30 @@ protected:
             }
         }
 
-        std::string label = !mate ? "Me" : p.name == team_myName() ? p.name + " (relay)" : p.name;
+        // The reference lap at the user's spot, also on pit road. A resting car where it has no data.
+        const bool reference = p.who == "reference";
+        const Lap* lap = reference ? laps_reference() : NULL;
+        bool known = true;
+        if (reference)
+        {
+            known = lap && spot.valid && lap->trace.at(spot.pct, data);
+            if (!known)
+                data = RowData();
+            if (lap)
+                geom = lap->geom;
+            live = live && lap;
+            if (live && t.lapVersion != laps_version())  // never two laps in one curve
+            {
+                restartHistory(t);
+                t.lapVersion = laps_version();
+            }
+        }
+
+        std::string label = reference ? laps_referenceLabel() : !mate ? "Me" : p.name == team_myName() ? p.name + " (relay)" : p.name;
         label += " - ";
-        if (p.graph == "speed")
+        if (reference && !lap)
+            label = "Reference lap: none yet";
+        else if (p.graph == "speed")
             label += ir_DisplayUnits.getInt() == 0 ? "Speed 0-200 mph" : "Speed 0-320 km/h";
         else if (p.graph == "g")
             label += "G +/-3, side orange, forward blue";
@@ -375,7 +431,7 @@ protected:
 
         if (source == RowSource::NotHereYet)
             label += sourceNote(source);  // the sample is neutral, which says nothing about the teammate's version
-        else if (live && !data.extra && graphNeedsExtra(p.graph))
+        else if (live && known && !data.extra && graphNeedsExtra(p.graph))
         {
             label += " (needs the new version)";
             data = RowData();
@@ -383,7 +439,7 @@ protected:
         else
         {
             label += sourceNote(source);
-            if (live && p.graph == "delta" && std::isnan(data.delta))
+            if (live && known && p.graph == "delta" && std::isnan(data.delta))
                 label += " (no best lap yet)";
         }
 

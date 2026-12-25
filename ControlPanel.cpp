@@ -30,7 +30,7 @@ namespace
     const UINT  TRAY_ID    = 1;
     const DWORD STYLE      = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     const int   WIDTH      = 560;                // client size at 96 dpi
-    const int   HEIGHT     = 800;
+    const int   HEIGHT     = 824;
     const COLORREF GROUND  = RGB( 0x2a, 0x30, 0x3b );
 
     // On the heap, and never freed if the process ends through exit() (HRCHECK): static destructors
@@ -416,7 +416,7 @@ static void fillMenu( HMENU menu, const std::vector<MenuEntry>& entries, std::ve
         }
         if( e.command.empty() )
         {
-            AppendMenuW( menu, MF_STRING | MF_GRAYED, 0, label.c_str() );
+            AppendMenuW( menu, MF_STRING | MF_GRAYED | (e.checked ? MF_CHECKED : 0), 0, label.c_str() );
             continue;
         }
         commands.push_back( e.command );

@@ -19,7 +19,7 @@ bool panel_poll( std::string& json );            // main thread: next command fr
 // One line of the overlay's menu, or a submenu if it has children. UTF-8.
 struct MenuEntry
 {
-    std::string label, command;     // command: JSON for panel_poll() when chosen. No command and no children: a disabled line
+    std::string label, command;     // command: JSON for panel_poll() when chosen. No command and no children: a disabled line, which can be checked
     bool        checked = false, radio = false, separatorBefore = false;
     std::vector<MenuEntry> children;
 };

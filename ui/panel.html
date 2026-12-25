@@ -129,6 +129,7 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
         <div id="places"></div>
         <p class="secondary" id="noMates"></p>
         <p class="secondary" id="lineUpHelp"></p>
+        <p class="secondary" id="reference"></p>
     </section>
 </main>
 <footer>
@@ -236,6 +237,7 @@ function renderPlaces(s) {
         box.parentNode.hidden = p.linedUp === undefined;  // only for teammates
     }
     setText("lineUpHelp", s.places.some(p => p.linedUp !== undefined) ? "Lined up shows the same spot on track as your own graph" : "");
+    setText("reference", s.reference ? "Reference lap: " + s.reference : "Finish a lap and your best one appears here");
     setText("noMates", s.teamSetUp && !s.drivers.some(d => d.who === "mate") ? "No teammates heard from yet" : "");  // the line above says when it isn't set up
 }
 
@@ -305,7 +307,7 @@ if (app) {
         overlays: { OverlaySlipAngleFrontRear: true },
         moveResize: false, vr: true, scrollSpeed: 0.35, teamName: "",
         places: [
-            { id: "above2", graph: "", who: "", name: "" },
+            { id: "above2", graph: "speed", who: "reference", name: "" },
             { id: "above1", graph: "slip", who: "mate", name: "Austin", linedUp: true },
             { id: "below1", graph: "brake", who: "mate", name: "Jörg Müller", linedUp: false },
             { id: "below2", graph: "inputs", who: "me", name: "" }
@@ -314,8 +316,10 @@ if (app) {
             { who: "me", name: "", label: "Me" },
             { who: "mate", name: "Austin", label: "Austin" },
             { who: "mate", name: "Jörg Müller", label: "Jörg Müller" },
-            { who: "mate", name: "John", label: "My relayed data" }
-        ]
+            { who: "mate", name: "John", label: "My relayed data" },
+            { who: "reference", name: "", label: "Reference lap" }
+        ],
+        reference: "My best lap 1:47.2"
     };
     render();
 }

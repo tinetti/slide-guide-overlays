@@ -120,6 +120,19 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         if( !getPlaceId( o, c.place ) || !getBool( o, "on", c.on ) )
             return false;
     }
+    else if( cmd == "useLap" )
+    {
+        c.type = PanelCommand::UseLap;
+        if( !getStr( o, "from", c.from ) )
+            return false;
+        if( c.from == "teammate" )
+        {
+            if( !getStr( o, "name", c.text ) || !validDriverName( c.text ) )
+                return false;
+        }
+        else if( c.from != "best" && c.from != "mine" )
+            return false;
+    }
     else
     {
         return false;
@@ -151,6 +164,16 @@ std::string lineUpCommandJson( const std::string& id, bool on )
     return picojson::value( o ).serialize();
 }
 
+std::string useLapCommandJson( const std::string& from, const std::string& name )
+{
+    picojson::object o;
+    o["cmd"] = picojson::value( "useLap" );
+    o["from"] = picojson::value( from );
+    if( !name.empty() )
+        o["name"] = picojson::value( name );
+    return picojson::value( o ).serialize();
+}
+
 std::vector<DriverEntry> driverEntries( const std::vector<std::string>& names, const std::array<Place,4>& places, const std::string& myName )
 {
     std::set<std::string> mates;
@@ -167,6 +190,7 @@ std::vector<DriverEntry> driverEntries( const std::vector<std::string>& names, c
         entries.push_back( { "mate", name, name } );
     if( !myName.empty() )
         entries.push_back( { "mate", myName, "My relayed data" } );
+    entries.push_back( { "reference", "", "Reference lap" } );
     return entries;
 }
 
@@ -210,5 +234,6 @@ std::string panelStateJson( const PanelState& s )
     o["teamName"] = picojson::value( s.teamName );
     o["places"] = picojson::value( places );
     o["drivers"] = picojson::value( drivers );
+    o["reference"] = picojson::value( s.reference );
     return picojson::value( o ).serialize();
 }
