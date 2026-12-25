@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 #include "../Config.h"
+#include "../LapTrace.h"
 #include "../PanelMessages.h"
 #include "../Rows.h"
 #include "../StackLayout.h"
@@ -348,6 +349,11 @@ static void test_panel_command()
         "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"brake\",\"who\":\"mate\"}",
         "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"brake\",\"who\":\"mate\",\"name\":\"\"}",
         "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"brake\",\"who\":\"mate\",\"name\":7}",
+        "{\"cmd\":\"lineUp\",\"on\":true}",
+        "{\"cmd\":\"lineUp\",\"place\":\"above1\"}",
+        "{\"cmd\":\"lineUp\",\"place\":\"above3\",\"on\":true}",
+        "{\"cmd\":\"lineUp\",\"place\":\"above1\",\"on\":1}",
+        "{\"cmd\":\"lineUp\",\"place\":\"above1\",\"on\":\"off\"}",
         "{\"cmd\":\"stack\",\"name\":\"Pauly\",\"pos\":\"below\"}",
         "{\"cmd\":\"toggle\",\"overlay\":[\"OverlaySlipAngleFrontRear\"],\"on\":true}",
         "{\"cmd\":\"moveResize\"}",
@@ -834,6 +840,244 @@ static void test_config_lists()
     CHECK( g_cfg.getStringMap( "Stack" ).size() == 1 && g_cfg.getStringMap( "Stack" ).count( "Pauly" ) == 1 );
 }
 
+// ---- Lined up ----
+
+// A lap with every value depending on the position
+static RowData lapSample( double pct, float offset = 0 )
+{
+    RowData d;
+    d.slip.vy = (float)( 10 * pct ) + offset;
+    d.extra = true;
+    d.brake = (float)pct;
+    d.delta = (float)( pct - 0.5 ) + offset;
+    return d;
+}
+
+// Bins with a value between two positions, both included
+static int known( const LapTrace& trace, int first = 0, int last = LAP_BINS - 1 )
+{
+    RowData d;
+    int n = 0;
+    for( int i = first; i <= last; ++i )
+        n += trace.at( ( i + 0.5f ) / LAP_BINS, d );
+    return n;
+}
+
+static void test_lap_trace()
+{
+    RowData d;
+    for( const int hz : { 20, 60 } )
+    {
+        LapTrace trace;
+        CHECK( !trace.at( 0.5f, d ) );
+        const double step = 1.0 / ( 90 * hz );  // a 90 s lap
+        int broken = 0;
+        for( int i = 0; i < 90 * hz; ++i )
+            broken += !trace.add( (float)( i * step ), lapSample( i * step ), 1000 + i / (double)hz );
+        CHECK( broken == 1 );  // the first sample continues nothing
+        CHECK( known( trace ) >= LAP_BINS - LAP_BINS / ( 90 * hz ) - 1 );  // all but the last step to the line
+        const double tolerance = step + 1.0 / LAP_BINS;
+        for( double pct = 0; pct < 0.999; pct += 0.00037 )
+        {
+            CHECK( trace.at( (float)pct, d ) && d.extra );
+            CHECK( fabs( d.slip.vy - 10 * pct ) <= 10 * tolerance && fabs( d.brake - pct ) <= tolerance && fabs( d.delta - ( pct - 0.5 ) ) <= tolerance );
+        }
+
+        // The next lap, up to the middle: behind the car the new values, ahead the old ones
+        for( int i = 0; i <= 45 * hz; ++i )
+            CHECK( trace.add( (float)( i * step ), lapSample( i * step, 5 ), 1090 + i / (double)hz ) );
+        CHECK( known( trace ) == LAP_BINS );
+        CHECK( trace.at( 0.25f, d ) && fabs( d.slip.vy - 7.5 ) <= 10 * tolerance );
+        CHECK( trace.at( 0.499f, d ) && d.slip.vy > 9 );
+        CHECK( trace.at( 0.501f, d ) && fabs( d.slip.vy - 5.01 ) <= 10 * tolerance );
+        trace.clear();
+        CHECK( known( trace ) == 0 );
+        CHECK( !trace.add( 0.5f, lapSample( 0.5 ), 1200 ) );
+    }
+
+    // Two samples: whether the second continues the first, and how many bins have a value then
+    const auto two = []( float a, float b, double dt, bool continues, int bins )
+    {
+        LapTrace trace;
+        CHECK( !trace.add( a, lapSample( a ), 50 ) );
+        CHECK( trace.add( b, lapSample( b ), 50 + dt ) == continues );
+        const int n = known( trace );
+        CHECK( n == bins );
+        if( n != bins )
+            printf( "  %g -> %g in %g s: %d bins\n", a, b, dt, n );
+        return trace;
+    };
+    const LapTrace wrap = two( 0.99806f, 0.00206f, 0.05, true, 33 );    // over the line: bins 7984 to 7999 and 0 to 16
+    CHECK( known( wrap, 7984, 7999 ) == 16 && known( wrap, 0, 16 ) == 17 );
+    two( 0.50006f, 0.52006f, 0.2, true, 161 );      // three lost packets
+    two( 0.50006f, 0.52006f, 0.3, false, 2 );       // too many
+    two( 0.50006f, 0.52006f, 0.1, false, 2 );       // 0.2 laps per second
+    two( 0.50006f, 0.50106f, 0, false, 2 );
+    two( 0.50006f, 0.50106f, -5, false, 2 );        // the sender restarted
+    two( 0.50006f, 0.49906f, 0.05, false, 2 );      // backwards
+    two( 0.00006f, 0.99906f, 0.05, false, 2 );      // backwards over the line
+    two( 0.50006f, 0.50006f, 0.05, true, 1 );       // standing still
+    two( 0.2f, 0.7f, 0.05, false, 2 );
+
+    // A reset as measured: to the line, then to the pits, in consecutive samples
+    for( const double dt : { 1 / 60.0, 1 / 20.0 } )
+    {
+        LapTrace trace;
+        CHECK( !trace.add( 0.41204f, lapSample( 0.41204 ), 50 ) );
+        CHECK( !trace.add( 0.0f, lapSample( 0 ), 50 + dt ) );
+        CHECK( !trace.add( 0.04987f, lapSample( 0.04987 ), 50 + 2 * dt ) );
+        CHECK( known( trace ) == 3 );
+        CHECK( trace.add( 0.05f, lapSample( 0.05 ), 50 + 3 * dt ) );  // and on from there
+    }
+
+    // Between a known and an unknown value it is unknown
+    LapTrace trace;
+    RowData unknown;
+    trace.add( 0.5f, unknown, 50 );
+    CHECK( trace.add( 0.505f, lapSample( 0.505 ), 50.05 ) );
+    CHECK( trace.at( 0.5025f, d ) && !d.extra && isnan( d.delta ) && d.slip.vy > 2 && d.slip.vy < 3 );
+    CHECK( trace.at( 0.505f, d ) && d.extra && d.delta == lapSample( 0.505 ).delta );
+
+    // Outside the lap. Such a sample isn't remembered either.
+    const float last = std::nextafter( 1.0f, 0.0f );
+    for( const float bad : { -1.0f, -0.0001f, 1.0f, 2.0f, NAN, INFINITY } )
+    {
+        LapTrace t;
+        CHECK( !t.add( bad, d, 50 ) && known( t ) == 0 && !t.at( bad, d ) );
+        t.add( 0.5f, d, 50 );
+        CHECK( !t.add( bad, d, 50.05 ) && known( t ) == 1 && !t.at( bad, d ) );
+        CHECK( t.add( 0.5005f, d, 50.1 ) );
+    }
+    CHECK( !trace.add( last, d, 60 ) && trace.at( last, d ) );
+}
+
+static Packet lapPacket( uint64_t seq, float pct, const char* track )
+{
+    Packet p = sample();
+    p.seq = seq;
+    p.ts = 5000000 + seq * 50000;
+    p.data = lapSample( pct );
+    p.lap = makeLapPos( pct, track, 0, false );
+    return p;
+}
+
+static void test_peer_trace()
+{
+    PeerTable peers;
+    RowData d;
+    // The arrival times don't matter
+    CHECK( peerAccept( peers, lapPacket( 1, 0.500f, "spa" ), 10.0 ) );
+    CHECK( peerAccept( peers, lapPacket( 2, 0.502f, "spa" ), 13.0 ) );
+    const Peer& peer = peers["Jane Doe"];
+    CHECK( peer.trace.at( 0.501f, d ) && fabsf( d.brake - 0.501f ) < 0.001f );
+
+    CHECK( !peerAccept( peers, lapPacket( 2, 0.7f, "spa" ), 13.1 ) );
+    CHECK( !peer.trace.at( 0.7f, d ) );  // a replay adds nothing
+
+    Packet idle = sample();
+    idle.driving = false;
+    idle.seq = 3;
+    CHECK( peerAccept( peers, idle, 13.2 ) );
+    CHECK( peer.trace.at( 0.501f, d ) );
+    CHECK( peerAccept( peers, lapPacket( 4, 0.1f, "spa" ), 13.3 ) );
+    CHECK( peer.trace.at( 0.501f, d ) && peer.trace.at( 0.1f, d ) );
+
+    idle.seq = 5;
+    CHECK( peerAccept( peers, idle, 13.4 ) );
+    CHECK( peerAccept( peers, lapPacket( 6, 0.2f, "spa endurance" ), 13.5 ) );  // another track, also after a break
+    CHECK( !peer.trace.at( 0.501f, d ) && !peer.trace.at( 0.1f, d ) && peer.trace.at( 0.2f, d ) );
+}
+
+static void test_row_source()
+{
+    PeerTable peers;
+    CHECK( peerAccept( peers, lapPacket( 1, 0.500f, "spa" ), 10.0 ) );
+    Packet now = lapPacket( 2, 0.502f, "spa" );
+    now.data.slip.vy = 99;
+    now.geom.steeringRatio = 9;
+    CHECK( peerAccept( peers, now, 10.05 ) );
+    const Peer* peer = &peers["Jane Doe"];
+
+    RowData d;
+    SlipGeom g;
+    const auto source = [&]( const Peer* p, const LapPos& mine, bool linedUp = true )
+    {
+        d = RowData();
+        d.slip.vy = -1;
+        g = SlipGeom();
+        return rowSource( p, mine, linedUp, d, g );
+    };
+    const auto live = [&]() { return d.slip.vy == 99 && g.steeringRatio == 9; };
+    const LapPos there = makeLapPos( 0.5, "spa", 0, false );
+    const LapPos pits = makeLapPos( 0.5, "spa", 0, true );
+
+    CHECK( source( NULL, there ) == RowSource::None && d.slip.vy == -1 );
+    CHECK( source( peer, there, false ) == RowSource::Live && live() );
+    CHECK( source( peer, there ) == RowSource::LinedUp && d.slip.vy == 5 && g.steeringRatio == 9 );
+    CHECK( source( peer, makeLapPos( 0.6, "spa", 0, false ) ) == RowSource::NotHereYet && d.slip.vy == 0 && !d.extra && g.steeringRatio == 9 );
+    CHECK( source( peer, LapPos() ) == RowSource::LiveNoSpot && live() );
+    CHECK( source( peer, pits ) == RowSource::LiveNoSpot && live() );
+    CHECK( source( peer, makeLapPos( 0.5, "spa endurance", 0, false ) ) == RowSource::LiveOtherTrack && live() );
+    CHECK( source( peer, makeLapPos( 0.5, "spa endurance", 0, true ) ) == RowSource::LiveNoSpot && live() );
+
+    // Their pit road is like any other spot
+    Packet p = lapPacket( 3, 0.503f, "spa" );
+    p.lap.onPit = true;
+    CHECK( peerAccept( peers, p, 10.1 ) );
+    CHECK( source( peer, makeLapPos( 0.503, "spa", 0, false ) ) == RowSource::LinedUp );
+
+    // No position although their version sends one: iRacing had none
+    p = now;
+    p.seq = 4;
+    p.lap = LapPos();
+    CHECK( peerAccept( peers, p, 10.15 ) );
+    CHECK( source( peer, there ) == RowSource::LiveNoSpot && live() );
+    p.seq = 5;
+    p.data.extra = false;
+    CHECK( peerAccept( peers, p, 10.2 ) );
+    for( const LapPos& mine : { there, pits, LapPos() } )
+        CHECK( source( peer, mine ) == RowSource::LiveOldVersion && live() );
+    CHECK( source( peer, there, false ) == RowSource::Live && live() );
+}
+
+static void test_line_up_setting()
+{
+    PanelCommand c;
+    for( const char* id : PLACE_IDS )
+        for( const bool on : { true, false } )
+            CHECK( parsePanelCommand( lineUpCommandJson( id, on ), c ) && c.type == PanelCommand::LineUp && c.place == id && c.on == on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"lineUp\",\"place\":\"above1\",\"on\":false}", c ) && c.place == "above1" && !c.on );
+
+    std::map<std::string,std::string> section = { { "graph", "slip" }, { "who", "mate" }, { "name", "Pauly" } };
+    CHECK( placeFromConfig( section ).linedUp );
+    for( const char* on : { "on", "", "false" } )
+    {
+        section["lined_up"] = on;
+        CHECK( placeFromConfig( section ).linedUp );
+    }
+    section["lined_up"] = "off";
+    const Place off = placeFromConfig( section );
+    CHECK( !off.linedUp && off == Place( { "slip", "mate", "Pauly" } ) );  // the menu still marks the graph
+
+    CHECK( keepsLinedUp( off, { "brake", "mate", "Pauly" } ) );
+    CHECK( !keepsLinedUp( off, { "slip", "mate", "Austin" } ) );
+    CHECK( !keepsLinedUp( off, { "slip", "me", "" } ) );
+    CHECK( !keepsLinedUp( off, Place() ) );
+
+    CHECK( canLineUp( off, "Own" ) && canLineUp( off, "" ) );
+    CHECK( !canLineUp( off, "Pauly" ) && !canLineUp( { "slip", "me", "" }, "Own" ) && !canLineUp( Place(), "Own" ) );
+
+    // The window gets it only where it applies
+    PanelState s;
+    s.myName = "Own";
+    s.places = { { { "slip", "mate", "Pauly" }, off, { "slip", "mate", "Own" }, { "slip", "me", "" } } };
+    picojson::value v;
+    CHECK( picojson::parse( v, panelStateJson( s ) ).empty() );
+    const picojson::array places = v.get( "places" ).get<picojson::array>();
+    CHECK( places[0].get( "linedUp" ).get<bool>() && !places[1].get( "linedUp" ).get<bool>() );
+    CHECK( !places[2].contains( "linedUp" ) && !places[3].contains( "linedUp" ) );
+}
+
 int main()
 {
     test_hmac_vector();
@@ -863,6 +1107,14 @@ int main()
     test_largest_packet();
     if( g_failures == before )
         printf( "suite places: ok\n" );  // the acceptance check looks for this text
+
+    const int beforeLineup = g_failures;
+    test_lap_trace();
+    test_peer_trace();
+    test_row_source();
+    test_line_up_setting();
+    if( g_failures == beforeLineup )
+        printf( "suite lineup: ok\n" );  // here too
 
     if( g_failures )
         printf( "%d check(s) failed\n", g_failures );

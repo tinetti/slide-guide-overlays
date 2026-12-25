@@ -32,6 +32,11 @@ static bool getFloat( const picojson::object& o, const char* k, float& out )
     return true;
 }
 
+static bool getPlaceId( const picojson::object& o, std::string& out )
+{
+    return getStr( o, "place", out ) && std::find( std::begin( PLACE_IDS ), std::end( PLACE_IDS ), out ) != std::end( PLACE_IDS );
+}
+
 static std::string trim( const std::string& s )
 {
     const size_t first = s.find_first_not_of( " \t\r\n" );
@@ -98,9 +103,7 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
     {
         c.type = PanelCommand::SetPlace;
         std::map<std::string,std::string> row;
-        if( !getStr( o, "place", c.place ) || std::find( std::begin( PLACE_IDS ), std::end( PLACE_IDS ), c.place ) == std::end( PLACE_IDS ) )
-            return false;
-        if( !getStr( o, "graph", row["graph"] ) )
+        if( !getPlaceId( o, c.place ) || !getStr( o, "graph", row["graph"] ) )
             return false;
         if( row["graph"] != "off" )
         {
@@ -110,6 +113,12 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
             if( c.row.graph.empty() )
                 return false;
         }
+    }
+    else if( cmd == "lineUp" )
+    {
+        c.type = PanelCommand::LineUp;
+        if( !getPlaceId( o, c.place ) || !getBool( o, "on", c.on ) )
+            return false;
     }
     else
     {
@@ -130,6 +139,15 @@ std::string placeCommandJson( const std::string& id, const Place& p )
         o["who"] = picojson::value( p.who );
     if( !p.name.empty() )
         o["name"] = picojson::value( p.name );
+    return picojson::value( o ).serialize();
+}
+
+std::string lineUpCommandJson( const std::string& id, bool on )
+{
+    picojson::object o;
+    o["cmd"] = picojson::value( "lineUp" );
+    o["place"] = picojson::value( id );
+    o["on"] = picojson::value( on );
     return picojson::value( o ).serialize();
 }
 
@@ -166,6 +184,8 @@ std::string panelStateJson( const PanelState& s )
         place["graph"] = picojson::value( s.places[i].graph );
         place["who"] = picojson::value( s.places[i].who );
         place["name"] = picojson::value( s.places[i].name );
+        if( canLineUp( s.places[i], s.myName ) )
+            place["linedUp"] = picojson::value( s.places[i].linedUp );
         places.push_back( picojson::value( place ) );
     }
 

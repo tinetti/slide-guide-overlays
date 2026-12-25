@@ -104,6 +104,15 @@ public:
                 note.label = team_isSetUp() ? "No teammates heard from yet" : "Team sharing isn't set up on this PC";
                 place.children.push_back( note );
             }
+            if( canLineUp( places[i], myName ) )
+            {
+                MenuEntry linedUp;
+                linedUp.label = "Lined up";
+                linedUp.command = lineUpCommandJson( PLACE_IDS[i], !places[i].linedUp );
+                linedUp.checked = places[i].linedUp;
+                linedUp.separatorBefore = true;
+                place.children.push_back( linedUp );
+            }
             menu.push_back( place );
         }
         panel_showStackMenu( menu );
@@ -244,6 +253,7 @@ protected:
         float lastFrontSlip = 0.0f;
         float lastRearSlip = 0.0f;
         bool showingSample = false; // The history holds made-up driving
+        bool linedUp = false; // The history is a teammate's at the user's spots, not what they did at the time
     };
 
     // Resize the sample history, keeping the newest samples (right side) and padding older ones with neutral values
@@ -289,6 +299,7 @@ protected:
 
         RowData mine;
         const bool onTrack = localRowData(mine);
+        const LapPos spot = onTrack ? team_myLapPos() : LapPos();
         const SlipGeom geom = readSlipGeom(m_name);  // can be tuned per car for accuracy
         drawRow(m_trace, onTrack, mine.slip, geom, above * rowH, rowH, "", false);
 
@@ -298,7 +309,7 @@ protected:
             if (i == 2)
                 row++;  // the main row
             if (!m_places[i].graph.empty())
-                drawPlace(m_places[i], m_placeTraces[i], onTrack, mine, geom, rowH * row++, rowH);
+                drawPlace(m_places[i], m_placeTraces[i], onTrack, mine, geom, spot, rowH * row++, rowH);
         }
 
         m_brush->SetColor(g_cfg.getFloat4(m_name, "centerline_col", COLOR_CENTERLINE));
@@ -324,12 +335,34 @@ protected:
         }
     }
 
-    // `data` and `geom` are the user's own
-    void drawPlace(const Place& p, Trace& t, bool live, RowData data, SlipGeom geom, int top, int height)
+    // Why a row doesn't show what its driver did at the user's spot
+    static const char* sourceNote(RowSource source)
+    {
+        return source == RowSource::NotHereYet     ? " (not here yet)"
+             : source == RowSource::LiveNoSpot     ? " (live)"
+             : source == RowSource::LiveOtherTrack ? " (live, other track)"
+             : source == RowSource::LiveOldVersion ? " (live, needs the new version)"
+             : "";
+    }
+
+    // `data`, `geom` and `spot` are the user's own
+    void drawPlace(const Place& p, Trace& t, bool live, RowData data, SlipGeom geom, const LapPos& spot, int top, int height)
     {
         const bool mate = p.who == "mate";
+        RowSource source = RowSource::Live;
         if (mate)
-            live = team_row(p.name, data, geom);
+        {
+            source = team_row(p.name, spot, p.linedUp, data, geom);
+            live = source != RowSource::None;
+
+            // Never lined-up curves beside live ones. A short dropout keeps the history.
+            const bool linedUp = source == RowSource::LinedUp || source == RowSource::NotHereYet;
+            if (live && linedUp != t.linedUp)
+            {
+                restartHistory(t);
+                t.linedUp = linedUp;
+            }
+        }
 
         std::string label = !mate ? "Me" : p.name == team_myName() ? p.name + " (relay)" : p.name;
         label += " - ";
@@ -340,13 +373,19 @@ protected:
         else
             label += graphLabel(p.graph);
 
-        if (live && !data.extra && graphNeedsExtra(p.graph))
+        if (source == RowSource::NotHereYet)
+            label += sourceNote(source);  // the sample is neutral, which says nothing about the teammate's version
+        else if (live && !data.extra && graphNeedsExtra(p.graph))
         {
             label += " (needs the new version)";
             data = RowData();
         }
-        else if (live && p.graph == "delta" && std::isnan(data.delta))
-            label += " (no best lap yet)";
+        else
+        {
+            label += sourceNote(source);
+            if (live && p.graph == "delta" && std::isnan(data.delta))
+                label += " (no best lap yet)";
+        }
 
         if (p.graph == "slip")
             drawRow(t, live, data.slip, geom, top, height, label, mate);
@@ -354,15 +393,21 @@ protected:
             drawGraphRow(t, p.graph, live, data, top, height, label, mate);
     }
 
+    // Empties the history, but keeps its length
+    void restartHistory(Trace& t)
+    {
+        const int n = std::max(1, (int)t.frontSlipVtx.size());
+        t = Trace();
+        resizeHistory(t, n);
+    }
+
     // Never leave sample curves beside real data, and always leave room for a sample
     void separateSamples(Trace& t, bool showSample)
     {
         if (showSample == t.showingSample && !t.frontSlipVtx.empty())
             return;
-        const int n = std::max(1, (int)t.frontSlipVtx.size());
-        t = Trace();
+        restartHistory(t);
         t.showingSample = showSample;
-        resizeHistory(t, n);
     }
 
     // Adds a sample to the trace and draws a row with any graph but slip angles. Without live data that is a

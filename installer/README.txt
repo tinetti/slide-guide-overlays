@@ -36,6 +36,12 @@ MORE GRAPHS
     connection.
   - Steering: left goes up. Lap delta compares with that driver's own best lap,
     and faster goes up.
+  - Lined up: a teammate's row shows what they did at the spot on track where
+    you are now, the last time they passed it. Switch it off per row to see what
+    they are doing right now. If a row can't be lined up, its label says "live"
+    and why: you're on pit road or out of the car, they're on another track, or
+    they need to update this app. "Not here yet" means they haven't been at
+    this spot since you started the app.
   - Your own graph keeps its place and size. If it's near the top of the
     screen, a row above it can end up off the screen: use the places below, or
     drag the overlay down.

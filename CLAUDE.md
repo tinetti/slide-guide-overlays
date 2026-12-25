@@ -20,7 +20,7 @@ This project uses Visual Studio 2022 and MSBuild.
 msbuild slide-guide-overlays.sln /p:Configuration=Release /p:Platform=x64
 ```
 
-There are no linters or CI. The unit tests cover the team telemetry codec, the rows (`Rows.h`, `StackLayout.h`) and the management window's messages (`tests/telemetry-tests.vcxproj`, also in the solution; it checks the HMAC against `testdata/hmac_vector.txt`, shared with the relay's Rust tests):
+There are no linters or CI. The unit tests cover the team telemetry codec, the rows (`Rows.h`, `LapTrace.h`, `StackLayout.h`) and the management window's messages (`tests/telemetry-tests.vcxproj`, also in the solution; it checks the HMAC against `testdata/hmac_vector.txt`, shared with the relay's Rust tests):
 ```powershell
 msbuild tests\telemetry-tests.vcxproj /p:Configuration=Release /p:Platform=x64 && x64\Release\telemetry-tests.exe
 ```
@@ -29,10 +29,10 @@ From the Mac, `tests/sim-pc.sh` syncs the working tree (not HEAD, never ignored 
 ```bash
 tests/sim-pc.sh build
 tests/sim-pc.sh unit
-tests/sim-pc.sh smoke toggles   # or status, window, settings, move, places, graphs, menu, choices: drives the real window; SMOKE_FORCE_FAIL=1 proves failures are reported
+tests/sim-pc.sh smoke toggles   # or status, window, settings, move, places, graphs, lineup, menu, choices: drives the real window; SMOKE_FORCE_FAIL=1 proves failures are reported
 tests/sim-pc.sh installer       # builds the package and checks both installer file lists agree and the override rule
 ```
-The smoke cases (`tests/smoke.ps1`) run as a temporary scheduled task in John's logged-in desktop session with a scratch `config.json`. `places`, `graphs` and `menu` simulate an iRacing session through its shared memory (`FakeSim`), and `menu` uses the real mouse. They refuse to start while iRacing or the app is running, and never stop a process they didn't start.
+The smoke cases (`tests/smoke.ps1`) run as a temporary scheduled task in John's logged-in desktop session with a scratch `config.json`. `places`, `graphs`, `lineup` and `menu` simulate an iRacing session through its shared memory (`FakeSim`), and `lineup` and `menu` use the real mouse. They refuse to start while iRacing or the app is running, and never stop a process they didn't start.
 
 Anything else is verified by building and running the exe against a live iRacing session (most overlays only render while DRIVING).
 
@@ -79,7 +79,7 @@ magick $t/{16,20,24,32,40,48,64,128,256}.png icon/app.ico
 **Management window (`ControlPanel.cpp/h`, `PanelMessages.cpp/h`, `ui/panel.html`)**
 - The "Slide Guide" window: a WebView2 page (embedded as `RCDATA` by `app.rc`) with a switch for the overlay, driver and graph for each of the four places, Move & resize, VR on/off, scroll speed, team name, iRacing/teammate status and Exit, plus a tray icon. Closing it hides it and shuts the web view down (no `msedgewebview2` processes left); opening it recreates the web view
 - **Threading rule:** the window runs on its own STA thread. Only the main thread touches `g_cfg`, `ir_session`, team state, overlays and picojson. The threads exchange opaque UTF-8 JSON strings: `panel_poll()` returns commands from the page or tray, `panel_setState()` sends state (built at most 4 times a second, sent when it changes). Post, never send, between them
-- Commands are validated by `parsePanelCommand()`. Setting commands do what a hotkey does: set the value, save, `handleConfigChange()`. `place` (from the page or the overlay's menu) sets or clears one `Place_*` section. `moveResize` and the hotkey share `setUiEdit()` in `main.cpp`. The page doesn't overwrite or rebuild a control while it has focus. The page shows names with `textContent` only, because they arrive over the network
+- Commands are validated by `parsePanelCommand()`. Setting commands do what a hotkey does: set the value, save, `handleConfigChange()`. `place` (from the page or the overlay's menu) sets or clears one `Place_*` section, and `lineUp` switches its `lined_up` (ignored and logged for a place without a teammate). `moveResize` and the hotkey share `setUiEdit()` in `main.cpp`. The page doesn't overwrite or rebuild a control while it has focus. The page shows names with `textContent` only, because they arrive over the network
 - `ui/panel.html` opened in a normal browser shows sample state, for layout work
 - `webview2/` holds the vendored SDK header and x64 loader DLL (1.0.4443.33). The DLL is loaded at run time from the exe's folder, copied to the output folder by `iron.vcxproj`, and must be in both `$binFiles` (`build-installer.ps1`) and `$Files` (`setup.ps1`). Without the loader or runtime there is one message box; overlays, hotkeys and the tray icon keep working
 - Browser data is in `%LOCALAPPDATA%\SlideGuideOverlays\WebView2`, never in the settings folder (the config watcher is recursive)
@@ -110,6 +110,7 @@ Each overlay is a class inheriting from `Overlay`:
 
 - **OverlaySlipAngleFrontRear.h** - Front and rear axle slip angles for understeer/oversteer analysis (header-only). The user's own data comes from `localRowData()` (irsdk vars, straight from iRacing and also what `sendPacket()` sends; false while the car isn't on track, which draws a neutral sample, or `sampleRowData()` in UI edit mode)
   - **Places:** four rows around the user's own slip graph, `above2`, `above1`, `below1`, `below2` from top to bottom. Each has a config section `Place_<id>` with the strings `graph` (an id from `GRAPHS`), `who` (`me` or `mate`) and `name` (mates only); off removes the keys, and `placeFromConfig()` treats anything invalid as off. Places, graphs (`graphValues()`: scale and clamp) and samples are pure code in `Rows.h`. `slip` is drawn by `drawRow()`, the others by `drawGraphRow()`. Mates come from `team_row()` and use their own geometry. The user's own name as a mate shows their data as echoed by the relay (the echo carries only `seq`, so `echoAccept()` matches it to the packet that was sent). A mate who isn't driving keeps a flat row with a dimmed label. When the user's own name changes, the main loop changes it in the places too
+  - **Lined up:** each frame a mate's row gets the sample of their latest pass at the user's current track position, instead of their latest packet, so every column is the same spot in all rows. `Peer::trace` (`LapTrace.h`) holds a teammate's samples by position; `peerAccept()` feeds it by the sender's clock and clears it when the track changes. It fills in the positions between two samples only if the car can have driven there (by speed: a reset or tow moves in small steps too). `rowSource()` chooses between lined-up and live data and gives the reason, which `drawPlace()` adds to the label; on pit road, off track, on another track or with an older teammate the row is live. A row starts a new history when it changes between the two. `lined_up` in the place's section is `"off"` or missing (on); `savePlace()` removes it when the driver changes. The user's own relayed data is always live
   - **Carry-over:** at startup `carryOverStack()` turns `StackedTeammates` from earlier versions (name to `"above"` or `"below"`) into places and removes it, unless a place is already set
   - **Row rule:** the saved position, size and VR placement always describe the user's own row. The whole window and VR panel are calculated from it (`StackLayout.h`) and never saved, so changing the places doesn't move or resize the user's own graph
   - While a place shows a mate, the overlay is also shown when iRacing is connected but the user isn't on track
@@ -142,7 +143,7 @@ Sends this PC's slip inputs to a UDP relay (`relay/`, Rust; wire format in `docs
 - `General.relay_host` / `General.relay_port` (default `slideguide.tinetti.net` / `47800`; LAN clients need split DNS for that name, since the owner's router has no NAT hairpinning)
 - `General.team_vars` (string array, default empty): extra irsdk vars to send (`Name` or `Name[i]`); unknown ones and ones that don't fit in 1200 bytes are reported once in the log
 - Every 30 s while DRIVING: `team: hz=... sent=... echoes=... p95_ms=... peers=...` in the log, also appended to `telemetry-latency.log` (working directory) when there were echoes. p95 is the relay echo round trip
-- Packets have two optional objects, only while driving: `inputs` (`throttle`, `brake`, `lat`, `lon`, and `delta` when iRacing has a valid one) and `lap` (`pct`, `track`, `last`, `pit`). Older versions don't send them: `RowData::extra` and `LapPos::valid` are then false. A malformed one is ignored and the packet stays valid. `lap` isn't shown anywhere yet
+- Packets have two optional objects, only while driving: `inputs` (`throttle`, `brake`, `lat`, `lon`, and `delta` when iRacing has a valid one) and `lap` (`pct`, `track`, `last`, `pit`). Older versions don't send them: `RowData::extra` and `LapPos::valid` are then false. A malformed one is ignored and the packet stays valid. `lap` is what teammates' rows are lined up by
 
 Note that this repo's `picojson.h` is patched to write non-integral numbers with 2 decimals (`picojson::fractional_format()`); `encodeBody` switches it to `%.9g` while serializing a packet so slip inputs keep full float precision.
 

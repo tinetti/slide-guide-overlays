@@ -48,11 +48,14 @@ p { margin: 0; }
 .place { display: flex; align-items: center; gap: 10px; height: 34px; margin-top: 6px; }
 .place > :first-child { flex: 1; }
 .place.mine { height: 28px; padding: 0 10px; background: var(--recessed); border-radius: 6px; }
+.lineup { flex: none; display: flex; align-items: center; gap: 6px; }
+.lineup input { margin: 0; accent-color: #fff; }
 select {
-    width: 180px; padding: 4px 8px; font: inherit; color: var(--text); color-scheme: dark;
+    width: 144px; padding: 4px 8px; font: inherit; color: var(--text); color-scheme: dark;
     background: var(--recessed); border: 1px solid var(--border); border-radius: 6px;
 }
-select[hidden] { display: block; visibility: hidden; }  /* keeps the columns in place */
+select[hidden] { display: block; }
+.place [hidden] { visibility: hidden; }  /* keeps the columns in place */
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 input[role=switch] {
@@ -125,6 +128,7 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
         <p class="secondary" id="teammate">&nbsp;</p>
         <div id="places"></div>
         <p class="secondary" id="noMates"></p>
+        <p class="secondary" id="lineUpHelp"></p>
     </section>
 </main>
 <footer>
@@ -203,6 +207,16 @@ function addPlace(id, text) {
     };
     sendOnChange(driver, command);
     sendOnChange(graph, command);
+
+    const lineUp = row.appendChild(document.createElement("label"));
+    lineUp.className = "lineup";
+    const box = lineUp.appendChild(document.createElement("input"));
+    box.type = "checkbox";
+    box.id = "linedUp-" + id;
+    box.setAttribute("aria-label", "Lined up, " + text);
+    box.setAttribute("aria-describedby", "lineUpHelp");
+    lineUp.append("Lined up");
+    sendOnChange(box, () => ({ cmd: "lineUp", place: id, on: box.checked }));
 }
 
 function renderPlaces(s) {
@@ -217,7 +231,11 @@ function renderPlaces(s) {
         setValue(driver, driverValue(p));
         setValue(graph, p.graph || "slip");
         graph.hidden = !p.graph;
+        const box = $("linedUp-" + p.id);
+        box.checked = p.linedUp === true;
+        box.parentNode.hidden = p.linedUp === undefined;  // only for teammates
     }
+    setText("lineUpHelp", s.places.some(p => p.linedUp !== undefined) ? "Lined up shows the same spot on track as your own graph" : "");
     setText("noMates", s.teamSetUp && !s.drivers.some(d => d.who === "mate") ? "No teammates heard from yet" : "");  // the line above says when it isn't set up
 }
 
@@ -288,8 +306,8 @@ if (app) {
         moveResize: false, vr: true, scrollSpeed: 0.35, teamName: "",
         places: [
             { id: "above2", graph: "", who: "", name: "" },
-            { id: "above1", graph: "slip", who: "mate", name: "Austin" },
-            { id: "below1", graph: "brake", who: "mate", name: "Jörg Müller" },
+            { id: "above1", graph: "slip", who: "mate", name: "Austin", linedUp: true },
+            { id: "below1", graph: "brake", who: "mate", name: "Jörg Müller", linedUp: false },
             { id: "below2", graph: "inputs", who: "me", name: "" }
         ],
         drivers: [

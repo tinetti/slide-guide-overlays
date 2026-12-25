@@ -16,12 +16,12 @@ static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, SetPlace, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, SetPlace, LineUp, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
-    bool        on = false; // Toggle, MoveResize, Vr
+    bool        on = false; // Toggle, MoveResize, Vr, LineUp
     float       speed = 0;  // ScrollSpeed: within the limits above
     std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name.
-    std::string place;      // SetPlace: one of PLACE_IDS
+    std::string place;      // SetPlace, LineUp: one of PLACE_IDS
     Place       row;        // SetPlace: what it shows, or off
 };
 
@@ -40,6 +40,7 @@ struct PanelState
     std::string teamName;           // as set by the user, UTF-8
     std::array<Place,4> places;     // in the order of PLACE_IDS
     std::vector<DriverEntry> drivers;
+    std::string myName;             // not sent: only places with someone else get a "linedUp"
 };
 
 // False on anything but these:
@@ -50,11 +51,15 @@ struct PanelState
 //   {"cmd":"teamName","value":"Jane"}
 //   {"cmd":"place","place":"above1","graph":"brake","who":"mate","name":"Pauly"}     name: 1 to 128 bytes, ignored for "me"
 //   {"cmd":"place","place":"above1","graph":"off"}
+//   {"cmd":"lineUp","place":"above1","on":false}
 //   {"cmd":"exit"}
 bool        parsePanelCommand( const std::string& json, PanelCommand& out );
 
 // The "place" command above, for one of PLACE_IDS
 std::string placeCommandJson( const std::string& id, const Place& p );
+
+// The "lineUp" command above, for one of PLACE_IDS
+std::string lineUpCommandJson( const std::string& id, bool on );
 
 std::string panelStateJson( const PanelState& s );
 

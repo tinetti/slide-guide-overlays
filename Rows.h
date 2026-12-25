@@ -130,12 +130,26 @@ struct Place
     std::string graph;          // graph id; empty = off
     std::string who;            // "me" or "mate"
     std::string name;           // mate: UTF-8, 1 to 128 bytes. The user's own name = their data as echoed by the relay
+    bool        linedUp = true; // mate: show what they did where the user is now, not what they do now
 };
+// The same graph of the same driver: a setting of the row doesn't make it another one
 inline bool operator==( const Place& a, const Place& b ) { return a.graph == b.graph && a.who == b.who && a.name == b.name; }
 
 inline bool validDriverName( const std::string& name )
 {
     return !name.empty() && name.size() <= MAX_DRIVER_NAME;
+}
+
+// Whether the place shows someone who can be lined up with the user, and not the user's own data
+inline bool canLineUp( const Place& p, const std::string& myName )
+{
+    return p.who == "mate" && p.name != myName;
+}
+
+// Whether a place that changes keeps its "lined_up" setting: with another graph, but not with another driver
+inline bool keepsLinedUp( const Place& before, const Place& after )
+{
+    return before.who == after.who && before.name == after.name;
 }
 
 // From a "Place_<id>" config section. Off for anything invalid.
@@ -146,11 +160,12 @@ inline Place placeFromConfig( const std::map<std::string,std::string>& section )
         const auto it = section.find( key );
         return it == section.end() ? std::string() : it->second;
     };
-    const Place p = { get( "graph" ), get( "who" ), get( "name" ) };
+    Place p = { get( "graph" ), get( "who" ), get( "name" ) };
     if( !graphLabel( p.graph ) )
         return Place();
     if( p.who == "me" )
         return { p.graph, p.who, "" };
+    p.linedUp = get( "lined_up" ) != "off";
     return p.who == "mate" && validDriverName( p.name ) ? p : Place();
 }
 

@@ -45,6 +45,7 @@
     <ClInclude Include="TeamTelemetry.h" />
     <ClInclude Include="ControlPanel.h" />
     <ClInclude Include="PanelMessages.h" />
+    <ClInclude Include="LapTrace.h" />
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />
     <ClInclude Include="webview2\WebView2.h" />

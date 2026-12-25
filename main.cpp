@@ -132,6 +132,8 @@ static void stepScrollSpeed( bool faster )
 static void savePlace( const std::string& id, const Place& p )
 {
     const std::string section = "Place_" + id;
+    if( !keepsLinedUp( placeFromConfig( g_cfg.getStringMap( section ) ), p ) )
+        g_cfg.remove( section, "lined_up" );
     const std::pair<const char*, std::string> values[] = { { "graph", p.graph }, { "who", p.who }, { "name", p.name } };
     for( const auto& kv : values )
     {
@@ -266,7 +268,8 @@ static std::string buildPanelState( const std::vector<Overlay*>& overlays, Conne
         g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED ) ) );
     s.teamName = g_cfg.getString( "General", "team_name", "" );
     s.places = OverlaySlipAngleFrontRear::readPlaces();
-    s.drivers = driverEntries( team_names(), s.places, team_myName() );
+    s.myName = team_myName();
+    s.drivers = driverEntries( team_names(), s.places, s.myName );
     return panelStateJson( s );
 }
 
@@ -463,7 +466,8 @@ int main()
         while( panel_poll( json ) )
         {
             PanelCommand cmd;
-            if( !parsePanelCommand( json, cmd ) )
+            if( !parsePanelCommand( json, cmd ) ||
+                cmd.type == PanelCommand::LineUp && !canLineUp( placeFromConfig( g_cfg.getStringMap( "Place_" + cmd.place ) ), team_myName() ) )
             {
                 printf( "Ignored an invalid window command: %.200s\n", json.c_str() );
             }
@@ -497,6 +501,12 @@ int main()
                     break;
                 case PanelCommand::SetPlace:
                     savePlace( cmd.place, cmd.row );
+                    break;
+                case PanelCommand::LineUp:
+                    if( cmd.on )
+                        g_cfg.remove( "Place_" + cmd.place, "lined_up" );  // on is the default
+                    else
+                        g_cfg.setString( "Place_" + cmd.place, "lined_up", "off" );
                     break;
                 }
 

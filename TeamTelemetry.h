@@ -10,6 +10,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "LapTrace.h"
 #include "Rows.h"
 
 enum class ConnectionStatus;
@@ -34,6 +35,8 @@ struct Peer
 {
     Packet  last;
     double  lastSeen = 0;   // seconds, same clock as the `now` passed in
+    LapTrace    trace;      // what they did where on `traceTrack`. Large: never copy a Peer per frame
+    std::string traceTrack; // not in `last`, because packets sent while not driving have no position
 };
 typedef std::map<std::string, Peer> PeerTable;
 
@@ -53,7 +56,7 @@ float       p95( std::vector<float> samples );
 
 // Replay rule shared with the relay: accept iff the sender is new or seq is higher than its last
 // accepted one (kept forever; senders seed seq from wall-clock ms so a restart still goes up).
-// Accepted packets are stored.
+// Accepted packets are stored, and added to the sender's trace by the sender's clock.
 bool        peerAccept( PeerTable& peers, const Packet& p, double now );
 
 // iRacing's CP-1252 user name as UTF-8, cut to the wire limit of 32 characters (never mid-sequence).
@@ -69,6 +72,22 @@ bool        echoAccept( std::deque<Packet>& sent, const Packet& echo, Peer& self
 // This teammate's telemetry (my own as echoed by the relay when `name` is `myName`), or null unless driving within the last second.
 const Peer* peerByName( const PeerTable& peers, const Peer& self, const std::string& myName, const std::string& name, double now );
 
+// Which data a teammate's row shows, and why
+enum class RowSource
+{
+    None,           // not driving, or not heard from within the last second
+    Live,           // Lined up is off, or this is the user's own relayed data
+    LinedUp,
+    NotHereYet,     // lined up, but the teammate hasn't been at this spot
+    LiveNoSpot,     // the user is on pit road, out of the car, or has no position, or iRacing gives the teammate none
+    LiveOtherTrack,
+    LiveOldVersion  // the teammate sends no position
+};
+
+// `p` from peerByName(), `mine` the user's position while on track. If several reasons for live data apply, it is
+// the one that lasts longest: the old version, then no spot, then the other track. Leaves `data` and `geom` alone for None.
+RowSource   rowSource( const Peer* p, const LapPos& mine, bool linedUp, RowData& data, SlipGeom& geom );
+
 // Made-up driving for placing overlays without live data, at `t` seconds: 40 m/s with slowly varying yaw rate,
 // lateral speed and steering, so front and rear slip differ and stay within 10 degrees (default geometry).
 SlipInputs  sampleSlipInputs( double t );
@@ -83,7 +102,7 @@ void        team_tick( ConnectionStatus status );       // once per main loop it
 void        team_shutdown();
 bool        localRowData( RowData& out );               // the user's own data straight from iRacing; false unless on track
 LapPos      team_myLapPos();                            // the user's own position, invalid when iRacing has none
-bool        team_row( const std::string& name, RowData& data, SlipGeom& geom );        // false unless `name` is driving right now
+RowSource   team_row( const std::string& name, const LapPos& mine, bool linedUp, RowData& data, SlipGeom& geom );  // rowSource() for this driver; my own name is always live
 std::vector<std::string> team_names();                  // heard from this session, plus my own name; sorted
 std::string team_myName();                              // name sent to teammates, or empty while unknown
 bool        team_isSetUp();                             // General.team_key is set

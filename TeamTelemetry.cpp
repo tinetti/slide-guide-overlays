@@ -277,6 +277,13 @@ bool peerAccept( PeerTable& peers, const Packet& p, double now )
     Peer& peer = peers[p.name];
     peer.last = p;
     peer.lastSeen = now;
+    if( p.driving && p.lap.valid )
+    {
+        if( peer.traceTrack != p.lap.track )
+            peer.trace.clear();
+        peer.traceTrack = p.lap.track;
+        peer.trace.add( p.lap.pct, p.data, p.ts / 1e6 );
+    }
     return true;
 }
 
@@ -340,6 +347,26 @@ const Peer* peerByName( const PeerTable& peers, const Peer& self, const std::str
         p = &it->second;
     }
     return isDriving( *p, now ) ? p : NULL;
+}
+
+RowSource rowSource( const Peer* p, const LapPos& mine, bool linedUp, RowData& data, SlipGeom& geom )
+{
+    if( !p )
+        return RowSource::None;
+    data = p->last.data;
+    geom = p->last.geom;
+    if( !linedUp )
+        return RowSource::Live;
+    if( !p->last.lap.valid )
+        return data.extra ? RowSource::LiveNoSpot : RowSource::LiveOldVersion;
+    if( !mine.valid || mine.onPit )  // in the pit stall the position doesn't change, which would freeze the row
+        return RowSource::LiveNoSpot;
+    if( mine.track != p->last.lap.track )
+        return RowSource::LiveOtherTrack;
+    if( p->trace.at( mine.pct, data ) )
+        return RowSource::LinedUp;
+    data = RowData();
+    return RowSource::NotHereYet;
 }
 
 SlipInputs sampleSlipInputs( double t )
@@ -733,14 +760,9 @@ void team_tick( ConnectionStatus status )
     printStats( driving, now );
 }
 
-bool team_row( const std::string& name, RowData& data, SlipGeom& geom )
+RowSource team_row( const std::string& name, const LapPos& mine, bool linedUp, RowData& data, SlipGeom& geom )
 {
-    const Peer* p = peerByName( g_peers, g_self, g_myName, name, nowSec() );
-    if( !p )
-        return false;
-    data = p->last.data;
-    geom = p->last.geom;
-    return true;
+    return rowSource( peerByName( g_peers, g_self, g_myName, name, nowSec() ), mine, linedUp && name != g_myName, data, geom );
 }
 
 std::vector<std::string> team_names()
