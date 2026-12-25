@@ -1,0 +1,105 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Team Relay contract</title>
+<style>
+body{font:15px/1.5 system-ui,sans-serif;max-width:1000px;margin:24px auto;padding:0 20px;color:#222}
+h1{margin-bottom:0}h2{margin-top:28px;border-bottom:2px solid #eee}
+.sub{color:#666;margin-top:4px}code,pre{font-family:ui-monospace,Menlo,monospace;font-size:13px}
+pre{background:#f6f7f9;padding:10px 12px;border-radius:6px;overflow:auto}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.card{border:1px solid #e3e3e3;border-radius:8px;padding:10px 14px}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #eee;padding:4px 8px;text-align:left;vertical-align:top}
+svg text{font:13px system-ui}.mono{font-family:ui-monospace,Menlo,monospace}
+</style></head><body>
+<h1>Team telemetry relay: the contract</h1>
+<p class="sub">UDP · one shared key · no accounts, no requests/responses. Source: <code>relay/src/lib.rs</code>, <code>TeamTelemetry.cpp</code>, <code>docs/ideation/team-telemetry-relay/spec-phase-1.md</code></p>
+
+<h2>1. The big picture: a dumb, authenticated mirror</h2>
+<svg viewBox="0 0 960 230" width="100%">
+<defs><marker id="a" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8z" fill="#444"/></marker></defs>
+<rect x="20" y="70" width="200" height="80" rx="10" fill="#e3f0ff" stroke="#3a7bd5"/>
+<text x="120" y="102" text-anchor="middle" font-weight="bold">Driver's PC</text><text x="120" y="122" text-anchor="middle">app, DRIVING</text>
+<rect x="380" y="60" width="200" height="100" rx="10" fill="#fff4dc" stroke="#d59a3a"/>
+<text x="480" y="95" text-anchor="middle" font-weight="bold">team-relay</text><text x="480" y="115" text-anchor="middle" class="mono">slideguide.tinetti.net</text><text x="480" y="133" text-anchor="middle" class="mono">UDP :47800</text>
+<rect x="740" y="20" width="200" height="70" rx="10" fill="#e6f7ea" stroke="#3aa55a"/>
+<text x="840" y="50" text-anchor="middle" font-weight="bold">Teammate B</text><text x="840" y="70" text-anchor="middle">remote slip overlay</text>
+<rect x="740" y="135" width="200" height="70" rx="10" fill="#e6f7ea" stroke="#3aa55a"/>
+<text x="840" y="165" text-anchor="middle" font-weight="bold">Teammate C</text><text x="840" y="185" text-anchor="middle">remote slip overlay</text>
+<line x1="220" y1="95" x2="378" y2="95" stroke="#444" stroke-width="2" marker-end="url(#a)"/><text x="300" y="85" text-anchor="middle">telemetry 20 Hz</text>
+<line x1="378" y1="130" x2="222" y2="130" stroke="#d59a3a" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#a)"/><text x="300" y="150" text-anchor="middle" fill="#a06a10">echo (sender only)</text>
+<line x1="580" y1="90" x2="738" y2="58" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+<line x1="580" y1="130" x2="738" y2="168" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+<text x="660" y="112" text-anchor="middle">same bytes,</text><text x="660" y="128" text-anchor="middle">forwarded verbatim</text>
+</svg>
+<p>Every client both <b>sends</b> (its own data) and <b>receives</b> (everyone else's). The relay never re-signs or rewrites forwarded data, so receivers check the <i>original sender's</i> HMAC. It only generates one thing itself: the echo.</p>
+
+<h2>2. Datagram layout</h2>
+<svg viewBox="0 0 960 120" width="100%">
+<rect x="20" y="20" width="200" height="50" fill="#fde2e2" stroke="#c44"/><text x="120" y="50" text-anchor="middle" class="mono">HMAC-SHA256 tag</text>
+<rect x="220" y="20" width="720" height="50" fill="#eef3ff" stroke="#46c"/><text x="580" y="50" text-anchor="middle" class="mono">UTF-8 JSON body  {"v":1,"name":...,"seq":...}</text>
+<text x="20" y="90">byte 0</text><text x="200" y="90">32</text><text x="880" y="90">≤ 1200</text>
+<path d="M230,78 Q580,118 930,78" fill="none" stroke="#c44" stroke-dasharray="4 3"/><text x="580" y="114" text-anchor="middle" fill="#c44">tag = HMAC(key, body bytes exactly as sent)</text>
+</svg>
+<p>Valid length: <b>33–1200 bytes</b>. Key = the raw bytes of the <code>team_key</code> string (the 64-hex text itself, not decoded). Pinned by <code>testdata/hmac_vector.txt</code>, tested by both Rust and C++.</p>
+
+<h2>3. The two message types</h2>
+<div class="grid">
+<div class="card"><b>Telemetry</b> &nbsp;client → relay → other clients
+<pre>{"v":1, "name":"Jane Doe", "driving":true,
+ "seq":42, "ts":123456789,
+ "slip":{"VelocityX":41.2,"VelocityY":-0.8,
+         "YawRate":0.12,"SteeringWheelAngle":0.31},
+ "geom":{"cg_to_front_axle_m":1.3,
+         "cg_to_rear_axle_m":1.4,"steering_ratio":14.0},
+ "vars":{"Throttle":0.98}}</pre></div>
+<div class="card"><b>Echo</b> &nbsp;relay → sender only (signed by relay)
+<pre>{"v":1, "echo":true,
+ "name":"Jane Doe", "seq":42, "ts":123456789}</pre>
+<p>name/seq/ts copied back. Sender computes <code>RTT = now − ts</code> → the <code>p95_ms</code> in <code>telemetry-latency.log</code>. Not halved: driver→relay→viewer is also two legs.</p></div>
+</div>
+<table style="margin-top:12px">
+<tr><th>Field</th><th>Who reads it</th><th>Meaning</th></tr>
+<tr><td><code>v</code></td><td>relay + clients</td><td>must be 1</td></tr>
+<tr><td><code>name</code></td><td>relay + clients</td><td>1–32 chars; identity <i>and</i> replay key (team_name or iRacing name)</td></tr>
+<tr><td><code>seq</code></td><td>relay + clients</td><td>u64 &lt; 2<sup>53</sup>, seeded from wall-clock ms at startup, +1 per packet</td></tr>
+<tr><td><code>ts</code></td><td>sender only</td><td>sender clock µs, opaque to everyone else</td></tr>
+<tr><td><code>slip</code>, <code>geom</code>, <code>driving</code>, <code>vars</code></td><td>clients only</td><td>relay ignores; <code>vars</code> = extra <code>General.team_vars</code></td></tr>
+</table>
+
+<h2>4. What the relay does with each packet</h2>
+<svg viewBox="0 0 960 150" width="100%">
+<defs><marker id="b" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8z" fill="#444"/></marker></defs>
+<g text-anchor="middle">
+<rect x="10" y="30" width="140" height="50" rx="8" fill="#f2f2f2" stroke="#888"/><text x="80" y="60">recv datagram</text>
+<rect x="190" y="30" width="150" height="50" rx="8" fill="#fde2e2" stroke="#c44"/><text x="265" y="52">33..1200 bytes</text><text x="265" y="70">+ MAC ok? (const-time)</text>
+<rect x="380" y="30" width="150" height="50" rx="8" fill="#eef3ff" stroke="#46c"/><text x="455" y="52">parse JSON:</text><text x="455" y="70">v=1, name 1..32</text>
+<rect x="570" y="30" width="150" height="50" rx="8" fill="#fff4dc" stroke="#d59a3a"/><text x="645" y="52">seq &gt; last_seq</text><text x="645" y="70">for this name?</text>
+<rect x="760" y="20" width="190" height="70" rx="8" fill="#e6f7ea" stroke="#3aa55a"/><text x="855" y="42">store addr, seq, time</text><text x="855" y="60">echo → sender</text><text x="855" y="78">forward → live peers</text>
+<line x1="150" y1="55" x2="188" y2="55" stroke="#444" marker-end="url(#b)"/><line x1="340" y1="55" x2="378" y2="55" stroke="#444" marker-end="url(#b)"/>
+<line x1="530" y1="55" x2="568" y2="55" stroke="#444" marker-end="url(#b)"/><line x1="720" y1="55" x2="758" y2="55" stroke="#444" marker-end="url(#b)"/>
+<line x1="265" y1="80" x2="265" y2="115" stroke="#c44"/><line x1="455" y1="80" x2="455" y2="115" stroke="#c44"/><line x1="645" y1="80" x2="645" y2="115" stroke="#c44"/>
+<line x1="265" y1="115" x2="645" y2="115" stroke="#c44"/><text x="455" y="138" fill="#c44">any "no" → silently dropped (no reply, nothing forwarded)</text>
+</g></svg>
+
+<h2>5. State the relay keeps</h2>
+<div class="grid">
+<div class="card"><b>Peer table</b> name → (addr, last_seen)<br>Expires after <b>10 s</b> of silence. Addr refreshed every packet (handles NAT port changes). That's why idle clients send a <b>1 Hz keepalive</b>.</div>
+<div class="card"><b>last_seq</b> name → highest seq<br><b>Never expires</b> (until relay restart), so an old captured packet can't be replayed later. Restarted apps still get in because seq is seeded from wall-clock ms.</div>
+</div>
+
+<h2>6. Client timeline</h2>
+<svg viewBox="0 0 960 110" width="100%">
+<line x1="20" y1="50" x2="940" y2="50" stroke="#999"/>
+<g fill="#3a7bd5"><circle cx="40" cy="50" r="4"/><circle cx="140" cy="50" r="4"/><circle cx="240" cy="50" r="4"/></g>
+<text x="40" y="35">not driving: keepalive 1 Hz</text>
+<rect x="320" y="42" width="560" height="16" fill="#cfeed8"/><text x="600" y="35" text-anchor="middle">DRIVING: telemetry 20 Hz (every 50 ms)</text>
+<text x="600" y="85" text-anchor="middle" fill="#555">every 30 s: console "team: hz= sent= echoes= p95_ms= peers="</text>
+</svg>
+
+<h2>Config knobs (client, <code>config.json → General</code>)</h2>
+<table>
+<tr><td><code>team_key</code></td><td>empty = module off, no socket</td></tr>
+<tr><td><code>team_name</code></td><td>empty = your iRacing name</td></tr>
+<tr><td><code>relay_host</code> / <code>relay_port</code></td><td><code>slideguide.tinetti.net</code> / <code>47800</code></td></tr>
+<tr><td><code>team_vars</code></td><td>extra irsdk vars (<code>Name</code> or <code>Name[i]</code>), dropped if they'd exceed 1200 B</td></tr>
+</table>
+<p class="sub">Security model in one line: authenticity, not secrecy. Data travels in clear text; anyone with the key can send and read.</p>
+</body></html>
