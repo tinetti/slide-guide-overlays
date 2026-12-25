@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <deque>
 #include <fstream>
 #include <limits>
 #include <string>
@@ -225,6 +226,48 @@ static void test_replay()
     CHECK( drivingPeer( peers, 110.7 ) == &peers["Jane Doe"] );
 }
 
+static void test_echo_accept()
+{
+    std::deque<Packet> sent;
+    for( uint64_t seq = 1; seq <= 4; ++seq )
+    {
+        Packet p = sample();
+        p.seq = seq;
+        p.slip.vx = (float)seq;
+        sent.push_back( p );
+    }
+    Peer self;
+    Packet echo;
+    echo.echo = true;
+
+    echo.seq = 2;                                           // echo 1 was lost
+    CHECK( echoAccept( sent, echo, self, 10.0 ) );
+    CHECK( self.last.seq == 2 && self.last.slip.vx == 2.0f && self.last.driving && self.lastSeen == 10.0 );
+    CHECK( sent.size() == 2 );
+
+    echo.seq = 1;                                           // late
+    CHECK( !echoAccept( sent, echo, self, 10.1 ) );
+    echo.seq = 2;                                           // duplicate
+    CHECK( !echoAccept( sent, echo, self, 10.1 ) );
+    CHECK( self.last.seq == 2 && self.lastSeen == 10.0 && sent.size() == 2 );
+
+    echo.seq = 4;
+    CHECK( echoAccept( sent, echo, self, 10.2 ) );
+    CHECK( self.last.slip.vx == 4.0f && sent.empty() );
+    CHECK( !echoAccept( sent, echo, self, 10.3 ) );         // nothing outstanding
+
+    // A driving teammate wins over my own echo; mine is the fallback, with the same 1 s staleness
+    PeerTable peers;
+    Packet mate = sample();
+    CHECK( peerAccept( peers, mate, 10.0 ) );
+    CHECK( viewedPeer( peers, self, 10.5 ) == &peers["Jane Doe"] );
+    CHECK( viewedPeer( peers, self, 11.1 ) == &self );
+    CHECK( viewedPeer( peers, self, 11.3 ) == NULL );
+    self.lastSeen = 12.0;
+    self.last.driving = false;
+    CHECK( viewedPeer( peers, self, 12.0 ) == NULL );
+}
+
 static void test_precision_and_big_seq()
 {
     Packet in = sample();
@@ -270,6 +313,7 @@ int main()
     test_cap_1200();
     test_reject();
     test_replay();
+    test_echo_accept();
     test_p95();
     test_precision_and_big_seq();
     test_wire_name();
