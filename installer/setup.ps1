@@ -196,19 +196,29 @@ try {
         Copy-Item -Path $oldConfig -Destination $newConfig
     }
 
-    # Team relay key baked in with build-installer.ps1 -TeamKeyFile; never replaces a key already set
+    # Per-person settings and team relay key baked in with build-installer.ps1 -ConfigFile /
+    # -TeamKeyFile. Both replace what's there: the installer carries the current key.
+    $overridesFile = Join-Path $Src 'config_overrides.json'
     $keyFile = Join-Path $Src 'team_key.txt'
-    if (Test-Path $keyFile) {
+    if ((Test-Path $overridesFile) -or (Test-Path $keyFile)) {
         New-Item -ItemType Directory -Force -Path $SettingsDir | Out-Null
         $cfg = $null
         if (Test-Path $newConfig) { $cfg = Get-Content -Raw -Path $newConfig | ConvertFrom-Json }
         if ($null -eq $cfg) { $cfg = New-Object PSObject }
-        if ($null -eq $cfg.General) { $cfg | Add-Member -NotePropertyName General -NotePropertyValue (New-Object PSObject) }
-        if (-not $cfg.General.team_key) {
-            $cfg.General | Add-Member -NotePropertyName team_key -NotePropertyValue (Get-Content -Raw -Path $keyFile).Trim() -Force
-            # UTF-8 without BOM: Set-Content -Encoding UTF8 in PowerShell 5.1 writes a BOM
-            [IO.File]::WriteAllText($newConfig, ($cfg | ConvertTo-Json -Depth 32), (New-Object Text.UTF8Encoding($false)))
+        $overrides = New-Object PSObject
+        if (Test-Path $overridesFile) { $overrides = Get-Content -Raw -Path $overridesFile | ConvertFrom-Json }
+        foreach ($section in $overrides.PSObject.Properties) {
+            if ($null -eq $cfg.($section.Name)) { $cfg | Add-Member -NotePropertyName $section.Name -NotePropertyValue (New-Object PSObject) }
+            foreach ($kv in $section.Value.PSObject.Properties) {
+                $cfg.($section.Name) | Add-Member -NotePropertyName $kv.Name -NotePropertyValue $kv.Value -Force
+            }
         }
+        if (Test-Path $keyFile) {
+            if ($null -eq $cfg.General) { $cfg | Add-Member -NotePropertyName General -NotePropertyValue (New-Object PSObject) }
+            $cfg.General | Add-Member -NotePropertyName team_key -NotePropertyValue (Get-Content -Raw -Path $keyFile).Trim() -Force
+        }
+        # UTF-8 without BOM: Set-Content -Encoding UTF8 in PowerShell 5.1 writes a BOM
+        [IO.File]::WriteAllText($newConfig, ($cfg | ConvertTo-Json -Depth 32), (New-Object Text.UTF8Encoding($false)))
     }
     if (Test-Path $OldUninstallKey) {
         foreach ($path in $OldShortcuts) { Remove-Item -Path $path -Force -ErrorAction SilentlyContinue }

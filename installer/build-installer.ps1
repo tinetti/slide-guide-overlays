@@ -9,7 +9,10 @@ param(
     [string]$Configuration = 'Release',
     # Optional file holding the 64-hex-char team relay key; setup.ps1 writes it to General.team_key.
     # Anyone with the resulting installer can read the key and join the relay.
-    [string]$TeamKeyFile
+    [string]$TeamKeyFile,
+    # Optional partial config.json (sections -> keys) for one person, e.g. installer\users\austin.json.
+    # setup.ps1 writes its values over the user's config. Output becomes SlideGuideOverlaysSetup-<name>.exe.
+    [string]$ConfigFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,7 +22,8 @@ $bin    = Join-Path $root "x64\$Configuration"
 $work   = Join-Path $root 'x64\installer'
 $stage  = Join-Path $work 'stage'
 $sed    = Join-Path $work 'SlideGuideOverlaysSetup.sed'
-$target = Join-Path $root 'x64\SlideGuideOverlaysSetup.exe'
+$suffix = if ($ConfigFile) { '-' + [IO.Path]::GetFileNameWithoutExtension($ConfigFile) } else { '' }
+$target = Join-Path $root "x64\SlideGuideOverlaysSetup$suffix.exe"
 
 $binFiles = 'slide-guide-overlays.exe', 'slide-guide-xr-layer.dll', 'XR_APILAYER_slideguide_overlay.json',
             'install-vr-layer.ps1', 'uninstall-vr-layer.ps1'
@@ -57,6 +61,12 @@ if ($TeamKeyFile) {
     }
     # Written straight from file to file so the key never sits in a variable or the console
     Set-Content -Path (Join-Path $stage 'team_key.txt') -Value (Get-Content -Raw -Path $TeamKeyFile).Trim() -NoNewline -Encoding Ascii
+}
+
+if ($ConfigFile) {
+    if (-not (Test-Path $ConfigFile)) { throw "Config file not found: $ConfigFile" }
+    Get-Content -Raw -Path $ConfigFile | ConvertFrom-Json | Out-Null  # throws on invalid JSON
+    Copy-Item -Path $ConfigFile -Destination (Join-Path $stage 'config_overrides.json')
 }
 
 # IExpress directive file
