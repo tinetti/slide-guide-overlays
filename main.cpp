@@ -40,6 +40,8 @@ SOFTWARE.
 #include "OverlaySlipAngleFrontRear.h"
 #include "OverlaySlipAngleRemote.h"
 #include "TeamTelemetry.h"
+#include "ControlPanel.h"
+#include "PanelMessages.h"
 
 enum class Hotkey
 {
@@ -178,8 +180,61 @@ static void chooseConfigFolder()
         printf( "Could not use %s for settings.\n", dir.c_str() );
 }
 
+// One copy at a time. If another one runs, bring up its window and return false. The mutex is owned
+// (and released by Windows on exit), so starting the app while an old copy is still exiting works.
+static bool claimSingleInstance()
+{
+    HANDLE mutex = CreateMutexA( NULL, TRUE, "Local\\SlideGuideOverlays" );
+    if( mutex && GetLastError() != ERROR_ALREADY_EXISTS )
+        return true;
+
+    // The other copy may still be starting: look for its window for 2 s
+    for( int i = 0; i < 20; ++i )
+    {
+        if( HWND hwnd = FindWindowA( PANEL_WINDOW_CLASS, NULL ) )
+        {
+            DWORD pid = 0;
+            GetWindowThreadProcessId( hwnd, &pid );
+            AllowSetForegroundWindow( pid );
+            PostMessageA( hwnd, PANEL_WM_SHOW, 0, 0 );
+            return false;
+        }
+        if( !mutex )
+            Sleep( 100 );
+        else if( WaitForSingleObject( mutex, 100 ) != WAIT_TIMEOUT )
+            return true;
+    }
+    return false;
+}
+
+// There is no console. In %TEMP%, because the config watcher reloads on any write in the settings folder.
+static void openLog()
+{
+    wchar_t path[MAX_PATH + 40];
+    const DWORD n = GetTempPathW( MAX_PATH, path );
+    if( n > 0 && n < MAX_PATH )
+        wcscat( path, L"slide-guide-overlays.log" );
+    if( n == 0 || n >= MAX_PATH || !_wfreopen( path, L"w", stdout ) )
+        freopen( "NUL", "w", stdout );
+    setvbuf( stdout, NULL, _IONBF, 0 );
+}
+
+static std::string buildPanelState( const std::vector<Overlay*>& overlays, ConnectionStatus status )
+{
+    PanelState s;
+    s.iracing = status == ConnectionStatus::DRIVING ? "driving" : status == ConnectionStatus::CONNECTED ? "connected" : "disconnected";
+    s.teamSetUp = team_isSetUp();
+    s.teammate = team_teammateName();
+    for( Overlay* o : overlays )
+        s.overlays.push_back( std::make_pair( o->getName(), g_cfg.getBool( o->getName(), "enabled", o->enabledByDefault() ) ) );
+    return panelStateJson( s );
+}
+
 int main()
 {
+    if( !claimSingleInstance() )
+        return 0;
+    openLog();
     chooseConfigFolder();
 
     // Load the config and watch it for changes
@@ -214,7 +269,7 @@ int main()
                "(created the first time a setting is saved). You can edit the file at any time,\n"\
                "even while running, to customize your overlays and hotkeys.\n\n", cwd);
     }
-    printf("To exit, press %s or close this console window.\n\n", g_cfg.getString("General","exit_hotkey","").c_str() );
+    printf("To exit, press %s, or use Exit in the Slide Guide window or its icon near the clock.\n\n", g_cfg.getString("General","exit_hotkey","").c_str() );
     printf("Original iRon project: https://github.com/lespalt/iRon\n\n");
     printf("\nHappy Racing!\n");
     printf("====================================================================================\n\n");
@@ -232,6 +287,18 @@ int main()
     bool              vrNudged = false;  // VR panel moved in edit mode but not yet saved
     bool              quit     = false;
     unsigned          frameCnt = 0;
+    std::string       panelState;
+    ULONGLONG         nextPanelState = 0;
+    ULONGLONG         nextConfigLoad = 0;
+
+    const auto exitApp = [&]()
+    {
+        if( vrNudged )
+            g_cfg.save();  // don't lose VR panel placement made in move & resize mode
+        quit = true;
+    };
+
+    panel_start();
 
     while( !quit )
     {
@@ -284,10 +351,52 @@ int main()
         }
 
         // Watch for config change signal
-        if( g_cfg.hasChanged() )
+        if( g_cfg.hasChanged() && GetTickCount64() >= nextConfigLoad )
         {
-            g_cfg.load();
-            handleConfigChange( overlays, status );
+            // A failed load stays flagged as changed: retry once a second, or its error floods the log
+            if( g_cfg.load() )
+                handleConfigChange( overlays, status );
+            else
+                nextConfigLoad = GetTickCount64() + 1000;
+        }
+
+        // Commands from the management window
+        std::string json;
+        while( panel_poll( json ) )
+        {
+            PanelCommand cmd;
+            if( !parsePanelCommand( json, cmd ) )
+            {
+                printf( "Ignored an invalid window command: %.200s\n", json.c_str() );
+            }
+            else if( cmd.type == PanelCommand::Exit )
+            {
+                exitApp();
+            }
+            else
+            {
+                for( Overlay* o : overlays )
+                {
+                    if( o->getName() != cmd.overlay )
+                        continue;
+                    g_cfg.getBool( cmd.overlay, "enabled", o->enabledByDefault() );  // setBool needs the section to exist
+                    g_cfg.setBool( cmd.overlay, "enabled", cmd.on );
+                    g_cfg.save();
+                    handleConfigChange( overlays, status );
+                }
+            }
+        }
+
+        // Tell the window what changed, at most 4 times a second
+        if( GetTickCount64() >= nextPanelState )
+        {
+            nextPanelState = GetTickCount64() + 250;
+            const std::string s = buildPanelState( overlays, status );
+            if( s != panelState )
+            {
+                panelState = s;
+                panel_setState( s );
+            }
         }
 
         // Message pump
@@ -299,9 +408,7 @@ int main()
             {
                 if( msg.wParam == (int)Hotkey::Exit )
                 {
-                    if( vrNudged )
-                        g_cfg.save();  // don't lose VR panel placement made in move & resize mode
-                    quit = true;
+                    exitApp();
                     break;
                 }
                 else if( msg.wParam == (int)Hotkey::UiEdit )
@@ -364,6 +471,8 @@ int main()
     }
 
     printf( "Exiting.\n" );
+
+    panel_stop();
 
     // Closes the overlay windows and tells the VR layer to hide the panel
     for( Overlay* o : overlays )

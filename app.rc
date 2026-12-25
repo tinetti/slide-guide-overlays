@@ -1,1 +1,2 @@
 1 ICON "icon\\app.ico"
+PANEL_HTML RCDATA "ui\\panel.html"

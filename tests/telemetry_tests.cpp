@@ -1,4 +1,4 @@
-// Assert-based tests for the team telemetry codec. Exit code 0 = all passed.
+// Assert-based tests for the team telemetry codec and the management window messages. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -8,6 +8,7 @@
 #include <limits>
 #include <string>
 #include <vector>
+#include "../PanelMessages.h"
 #include "../TeamTelemetry.h"
 #include "../picojson.h"
 
@@ -306,6 +307,54 @@ static void test_p95()
     CHECK( p95( w ) == 1.0f );
 }
 
+static void test_panel_command()
+{
+    PanelCommand c;
+    CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\",\"on\":true}", c ) );
+    CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleRemote" && c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":false}", c ) );
+    CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleFrontRear" && !c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"exit\"}", c ) && c.type == PanelCommand::Exit );
+
+    for( const char* bad : {
+        "", "{", "[]", "\"exit\"", "null", "{}", "{\"cmd\":\"exit\"", "{\"cmd\":\"exit\"} x",
+        "{\"cmd\":7}",
+        "{\"cmd\":\"format\"}",
+        "{\"cmd\":\"toggle\"}",
+        "{\"cmd\":\"toggle\",\"on\":true}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\"}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\",\"on\":\"yes\"}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\",\"on\":1}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"General\",\"on\":true}",
+        "{\"cmd\":\"toggle\",\"overlay\":[\"OverlaySlipAngleRemote\"],\"on\":true}" } )
+    {
+        PanelCommand out;
+        out.overlay = "untouched";
+        const bool ok = parsePanelCommand( bad, out );
+        CHECK( !ok && out.overlay == "untouched" );
+        if( ok )
+            printf( "  accepted: %s\n", bad );
+    }
+}
+
+static void test_panel_state()
+{
+    PanelState s;
+    s.iracing = "driving";
+    s.teamSetUp = true;
+    s.teammate = "J\xc3\xb6rg \"<b>\\";
+    s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlaySlipAngleRemote", false } };
+
+    picojson::value v;
+    CHECK( picojson::parse( v, panelStateJson( s ) ).empty() && v.is<picojson::object>() );
+    CHECK( v.get( "iracing" ).get<std::string>() == "driving" );
+    CHECK( v.get( "teamSetUp" ).get<bool>() );
+    CHECK( v.get( "teammate" ).get<std::string>() == s.teammate );
+    CHECK( v.get( "overlays" ).get( "OverlaySlipAngleFrontRear" ).get<bool>() );
+    CHECK( !v.get( "overlays" ).get( "OverlaySlipAngleRemote" ).get<bool>() );
+    CHECK( v.get<picojson::object>().size() == 4 );  // nothing else, in particular no team key
+}
+
 int main()
 {
     test_hmac_vector();
@@ -317,6 +366,8 @@ int main()
     test_p95();
     test_precision_and_big_seq();
     test_wire_name();
+    test_panel_command();
+    test_panel_state();
 
     if( g_failures )
         printf( "%d check(s) failed\n", g_failures );

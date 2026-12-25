@@ -4,8 +4,19 @@ Slide Guide Overlays
 A small overlay for iRacing that shows front and rear axle slip angles, for
 understeer/oversteer analysis, on your monitor and (through OpenXR) in VR.
 
-Start it from the Start menu (or the desktop shortcut, if you chose one). It shows the overlay
-while you're driving.
+Start it from the Start menu (or the desktop shortcut, if you chose one). The Slide Guide window
+opens, and your overlay shows up while you're driving.
+
+THE WINDOW
+  Shows whether iRacing is running and which teammate is driving, and has a
+  switch for each overlay: your own slip angle and your teammate's.
+  Closing the window only hides it; the overlays keep running. Click the Slide
+  Guide icon near the clock to open it again. To quit, use "Exit Slide Guide"
+  in the window, or right-click the icon and choose Exit.
+  The window needs Microsoft Edge WebView2, which is part of Windows 11 and
+  most Windows 10 PCs. Without it you get a message with a download link; the
+  overlays and hotkeys still work.
+  Troubleshooting log: %TEMP%\slide-guide-overlays.log
 
 HOTKEYS
   ctrl-shift-m       Move & resize mode (drag the overlay; drag the bottom-right
@@ -26,9 +37,10 @@ VR
 
 FILES
   Installed to C:\Program Files\Slide Guide Overlays. Settings are saved in
-  %APPDATA%\SlideGuideOverlays\config.json (created the first time you move
-  the overlay). Installing a newer version keeps your settings.
+  %APPDATA%\SlideGuideOverlays\config.json (created the first time you change
+  a setting). Installing a newer version keeps your settings.
 
 UNINSTALL
   Settings > Apps > Installed apps > Slide Guide Overlays > Uninstall.
-  Close iRacing first. You're asked whether to delete your settings too.
+  Close iRacing and exit Slide Guide (right-click its icon near the clock)
+  first. You're asked whether to delete your settings too.

@@ -25,7 +25,7 @@ $sed    = Join-Path $work 'SlideGuideOverlaysSetup.sed'
 $suffix = if ($ConfigFile) { '-' + [IO.Path]::GetFileNameWithoutExtension($ConfigFile) } else { '' }
 $target = Join-Path $root "x64\SlideGuideOverlaysSetup$suffix.exe"
 
-$binFiles = 'slide-guide-overlays.exe', 'slide-guide-xr-layer.dll', 'XR_APILAYER_slideguide_overlay.json',
+$binFiles = 'slide-guide-overlays.exe', 'WebView2Loader.dll', 'slide-guide-xr-layer.dll', 'XR_APILAYER_slideguide_overlay.json',
             'install-vr-layer.ps1', 'uninstall-vr-layer.ps1'
 $ownFiles = 'setup.ps1', 'uninstall.ps1', 'README.txt'
 
@@ -43,7 +43,7 @@ foreach ($f in $ownFiles) { Copy-Item (Join-Path $PSScriptRoot $f) $stage }
 
 # Version shown in the installer and in Add/Remove Programs: date plus commit
 $commit = 'nogit'
-if (Get-Command git -ErrorAction SilentlyContinue) {
+if ((Test-Path (Join-Path $root '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {  # a source copy has no .git
     $c = & git -C $root rev-parse --short HEAD 2>$null
     if ($LASTEXITCODE -eq 0 -and $c) {
         $commit = $c.Trim()

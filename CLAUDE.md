@@ -20,10 +20,20 @@ This project uses Visual Studio 2022 and MSBuild.
 msbuild slide-guide-overlays.sln /p:Configuration=Release /p:Platform=x64
 ```
 
-There are no linters or CI. The only automated tests cover the team telemetry codec (`tests/telemetry-tests.vcxproj`, also in the solution; it checks the HMAC against `testdata/hmac_vector.txt`, shared with the relay's Rust tests):
+There are no linters or CI. The unit tests cover the team telemetry codec and the management window's messages (`tests/telemetry-tests.vcxproj`, also in the solution; it checks the HMAC against `testdata/hmac_vector.txt`, shared with the relay's Rust tests):
 ```powershell
 msbuild tests\telemetry-tests.vcxproj /p:Configuration=Release /p:Platform=x64 && x64\Release\telemetry-tests.exe
 ```
+
+From the Mac, `tests/sim-pc.sh` syncs the working tree (not HEAD, never ignored files) to `C:\Users\john\slide-guide-ci` on the Sim PC over SSH, builds it there and returns the result (`SIM_PC` overrides the host):
+```bash
+tests/sim-pc.sh build
+tests/sim-pc.sh unit
+tests/sim-pc.sh smoke toggles   # or status, window: drives the real window; SMOKE_FORCE_FAIL=1 proves failures are reported
+tests/sim-pc.sh installer       # builds the package and checks both installer file lists agree
+```
+The smoke cases (`tests/smoke.ps1`) run as a temporary scheduled task in John's logged-in desktop session with a scratch `config.json`. They refuse to start while iRacing or the app is running, and never stop a process they didn't start.
+
 Anything else is verified by building and running the exe against a live iRacing session (most overlays only render while DRIVING).
 
 **Build configurations:**
@@ -66,6 +76,19 @@ magick $t/{16,20,24,32,40,48,64,128,256}.png icon/app.ico
 - Parses YAML session data to build `Session` structure with car/driver information
 - Session types: PRACTICE, QUALIFY, RACE
 
+**Management window (`ControlPanel.cpp/h`, `PanelMessages.cpp/h`, `ui/panel.html`)**
+- The "Slide Guide" window: a WebView2 page (embedded as `RCDATA` by `app.rc`) with a switch per overlay, iRacing/teammate status and Exit, plus a tray icon. Closing it hides it and shuts the web view down (no `msedgewebview2` processes left); opening it recreates the web view
+- **Threading rule:** the window runs on its own STA thread. Only the main thread touches `g_cfg`, `ir_session`, team state, overlays and picojson. The threads exchange opaque UTF-8 JSON strings: `panel_poll()` returns commands from the page or tray, `panel_setState()` sends state (built at most 4 times a second, sent when it changes). Post, never send, between them
+- Commands are validated by `parsePanelCommand()`. A toggle does what a hotkey does: set `enabled`, save, `handleConfigChange()`. The page shows names with `textContent` only, because they arrive over the network
+- `ui/panel.html` opened in a normal browser shows sample state, for layout work
+- `webview2/` holds the vendored SDK header and x64 loader DLL (1.0.4443.33). The DLL is loaded at run time from the exe's folder, copied to the output folder by `iron.vcxproj`, and must be in both `$binFiles` (`build-installer.ps1`) and `$Files` (`setup.ps1`). Without the loader or runtime there is one message box; overlays, hotkeys and the tray icon keep working
+- Browser data is in `%LOCALAPPDATA%\SlideGuideOverlays\WebView2`, never in the settings folder (the config watcher is recursive)
+- The window thread is per-monitor DPI aware; the process isn't, because that would move and resize everyone's overlays
+
+**No console, single instance (`main.cpp`)**
+- Windows subsystem with `int main()`; `printf` goes to `%TEMP%\slide-guide-overlays.log`, truncated at each start (not in the settings folder: every write there reloads the config). Fatal DirectX errors (`HRCHECK`) also show a message box
+- A second copy brings up the first one's window and exits (mutex `Local\SlideGuideOverlays`)
+
 **Configuration System (`Config.cpp/h`)**
 - JSON-based configuration stored in `config.json` (created on first use)
 - File watcher thread detects changes and triggers reload
@@ -99,7 +122,7 @@ The math behind the slip angle overlay is documented in `SLIP_ANGLE_FRONT_REAR.m
 
 The solution has a second project, `xr_layer/xr_layer.vcxproj` (output `slide-guide-xr-layer.dll`, built into the same `x64\<Config>\` folder as the exe, along with its manifest `XR_APILAYER_slideguide_overlay.json` and `install-vr-layer.ps1` / `uninstall-vr-layer.ps1`). It is an implicit OpenXR API layer registered under `HKLM\SOFTWARE\Khronos\OpenXR\1\ApiLayers\Implicit`, so it works with any OpenXR runtime (SteamVR, Oculus/Meta, WMR...). iRacing's native Oculus/OpenVR modes are not supported.
 
-- The exe side is `VrPublisher` (owned by `Overlay`, created when `canShowInVr()` is true and `vr_enabled` is set). In `Overlay::update()`, before `Present`, it copies the swap chain back buffer into one of two named, NT-handle-shared D3D11 textures (each with a keyed mutex, key 0), always the one that isn't the latest. It publishes that texture (`latestTex`, then `frameSeq`) only once a D3D11 event query says the copy has finished on the GPU, checked without blocking on the next update. This way iRacing's GPU never waits on the exe's work. It also writes placement plus a heartbeat into the named file mapping described in `VrShared.h`, and prints throughput stats to the console every 30s. Only one overlay may publish (single mapping name).
+- The exe side is `VrPublisher` (owned by `Overlay`, created when `canShowInVr()` is true and `vr_enabled` is set). In `Overlay::update()`, before `Present`, it copies the swap chain back buffer into one of two named, NT-handle-shared D3D11 textures (each with a keyed mutex, key 0), always the one that isn't the latest. It publishes that texture (`latestTex`, then `frameSeq`) only once a D3D11 event query says the copy has finished on the GPU, checked without blocking on the next update. This way iRacing's GPU never waits on the exe's work. It also writes placement plus a heartbeat into the named file mapping described in `VrShared.h`, and prints throughput stats to the log every 30s. Only one overlay may publish (single mapping name).
 - The layer (`xr_layer/layer.cpp`) only activates in processes named `iRacingSim*` with a D3D11 session. In `xrEndFrame` it opens the textures by name on iRacing's device, copies the latest into its own `XrSwapchain` (prefers `B8G8R8A8_UNORM_SRGB`) and appends a quad in the `LOCAL` reference space. It must never stall iRacing's render thread. The keyed mutex is acquired with timeout 0. A swapchain image whose `xrWaitSwapchainImage` (1ms timeout) isn't ready stays acquired and is retried next frame; never release an image that hasn't been waited on. In double-buffered mode, if `frameSeq` changed while acquiring, the copy is skipped. It hides the quad if the heartbeat is older than 1s. It logs to `%TEMP%\slide-guide-xr-layer.log`, including a stats line every 10s: frames/s, copies, skip reasons, the layer's own time and the runtime's `xrEndFrame` time. It still handles a single-buffered (older) exe, detected by `bufferedGen != textureGen`.
 - The layer DLL has no dependencies beyond kernel32 (it uses iRacing's own D3D device), and must stay that way.
 - `VrShared.h` is the protocol. The exe and the DLL loaded into iRacing can be different builds (the DLL is locked while iRacing runs), so only append fields to `VrSharedHeader` and treat 0 as "not set". The mapping is a fixed `VR_SHARED_MAPPING_SIZE` (4096) so newer layers can map it. Bump `VR_SHARED_VERSION` only for incompatible changes.
@@ -113,8 +136,8 @@ Sends this PC's slip inputs to a UDP relay (`relay/`, Rust; wire format in `docs
 - `General.team_key` (default empty = module off, no socket): shared team key; never print it
 - `General.team_name` (default empty): name sent to teammates; empty = the local user's iRacing name (the `DriverInfo:Drivers` entry whose `UserID` is `DriverUserID`, converted from CP-1252 to UTF-8), or `User <id>` while not driving a car. Cut to 32 characters
 - `General.relay_host` / `General.relay_port` (default `slideguide.tinetti.net` / `47800`; LAN clients need split DNS for that name, since the owner's router has no NAT hairpinning)
-- `General.team_vars` (string array, default empty): extra irsdk vars to send (`Name` or `Name[i]`); unknown ones and ones that don't fit in 1200 bytes are reported once on the console
-- Every 30 s while DRIVING: `team: hz=... sent=... echoes=... p95_ms=... peers=...` on the console, also appended to `telemetry-latency.log` (working directory) when there were echoes. p95 is the relay echo round trip
+- `General.team_vars` (string array, default empty): extra irsdk vars to send (`Name` or `Name[i]`); unknown ones and ones that don't fit in 1200 bytes are reported once in the log
+- Every 30 s while DRIVING: `team: hz=... sent=... echoes=... p95_ms=... peers=...` in the log, also appended to `telemetry-latency.log` (working directory) when there were echoes. p95 is the relay echo round trip
 
 Note that this repo's `picojson.h` is patched to write non-integral numbers with 2 decimals (`picojson::fractional_format()`); `encodeBody` switches it to `%.9g` while serializing a packet so slip inputs keep full float precision.
 
@@ -145,6 +168,7 @@ Header-only utilities including:
 **Included in repository:**
 - `irsdk/` - iRacing SDK for telemetry access
 - `picojson.h` - Header-only JSON parser
+- `webview2/` - WebView2 SDK header and loader DLL for the management window
 
 **Windows system libraries:**
 - DirectX (d3d11, d2d1, dxgi, dwrite, dcomp) - Graphics and windowing
@@ -204,7 +228,7 @@ Default hotkeys:
 - `shift-ctrl-s` - Toggle front/rear slip angle overlay
 - `ctrl-shift-w` - Exit the app (`General.exit_hotkey`); saves pending VR panel nudges first, then deletes the overlays so the VR panel is hidden
 - While UI edit mode is on (only then, since they're global and would steal arrows from iRacing): arrows move the VR panel, ctrl-up/down move it away/closer, shift-left/right change its width (`vr_width`), shift-up/down its height (`vr_height`; 0 = follow window aspect, pinned on the first resize), shift-ctrl-up/down its tilt (`vr_pitch`, ±90°), shift-ctrl-left/right its horizontal turn (`vr_yaw`, ±90°, right = face turns right). Both rotation steps are `General.vr_rotate_step` degrees. These are the `VrNudgeKeys` table in `main.cpp`, registered by `registerVrNudgeHotkeys()` with ids from `Hotkey::VrFirst`. Nudges change only the in-memory config, which is saved once on leaving edit mode, because every `g_cfg.save()` triggers a full config reload.
-- `shift-ctrl-]` / `shift-ctrl-[` - Step the slip overlay's `scroll_speed` (pixels per frame, 0.1–8) up / down by `scroll_speed_step` (default 0.05); each press logs the new value to the console
+- `shift-ctrl-]` / `shift-ctrl-[` - Step the slip overlay's `scroll_speed` (pixels per frame, 0.1–8) up / down by `scroll_speed_step` (default 0.05); each press writes the new value to the log
 
 Punctuation keys are mapped through `VkKeyScanA`, so they follow the active keyboard layout.
 

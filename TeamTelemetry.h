@@ -77,3 +77,5 @@ void        team_init();                                // (re)reads General.tea
 void        team_tick( ConnectionStatus status );       // once per main loop iteration, after ir_tick()
 void        team_shutdown();
 bool        team_viewedDriver( SlipInputs& in, SlipGeom& geom, std::string& name );
+bool        team_isSetUp();                             // General.team_key is set
+std::string team_teammateName();                        // teammate driving right now (never this PC's own echo), or empty

@@ -570,7 +570,7 @@ static void printStats( bool driving, double now )
         g_sent / (now - g_statsStart), g_sent, (unsigned)g_rttMs.size(), p95Str, peers );
     printf( "%s\n", line );
 
-    // No echoes: console only, so the log's latency check never reads "n/a" as 0
+    // No echoes: app log only, so the latency log's check never reads "n/a" as 0
     if( p >= 0 )
     {
         if( FILE* f = fopen( "telemetry-latency.log", "a" ) )
@@ -635,4 +635,15 @@ bool team_viewedDriver( SlipInputs& in, SlipGeom& geom, std::string& name )
     geom = p->last.geom;
     name = p->last.name;
     return true;
+}
+
+bool team_isSetUp()
+{
+    return !g_key.empty();
+}
+
+std::string team_teammateName()
+{
+    const Peer* p = drivingPeer( g_peers, nowSec() );
+    return p ? p->last.name : std::string();
 }

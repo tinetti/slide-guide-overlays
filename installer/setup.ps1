@@ -42,7 +42,7 @@ $Exe          = Join-Path $Dest 'slide-guide-overlays.exe'
 $Manifest     = Join-Path $Dest 'XR_APILAYER_slideguide_overlay.json'
 $UninstallKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SlideGuideOverlays'
 $LayerKey     = 'HKLM:\SOFTWARE\Khronos\OpenXR\1\ApiLayers\Implicit'
-$Files        = 'slide-guide-overlays.exe', 'slide-guide-xr-layer.dll', 'XR_APILAYER_slideguide_overlay.json',
+$Files        = 'slide-guide-overlays.exe', 'WebView2Loader.dll', 'slide-guide-xr-layer.dll', 'XR_APILAYER_slideguide_overlay.json',
                 'install-vr-layer.ps1', 'uninstall-vr-layer.ps1', 'uninstall.ps1', 'README.txt'
 $StartMenuLnk = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) "$AppName.lnk"
 $DesktopLnk   = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) "$AppName.lnk"
@@ -111,9 +111,9 @@ function Show-Dialog([string]$text, [System.Drawing.Icon]$icon, [object[]]$butto
     return @{ Button = [string]$form.Tag; Checked = ($check -and $check.Checked) }
 }
 
-function Wait-Closed([string]$processName, [string]$what, [string]$why) {
+function Wait-Closed([string]$processName, [string]$what, [string]$why, [string]$how = 'Close it') {
     while (Get-Process -Name $processName -ErrorAction SilentlyContinue) {
-        if ((Show-Msg "$what is running. $why`n`nClose it, then click Retry." 'RetryCancel' 'Warning') -ne 'Retry') { exit 1 }
+        if ((Show-Msg "$what is running. $why`n`n$how, then click Retry." 'RetryCancel' 'Warning') -ne 'Retry') { exit 1 }
     }
 }
 
@@ -175,7 +175,7 @@ try {
     if ($r.Button -ne 'Install') { exit 1 }
 
     Wait-Closed 'iRacingSim*' 'iRacing' 'It keeps the VR layer file locked while it runs.'
-    Wait-Closed 'slide-guide-overlays' $AppName 'Its files can''t be replaced while it runs.'
+    Wait-Closed 'slide-guide-overlays' $AppName 'Its files can''t be replaced while it runs.' 'Right-click the Slide Guide icon near the clock and choose Exit'
 
     $args2 = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$PSCommandPath`"", '-Elevated')
     if ($r.Checked) { $args2 += '-DesktopShortcut' }

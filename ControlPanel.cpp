@@ -1,0 +1,553 @@
+#include <stdio.h>
+#include <deque>
+#include <future>
+#include <mutex>
+#include <thread>
+#include <windows.h>
+#include <windowsx.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <wrl.h>
+#include <wrl/event.h>
+#include "ControlPanel.h"
+#include "webview2/WebView2.h"
+
+using Microsoft::WRL::Callback;
+using Microsoft::WRL::ComPtr;
+
+const char* const PANEL_WINDOW_CLASS = "SlideGuidePanel";
+
+namespace
+{
+    const UINT WM_PANEL_STATE    = WM_APP + 2;   // new state from the main thread
+    const UINT WM_PANEL_TRAY     = WM_APP + 3;   // tray icon callback
+    const UINT WM_PANEL_FAILED   = WM_APP + 4;   // web view didn't start, wParam = HRESULT
+    const UINT WM_PANEL_RECREATE = WM_APP + 5;   // web view process died, wParam = its generation
+    const UINT WM_PANEL_QUIT     = WM_APP + 6;
+
+    const UINT  TRAY_ID    = 1;
+    const DWORD STYLE      = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    const int   WIDTH      = 560;                // client size at 96 dpi
+    const int   HEIGHT     = 720;
+    const COLORREF GROUND  = RGB( 0x2a, 0x30, 0x3b );
+
+    // On the heap, and never freed if the process ends through exit() (HRCHECK): static destructors
+    // would pull it from under the running window thread, and a joinable std::thread would abort.
+    struct Panel
+    {
+        std::thread             thread;
+        std::mutex              mutex;           // guards state and commands
+        std::string             state;
+        std::deque<std::string> commands;
+        HWND                    hwnd = NULL;     // set before panel_start() returns
+
+        // Window thread only
+        UINT                    taskbarCreated = 0;
+        HICON                   smallIcon = NULL;
+        ComPtr<ICoreWebView2Controller> controller;
+        ComPtr<ICoreWebView2>   webview;
+        unsigned                gen = 0;         // bumped on every create and close, so late callbacks can tell
+        int                     pending = 0;     // creation callbacks still to come
+        bool                    active = false;  // web view exists or is being created
+        bool                    loaded = false;  // page is ready for messages
+        bool                    recreated = false;
+        bool                    failedBoxOpen = false;
+    };
+    Panel* g_panel = nullptr;
+}
+
+static std::wstring utf8ToWide( const std::string& s )
+{
+    std::wstring w( MultiByteToWideChar( CP_UTF8, 0, s.data(), (int)s.size(), NULL, 0 ), L'\0' );
+    MultiByteToWideChar( CP_UTF8, 0, s.data(), (int)s.size(), &w[0], (int)w.size() );
+    return w;
+}
+
+static std::string wideToUtf8( const std::wstring& w )
+{
+    std::string s( WideCharToMultiByte( CP_UTF8, 0, w.data(), (int)w.size(), NULL, 0, NULL, NULL ), '\0' );
+    WideCharToMultiByte( CP_UTF8, 0, w.data(), (int)w.size(), &s[0], (int)s.size(), NULL, NULL );
+    return s;
+}
+
+static void queueCommand( const std::string& json )
+{
+    std::lock_guard<std::mutex> lock( g_panel->mutex );
+    g_panel->commands.push_back( json );
+}
+
+// The page (ui/panel.html), embedded by app.rc
+static std::wstring loadPage()
+{
+    HRSRC res = FindResourceA( NULL, "PANEL_HTML", (LPCSTR)RT_RCDATA );
+    HGLOBAL data = res ? LoadResource( NULL, res ) : NULL;
+    if( !data )
+        return std::wstring();
+    return utf8ToWide( std::string( (const char*)LockResource( data ), SizeofResource( NULL, res ) ) );
+}
+
+// By full path: the default search order includes the working directory, which is user-writable
+static HMODULE loadLoader()
+{
+    wchar_t path[MAX_PATH];
+    const DWORD n = GetModuleFileNameW( NULL, path, MAX_PATH );
+    if( n == 0 || n >= MAX_PATH )
+        return NULL;
+    std::wstring dll( path );
+    dll.resize( dll.find_last_of( L'\\' ) + 1 );
+    dll += L"WebView2Loader.dll";
+    return LoadLibraryExW( dll.c_str(), NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32 );
+}
+
+// Not beside the exe (Program Files is read-only) and not in the settings folder: the config watcher
+// is recursive, so browser writes there would cause constant reloads
+static std::wstring dataFolder()
+{
+    std::wstring dir;
+    PWSTR local = NULL;
+    if( SUCCEEDED( SHGetKnownFolderPath( FOLDERID_LocalAppData, 0, NULL, &local ) ) )
+        dir = std::wstring( local ) + L"\\SlideGuideOverlays\\WebView2";
+    CoTaskMemFree( local );
+    if( !dir.empty() )
+        SHCreateDirectoryExW( NULL, dir.c_str(), NULL );
+    return dir;
+}
+
+static void sendState()
+{
+    Panel* p = g_panel;
+    if( !p->loaded )
+        return;
+    std::string json;
+    {
+        std::lock_guard<std::mutex> lock( p->mutex );
+        json = p->state;
+    }
+    if( !json.empty() )
+        p->webview->PostWebMessageAsJson( utf8ToWide( json ).c_str() );
+}
+
+// Ends the browser processes too, once the last reference is gone
+static void closeWebView()
+{
+    Panel* p = g_panel;
+    p->gen++;
+    p->active = false;
+    p->loaded = false;
+    p->webview.Reset();
+    if( p->controller )
+        p->controller->Close();
+    p->controller.Reset();
+}
+
+static void resizeWebView()
+{
+    RECT r;
+    if( g_panel->controller && GetClientRect( g_panel->hwnd, &r ) )
+        g_panel->controller->put_Bounds( r );
+}
+
+static HRESULT setupWebView( ICoreWebView2Controller* controller )
+{
+    Panel* p = g_panel;
+    const unsigned gen = p->gen;
+    p->controller = controller;
+    HRESULT hr = controller->get_CoreWebView2( &p->webview );
+    if( FAILED(hr) )
+        return hr;
+
+    ComPtr<ICoreWebView2Controller2> controller2;
+    if( SUCCEEDED( p->controller.As( &controller2 ) ) )
+        controller2->put_DefaultBackgroundColor( { 255, GetRValue(GROUND), GetGValue(GROUND), GetBValue(GROUND) } );  // no white flash
+
+    ComPtr<ICoreWebView2Settings> settings;
+    if( SUCCEEDED( p->webview->get_Settings( &settings ) ) )
+    {
+        settings->put_AreDefaultContextMenusEnabled( FALSE );
+        settings->put_IsStatusBarEnabled( FALSE );
+        settings->put_IsZoomControlEnabled( FALSE );
+        ComPtr<ICoreWebView2Settings5> settings5;
+        if( SUCCEEDED( settings.As( &settings5 ) ) )
+            settings5->put_IsPinchZoomEnabled( FALSE );
+    }
+
+    EventRegistrationToken token;
+    p->webview->add_WebMessageReceived( Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+        []( ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args ) -> HRESULT
+        {
+            LPWSTR json = NULL;
+            if( SUCCEEDED( args->get_WebMessageAsJson( &json ) ) && json )
+                queueCommand( wideToUtf8( json ) );
+            CoTaskMemFree( json );
+            return S_OK;
+        } ).Get(), &token );
+
+    // The page itself (NavigateToString) is the only navigation allowed
+    p->webview->add_NavigationStarting( Callback<ICoreWebView2NavigationStartingEventHandler>(
+        [p]( ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args ) -> HRESULT
+        {
+            return p->loaded ? args->put_Cancel( TRUE ) : S_OK;
+        } ).Get(), &token );
+    p->webview->add_NewWindowRequested( Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+        []( ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args ) -> HRESULT
+        {
+            return args->put_Handled( TRUE );
+        } ).Get(), &token );
+
+    p->webview->add_NavigationCompleted( Callback<ICoreWebView2NavigationCompletedEventHandler>(
+        [p, gen]( ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* ) -> HRESULT
+        {
+            if( gen != p->gen )
+                return S_OK;
+            p->loaded = true;
+            sendState();
+            return S_OK;
+        } ).Get(), &token );
+
+    p->webview->add_ProcessFailed( Callback<ICoreWebView2ProcessFailedEventHandler>(
+        [p, gen]( ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* args ) -> HRESULT
+        {
+            COREWEBVIEW2_PROCESS_FAILED_KIND kind = COREWEBVIEW2_PROCESS_FAILED_KIND_UNKNOWN_PROCESS_EXITED;
+            args->get_ProcessFailedKind( &kind );
+            printf( "window: web view process failed (kind %d)\n", (int)kind );
+            // The runtime restarts its other processes (GPU, utility...) by itself
+            if( kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED )
+                PostMessageA( p->hwnd, WM_PANEL_RECREATE, gen, 0 );
+            return S_OK;
+        } ).Get(), &token );
+
+    resizeWebView();
+    hr = p->webview->NavigateToString( loadPage().c_str() );
+    if( SUCCEEDED(hr) && GetForegroundWindow() == p->hwnd )
+        controller->MoveFocus( COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC );
+    return hr;
+}
+
+// Reported through a message, because a message box inside a WebView2 callback would block its events
+static void webViewFailed( HRESULT hr )
+{
+    closeWebView();
+    PostMessageA( g_panel->hwnd, WM_PANEL_FAILED, (WPARAM)(DWORD)hr, 0 );
+}
+
+static void createWebView()
+{
+    Panel* p = g_panel;
+    const unsigned gen = ++p->gen;
+    p->active = true;
+
+    typedef HRESULT (STDAPICALLTYPE *CreateEnvFn)( PCWSTR, PCWSTR, ICoreWebView2EnvironmentOptions*, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler* );
+    static HMODULE loader = NULL;
+    if( !loader )
+        loader = loadLoader();
+    CreateEnvFn createEnv = loader ? (CreateEnvFn)GetProcAddress( loader, "CreateCoreWebView2EnvironmentWithOptions" ) : NULL;
+    if( !createEnv )
+    {
+        webViewFailed( HRESULT_FROM_WIN32( GetLastError() ) );
+        return;
+    }
+
+    p->pending++;
+    HRESULT hr = createEnv( NULL, dataFolder().c_str(), NULL, Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+        [p, gen]( HRESULT hr, ICoreWebView2Environment* env ) -> HRESULT
+        {
+            p->pending--;
+            if( gen != p->gen )  // hidden again in the meantime
+                return S_OK;
+            if( FAILED(hr) || !env )
+            {
+                webViewFailed( hr );
+                return S_OK;
+            }
+            p->pending++;
+            hr = env->CreateCoreWebView2Controller( p->hwnd, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+                [p, gen]( HRESULT hr, ICoreWebView2Controller* controller ) -> HRESULT
+                {
+                    p->pending--;
+                    if( gen != p->gen )
+                    {
+                        if( controller )
+                            controller->Close();
+                        return S_OK;
+                    }
+                    if( SUCCEEDED(hr) )
+                        hr = controller ? setupWebView( controller ) : E_FAIL;
+                    if( FAILED(hr) )
+                        webViewFailed( hr );
+                    return S_OK;
+                } ).Get() );
+            if( FAILED(hr) )
+            {
+                p->pending--;
+                webViewFailed( hr );
+            }
+            return S_OK;
+        } ).Get() );
+    if( FAILED(hr) )
+    {
+        p->pending--;
+        webViewFailed( hr );
+    }
+}
+
+static void showWindow()
+{
+    Panel* p = g_panel;
+    ShowWindow( p->hwnd, IsIconic( p->hwnd ) ? SW_RESTORE : SW_SHOW );
+    SetForegroundWindow( p->hwnd );
+    p->recreated = false;
+    if( !p->active )
+        createWebView();
+}
+
+static void hideWindow()
+{
+    ShowWindow( g_panel->hwnd, SW_HIDE );
+    closeWebView();
+}
+
+static void showFailure( HRESULT hr )
+{
+    Panel* p = g_panel;
+    printf( "window: could not start WebView2 (0x%08x)\n", (unsigned)hr );
+    hideWindow();
+    if( p->failedBoxOpen )
+        return;
+    p->failedBoxOpen = true;
+    char text[512];
+    sprintf( text, "The Slide Guide window can't open: Microsoft Edge WebView2 is missing or didn't start (error 0x%08x).\n\n"
+                   "Your overlays and hotkeys still work, and the Slide Guide icon stays near the clock.\n\n"
+                   "Open the WebView2 download page? Get the \"Evergreen\" version, then open Slide Guide again from its icon.", (unsigned)hr );
+    const int answer = MessageBoxA( p->hwnd, text, "Slide Guide", MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND );
+    p->failedBoxOpen = false;
+    if( answer == IDYES )
+        ShellExecuteA( NULL, "open", "https://developer.microsoft.com/microsoft-edge/webview2/", NULL, NULL, SW_SHOWNORMAL );
+}
+
+static NOTIFYICONDATAA trayData()
+{
+    NOTIFYICONDATAA nid = {};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = g_panel->hwnd;
+    nid.uID = TRAY_ID;
+    return nid;
+}
+
+static void addTrayIcon()
+{
+    NOTIFYICONDATAA nid = trayData();
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    nid.uCallbackMessage = WM_PANEL_TRAY;
+    nid.hIcon = g_panel->smallIcon;
+    strcpy( nid.szTip, "Slide Guide" );
+    nid.uVersion = NOTIFYICON_VERSION_4;
+    if( !Shell_NotifyIconA( NIM_ADD, &nid ) )
+        printf( "window: could not add the tray icon\n" );
+    Shell_NotifyIconA( NIM_SETVERSION, &nid );
+}
+
+static void showTrayMenu( int x, int y )
+{
+    const HWND hwnd = g_panel->hwnd;
+    HMENU menu = CreatePopupMenu();
+    AppendMenuA( menu, MF_STRING, 1, "Open Slide Guide" );
+    AppendMenuA( menu, MF_STRING, 2, "Exit" );
+    SetMenuDefaultItem( menu, 1, FALSE );
+    SetForegroundWindow( hwnd );  // or the menu wouldn't close on a click elsewhere
+    const int cmd = TrackPopupMenu( menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, hwnd, NULL );
+    DestroyMenu( menu );
+    if( cmd == 1 )
+        showWindow();
+    else if( cmd == 2 )
+        queueCommand( "{\"cmd\":\"exit\"}" );
+}
+
+// Client size for this dpi, but never larger than the work area
+static SIZE windowSize( UINT dpi )
+{
+    RECT r = { 0, 0, MulDiv( WIDTH, dpi, 96 ), MulDiv( HEIGHT, dpi, 96 ) };
+    AdjustWindowRectExForDpi( &r, STYLE, FALSE, 0, dpi );
+    MONITORINFO mi = { sizeof(mi) };
+    GetMonitorInfoA( MonitorFromWindow( g_panel->hwnd, MONITOR_DEFAULTTONEAREST ), &mi );
+    return { std::min( r.right - r.left, mi.rcWork.right - mi.rcWork.left ), std::min( r.bottom - r.top, mi.rcWork.bottom - mi.rcWork.top ) };
+}
+
+static LRESULT CALLBACK wndProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
+{
+    Panel* p = g_panel;
+    if( msg == p->taskbarCreated && msg )  // Explorer restarted
+    {
+        addTrayIcon();
+        return 0;
+    }
+
+    switch( msg )
+    {
+    case PANEL_WM_SHOW:
+        showWindow();
+        return 0;
+    case WM_PANEL_STATE:
+        sendState();
+        return 0;
+    case WM_PANEL_FAILED:
+        showFailure( (HRESULT)wParam );
+        return 0;
+    case WM_PANEL_RECREATE:
+        if( (unsigned)wParam != p->gen )
+            return 0;
+        if( p->recreated )
+        {
+            hideWindow();  // failed twice: leave it closed until it's opened again
+            return 0;
+        }
+        p->recreated = true;
+        closeWebView();
+        createWebView();
+        return 0;
+    case WM_PANEL_TRAY:
+        switch( LOWORD(lParam) )
+        {
+        case NIN_SELECT:
+        case NIN_KEYSELECT:
+            showWindow();
+            break;
+        case WM_CONTEXTMENU:
+            showTrayMenu( GET_X_LPARAM(wParam), GET_Y_LPARAM(wParam) );
+            break;
+        }
+        return 0;
+    case WM_PANEL_QUIT:
+        closeWebView();
+        DestroyWindow( hwnd );
+        return 0;
+
+    case WM_SIZE:
+        resizeWebView();
+        return 0;
+    case WM_SETFOCUS:
+        if( p->controller )
+            p->controller->MoveFocus( COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC );
+        return 0;
+    case WM_DPICHANGED:
+    {
+        const RECT* r = (const RECT*)lParam;
+        const SIZE s = windowSize( HIWORD(wParam) );
+        SetWindowPos( hwnd, NULL, r->left, r->top, s.cx, s.cy, SWP_NOZORDER | SWP_NOACTIVATE );
+        return 0;
+    }
+    case WM_CLOSE:
+        hideWindow();
+        return 0;
+    case WM_DESTROY:
+    {
+        NOTIFYICONDATAA nid = trayData();
+        Shell_NotifyIconA( NIM_DELETE, &nid );
+        PostQuitMessage( 0 );
+        return 0;
+    }
+    }
+    return DefWindowProcA( hwnd, msg, wParam, lParam );
+}
+
+static HWND createWindow()
+{
+    HINSTANCE inst = GetModuleHandleA( NULL );
+    WNDCLASSEXA wc = { sizeof(wc) };
+    wc.lpfnWndProc = wndProc;
+    wc.hInstance = inst;
+    wc.hIcon = LoadIconA( inst, MAKEINTRESOURCEA(1) );
+    wc.hIconSm = g_panel->smallIcon = (HICON)LoadImageA( inst, MAKEINTRESOURCEA(1), IMAGE_ICON,
+        GetSystemMetricsForDpi( SM_CXSMICON, GetDpiForSystem() ), GetSystemMetricsForDpi( SM_CYSMICON, GetDpiForSystem() ), LR_DEFAULTCOLOR );
+    wc.hCursor = LoadCursorA( NULL, (LPCSTR)IDC_ARROW );
+    wc.hbrBackground = CreateSolidBrush( GROUND );
+    wc.lpszClassName = PANEL_WINDOW_CLASS;
+    RegisterClassExA( &wc );
+    return CreateWindowExA( 0, PANEL_WINDOW_CLASS, "Slide Guide", STYLE, CW_USEDEFAULT, CW_USEDEFAULT, WIDTH, HEIGHT, NULL, NULL, inst, NULL );
+}
+
+static void panelThread( std::promise<HWND>* created )
+{
+    Panel* p = g_panel;
+    CoInitializeEx( NULL, COINIT_APARTMENTTHREADED );
+    // This thread only: a DPI aware process would move and resize everyone's overlays
+    SetThreadDpiAwarenessContext( DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 );
+    p->taskbarCreated = RegisterWindowMessageA( "TaskbarCreated" );
+
+    const HWND hwnd = createWindow();
+    p->hwnd = hwnd;
+    created->set_value( hwnd );
+    if( hwnd )
+    {
+        const SIZE s = windowSize( GetDpiForWindow( hwnd ) );
+        MONITORINFO mi = { sizeof(mi) };
+        GetMonitorInfoA( MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ), &mi );
+        SetWindowPos( hwnd, NULL, (mi.rcWork.left + mi.rcWork.right - s.cx) / 2, (mi.rcWork.top + mi.rcWork.bottom - s.cy) / 2, s.cx, s.cy, SWP_NOZORDER | SWP_NOACTIVATE );
+        addTrayIcon();
+        showWindow();
+
+        MSG msg;
+        while( GetMessageA( &msg, NULL, 0, 0 ) > 0 )
+        {
+            TranslateMessage( &msg );
+            DispatchMessageA( &msg );
+        }
+
+        // Let a web view that was still being created arrive, so its callback can close it
+        const ULONGLONG deadline = GetTickCount64() + 5000;
+        while( p->pending && GetTickCount64() < deadline )
+        {
+            MsgWaitForMultipleObjects( 0, NULL, FALSE, 100, QS_ALLINPUT );
+            while( PeekMessageA( &msg, NULL, 0, 0, PM_REMOVE ) )
+                DispatchMessageA( &msg );
+        }
+    }
+    CoUninitialize();
+}
+
+void panel_start()
+{
+    g_panel = new Panel();
+    std::promise<HWND> created;
+    std::future<HWND> hwnd = created.get_future();
+    g_panel->thread = std::thread( panelThread, &created );
+    if( !hwnd.get() )  // the thread has only created the window by then, nothing slow
+        printf( "Could not create the Slide Guide window. Overlays and hotkeys still work.\n" );
+}
+
+void panel_setState( const std::string& json )
+{
+    {
+        std::lock_guard<std::mutex> lock( g_panel->mutex );
+        g_panel->state = json;
+    }
+    if( g_panel->hwnd )
+        PostMessageA( g_panel->hwnd, WM_PANEL_STATE, 0, 0 );
+}
+
+bool panel_poll( std::string& json )
+{
+    std::lock_guard<std::mutex> lock( g_panel->mutex );
+    if( g_panel->commands.empty() )
+        return false;
+    json = g_panel->commands.front();
+    g_panel->commands.pop_front();
+    return true;
+}
+
+void panel_stop()
+{
+    if( g_panel->hwnd )
+        PostMessageA( g_panel->hwnd, WM_PANEL_QUIT, 0, 0 );
+
+    // Windows may send activation messages to our overlay windows while the panel closes, so keep
+    // answering sent messages until the thread is done
+    HANDLE thread = (HANDLE)g_panel->thread.native_handle();
+    while( MsgWaitForMultipleObjects( 1, &thread, FALSE, INFINITE, QS_SENDMESSAGE ) == WAIT_OBJECT_0 + 1 )
+    {
+        MSG msg;
+        PeekMessageA( &msg, NULL, 0, 0, PM_NOREMOVE );
+    }
+    g_panel->thread.join();
+    delete g_panel;
+    g_panel = nullptr;
+}
