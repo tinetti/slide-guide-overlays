@@ -1,0 +1,301 @@
+{
+  "projectName": "Stacked Teammates",
+  "slug": "stacked-teammates",
+  "date": "2026-12-24",
+  "status": "Approved",
+  "supersedes": null,
+  "gates": {
+    "dimensions": [
+      {
+        "key": "problem",
+        "label": "Problem Clarity",
+        "status": "ready",
+        "evidence": "OverlaySlipAngleRemote is a second window that has to be placed separately, returns false from canShowInVr(), and follows whichever teammate is driving instead of one the user picks."
+      },
+      {
+        "key": "goals",
+        "label": "Goal Definition",
+        "status": "ready",
+        "evidence": "The user chose one window, several teammates each with off/above/below, a menu button on the overlay, and the same choices in the management window; each is an observable change."
+      },
+      {
+        "key": "criteria",
+        "label": "Success Criteria",
+        "status": "ready",
+        "evidence": "Six criteria run through tests/sim-pc.sh and one is a local search; two are named judgment calls by John (docs, and an on-track walkthrough with the headset on)."
+      },
+      {
+        "key": "scope",
+        "label": "Scope Boundaries",
+        "status": "ready",
+        "evidence": "The user settled idle rows, own relayed data, the management window control, button visibility and build order; exclusions are listed with reasons."
+      },
+      {
+        "key": "consistency",
+        "label": "Consistency",
+        "status": "ready",
+        "evidence": "The conflict with the management window plan was raised, and the user chose to build this between its two phases."
+      }
+    ]
+  },
+  "problem": [
+    "Drivers who want to compare their slip trace with a teammate's have to line up two separate windows by hand. The Teammate overlay moves and resizes on its own, never appears in VR, and shows whoever is driving instead of the teammate the user wants.",
+    "Nothing on the overlay itself lets the user change this. Today it takes an edit to config.json."
+  ],
+  "goals": [
+    "From a menu button in the lower left corner of the user's own graph, the user can set each teammate, or their own relayed data, to Off, Above or Below in one trip through the menu.",
+    "Stacked teammates are drawn in the same window as the user's own graph, so they move, resize and appear in VR together.",
+    "Several teammates can be stacked at once, choices survive a restart, and a teammate can still be watched after leaving the car.",
+    "The management window offers the same choices, and the separate Teammate overlay no longer exists.",
+    "Overlays and telemetry keep running while the menu is open."
+  ],
+  "successCriteria": [
+    {
+      "criterion": "The current commit builds in Release x64 on the Sim PC",
+      "check": {
+        "cmd": "tests/sim-pc.sh build",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests pass: each row gets its own teammate's data; the menu lists teammates heard from, saved ones and the user; bad stack commands are rejected; saved lists read back with no blank entries; and for any stack, the user's own row keeps its place and size on the desktop and in VR, with VR height automatic or fixed, tilted and turned",
+      "check": {
+        "cmd": "tests/sim-pc.sh unit",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "With a simulated iRacing session on track and test packets from two teammates, stacking one above and one below makes the overlay three rows tall without moving the user's own row; each row's picture changes only when its own data does; turning both off restores the original size and position; and with someone stacked the overlay stays up when the session changes from on track to connected",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke stack",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "In the same simulated session, a real mouse click on the menu button opens the menu; choosing Below for a teammate saves it in config.json and it survives a restart; while the menu stays open, packets keep reaching the fake relay and a stacked row's picture keeps changing",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke menu",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Choosing Off, Above or Below in the management window changes config.json, and a choice made elsewhere shows up in the window",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke choices",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The management window's existing checks still pass",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke toggles && tests/sim-pc.sh smoke status && tests/sim-pc.sh smoke window && tests/sim-pc.sh installer",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "No code, project, installer or test file mentions the removed Teammate overlay",
+      "check": {
+        "cmd": "grep -rn OverlaySlipAngleRemote . --include='*.cpp' --include='*.h' --include='*.vcxproj' --include='*.filters' --include='*.html' --include='*.json' --include='*.ps1' --include='*.txt' --include='*.md' --exclude-dir=docs --exclude-dir=.worktrees; test $? -eq 1",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The user docs describe stacking and no longer mention a separate Teammate overlay or its switch",
+      "check": {
+        "judgment": "John reads README.md and installer/README.txt"
+      }
+    },
+    {
+      "criterion": "On track with a teammate online, John stacks them from the overlay menu, sees both rows on the desktop and in VR with his own graph in the same place and at the same size as before, and still sees the teammate after leaving the car",
+      "check": {
+        "judgment": "John does this walkthrough on the Sim PC with the headset on"
+      }
+    }
+  ],
+  "scope": {
+    "mvp": [
+      {
+        "item": "Stacked rows inside the user's own overlay, each with the teammate's name, computed with that teammate's car geometry",
+        "reason": "The core request"
+      },
+      {
+        "item": "Each row is as tall as the user's graph is today; the window and VR panel grow so the user's own graph doesn't move or shrink, and saved position and size always describe the user's own row",
+        "reason": "Changing the stack mid-session must not disturb the graph the driver relies on"
+      },
+      {
+        "item": "Menu button in the lower left of the user's own row, dimmed until the mouse is over it, opening a native menu with Off, Above and Below per teammate",
+        "reason": "The control the user asked for"
+      },
+      {
+        "item": "The menu lists teammates heard from this session, saved ones, and the user's own relayed data",
+        "reason": "Names aren't hardcoded, an offline teammate can still be turned off, and the user kept own data as a connection check"
+      },
+      {
+        "item": "Idle or offline teammates keep their row, with a dimmed name and a flat line",
+        "reason": "User choice: the overlay never changes size by itself"
+      },
+      {
+        "item": "While someone is stacked, the overlay stays up whenever iRacing is connected",
+        "reason": "Keeps the ability to watch a teammate's stint from outside the car"
+      },
+      {
+        "item": "Same Off, Above and Below choices in the management window, replacing the Teammate switch",
+        "reason": "Works before the user is on track, when there is no overlay to click"
+      },
+      {
+        "item": "Remove the separate Teammate overlay from the app, the per-person installers and the docs",
+        "reason": "This feature replaces it"
+      },
+      {
+        "item": "Fix Config::getStringVec, which returns a blank entry for every real one",
+        "reason": "Small existing bug found on the way; it also puts blank names in General.team_vars"
+      },
+      {
+        "item": "Update the management window's phase 2 plan where it refers to the removed overlay",
+        "reason": "That phase is built next and would otherwise bring it back"
+      },
+      {
+        "item": "Simulated iRacing session in the smoke tests, with window capture and real mouse clicks",
+        "reason": "The test runner won't run beside iRacing, and without a session there is no overlay to test"
+      }
+    ],
+    "outOfScope": [
+      {
+        "item": "Using the menu inside VR",
+        "reason": "The VR panel is a picture with no input; choices made on the desktop do show there"
+      },
+      {
+        "item": "Drawing teammates over the user's own graph",
+        "reason": "The request is stacking"
+      },
+      {
+        "item": "Different sizes, colors or scroll speeds per row",
+        "reason": "Not requested; matching rows are easier to compare"
+      },
+      {
+        "item": "Relay or packet format changes",
+        "reason": "The relay already sends every teammate's data to everyone"
+      },
+      {
+        "item": "Carrying over the old Teammate overlay's on/off setting",
+        "reason": "It never named a teammate, so there is nobody to stack; the user picks once from the menu"
+      },
+      {
+        "item": "Moving the overlay when a row above would run off the top of the screen",
+        "reason": "The user's own graph must not move by itself; the user can drag the overlay down or choose Below, and the README says so"
+      }
+    ],
+    "future": [
+      "Hotkeys for changing the stack, only if people need to change it with the headset on"
+    ],
+    "full": [],
+    "stretch": []
+  },
+  "decisions": [
+    {
+      "decision": "Draw stacked teammates in the user's own overlay window",
+      "rejected": "Two windows snapped together",
+      "reason": "Only one overlay can publish to VR, and one window can't drift apart"
+    },
+    {
+      "decision": "Several teammates, each with their own setting",
+      "rejected": "One teammate at a time",
+      "reason": "User choice, matching the per-name menu in the request"
+    },
+    {
+      "decision": "Keep the overlay up outside the car while someone is stacked",
+      "rejected": "Hide it with the user's own graph",
+      "reason": "Would remove the ability to watch a teammate's stint"
+    },
+    {
+      "decision": "Build between the management window's phases 1 and 2",
+      "rejected": "After it is finished, or before it",
+      "reason": "Reuses its test runner and window without building phase 2 features for an overlay that is going away"
+    },
+    {
+      "decision": "Idle teammates keep a flat row",
+      "rejected": "Shrink the overlay until they drive",
+      "reason": "The overlay shouldn't change size by itself during a race"
+    },
+    {
+      "decision": "Keep the user's own relayed data as a menu entry",
+      "rejected": "Drop it",
+      "reason": "User wants to check the connection without a teammate online"
+    },
+    {
+      "decision": "Same choices in the management window",
+      "rejected": "Remove the Teammate switch and offer nothing there",
+      "reason": "The overlay isn't on screen until the user is on track"
+    },
+    {
+      "decision": "Menu button always visible, dimmed",
+      "rejected": "Only on mouse-over",
+      "reason": "Easier for a new user to find; the cost is a faint icon in VR"
+    },
+    {
+      "decision": "Save one position per teammate, with rows in name order",
+      "rejected": "Separate above and below lists",
+      "reason": "Critic: two lists allow a teammate to be in both, and need extra rules to prevent it"
+    },
+    {
+      "decision": "Tests simulate an iRacing session through its shared memory, proven before anything else is built",
+      "rejected": "Assume an overlay is on screen during tests, or add a test-only switch to the app",
+      "reason": "Critic blocker: no overlay exists with iRacing closed; a switch in the app would skip the real rules"
+    },
+    {
+      "decision": "Remove the separate overlay in phase 2, together with its switch",
+      "rejected": "Remove it in phase 1",
+      "reason": "Critic: phase 1 would leave a switch that does nothing and break existing checks"
+    },
+    {
+      "decision": "Open the menu on the management window's thread and send the choice back through its command queue",
+      "rejected": "Open it from the main loop",
+      "reason": "Critic: a native menu blocks the thread it runs on, which would freeze overlays and telemetry"
+    },
+    {
+      "decision": "Stack offsets are calculated from the user's own row and never saved",
+      "rejected": "Save the full window size as today",
+      "reason": "Critic: a stacked height would be saved as the base size, and a fixed VR height would squash the graph"
+    }
+  ],
+  "execution": {
+    "strategy": "Sequential",
+    "phases": [
+      {
+        "title": "Management window phase 1 is committed",
+        "kind": "gate",
+        "blocking": true,
+        "notes": "Its session stops before phase 2. Bring its commits into feat/stacked-teammates."
+      },
+      {
+        "title": "Stacked rows",
+        "risk": "high",
+        "blocking": true,
+        "prereqs": [
+          "Management window phase 1 is committed"
+        ],
+        "specPath": "docs/ideation/stacked-teammates/spec-phase-1.md",
+        "notes": "Simulated iRacing session first; stop and report if it can't be made to work. Then rows driven by config.json and window and VR sizing. The old overlay still exists after this phase."
+      },
+      {
+        "title": "Menu and window controls",
+        "risk": "medium",
+        "blocking": true,
+        "prereqs": [
+          "Stacked rows"
+        ],
+        "specPath": "docs/ideation/stacked-teammates/spec-phase-2.md",
+        "notes": "Overlay menu, management window choices, removal of the separate overlay with its switch and tests, installers, docs, and updates to the management window's phase 2 plan."
+      },
+      {
+        "title": "John's walkthrough",
+        "kind": "gate",
+        "prereqs": [
+          "Menu and window controls"
+        ],
+        "notes": "On track with a teammate online and the headset on."
+      }
+    ]
+  },
+  "branch": "feat/stacked-teammates"
+}
