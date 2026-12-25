@@ -84,6 +84,8 @@ _Carried from the contract; consult before making gap decisions._
 4. `smoke` runs `smoke.ps1` in John's desktop session: SSH processes run outside it. Register a temporary scheduled task with an `Interactive` logon principal, run it, wait with a timeout (120 s), read a result file, unregister it.
 5. Exit non-zero on SSH failure, build failure, timeout, or a missing result file. Fail with a plain message if nobody is logged in, `iRacingSim*` is running, or `slide-guide-overlays` is already running. **Never stop a process the script did not start.**
 
+   John may be logged in over Remote Desktop, where `Win32_ComputerSystem.UserName` is empty. Detect the login with `quser` (an `Active` session for john) instead, and run the task in that session. Report a `Disc` session as "Remote Desktop is disconnected", because window capture doesn't work there.
+
 Remote quoting is fragile: copy `.ps1` files over and run `powershell -NoProfile -ExecutionPolicy Bypass -File ... < /dev/null`. No `&&` in PowerShell 5.1. Keep `.ps1` files ASCII-only.
 
 `smoke.ps1` starts the exe with a new temp working directory holding a seeded `config.json` (a writable working directory keeps the app out of `%APPDATA%`, `main.cpp:156`). It sets `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333 --remote-allow-origins=*`, then drives the page over the DevTools protocol (`ClientWebSocket`, `Runtime.evaluate`, `element.click()`).
