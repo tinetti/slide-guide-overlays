@@ -1,4 +1,4 @@
 {
-  "General": { "team_name": "John", "relay_host": "192.168.5.100" },
+  "General": { "team_name": "Johnny", "relay_host": "192.168.5.100" },
   "OverlaySlipAngleRemote": { "enabled": true }
 }
