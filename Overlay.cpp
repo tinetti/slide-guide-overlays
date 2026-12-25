@@ -39,9 +39,9 @@ static LRESULT CALLBACK windowProc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
 {
     Overlay* o = (Overlay*)GetWindowLongPtr( hwnd, GWLP_USERDATA );
 
-    if( o && msg == WM_LBUTTONUP && o->isButton( GET_X_LPARAM( lparam ), GET_Y_LPARAM( lparam ) ) )
+    if( o && (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP) && o->isButton( GET_X_LPARAM( lparam ), GET_Y_LPARAM( lparam ) ) )
     {
-        o->onButton();
+        o->onButton( msg == WM_LBUTTONDOWN );
         return 0;
     }
 

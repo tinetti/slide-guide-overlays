@@ -124,6 +124,13 @@ public static class Win
         foreach (int p in px) { int r = p >> 16 & 255, b = p & 255; if (front ? r > 150 && b < 80 : b > 150 && r < 100) n++; }
         return n;
     }
+    // White or gray pixels, as in a name, between two lines of a capture
+    public static int CountText(int[] px, int width, int top, int bottom)
+    {
+        int n = 0;
+        for (int i = top * width; i < bottom * width; i++) { int r = px[i] >> 16 & 255, g = px[i] >> 8 & 255, b = px[i] & 255; if (r > 90 && Math.Abs(r - g) < 12 && Math.Abs(g - b) < 12) n++; }
+        return n;
+    }
     public static int CountDifferent(int[] a, int[] b)
     {
         int n = Math.Abs(a.Length - b.Length);
@@ -839,6 +846,14 @@ function Test-Stack {
         Assert ((Get-Setting $Mine 'window_size_y') -eq 150) 'and the saved height too'
         Switch-Move 'Move & resize'
 
+        $long = 'Maximilian von und zu Habsburg-L'  # 32 characters, the longest name there is
+        $relay.Drive($long, 0)
+        Set-Stack @{ $long = 'above'; $b = 'below' }
+        Start-Sleep -Milliseconds 1500
+        $px = [Win]::Capture((Get-VisibleOverlays $p)[0])
+        Assert ([Win]::CountText($px, 240, 8, 32) -gt 50) 'a long name is shown'
+        Assert ([Win]::CountText($px, 240, 34, 110) -eq 0) 'and does not wrap over the graph'
+
         $sim.SetOnTrack($true)
         Wait-Text 'status' 'On track' 3
         Set-Stack $null
@@ -902,6 +917,7 @@ function Test-Menu {
         $menu = Open-Menu $p 1
         $items = [Win]::MenuItems($menu)
         Assert (($items -join '|') -ceq "Stack Bert|$oddItem|Stack my relayed data") "the menu lists everyone ($($items -join '|'))"
+        Assert ([Win]::GetForegroundWindow() -ne (Get-Panel $p)) 'the Slide Guide window stays behind the game'
         $before = $relay.Received
         $clock = [Diagnostics.Stopwatch]::StartNew()
         Start-Sleep -Milliseconds 1000
@@ -937,12 +953,18 @@ function Test-Menu {
         [Win]::Escape()
         Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'Esc closes the menu'
         Wait-Until { [Win]::GetForegroundWindow() -eq $iracing.Hwnd } 2 'and iRacing gets the focus back'
+        $menu = Open-Menu $p 2
+        [Win]::ClickIn((Get-VisibleOverlays $p)[0], 9, 331)  # the menu opened at the mouse and covers the rest of the button
+        Wait-Until { (Get-Menus $p) -notcontains $menu } 3 'clicking the button again closes the menu'
+        Start-Sleep -Milliseconds 500
+        Assert ((Get-Menus $p).Count -eq 0) 'and does not open it again'
         [void](Open-Menu $p 2)
         [Win]::ClickIn($other.Hwnd, 75, 50)
         Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'a click on another program closes the menu'
         Start-Sleep -Milliseconds 500
         Assert ([Win]::GetForegroundWindow() -eq $other.Hwnd) 'and that program keeps the focus'
         Assert ((Get-Content -Raw -Encoding UTF8 $Config) -ceq $saved) 'neither changes the settings'
+        Assert (-not (Select-String -Path $AppLog -SimpleMatch 'window: could not' -Quiet)) 'closing a menu is not logged as a failure'
 
         [Win]::PostHotkey((Get-VisibleOverlays $p)[0], 0)  # Hotkey::UiEdit
         Start-Sleep -Milliseconds 500
@@ -1011,6 +1033,12 @@ function Test-Choices {
         Assert ((Invoke-Page "document.activeElement.value + document.activeElement.name") -eq 'abovestack0') 'the focus stays on the choice'
         Set-Choice 1 'off'
         Wait-Until { (Get-Choices) -ceq "Bert=above|$odd=off|My relayed data=off" } 3 'a teammate never heard from is gone once switched off'
+
+        Set-Choice 2 'below'
+        Wait-Until { (Get-Setting 'StackedTeammates' 'Smoke Driver') -eq 'below' } 3 'my own data is stacked'
+        Set-Control 'name' 'New Name'
+        Wait-Until { (Get-Setting 'StackedTeammates' 'New Name') -eq 'below' } 5 'my row follows my new name'
+        Wait-Until { (Get-Choices) -ceq "Bert=above|$odd=off|My relayed data=below" } 3 'and leaves nothing under the old one'
 
         [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'stack', name: 'Bert', pos: 'left' })")
         Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command' -Quiet } 3 'an invalid position is logged'

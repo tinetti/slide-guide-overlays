@@ -21,6 +21,9 @@ bool panel_poll( std::string& json );            // main thread: next command fr
 struct StackMenuItem { std::string name, label, pos; };
 void panel_showStackMenu( const std::vector<StackMenuItem>& items );  // main thread: opens it at the mouse; returns at once
 
+// Main thread, while handling a mouse button press: whether that press (also) closed an open menu
+bool panel_closedMenuWithClick();
+
 void giveFocusToIracing();                       // any thread
 
 void panel_stop();                               // close the window, remove the tray icon, join

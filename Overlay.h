@@ -59,7 +59,7 @@ class Overlay
 
         // A button drawn by the overlay, in client coordinates. It works in and outside of Move & resize.
         virtual bool    isButton( int x, int y ) const { return false; }
-        virtual void    onButton() {}
+        virtual void    onButton( bool down ) {}  // pressed or released on it
 
         void            setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindowPos=true );
         void            saveWindowPosAndSize();  // saves the main row, not the rows stacked around it

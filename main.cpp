@@ -338,6 +338,8 @@ int main()
 
     panel_start();
 
+    std::string myName;  // last known
+
     while( !quit )
     {
         ConnectionStatus prevStatus       = status;
@@ -355,6 +357,22 @@ int main()
 
             // Which overlays may show depends on the connection
             handleConfigChange( overlays, status, uiEdit );
+        }
+
+        // My own row is saved under my name, so it moves along when that changes
+        const std::string newName = team_myName();
+        if( !newName.empty() && newName != myName )
+        {
+            const auto stacked = g_cfg.getStringMap( "StackedTeammates" );
+            const auto mine = stacked.find( myName );
+            if( !myName.empty() && mine != stacked.end() )
+            {
+                g_cfg.remove( "StackedTeammates", myName );
+                g_cfg.setString( "StackedTeammates", newName, mine->second );
+                g_cfg.save();
+                handleConfigChange( overlays, status, uiEdit );
+            }
+            myName = newName;
         }
 
         if( ir_session.sessionType != prevSessionType )

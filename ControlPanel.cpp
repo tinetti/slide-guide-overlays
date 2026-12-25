@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <atomic>
 #include <deque>
 #include <future>
 #include <mutex>
@@ -43,6 +44,8 @@ namespace
         std::deque<std::string> commands;
         std::vector<StackMenuItem> stackItems;
         HWND                    hwnd = NULL;     // set before panel_start() returns
+        std::atomic<bool>       menuOpen = false;
+        std::atomic<ULONGLONG>  menuClosedAt = 0;    // GetTickCount64()
 
         // Window thread only
         UINT                    taskbarCreated = 0;
@@ -55,7 +58,7 @@ namespace
         bool                    loaded = false;  // page is ready for messages
         bool                    recreated = false;
         bool                    failedBoxOpen = false;
-        bool                    menuOpen = false;
+        HWND                    menuOwner = NULL;    // never shown, see showStackMenu()
     };
     Panel* g_panel = nullptr;
 }
@@ -351,13 +354,17 @@ static void addTrayIcon()
 }
 
 // Returns the id of the chosen item, or 0. Messages for wndProc keep arriving while the menu is open.
-static int trackMenu( HMENU menu, int x, int y )
+static int trackMenu( HWND owner, HMENU menu, int x, int y )
 {
-    const HWND hwnd = g_panel->hwnd;
-    SetForegroundWindow( hwnd );  // or the menu wouldn't close on a click elsewhere
+    SetForegroundWindow( owner );  // or the menu wouldn't close on a click elsewhere
     g_panel->menuOpen = true;
-    const int cmd = TrackPopupMenu( menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, hwnd, NULL );
+    SetLastError( 0 );
+    const int cmd = TrackPopupMenu( menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, owner, NULL );
+    const DWORD error = cmd ? 0 : GetLastError();  // 0 without an error: closed without a choice
+    g_panel->menuClosedAt = GetTickCount64();      // before menuOpen, for panel_closedMenuWithClick()
     g_panel->menuOpen = false;
+    if( error )
+        printf( "window: could not show a menu (error %u)\n", (unsigned)error );
     DestroyMenu( menu );  // and its submenus
     return cmd;
 }
@@ -370,7 +377,7 @@ static void showTrayMenu( int x, int y )
     AppendMenuA( menu, MF_STRING, 1, "Open Slide Guide" );
     AppendMenuA( menu, MF_STRING, 2, "Exit" );
     SetMenuDefaultItem( menu, 1, FALSE );
-    const int cmd = trackMenu( menu, x, y );
+    const int cmd = trackMenu( g_panel->hwnd, menu, x, y );
     if( cmd == 1 )
         showWindow();
     else if( cmd == 2 )
@@ -414,6 +421,11 @@ static void showStackMenu()
             continue;
         }
         HMENU sub = CreatePopupMenu();
+        if( !sub )
+        {
+            printf( "window: could not create a teammate's submenu (error %u)\n", (unsigned)GetLastError() );
+            continue;
+        }
         const UINT first = 1 + 3 * (UINT)i;
         for( UINT k = 0; k < 3; ++k )
         {
@@ -427,7 +439,8 @@ static void showStackMenu()
     // Read here: this thread is DPI aware and the overlay's isn't
     POINT pt = {};
     GetCursorPos( &pt );
-    const int cmd = trackMenu( menu, pt.x, pt.y );
+    // Not owned by the Slide Guide window: a menu's owner comes to the front, which would cover iRacing
+    const int cmd = trackMenu( g_panel->menuOwner, menu, pt.x, pt.y );
     if( cmd > 0 )
         queueCommand( stackCommandJson( items[(cmd - 1) / 3].name, POS[(cmd - 1) % 3] ) );
 
@@ -495,6 +508,9 @@ static LRESULT CALLBACK wndProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_PANEL_STACK:
         showStackMenu();
         return 0;
+    case WM_CANCELMODE:
+        EndMenu();  // whichever window owns it
+        break;
     case WM_PANEL_QUIT:
         closeWebView();
         DestroyWindow( hwnd );
@@ -554,6 +570,7 @@ static void panelThread( std::promise<HWND>* created )
 
     const HWND hwnd = createWindow();
     p->hwnd = hwnd;
+    p->menuOwner = CreateWindowExA( WS_EX_TOOLWINDOW, "Static", "", WS_POPUP, 0, 0, 0, 0, NULL, NULL, NULL, NULL );
     created->set_value( hwnd );
     if( hwnd )
     {
@@ -611,6 +628,14 @@ void panel_showStackMenu( const std::vector<StackMenuItem>& items )
     }
     if( g_panel->hwnd )
         PostMessageA( g_panel->hwnd, WM_PANEL_STACK, 0, 0 );
+}
+
+bool panel_closedMenuWithClick()
+{
+    if( g_panel->menuOpen )
+        return true;
+    const DWORD age = GetTickCount() - (DWORD)GetMessageTime();
+    return g_panel->menuClosedAt && GetTickCount64() - age <= g_panel->menuClosedAt;
 }
 
 bool panel_poll( std::string& json )

@@ -67,8 +67,14 @@ public:
     }
 
     // The menu to stack teammates
-    virtual void onButton()
+    virtual void onButton( bool down )
     {
+        if( down )
+            m_buttonPressed = !panel_closedMenuWithClick();  // a click on the button also closes its menu
+        if( down || !m_buttonPressed )
+            return;
+        m_buttonPressed = false;
+
         std::vector<StackMenuItem> items;
         for( const StackEntry& e : stackEntries( team_names(), g_cfg.getStringMap( "StackedTeammates" ), team_myName() ) )
             items.push_back( { e.name, e.me ? "Stack my relayed data" : "Stack " + e.name, e.pos } );
@@ -124,8 +130,19 @@ protected:
     // Returns the height used.
     float drawNetworkHeader( IDWriteTextFormat* fmt, const std::string& label, float opacity )
     {
+        // On one line, with the background as wide as the name needs
+        wchar_t text[256];
+        const int len = MultiByteToWideChar( CP_UTF8, 0, label.c_str(), -1, text, 256 );
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        DWRITE_TEXT_METRICS metrics = {};
+        if( len > 1 && SUCCEEDED( m_dwriteFactory->CreateTextLayout( text, len - 1, fmt, 210, 20, &layout ) ) )
+        {
+            layout->SetWordWrapping( DWRITE_WORD_WRAPPING_NO_WRAP );
+            layout->GetMetrics( &metrics );
+        }
+
         m_brush->SetColor( COLOR_TEXT_BACKGROUND );
-        m_renderTarget->FillRectangle( D2D1::RectF( 5, 5, 255, 33 ), m_brush.Get() );
+        m_renderTarget->FillRectangle( D2D1::RectF( 5, 5, std::max( 255.0f, 45 + metrics.width ), 33 ), m_brush.Get() );
 
         m_brush->SetColor( float4(1, 1, 1, opacity) );
         const float2 top(19, 12), left(12, 26), right(26, 26);
@@ -134,7 +151,8 @@ protected:
         for( const float2& node : { top, left, right } )
             m_renderTarget->FillEllipse( D2D1::Ellipse( node, 3.5f, 3.5f ), m_brush.Get() );
 
-        drawText( label.c_str(), fmt, float2(40, 9), float2(210, 20) );
+        if( layout )
+            m_renderTarget->DrawTextLayout( float2(40, 9), layout.Get(), m_brush.Get() );
         return 28.0f;
     }
 
@@ -558,6 +576,7 @@ protected:
     std::vector<std::string> m_aboveNames; // Stacked teammates, top to bottom
     std::vector<std::string> m_belowNames;
     float m_scrollSpeed = DEFAULT_SCROLL_SPEED; // Pixels per frame
+    bool m_buttonPressed = false;
 
     // Create filled geometry for understeer (red) or oversteer (green)
     void createBalanceFillPath(const Trace& t,
