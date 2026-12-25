@@ -53,7 +53,7 @@ Note: Front slip angle subtracts the steering angle because the front wheels are
 - **Cyan/Blue line**: Rear axle slip angle
 - **Gray center line**: Zero slip angle
 - **Light red zones**: High slip angle warning areas
-- **Top-left text**: Current numeric values
+- **Top-left text**: Current numeric values (hidden by default; set `show_readout` to `true`)
   - `F: +3.2°` - Front slip angle
   - `R: +5.8°` - Rear slip angle
   - `Oversteer/Understeer/Neutral` - Balance indicator
@@ -117,7 +117,7 @@ Edit `config.json`:
     "max_angle_deg": 15.0,
     "warning_threshold": 0.7,
     "show_warning_zones": true,
-    "show_current_values": true,
+    "show_readout": false,          // Current numeric values, top left
     "show_balance_indicator": true  // Shows "Understeer/Oversteer/Neutral"
 }
 ```

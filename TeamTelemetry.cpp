@@ -247,13 +247,36 @@ std::string teamWireName( const std::string& cp1252 )
     return cutToWireLimit( out );
 }
 
+static bool isDriving( const Peer& p, double now )
+{
+    return p.last.driving && now - p.lastSeen < 1.0;
+}
+
 const Peer* drivingPeer( const PeerTable& peers, double now )
 {
     const Peer* best = NULL;
     for( const auto& kv : peers )
-        if( kv.second.last.driving && now - kv.second.lastSeen < 1.0 && (!best || kv.second.lastSeen > best->lastSeen) )
+        if( isDriving( kv.second, now ) && (!best || kv.second.lastSeen > best->lastSeen) )
             best = &kv.second;
     return best;
+}
+
+bool echoAccept( std::deque<Packet>& sent, const Packet& echo, Peer& self, double now )
+{
+    while( !sent.empty() && sent.front().seq < echo.seq )
+        sent.pop_front();
+    if( sent.empty() || sent.front().seq != echo.seq )
+        return false;
+    self.last = sent.front();
+    self.lastSeen = now;
+    sent.pop_front();
+    return true;
+}
+
+const Peer* viewedPeer( const PeerTable& peers, const Peer& self, double now )
+{
+    const Peer* mate = drivingPeer( peers, now );
+    return mate ? mate : isDriving( self, now ) ? &self : NULL;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -282,6 +305,8 @@ namespace
     std::vector<TeamVar>    g_vars;
     bool                    g_droppedWarned = false;
     PeerTable               g_peers;
+    std::deque<Packet>      g_unechoed;     // sent, echo not received yet
+    Peer                    g_self;         // my own telemetry as echoed by the relay
     std::string             g_myName;
     std::string             g_nameOverride;
     uint64_t                g_seq = 0;
@@ -401,6 +426,8 @@ void team_shutdown()
     g_host.clear();
     g_resolved = false;
     g_peers.clear();
+    g_unechoed.clear();
+    g_self = Peer();
 }
 
 // shortcut: getaddrinfo blocks the main loop while it runs (fast when cached or for an IP literal); move it to a thread if slow DNS ever shows up as stutter.
@@ -456,6 +483,8 @@ static void receive( double now )
             const uint64_t us = nowUs();
             if( p.echo && p.ts && p.ts <= us )
                 g_rttMs.push_back( (us - p.ts) / 1000.0f );
+            if( p.echo )
+                echoAccept( g_unechoed, p, g_self, now );
         }
         else if( !p.echo )
             peerAccept( g_peers, p, now );
@@ -504,8 +533,14 @@ static void sendPacket( bool driving )
         g_droppedWarned = true;
     }
 
-    if( !d.empty() && sendto( g_sock, d.data(), (int)d.size(), 0, (const sockaddr*)&g_addr, sizeof(g_addr) ) != SOCKET_ERROR && driving )
-        g_sent++;
+    if( !d.empty() && sendto( g_sock, d.data(), (int)d.size(), 0, (const sockaddr*)&g_addr, sizeof(g_addr) ) != SOCKET_ERROR )
+    {
+        if( driving )
+            g_sent++;
+        g_unechoed.push_back( p );
+        if( g_unechoed.size() > 100 )  // 5 s at 20 Hz; bounds it while the relay is unreachable
+            g_unechoed.pop_front();
+    }
 }
 
 static void printStats( bool driving, double now )
@@ -588,9 +623,9 @@ void team_tick( ConnectionStatus status )
     printStats( driving, now );
 }
 
-bool team_drivingTeammate( SlipInputs& in, SlipGeom& geom, std::string& name )
+bool team_viewedDriver( SlipInputs& in, SlipGeom& geom, std::string& name )
 {
-    const Peer* p = drivingPeer( g_peers, nowSec() );
+    const Peer* p = viewedPeer( g_peers, g_self, nowSec() );
     if( !p )
     {
         name.clear();

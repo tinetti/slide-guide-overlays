@@ -86,7 +86,7 @@ magick $t/{16,20,24,32,40,48,64,128,256}.png icon/app.ico
 Each overlay is a class inheriting from `Overlay`:
 
 - **OverlaySlipAngleFrontRear.h** - Front and rear axle slip angles for understeer/oversteer analysis (header-only). Its inputs come from the virtual `readInputs(SlipInputs&, SlipGeom&)` (irsdk vars plus its own geometry config by default; returning false draws a neutral sample)
-- **OverlaySlipAngleRemote.h** - The same overlay fed by the teammate currently driving, via the team relay (below), computed with their geometry and labelled with their name. Config section `OverlaySlipAngleRemote`; `enabled` defaults to false (`Overlay::enabledByDefault()`); can be enabled while not driving; never shown in VR
+- **OverlaySlipAngleRemote.h** - The same overlay fed by the teammate currently driving, via the team relay (below), computed with their geometry. When no teammate is driving it shows this PC's own telemetry as echoed by the relay (the echo carries only `seq`, so `echoAccept()` matches it to the packet that was sent). A network icon plus the driver's name in the upper left (`drawHeader()`) tells it apart from the local overlay. Config section `OverlaySlipAngleRemote`; `enabled` defaults to false (`Overlay::enabledByDefault()`); can be enabled while not driving; never shown in VR
 - **OverlayDebug.h/.cpp** - Debug overlay (only instantiated in Debug builds); also defines `dbg()`, so it must stay in the build
 
 Overlays use Direct2D for rendering.
