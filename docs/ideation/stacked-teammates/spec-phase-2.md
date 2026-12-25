@@ -21,7 +21,7 @@ _Carried from the contract; consult before making gap decisions._
 - **Keep the user's own relayed data as a menu entry** - rejected: drop it. The user wants to check the connection without a teammate online.
 - **Save one position per teammate** - rejected: separate above and below lists.
 - **Remove the separate overlay in this phase, together with its switch** - rejected: remove it in phase 1.
-- **Build between the management window's phases 1 and 2** - rejected: after it, or before it. Its phase 2 plan therefore needs updating here.
+- **Build between the management window's phases 1 and 2** - rejected: after it, or before it. Overtaken: its phase 2 was finished first, so this phase changes that code instead of its plan.
 
 ## Feedback Strategy
 
@@ -57,10 +57,11 @@ _Carried from the contract; consult before making gap decisions._
 | `README.md` | Same, including what happens near the top of the screen |
 | `CLAUDE.md` | Stack settings, row rule, menu thread, removed overlay |
 | `tests/telemetry_tests.cpp` | New command and state tests; drop tests of removed functions |
-| `tests/smoke.ps1` | Cases `menu` and `choices`; update `toggles`, `status`, `window` |
+| `tests/smoke.ps1` | Cases `menu` and `choices`; update `toggles`, `status`, `window`, `settings`, `move` |
 | `tests/sim-pc.sh` | Accept the new cases |
-| `tests/sim-pc.ps1` | Accept the new cases |
-| `docs/ideation/management-window/spec-phase-2.md` | Remove work for the deleted overlay |
+| `tests/sim-pc.ps1` | Accept the new cases; drop the Teammate switch cases in the installer test |
+| `installer/setup.ps1` | Drop the rule that keeps an existing Teammate switch |
+| `installer/build-installer.ps1` | Update the comment about that rule |
 
 ### Deleted Files
 
@@ -128,17 +129,15 @@ void panel_showStackMenu( const std::vector<StackMenuItem>& items );  // main th
 - **Experiment**: 0, 1 and 5 teammates; a 32-character name; keyboard only.
 - **Check command**: `tests/sim-pc.sh smoke choices`
 
-### Management window plan
+### Management window features already built
 
-In `docs/ideation/management-window/spec-phase-2.md`:
+The management window's phase 2 is finished, so its code changes here instead of its plan. Leave `docs/ideation/management-window/` alone: it records what was built.
 
-1. Remove the "Sample" header work in `OverlaySlipAngleRemote.h`. In Move & resize, stacked rows without live data show the sample too.
-2. `scrollSpeed` sets only the user's overlay; all rows use it.
-3. `setup.ps1` keeps an existing team name; there is no Teammate switch to keep.
-4. `smoke move` covers one overlay window with a stacked row, not two windows.
-5. Settings rows go below the Teammates group.
-
-Tell John the management window's contract still says "both overlays" in places. Don't edit that approved contract here.
+1. The "Sample" label goes away with `OverlaySlipAngleRemote.h`. Stacked rows already show sample data in Move & resize (phase 1).
+2. `PanelCommand::ScrollSpeed` in `main.cpp` sets only `OverlaySlipAngleFrontRear`; all rows use it.
+3. `Merge-Overrides` in `installer/setup.ps1` drops the `OverlaySlipAngleRemote.enabled` exception, and `tests/sim-pc.ps1` its test cases for it. Keep the `team_name` rule and its tests. Update the comments there and in `installer/build-installer.ps1`.
+4. `smoke move` covers one overlay window with a stacked row, not two windows. `smoke settings` drops the old overlay's section.
+5. The Teammates group goes where the Teammate switch is now, above the settings rows. The page must still fit its window or scroll with several teammates.
 
 ## Testing Requirements
 
@@ -154,11 +153,11 @@ Use a made-up overlay name in the "unknown overlay" test; the contract's search 
 
 | Test File | Coverage |
 | --- | --- |
-| `tests/smoke.ps1` | Cases `menu`, `choices`, and updated `toggles`, `status`, `window` |
+| `tests/smoke.ps1` | Cases `menu`, `choices`, and updated `toggles`, `status`, `window`, `settings`, `move` |
 
 - **menu**: on track in the simulated session, with a fake teammate sending changing data. Click the button with real mouse input and wait for a `#32768` window. While it is open for 3 s, count packets at the fake relay (at least 40 at 20 a second) and check that a stacked row's picture keeps changing. Choose Below by clicking the item (`GetMenuItemRect`, from a DPI-aware thread). Assert `config.json`, the window height, and that it survives a restart. Repeat with Off.
 - **choices**: click each radio button and wait for `config.json`; edit `config.json` and wait for the page.
-- **toggles**, **status**, **window**: drop the old overlay; keep every other assertion.
+- **toggles**, **status**, **window**, **settings**, **move**: drop the old overlay; keep every other assertion.
 
 ### Manual Testing
 
@@ -195,6 +194,8 @@ tests/sim-pc.sh smoke choices
 tests/sim-pc.sh smoke toggles
 tests/sim-pc.sh smoke status
 tests/sim-pc.sh smoke window
+tests/sim-pc.sh smoke settings
+tests/sim-pc.sh smoke move
 tests/sim-pc.sh installer
 ```
 
@@ -203,4 +204,4 @@ There is no linter or CI in this repo. The phase commit body must include `docs/
 ## Rollout Considerations
 
 - **Rollback plan**: revert the branch.
-- **After this phase**: rebuild the per-person installers, then John's walkthrough. The management window's phase 2 can start.
+- **After this phase**: rebuild the per-person installers, then John's walkthrough.

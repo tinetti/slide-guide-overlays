@@ -7,7 +7,7 @@
 
 The user's slip overlay (`OverlaySlipAngleFrontRear`) draws extra rows above and below its own graph, one per stacked teammate, in the same window. In this phase the stack is set by editing `config.json`; phase 2 adds the menus.
 
-Prerequisite: the management window's phase 1 commits (branch `feat/management-window`) are in this branch. They provide `tests/sim-pc.sh`, `tests/smoke.ps1`, `ControlPanel` and `PanelMessages`. Read the committed versions: they were still changing when this was written.
+Prerequisite: the whole management window (branch `feat/management-window`, PR #9, both of its phases) is in this branch. It provides `tests/sim-pc.sh`, `tests/smoke.ps1`, `ControlPanel`, `PanelMessages`, `Config::setString`, and moving sample data in Move & resize (`sampleSlipInputs`, `m_showingSample`). This spec was first written before its phase 2 existed and corrected on 2026-12-25; line numbers may have moved, so read the committed code.
 
 **Order matters.** Build the simulated iRacing session in the smoke tests first and prove it brings up the overlay in today's app. If it can't be made to work, stop and report: `smoke stack` and `smoke menu` both depend on it.
 
@@ -55,7 +55,7 @@ _Carried from the contract; consult before making gap decisions._
 | `Overlay.cpp` | Use `StackLayout.h` when placing, saving and publishing |
 | `TeamTelemetry.h` | `peerByName`, `team_driver`, `team_names` |
 | `TeamTelemetry.cpp` | Define them |
-| `Config.h` | `getStringMap`, `setString`, `remove` |
+| `Config.h` | `getStringMap`, `remove` (`setString` already exists) |
 | `Config.cpp` | Define them; fix `getStringVec` |
 | `iron.vcxproj` | Add the header |
 | `iron.vcxproj.filters` | Add the header |
@@ -148,7 +148,8 @@ std::vector<std::string> team_names();   // heard from this session, plus my own
 5. Draw a thin line between rows in the centerline color.
 6. The stack is read in `onConfigChanged`, not every frame. `getStack` must also be right before that call, because `configChanged` places the window first: read the stack from `g_cfg` there.
 7. `canEnableWhileNotDriving()` returns true while anyone is stacked. The `enabled` setting still hides everything.
-8. When the car isn't on track, `readInputs` returns false so the user's own row is flat. Use the DRIVING rule from `ir_tick()` (`iracing.cpp:569`): both `ir_IsOnTrack` and `ir_IsOnTrackCar`.
+8. Keep the sample data in Move & resize: a row without live data shows the moving sample, for the user's row and stacked rows alike. The "never leave sample curves beside real data" reset (`m_showingSample`) becomes per row, so it belongs in `Trace`. A teammate row keeps its own name while it shows the sample.
+9. When the car isn't on track, `readInputs` returns false so the user's own row is flat. Use the DRIVING rule from `ir_tick()` (`iracing.cpp:569`): both `ir_IsOnTrack` and `ir_IsOnTrackCar`.
 
 **Feedback loop**:
 - **Playground**: `smoke stack`.
@@ -209,6 +210,8 @@ tests/sim-pc.sh smoke stack
 tests/sim-pc.sh smoke toggles
 tests/sim-pc.sh smoke status
 tests/sim-pc.sh smoke window
+tests/sim-pc.sh smoke settings
+tests/sim-pc.sh smoke move
 ```
 
 There is no linter or CI in this repo. The phase commit body must include `docs/ideation/stacked-teammates/spec-phase-1.md`.
