@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'stack')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'stack', 'menu', 'choices')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -16,7 +16,6 @@ $Config = Join-Path $Work 'config.json'
 $AppLog = Join-Path ([IO.Path]::GetTempPath()) 'slide-guide-overlays.log'
 $Port   = 9333
 $Mine   = 'OverlaySlipAngleFrontRear'
-$Mate   = 'OverlaySlipAngleRemote'
 $script:started = @()
 
 function Log([string]$text) { Add-Content -Path (Join-Path $RunDir 'log.txt') -Value $text -Encoding UTF8 }
@@ -153,6 +152,113 @@ public static class Win
         RECT r;
         return Shell_NotifyIconGetRect(ref n, out r) >= 0;
     }
+
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+    [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
+    [DllImport("user32.dll")] static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
+    [DllImport("user32.dll")] static extern bool GetMenuItemRect(IntPtr h, IntPtr menu, uint item, out RECT r);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuString(IntPtr menu, uint item, StringBuilder s, int n, uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+
+    // Moves the real mouse. Physical pixels, so only from a DPI aware thread.
+    static void Click(int x, int y)
+    {
+        SetCursorPos(x, y);
+        Thread.Sleep(100);
+        mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+        Thread.Sleep(50);
+        mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+    }
+    // A point in the window, in the coordinates of a process that isn't DPI aware
+    public static void ClickIn(IntPtr h, int x, int y)
+    {
+        int width = Rect(h)[2];
+        IntPtr old = SetThreadDpiAwarenessContext((IntPtr)(-4));
+        try
+        {
+            RECT r;
+            GetWindowRect(h, out r);
+            double scale = (r.r - r.l) / (double)width;
+            Click(r.l + (int)(x * scale), r.t + (int)(y * scale));
+        }
+        finally { SetThreadDpiAwarenessContext(old); }
+    }
+    public static void Escape()
+    {
+        keybd_event(0x1B, 0, 0, UIntPtr.Zero);
+        keybd_event(0x1B, 0, 2, UIntPtr.Zero);
+    }
+    // As if the hotkey was pressed, without pressing keys that another program might take
+    public static void PostHotkey(IntPtr anyWindowOfThread, int id)
+    {
+        int pid;
+        PostThreadMessage(GetWindowThreadProcessId(anyWindowOfThread, out pid), 0x0312, (IntPtr)id, IntPtr.Zero);
+    }
+
+    static IntPtr MenuOf(IntPtr popup) { return SendMessage(popup, 0x01E1, IntPtr.Zero, IntPtr.Zero); }  // MN_GETHMENU
+    // The items of an open menu window: text, with a * if checked and a - if disabled
+    public static string[] MenuItems(IntPtr popup)
+    {
+        IntPtr menu = MenuOf(popup);
+        var items = new string[Math.Max(0, GetMenuItemCount(menu))];
+        for (uint i = 0; i < items.Length; i++)
+        {
+            var s = new StringBuilder(512);
+            GetMenuString(menu, i, s, 512, 0x400);  // MF_BYPOSITION
+            uint state = GetMenuState(menu, i, 0x400) & 0xFF;
+            items[i] = s + ((state & 8) != 0 ? "*" : "") + ((state & 3) != 0 ? "-" : "");
+        }
+        return items;
+    }
+    public static void ClickMenuItem(IntPtr popup, int i)
+    {
+        IntPtr old = SetThreadDpiAwarenessContext((IntPtr)(-4));
+        try
+        {
+            RECT r;
+            if (!GetMenuItemRect(IntPtr.Zero, MenuOf(popup), (uint)i, out r)) throw new Exception("GetMenuItemRect failed");
+            Click((r.l + r.r) / 2, (r.t + r.b) / 2);
+        }
+        finally { SetThreadDpiAwarenessContext(old); }
+    }
+}
+
+// An empty window of another program, with a thread that answers its messages
+public sealed class FakeWindow : IDisposable
+{
+    [StructLayout(LayoutKind.Sequential)] struct WNDCLASS { public uint style; public IntPtr proc; public int clsExtra, wndExtra; public IntPtr inst, icon, cursor, brush, menu; [MarshalAs(UnmanagedType.LPWStr)] public string name; }
+    [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr hwnd; public uint message; public IntPtr w, l; public uint time; public int x, y, extra; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+    [DllImport("kernel32.dll", CharSet = CharSet.Ansi)] static extern IntPtr GetProcAddress(IntPtr module, string name);
+    [DllImport("user32.dll", EntryPoint = "RegisterClassW")] static extern ushort RegisterClass(ref WNDCLASS c);
+    [DllImport("user32.dll", EntryPoint = "CreateWindowExW", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowEx(uint ex, string cls, string title, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+    [DllImport("user32.dll", EntryPoint = "GetMessageW")] static extern int GetMessage(out MSG m, IntPtr h, uint min, uint max);
+    [DllImport("user32.dll", EntryPoint = "DispatchMessageW")] static extern IntPtr DispatchMessage(ref MSG m);
+    public IntPtr Hwnd;
+    readonly Thread thread;
+
+    public FakeWindow(string cls, int x, int y)
+    {
+        var made = new ManualResetEvent(false);
+        thread = new Thread(() =>
+        {
+            var c = new WNDCLASS { proc = GetProcAddress(GetModuleHandle("user32.dll"), "DefWindowProcW"), brush = (IntPtr)6, name = cls };
+            RegisterClass(ref c);
+            Hwnd = CreateWindowEx(0x88, cls, cls, 0x90000000, x, y, 150, 100, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);  // topmost tool window, visible popup
+            made.Set();
+            MSG m;
+            while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0 && m.message != 0x8000) DispatchMessage(ref m);  // the window goes with the thread
+        });
+        thread.IsBackground = true;
+        thread.Start();
+        made.WaitOne();
+        if (Hwnd == IntPtr.Zero) throw new Exception("could not create a window");
+    }
+    public void Dispose() { Win.PostMessage(Hwnd, 0x8000, IntPtr.Zero, IntPtr.Zero); thread.Join(2000); }
 }
 
 // An iRacing session as other programs see it, with only the values the overlay reads. The layout is
@@ -278,7 +384,7 @@ public sealed class FakeRelay : IDisposable
                 {
                     seq++;
                     double vy = 3 + d.Value * Math.Sin(seq * 0.3);
-                    byte[] body = Encoding.UTF8.GetBytes("{\"v\":1,\"name\":\"" + d.Key + "\",\"driving\":true,\"seq\":" + seq + ",\"ts\":1," +
+                    byte[] body = Encoding.UTF8.GetBytes("{\"v\":1,\"name\":\"" + d.Key.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\",\"driving\":true,\"seq\":" + seq + ",\"ts\":1," +
                         "\"slip\":{\"VelocityX\":40,\"VelocityY\":" + vy.ToString("F4", CultureInfo.InvariantCulture) + ",\"YawRate\":0.1,\"SteeringWheelAngle\":0.2}," +
                         "\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}}");
                     byte[] tag = hmac.ComputeHash(body);
@@ -383,6 +489,12 @@ function Get-Setting([string]$section, [string]$key) {
 
 function Get-VisibleOverlays($p) { return @([Win]::Find($p.Id, 'overlay') | Where-Object { [Win]::IsWindowVisible($_) }) }
 
+# "No" in the message about the missing web view runtime
+function Close-RuntimeMessage($p) {
+    [void][Win]::PostMessage([Win]::Find($p.Id, '#32770')[0], 0x0111, [IntPtr]7, [IntPtr]::Zero)  # WM_COMMAND
+    Wait-Until { [Win]::Find($p.Id, '#32770').Count -eq 0 } 3 'No closes the message'
+}
+
 function Switch-Move([string]$label) {
     [void](Invoke-Page "document.getElementById('move').click()")
     Wait-Text 'move' $label 3
@@ -391,31 +503,26 @@ function Switch-Move([string]$label) {
 # ---- Cases -------------------------------------------------------------------------------------
 
 function Test-Toggles {
-    Write-Config "{`"$Mine`":{`"enabled`":true}}"  # the Teammate section is missing on purpose
+    Write-Config "{`"$Mine`":{`"enabled`":true}}"
     $p = Start-App
     Wait-Page
     $script:flip = [bool]$ForceFail
     Assert ((Get-Switch $Mine) -eq $true) 'my switch starts on'
-    Assert ((Get-Switch $Mate) -eq $false) 'the teammate switch starts off'
     Wait-Text 'teammate' "Team sharing isn't set up on this PC" 2
 
-    foreach ($o in $Mine, $Mate) {
-        foreach ($round in 1, 2) {
-            $want = -not (Get-Switch $o)
-            [void](Invoke-Page "document.querySelector('[data-overlay=$o]').click()")
-            Wait-Until { (Get-Enabled $o) -eq $want } 5 "clicking the $o switch saves enabled=$want"
-            Start-Sleep -Milliseconds 1200  # past the page's own re-check
-            Assert ((Get-Switch $o) -eq $want) "the $o switch stays at $want"
-        }
+    foreach ($round in 1, 2) {
+        $want = -not (Get-Switch $Mine)
+        [void](Invoke-Page "document.querySelector('[data-overlay=$Mine]').click()")
+        Wait-Until { (Get-Enabled $Mine) -eq $want } 5 "clicking the switch saves enabled=$want"
+        Start-Sleep -Milliseconds 1200  # past the page's own re-check
+        Assert ((Get-Switch $Mine) -eq $want) "the switch stays at $want"
     }
 
-    foreach ($o in $Mine, $Mate) {
-        $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
-        $want = -not $c.$o.enabled
-        $c.$o.enabled = $want
-        Write-Config ($c | ConvertTo-Json -Depth 32)
-        Wait-Until { (Get-Switch $o) -eq $want } 5 "editing config.json sets the $o switch to $want"
-    }
+    $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+    $want = -not $c.$Mine.enabled
+    $c.$Mine.enabled = $want
+    Write-Config ($c | ConvertTo-Json -Depth 32)
+    Wait-Until { (Get-Switch $Mine) -eq $want } 5 "editing config.json sets the switch to $want"
     # A broken config.json must not flood the log
     $good = Get-Content -Raw -Encoding UTF8 -Path $Config
     $want = -not (Get-Switch $Mine)
@@ -455,7 +562,7 @@ function Test-Status {
 }
 
 function Test-Window {
-    Write-Config "{`"$Mate`":{`"enabled`":true}}"
+    Write-Config "{`"$Mine`":{`"enabled`":true}}"
     $before = Get-Date
     $p = Start-App
     Wait-Until { Test-PanelVisible $p } 10 'the window appears'
@@ -473,16 +580,16 @@ function Test-Window {
 
     # Placing overlays doesn't need the window
     Switch-Move 'Done moving'
-    Wait-Until { (Get-VisibleOverlays $p).Count -eq 2 } 3 'Move & resize shows both overlays'
+    Wait-Until { (Get-VisibleOverlays $p).Count -eq 1 } 3 'Move & resize shows the overlay'
     [void][Win]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     Wait-Until { -not (Test-PanelVisible $p) } 3 'the window can be closed during Move & resize'
     Start-Sleep -Seconds 1
-    Assert ((Get-VisibleOverlays $p).Count -eq 2) 'the overlays stay'
+    Assert ((Get-VisibleOverlays $p).Count -eq 1) 'the overlay stays'
     [void][Win]::PostMessage($hwnd, 0x8001, [IntPtr]::Zero, [IntPtr]::Zero)  # PANEL_WM_SHOW
     Wait-Page
     Wait-Text 'move' 'Done moving' 2
     Switch-Move 'Move & resize'
-    Wait-Until { (Get-VisibleOverlays $p).Count -eq 0 } 3 'and go away when it ends'
+    Wait-Until { (Get-VisibleOverlays $p).Count -eq 0 } 3 'and goes away when it ends'
 
     foreach ($round in 1..3) {
         [void][Win]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)  # WM_CLOSE
@@ -527,8 +634,7 @@ function Test-Window {
     Assert ([Win]::ChildText($box) -like '*WebView2*overlays and hotkeys still work*') 'it says what is missing and what still works'
     $hwnd = Get-Panel $p
     Assert ([Win]::HasTrayIcon($hwnd, 1)) 'the tray icon is there without the runtime'
-    [void][Win]::PostMessage($box, 0x0111, [IntPtr]7, [IntPtr]::Zero)  # WM_COMMAND, No
-    Wait-Until { [Win]::Find($p.Id, '#32770').Count -eq 0 } 3 'No closes the message'
+    Close-RuntimeMessage $p
     Start-Sleep -Seconds 1
     Assert (-not $p.HasExited) 'the app keeps running without the runtime'
     Assert ([Win]::Find($p.Id, '#32770').Count -eq 0) 'the message is shown once'
@@ -550,7 +656,7 @@ function Test-Settings {
     Assert ((Get-Value 'name') -eq '') 'the name starts empty'
 
     Set-Control 'speed' '0.55'
-    Wait-Until { (Get-Setting $Mine 'scroll_speed') -eq 0.55 -and (Get-Setting $Mate 'scroll_speed') -eq 0.55 } 3 'the speed is saved for both overlays'
+    Wait-Until { (Get-Setting $Mine 'scroll_speed') -eq 0.55 } 3 'the speed is saved'
     [void](Invoke-Page "document.getElementById('vr').click()")
     Wait-Until { (Get-Setting $Mine 'vr_enabled') -eq $false } 3 'VR off is saved'
     $name = "J$([char]0xF6)rg <b>"
@@ -606,45 +712,43 @@ function Test-Settings {
 }
 
 function Test-Move {
-    Write-Config "{`"$Mine`":{`"enabled`":true},`"$Mate`":{`"enabled`":true}}"
+    # One overlay window with a stacked row: mine on top, the teammate's below it
+    Write-Config "{`"$Mine`":{`"enabled`":true},`"StackedTeammates`":{`"Bert`":`"below`"}}"
     $p = Start-App
     Wait-Page
     $script:flip = [bool]$ForceFail
     Assert ((Get-VisibleOverlays $p).Count -eq 0) 'no overlay is showing'
     Switch-Move 'Done moving'
     Wait-Text 'moveHint' 'Drag an overlay to move it. Drag its bottom-right corner to resize it.' 2
-    Wait-Until { (Get-VisibleOverlays $p).Count -eq 2 } 3 'both overlays appear'
+    Wait-Until { (Get-VisibleOverlays $p).Count -eq 1 } 3 'the overlay appears'
     Assert ((Invoke-Page 'document.documentElement.scrollHeight <= innerHeight') -eq $true) 'the page fits the window'
 
     Start-Sleep -Seconds 4  # let the traces grow
-    foreach ($hwnd in Get-VisibleOverlays $p) {
-        $title = [Win]::TextOf($hwnd)
-        $a = [Win]::Capture($hwnd)
-        Start-Sleep -Milliseconds 700
-        $b = [Win]::Capture($hwnd)
-        $front = [Win]::CountTrace($b, $true); $rear = [Win]::CountTrace($b, $false); $diff = [Win]::CountDifferent($a, $b)
-        Assert ($front -gt 50 -and $rear -gt 50) "$title draws both traces ($front and $rear pixels)"
-        Assert ($diff -gt 50) "$title is moving ($diff pixels changed)"
+    $hwnd = (Get-VisibleOverlays $p)[0]
+    $a = [Win]::Capture($hwnd)
+    Start-Sleep -Milliseconds 700
+    $b = [Win]::Capture($hwnd)
+    foreach ($i in 0, 1) {
+        $row = [Win]::Row($b, 2, $i)
+        $front = [Win]::CountTrace($row, $true); $rear = [Win]::CountTrace($row, $false); $diff = [Win]::CountDifferent([Win]::Row($a, 2, $i), $row)
+        Assert ($front -gt 50 -and $rear -gt 50) "row $i draws both traces ($front and $rear pixels)"
+        Assert ($diff -gt 50) "row $i is moving ($diff pixels changed)"
     }
 
-    foreach ($o in $Mine, $Mate) {
-        $hwnd = Get-VisibleOverlays $p | Where-Object { [Win]::TextOf($_) -eq $o }
-        Assert ([Win]::Place($hwnd, 210, 130, 620, 310)) "$o is moved and resized"
-        Wait-Until { (Get-Setting $o 'window_pos_x') -eq 210 -and (Get-Setting $o 'window_pos_y') -eq 130 -and
-                     (Get-Setting $o 'window_size_x') -eq 620 -and (Get-Setting $o 'window_size_y') -eq 310 } 3 'its place is saved'
-        Start-Sleep -Milliseconds 1000  # the save reloads the settings
-        Assert ([Win]::IsWindowVisible($hwnd)) 'it stays visible after the reload'
-    }
+    Assert ([Win]::Place($hwnd, 210, 130, 620, 310)) 'the overlay is moved and resized'
+    Wait-Until { (Get-Setting $Mine 'window_pos_x') -eq 210 -and (Get-Setting $Mine 'window_pos_y') -eq 130 -and
+                 (Get-Setting $Mine 'window_size_x') -eq 620 -and (Get-Setting $Mine 'window_size_y') -eq 155 } 3 'the place of my row is saved'
+    Start-Sleep -Milliseconds 1000  # the save reloads the settings
+    Assert ([Win]::IsWindowVisible($hwnd)) 'it stays visible after the reload'
 
-    # The switches still work in this mode
-    [void](Invoke-Page "document.getElementById('mate').click()")
-    Wait-Until { (Get-VisibleOverlays $p).Count -eq 1 } 3 'switching the teammate overlay off hides it'
-    [void](Invoke-Page "document.getElementById('mate').click()")
-    Wait-Until { (Get-VisibleOverlays $p).Count -eq 2 } 3 'and on shows it again'
-    Assert ((Get-Setting $Mate 'window_pos_x') -eq 210) 'in the same place'
+    # The switch still works in this mode
+    [void](Invoke-Page "document.getElementById('mine').click()")
+    Wait-Until { (Get-VisibleOverlays $p).Count -eq 0 } 3 'switching the overlay off hides it'
+    [void](Invoke-Page "document.getElementById('mine').click()")
+    Wait-Rect $p '210 130 620 310' 'and on shows it again in the same place'
 
     Switch-Move 'Move & resize'
-    Wait-Until { [Win]::Find($p.Id, 'overlay').Count -eq 0 } 3 'both overlays are gone'
+    Wait-Until { [Win]::Find($p.Id, 'overlay').Count -eq 0 } 3 'the overlay is gone'
     Exit-App $p
 }
 
@@ -661,12 +765,12 @@ function Wait-Rect($p, [string]$want, [string]$what) {
 }
 
 # Which rows, from top to bottom, change within half a second
-function Get-MovingRows($p) {
+function Get-MovingRows($p, [int]$rows = 3) {
     $hwnd = (Get-VisibleOverlays $p)[0]
     $a = [Win]::Capture($hwnd)
     Start-Sleep -Milliseconds 500
     $b = [Win]::Capture($hwnd)
-    return "$(0..2 | Where-Object { [Win]::CountDifferent([Win]::Row($a, 3, $_), [Win]::Row($b, 3, $_)) -gt 0 })"
+    return "$(0..($rows - 1) | Where-Object { [Win]::CountDifferent([Win]::Row($a, $rows, $_), [Win]::Row($b, $rows, $_)) -gt 0 })"
 }
 
 function Test-Stack {
@@ -713,6 +817,7 @@ function Test-Stack {
 
         $sim.SetOnTrack($false)
         Wait-Text 'status' 'iRacing connected' 3
+        Wait-Text 'statusDetail' 'Your overlay is showing so you can watch your teammates' 1
         Start-Sleep -Milliseconds 1500
         Assert ((Get-MovingRows $p) -eq '2') 'off track the overlay stays and still follows the teammate'
         $row = [Win]::Row([Win]::Capture((Get-VisibleOverlays $p)[0]), 3, 1)
@@ -749,6 +854,172 @@ function Test-Stack {
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
+# Open menu windows: the menu, then its open submenu
+function Get-Menus($p) { return @([Win]::Find($p.Id, '#32768') | Where-Object { [Win]::IsWindowVisible($_) }) }
+
+# Clicks the button in the lower left corner of my own row, which is 120 high here
+function Open-Menu($p, [int]$rowsAbove) {
+    $hwnd = (Get-VisibleOverlays $p)[0]
+    [Win]::ClickIn($hwnd, 19, ($rowsAbove + 1) * 120 - 19)
+    Wait-Until { (Get-Menus $p).Count -eq 1 } 3 'a click on the button opens the menu'
+    return (Get-Menus $p)[0]
+}
+
+function Select-Position($p, $menu, [string]$item, [string]$position) {
+    $i = [Array]::IndexOf([Win]::MenuItems($menu), $item)
+    Assert ($i -ge 0) "the menu has '$item'"
+    [Win]::ClickMenuItem($menu, $i)
+    Wait-Until { (Get-Menus $p).Count -eq 2 } 3 'its submenu opens'
+    $sub = Get-Menus $p | Where-Object { $_ -ne $menu }
+    $j = [Array]::IndexOf(@('Off', 'Above', 'Below'), $position)
+    $script:positions = "$([Win]::MenuItems($sub))"
+    [Win]::ClickMenuItem($sub, $j)
+    Wait-Until { (Get-Menus $p).Count -eq 0 } 3 "$position closes the menu"
+}
+
+function Test-Menu {
+    $relay = New-Object FakeRelay
+    $sim = $null; $iracing = $null; $other = $null
+    try {
+        Write-Config @"
+{"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port)},
+ "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1],"window_pos_x":600,"window_pos_y":400,"window_size_x":200,"window_size_y":120},
+ "StackedTeammates":{"Bert":"above"}}
+"@
+        $odd = "Zo$([char]0xEB) `"&\"
+        $oddItem = "Stack Zo$([char]0xEB) `"&&\"
+        $relay.Drive('Bert', 2)
+        $relay.Drive($odd, 0)
+        $sim = New-Object FakeSim
+        $iracing = New-Object FakeWindow('SimWinClass', 40, 40)
+        $other = New-Object FakeWindow('SlideGuideSmokeOther', 240, 40)
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        Wait-Rect $p '600 280 200 240' 'on track, with one teammate above'
+        Wait-Until { (Invoke-Page "document.querySelectorAll('#stack fieldset').length") -eq 3 } 5 'both teammates are heard from'
+        $script:flip = [bool]$ForceFail
+
+        $menu = Open-Menu $p 1
+        $items = [Win]::MenuItems($menu)
+        Assert (($items -join '|') -ceq "Stack Bert|$oddItem|Stack my relayed data") "the menu lists everyone ($($items -join '|'))"
+        $before = $relay.Received
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        Start-Sleep -Milliseconds 1000
+        $moving = Get-MovingRows $p 2
+        Start-Sleep -Milliseconds ([Math]::Max(0, 3000 - $clock.ElapsedMilliseconds))
+        $n = $relay.Received - $before
+        Assert ((Get-Menus $p).Count -eq 1) 'the menu is still open after 3 s'
+        Assert ($n -ge 40) "packets kept coming while it was open ($n)"
+        Assert ($moving -eq '0') "and the teammate's row kept moving ($moving)"
+
+        Select-Position $p $menu $oddItem 'Below'
+        Assert ($script:positions -eq 'Off* Above Below') "Off was marked ($script:positions)"
+        Wait-Until { (Get-Setting 'StackedTeammates' $odd) -eq 'below' } 3 'Below is saved'
+        Wait-Rect $p '600 280 200 360' 'the overlay grows by a row'
+        Wait-Until { [Win]::GetForegroundWindow() -eq $iracing.Hwnd } 2 'iRacing gets the focus back'
+        Exit-App $p
+
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        Wait-Rect $p '600 280 200 360' 'the choice survives a restart'
+        [void][Win]::PostMessage((Get-Panel $p), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)  # WM_CLOSE
+        Wait-Until { -not (Test-PanelVisible $p) } 3 'the window is closed'
+        Select-Position $p (Open-Menu $p 1) $oddItem 'Off'
+        Assert ($script:positions -eq 'Off Above Below*') "Below was marked ($script:positions)"
+        Wait-Until { $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json; $c.StackedTeammates.Bert -eq 'above' -and -not $c.StackedTeammates.$odd } 3 'Off removes the teammate from the settings'
+        Wait-Rect $p '600 280 200 240' 'and from the overlay'
+        Select-Position $p (Open-Menu $p 1) 'Stack my relayed data' 'Above'
+        Wait-Until { (Get-Setting 'StackedTeammates' 'Smoke Driver') -eq 'above' } 3 'my own data can be stacked'
+        Wait-Rect $p '600 160 200 360' 'above'
+
+        $saved = Get-Content -Raw -Encoding UTF8 $Config
+        [void](Open-Menu $p 2)
+        [Win]::Escape()
+        Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'Esc closes the menu'
+        Wait-Until { [Win]::GetForegroundWindow() -eq $iracing.Hwnd } 2 'and iRacing gets the focus back'
+        [void](Open-Menu $p 2)
+        [Win]::ClickIn($other.Hwnd, 75, 50)
+        Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'a click on another program closes the menu'
+        Start-Sleep -Milliseconds 500
+        Assert ([Win]::GetForegroundWindow() -eq $other.Hwnd) 'and that program keeps the focus'
+        Assert ((Get-Content -Raw -Encoding UTF8 $Config) -ceq $saved) 'neither changes the settings'
+
+        [Win]::PostHotkey((Get-VisibleOverlays $p)[0], 0)  # Hotkey::UiEdit
+        Start-Sleep -Milliseconds 500
+        [void](Open-Menu $p 2)
+        [Win]::Escape()
+        Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'the button works in Move & resize too'
+        [Win]::PostHotkey((Get-VisibleOverlays $p)[0], 0)
+        Start-Sleep -Milliseconds 500
+        [void](Open-Menu $p 2)
+        [Win]::PostHotkey((Get-VisibleOverlays $p)[0], 4)  # Hotkey::Exit
+        Assert ($p.WaitForExit(8000)) 'the exit hotkey works while the menu is open'
+        Assert ($p.ExitCode -eq 0) 'the exit code is 0'
+
+        $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = Join-Path $RunDir 'no-runtime'
+        $p = Start-App
+        Wait-Until { [Win]::Find($p.Id, '#32770').Count -gt 0 } 10 'a missing runtime shows a message'
+        Close-RuntimeMessage $p
+        Wait-Rect $p '600 160 200 360' 'the overlay shows without the runtime'
+        Select-Position $p (Open-Menu $p 2) 'Stack Bert' 'Below'
+        Wait-Until { (Get-Setting 'StackedTeammates' 'Bert') -eq 'below' } 3 'the menu works without the runtime'
+    }
+    finally { foreach ($d in $sim, $iracing, $other, $relay) { if ($d) { $d.Dispose() } } }
+}
+
+# The page's rows as "name=position", in order
+function Get-Choices {
+    return Invoke-Page "[...document.querySelectorAll('#stack fieldset')].map(f => f.querySelector('legend').firstChild.textContent + '=' + (f.querySelector(':checked') || {}).value).join('|')"
+}
+
+function Set-Choice([int]$row, [string]$pos) { [void](Invoke-Page "document.querySelectorAll('#stack fieldset')[$row].querySelector('[value=$pos]').click()") }
+
+function Test-Choices {
+    $relay = New-Object FakeRelay
+    try {
+        # Hand edits can leave a section of the wrong type
+        Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)},`"StackedTeammates`":[1]}"
+        $p = Start-App
+        Wait-Page
+        $script:flip = [bool]$ForceFail
+        Wait-Text 'noMates' 'No teammates heard from yet' 3
+        $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
+        $c.General | Add-Member team_name 'Smoke Driver'
+        Write-Config ($c | ConvertTo-Json -Depth 32)
+        Wait-Until { (Get-Choices) -ceq 'My relayed data=off' } 5 'my own data is listed once my name is known'
+        Wait-Text 'noMates' '' 1
+
+        $odd = "Zo$([char]0xEB) `"&\ <b>"
+        $relay.Drive('Bert', 0)
+        $relay.Drive($odd, 0)
+        Wait-Until { (Get-Choices) -ceq "Bert=off|$odd=off|My relayed data=off" } 5 'everyone heard from is listed'
+
+        $names = 'Bert', $odd, 'Smoke Driver'
+        foreach ($i in 0..2) {
+            foreach ($pos in 'above', 'below', 'off') {
+                Set-Choice $i $pos
+                Wait-Until { $v = Get-Setting 'StackedTeammates' $names[$i]; $(if ($pos -eq 'off') { $null -eq $v -and (Get-Setting 'General' 'team_name') } else { $v -ceq $pos }) } 3 "$($names[$i]) $pos is saved"
+            }
+        }
+
+        Set-Stack @{ 'Bert' = 'below'; $odd = 'left'; 'Never Heard' = 'above' }
+        Wait-Until { (Get-Choices) -ceq "Bert=below|Never Heard=above|$odd=off|My relayed data=off" } 5 'edits to config.json show up, with teammates never heard from'
+        # New state must not rebuild a row that is in use
+        [void](Invoke-Page "document.querySelector('#stack fieldset [value=above]').focus()")
+        Set-Stack @{ 'Bert' = 'above'; 'Never Heard' = 'below' }
+        Wait-Until { (Get-Choices) -ceq "Bert=above|Never Heard=below|$odd=off|My relayed data=off" } 5 'and again'
+        Assert ((Invoke-Page "document.activeElement.value + document.activeElement.name") -eq 'abovestack0') 'the focus stays on the choice'
+        Set-Choice 1 'off'
+        Wait-Until { (Get-Choices) -ceq "Bert=above|$odd=off|My relayed data=off" } 3 'a teammate never heard from is gone once switched off'
+
+        [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'stack', name: 'Bert', pos: 'left' })")
+        Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command' -Quiet } 3 'an invalid position is logged'
+        Assert ((Get-Setting 'StackedTeammates' 'Bert') -eq 'above') 'and not saved'
+        Exit-App $p
+    }
+    finally { $relay.Dispose() }
+}
+
 # ---- Run ---------------------------------------------------------------------------------------
 
 $result = 'FAIL'
@@ -765,6 +1036,8 @@ try {
         'settings' { Test-Settings }
         'move'    { Test-Move }
         'stack'   { Test-Stack }
+        'menu'    { Test-Menu }
+        'choices' { Test-Choices }
     }
     $result = 'PASS'
 }

@@ -233,6 +233,10 @@ picojson::object& Config::getOrInsertComponent( const std::string& component, bo
     if( existed )
         *existed = !it.second;
 
+    // The file can be edited by hand: a section that isn't an object holds no settings, and get() would throw
+    if( !it.first->second.is<picojson::object>() )
+        it.first->second = picojson::value( picojson::object() );
+
     return it.first->second.get<picojson::object>();
 }
 

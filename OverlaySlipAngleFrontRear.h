@@ -29,6 +29,8 @@ SOFTWARE.
 #include "iracing.h"
 #include "StackLayout.h"
 #include "TeamTelemetry.h"
+#include "PanelMessages.h"
+#include "ControlPanel.h"
 #include <cmath>
 #include <algorithm>
 #include <functional>
@@ -57,16 +59,37 @@ public:
         return above + below > 0;
     }
 
+    virtual bool isButton( int x, int y ) const
+    {
+        const POINT p = { x, y };
+        const RECT r = buttonRect();
+        return PtInRect( &r, p ) != FALSE;
+    }
+
+    // The menu to stack teammates
+    virtual void onButton()
+    {
+        std::vector<StackMenuItem> items;
+        for( const StackEntry& e : stackEntries( team_names(), g_cfg.getStringMap( "StackedTeammates" ), team_myName() ) )
+            items.push_back( { e.name, e.me ? "Stack my relayed data" : "Stack " + e.name, e.pos } );
+        if( items.empty() )
+            items.push_back( { "", team_isSetUp() ? "No teammates heard from yet" : "Team sharing isn't set up on this PC", "" } );
+        panel_showStackMenu( items );
+    }
+
 protected:
 
-    OverlaySlipAngleFrontRear( const char* name )
-        : Overlay(name)
+    // Lower left corner of the main row. From the same names as onUpdate().
+    RECT buttonRect() const
     {
+        const RowRect row = stackRow( { 0, 0, m_width, m_height }, (int)m_aboveNames.size(), (int)m_belowNames.size() );
+        const LONG bottom = row.y + row.h - 5;
+        return { 5, bottom - 28, 33, bottom };
     }
 
     // Inputs for the next sample. Returns false when there are none (a neutral sample is drawn, or
     // made-up driving while the overlay is being placed).
-    virtual bool readInputs( SlipInputs& in, SlipGeom& geom )
+    bool readInputs( SlipInputs& in, SlipGeom& geom )
     {
         if( !ir_IsOnTrack.getBool() || !ir_IsOnTrackCar.getBool() )  // both, like ir_tick()
             return false;
@@ -81,11 +104,8 @@ protected:
         return true;
     }
 
-    // Drawn in the upper left corner of the main row above the readout; returns the height used.
-    virtual float drawHeader( IDWriteTextFormat* fmt ) { return 0.0f; }
-
     // Teammates saved as "above" or "below", in name order
-    virtual std::vector<std::string> stackedNames( const char* side ) const
+    std::vector<std::string> stackedNames( const char* side ) const
     {
         std::vector<std::string> names;
         for( const auto& kv : g_cfg.getStringMap( "StackedTeammates" ) )
@@ -105,7 +125,7 @@ protected:
     float drawNetworkHeader( IDWriteTextFormat* fmt, const std::string& label, float opacity )
     {
         m_brush->SetColor( COLOR_TEXT_BACKGROUND );
-        m_renderTarget->FillRectangle( D2D1::RectF( 5, 5, label.empty() ? 33.0f : 255.0f, 33 ), m_brush.Get() );
+        m_renderTarget->FillRectangle( D2D1::RectF( 5, 5, 255, 33 ), m_brush.Get() );
 
         m_brush->SetColor( float4(1, 1, 1, opacity) );
         const float2 top(19, 12), left(12, 26), right(26, 26);
@@ -229,7 +249,23 @@ protected:
         for (int i = 1; i <= above + below; ++i)
             m_renderTarget->DrawLine(float2(0, i * rowH + 0.5f), float2((float)m_width, i * rowH + 0.5f), m_brush.Get(), 1.0f);
 
+        drawButton();
+
         m_renderTarget->EndDraw();
+    }
+
+    // Three lines, faint until the mouse is over them
+    void drawButton()
+    {
+        POINT mouse = {};
+        const bool hover = GetCursorPos(&mouse) && ScreenToClient(m_hwnd, &mouse) && isButton(mouse.x, mouse.y);
+        m_brush->SetColor(float4(1, 1, 1, hover ? 0.9f : 0.35f));
+        const RECT r = buttonRect();
+        for (int i = 0; i < 3; ++i)
+        {
+            const float y = r.top + 8.0f + i * 6.0f;
+            m_renderTarget->DrawLine(float2(r.left + 6.0f, y), float2(r.right - 6.0f, y), m_brush.Get(), 2.0f);
+        }
     }
 
     void drawTeammateRow(const std::string& name, int top, int height)
@@ -449,7 +485,7 @@ protected:
             DWRITE_FONT_STRETCH_NORMAL,
             16.0f, L"en-us", &textFormat
         );
-        const float headerHeight = label.empty() ? drawHeader(textFormat.Get())
+        const float headerHeight = label.empty() ? 0.0f
             : drawNetworkHeader(textFormat.Get(), label, live ? 0.9f : 0.4f);
 
         // Draw labels and values (compact upper left corner).

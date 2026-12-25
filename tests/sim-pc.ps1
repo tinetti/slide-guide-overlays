@@ -2,7 +2,7 @@
 # tree) to the user's home folder. Every command syncs and builds first, so a stale exe can't pass.
 param(
     [Parameter(Mandatory = $true)][ValidateSet('build', 'unit', 'installer', 'smoke')][string]$Command,
-    [ValidateSet('', 'toggles', 'status', 'window', 'settings', 'move', 'stack')][string]$Case = '',
+    [ValidateSet('', 'toggles', 'status', 'window', 'settings', 'move', 'stack', 'menu', 'choices')][string]$Case = '',
     [switch]$ForceFail
 )
 
@@ -77,22 +77,21 @@ function Test-Overrides {
     if (-not $fn) { throw 'No Merge-Overrides in setup.ps1' }
     . ([scriptblock]::Create($fn.Extent.Text))
 
-    $overrides = '{"General":{"team_name":"Pauly","relay_host":"new.example"},"OverlaySlipAngleRemote":{"enabled":true}}'
+    $overrides = '{"General":{"team_name":"Pauly","relay_host":"new.example"}}'
     $cases = @(
-        @('an empty config', '{}', 'Pauly', $true),
-        @('an existing name', '{"General":{"team_name":"Mine","relay_host":"old.example"}}', 'Mine', $true),
-        @('an empty name', '{"General":{"team_name":""}}', 'Pauly', $true),
-        @('the switch off', '{"OverlaySlipAngleRemote":{"enabled":false,"scroll_speed":0.5}}', 'Pauly', $false)
+        @('an empty config', '{}', 'Pauly'),
+        @('an existing name', '{"General":{"team_name":"Mine","relay_host":"old.example"}}', 'Mine'),
+        @('an empty name', '{"General":{"team_name":""}}', 'Pauly'),
+        @('other settings', '{"General":{"relay_port":1234},"OverlaySlipAngleFrontRear":{"scroll_speed":0.5}}', 'Pauly')
     )
     foreach ($case in $cases) {
-        $what, $json, $name, $enabled = $case
+        $what, $json, $name = $case
         $cfg = $json | ConvertFrom-Json
         Merge-Overrides $cfg ($overrides | ConvertFrom-Json)
         if ($cfg.General.team_name -cne $name) { throw "Overrides with $what`: team_name is '$($cfg.General.team_name)', not '$name'." }
-        if ($cfg.OverlaySlipAngleRemote.enabled -ne $enabled) { throw "Overrides with $what`: enabled is not $enabled." }
         if ($cfg.General.relay_host -cne 'new.example') { throw "Overrides with $what`: relay_host was not replaced." }
     }
-    if ($cfg.OverlaySlipAngleRemote.scroll_speed -ne 0.5) { throw 'Overrides lost a setting they do not contain.' }
+    if ($cfg.OverlaySlipAngleFrontRear.scroll_speed -ne 0.5 -or $cfg.General.relay_port -ne 1234) { throw 'Overrides lost a setting they do not contain.' }
     Write-Host "Overrides OK: $($cases.Count) cases"
 }
 

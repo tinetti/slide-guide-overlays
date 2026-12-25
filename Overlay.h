@@ -45,7 +45,6 @@ class Overlay
         std::string     getName() const;
         virtual bool    canEnableWhileNotDriving() const;
         virtual bool    canEnableWhileDisconnected() const;
-        virtual bool    enabledByDefault() const { return true; }  // default of the "enabled" config key
 
         void            enable( bool on );
         bool            isEnabled() const;
@@ -57,6 +56,10 @@ class Overlay
         void            sessionChanged();
 
         void            update();
+
+        // A button drawn by the overlay, in client coordinates. It works in and outside of Move & resize.
+        virtual bool    isButton( int x, int y ) const { return false; }
+        virtual void    onButton() {}
 
         void            setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindowPos=true );
         void            saveWindowPosAndSize();  // saves the main row, not the rows stacked around it

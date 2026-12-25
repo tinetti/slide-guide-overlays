@@ -274,12 +274,6 @@ bool echoAccept( std::deque<Packet>& sent, const Packet& echo, Peer& self, doubl
     return true;
 }
 
-const Peer* viewedPeer( const PeerTable& peers, const Peer& self, double now )
-{
-    const Peer* mate = drivingPeer( peers, now );
-    return mate ? mate : isDriving( self, now ) ? &self : NULL;
-}
-
 const Peer* peerByName( const PeerTable& peers, const Peer& self, const std::string& myName, const std::string& name, double now )
 {
     const Peer* p = &self;
@@ -646,20 +640,6 @@ void team_tick( ConnectionStatus status )
     }
 
     printStats( driving, now );
-}
-
-bool team_viewedDriver( SlipInputs& in, SlipGeom& geom, std::string& name )
-{
-    const Peer* p = viewedPeer( g_peers, g_self, nowSec() );
-    if( !p )
-    {
-        name.clear();
-        return false;
-    }
-    in = p->last.slip;
-    geom = p->last.geom;
-    name = p->last.name;
-    return true;
 }
 
 bool team_driver( const std::string& name, SlipInputs& in, SlipGeom& geom )

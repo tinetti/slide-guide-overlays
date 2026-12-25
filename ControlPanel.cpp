@@ -10,6 +10,7 @@
 #include <wrl.h>
 #include <wrl/event.h>
 #include "ControlPanel.h"
+#include "PanelMessages.h"
 #include "webview2/WebView2.h"
 
 using Microsoft::WRL::Callback;
@@ -24,6 +25,7 @@ namespace
     const UINT WM_PANEL_FAILED   = WM_APP + 4;   // web view didn't start, wParam = HRESULT
     const UINT WM_PANEL_RECREATE = WM_APP + 5;   // web view process died, wParam = its generation
     const UINT WM_PANEL_QUIT     = WM_APP + 6;
+    const UINT WM_PANEL_STACK    = WM_APP + 7;   // show the overlay's menu
 
     const UINT  TRAY_ID    = 1;
     const DWORD STYLE      = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
@@ -36,9 +38,10 @@ namespace
     struct Panel
     {
         std::thread             thread;
-        std::mutex              mutex;           // guards state and commands
+        std::mutex              mutex;           // guards state, commands and stackItems
         std::string             state;
         std::deque<std::string> commands;
+        std::vector<StackMenuItem> stackItems;
         HWND                    hwnd = NULL;     // set before panel_start() returns
 
         // Window thread only
@@ -52,6 +55,7 @@ namespace
         bool                    loaded = false;  // page is ready for messages
         bool                    recreated = false;
         bool                    failedBoxOpen = false;
+        bool                    menuOpen = false;
     };
     Panel* g_panel = nullptr;
 }
@@ -346,20 +350,92 @@ static void addTrayIcon()
     Shell_NotifyIconA( NIM_SETVERSION, &nid );
 }
 
-static void showTrayMenu( int x, int y )
+// Returns the id of the chosen item, or 0. Messages for wndProc keep arriving while the menu is open.
+static int trackMenu( HMENU menu, int x, int y )
 {
     const HWND hwnd = g_panel->hwnd;
+    SetForegroundWindow( hwnd );  // or the menu wouldn't close on a click elsewhere
+    g_panel->menuOpen = true;
+    const int cmd = TrackPopupMenu( menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, hwnd, NULL );
+    g_panel->menuOpen = false;
+    DestroyMenu( menu );  // and its submenus
+    return cmd;
+}
+
+static void showTrayMenu( int x, int y )
+{
+    if( g_panel->menuOpen )
+        return;
     HMENU menu = CreatePopupMenu();
     AppendMenuA( menu, MF_STRING, 1, "Open Slide Guide" );
     AppendMenuA( menu, MF_STRING, 2, "Exit" );
     SetMenuDefaultItem( menu, 1, FALSE );
-    SetForegroundWindow( hwnd );  // or the menu wouldn't close on a click elsewhere
-    const int cmd = TrackPopupMenu( menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, hwnd, NULL );
-    DestroyMenu( menu );
+    const int cmd = trackMenu( menu, x, y );
     if( cmd == 1 )
         showWindow();
     else if( cmd == 2 )
         queueCommand( "{\"cmd\":\"exit\"}" );
+}
+
+void giveFocusToIracing()
+{
+    HWND hwnd = FindWindowA( "SimWinClass", NULL );
+    if( hwnd )
+        SetForegroundWindow( hwnd );
+}
+
+// Asked for by the overlay's button. Here and not on the main thread, which a menu would block.
+static void showStackMenu()
+{
+    if( g_panel->menuOpen )
+        return;
+    std::vector<StackMenuItem> items;
+    {
+        std::lock_guard<std::mutex> lock( g_panel->mutex );
+        items = g_panel->stackItems;
+    }
+
+    HMENU menu = CreatePopupMenu();
+    if( !menu )
+    {
+        printf( "window: could not create the teammate menu (error %u)\n", (unsigned)GetLastError() );
+        return;
+    }
+    static const char* const POS[] = { "off", "above", "below" };
+    static const wchar_t* const POS_LABEL[] = { L"Off", L"Above", L"Below" };
+    for( size_t i = 0; i < items.size(); ++i )
+    {
+        std::wstring label;
+        for( const wchar_t c : utf8ToWide( items[i].label ) )
+            label += c == L'&' ? std::wstring( L"&&" ) : std::wstring( 1, c );  // a single & underlines the next letter
+        if( items[i].name.empty() )
+        {
+            AppendMenuW( menu, MF_STRING | MF_GRAYED, 0, label.c_str() );
+            continue;
+        }
+        HMENU sub = CreatePopupMenu();
+        const UINT first = 1 + 3 * (UINT)i;
+        for( UINT k = 0; k < 3; ++k )
+        {
+            AppendMenuW( sub, MF_STRING, first + k, POS_LABEL[k] );
+            if( items[i].pos == POS[k] )
+                CheckMenuRadioItem( sub, k, k, k, MF_BYPOSITION );
+        }
+        AppendMenuW( menu, MF_POPUP, (UINT_PTR)sub, label.c_str() );
+    }
+
+    // Read here: this thread is DPI aware and the overlay's isn't
+    POINT pt = {};
+    GetCursorPos( &pt );
+    const int cmd = trackMenu( menu, pt.x, pt.y );
+    if( cmd > 0 )
+        queueCommand( stackCommandJson( items[(cmd - 1) / 3].name, POS[(cmd - 1) % 3] ) );
+
+    // Not if the menu was closed by clicking another program
+    DWORD pid = 0;
+    GetWindowThreadProcessId( GetForegroundWindow(), &pid );
+    if( pid == GetCurrentProcessId() )
+        giveFocusToIracing();
 }
 
 // Client size for this dpi, but never larger than the work area
@@ -415,6 +491,9 @@ static LRESULT CALLBACK wndProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             showTrayMenu( GET_X_LPARAM(wParam), GET_Y_LPARAM(wParam) );
             break;
         }
+        return 0;
+    case WM_PANEL_STACK:
+        showStackMenu();
         return 0;
     case WM_PANEL_QUIT:
         closeWebView();
@@ -524,6 +603,16 @@ void panel_setState( const std::string& json )
         PostMessageA( g_panel->hwnd, WM_PANEL_STATE, 0, 0 );
 }
 
+void panel_showStackMenu( const std::vector<StackMenuItem>& items )
+{
+    {
+        std::lock_guard<std::mutex> lock( g_panel->mutex );
+        g_panel->stackItems = items;
+    }
+    if( g_panel->hwnd )
+        PostMessageA( g_panel->hwnd, WM_PANEL_STACK, 0, 0 );
+}
+
 bool panel_poll( std::string& json )
 {
     std::lock_guard<std::mutex> lock( g_panel->mutex );
@@ -537,7 +626,10 @@ bool panel_poll( std::string& json )
 void panel_stop()
 {
     if( g_panel->hwnd )
+    {
+        PostMessageA( g_panel->hwnd, WM_CANCELMODE, 0, 0 );  // closes an open menu, which would keep the thread busy
         PostMessageA( g_panel->hwnd, WM_PANEL_QUIT, 0, 0 );
+    }
 
     // Windows may send activation messages to our overlay windows while the panel closes, so keep
     // answering sent messages until the thread is done

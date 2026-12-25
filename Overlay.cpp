@@ -39,6 +39,12 @@ static LRESULT CALLBACK windowProc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
 {
     Overlay* o = (Overlay*)GetWindowLongPtr( hwnd, GWLP_USERDATA );
 
+    if( o && msg == WM_LBUTTONUP && o->isButton( GET_X_LPARAM( lparam ), GET_Y_LPARAM( lparam ) ) )
+    {
+        o->onButton();
+        return 0;
+    }
+
     if( !o || !o->isUiEditEnabled() )
         return DefWindowProc( hwnd, msg, wparam, lparam );
 
@@ -69,6 +75,9 @@ static LRESULT CALLBACK windowProc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
                 */
                 if( cur_x > w-border && cur_y > h-border )
                     return HTBOTTOMRIGHT;
+
+                if( o->isButton( cur_x, cur_y ) )
+                    return HTCLIENT;
 
                 // say we hit the caption to allow dragging the window from the client area
                 hit = HTCAPTION;

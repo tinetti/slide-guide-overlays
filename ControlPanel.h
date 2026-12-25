@@ -6,6 +6,7 @@
 // picojson belong to the main thread. Neither thread may block on the other, except in panel_stop().
 
 #include <string>
+#include <vector>
 #include <windows.h>
 
 extern const char* const PANEL_WINDOW_CLASS;     // "SlideGuidePanel"
@@ -14,4 +15,12 @@ static const UINT PANEL_WM_SHOW = WM_APP + 1;    // posted by a second copy of t
 void panel_start();                              // create the thread and show the window
 void panel_setState( const std::string& json );  // main thread: latest state for the page
 bool panel_poll( std::string& json );            // main thread: next command from the page or tray
+
+// One submenu of the overlay's menu: Off, Above and Below, sent back as a "stack" command for `name`.
+// An empty name makes it a single disabled line. UTF-8.
+struct StackMenuItem { std::string name, label, pos; };
+void panel_showStackMenu( const std::vector<StackMenuItem>& items );  // main thread: opens it at the mouse; returns at once
+
+void giveFocusToIracing();                       // any thread
+
 void panel_stop();                               // close the window, remove the tray icon, join

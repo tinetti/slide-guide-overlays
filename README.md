@@ -37,13 +37,23 @@ To use this fork, you'll need to build from source (see "Building from source" b
 
 Shows the front and rear axle slip angles separately, so you can see which end of the car is sliding more (understeer vs. oversteer). Toggle it with shift-ctrl-s. Make the graph scroll faster or slower with shift-ctrl-] and shift-ctrl-[. The car geometry (CG-to-axle distances, steering ratio) is configurable per car; see [SLIP_ANGLE_FRONT_REAR.md](SLIP_ANGLE_FRONT_REAR.md) for the math and tuning guide.
 
+#### Stacking teammates
+
+If team sharing is set up, your teammates' graphs can be shown above or below your own, each drawn with that teammate's car geometry. Click the three lines in the lower left corner of your own graph and choose Off, Above or Below for each teammate, or make the same choice under "Teammates" in the Slide Guide window, which also works before you're on track. The choices are saved, and the rows move, resize and appear in VR together with your own graph. The menu itself can't be used inside the headset.
+
+- The list has every teammate heard from since you started the app, everyone who is stacked now, and yourself: "my relayed data" is your own graph as the team receives it, to check your connection.
+- Your own graph keeps its place and size; the overlay grows around it. If your graph is near the top of the screen, a teammate stacked above it can end up partly or completely off the screen. The overlay doesn't move by itself: choose Below, or drag it down.
+- A teammate who isn't driving keeps the row, with a dimmed name and a flat line.
+- While someone is stacked, the overlay stays up when you leave the car, as long as iRacing is running, so you can watch a teammate's stint.
+- This replaces the separate Teammate overlay of earlier versions. If you used it, you have to choose your teammates once, because its setting isn't carried over.
+
 ---
 
 ## Installing & Running
 
 The app does not require installation. Just copy `slide-guide-overlays.exe` and `WebView2Loader.dll` to the same folder of your choice. Make sure the folder is not write protected, as the application will attempt to save its configuration file in the working directory.
 
-To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. The Slide Guide window opens. It says whether iRacing is running and which teammate is driving, and has a switch for each overlay, a "Move & resize" button, and settings for VR, scroll speed and the name your teammates see. Closing the window only hides it: the overlays keep running, and the Slide Guide icon near the clock opens it again. To quit, click "Exit Slide Guide" in the window, right-click the icon and choose Exit, or press ctrl-shift-w. Messages go to `%TEMP%\slide-guide-overlays.log`. Once you're in the car in iRacing, the overlays should show up, and you can configure things to your liking. We recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but this hasn't been extensively tested.
+To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. The Slide Guide window opens. It says whether iRacing is running and which teammate is driving, and has a switch for the overlay, the choices for stacking teammates, a "Move & resize" button, and settings for VR, scroll speed and the name your teammates see. Closing the window only hides it: the overlays keep running, and the Slide Guide icon near the clock opens it again. To quit, click "Exit Slide Guide" in the window, right-click the icon and choose Exit, or press ctrl-shift-w. Messages go to `%TEMP%\slide-guide-overlays.log`. Once you're in the car in iRacing, the overlays should show up, and you can configure things to your liking. We recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but this hasn't been extensively tested.
 
 ---
 
@@ -51,9 +61,9 @@ To use it, simply run the executable. It doesn't matter whether you do this befo
 
 To place and resize the overlays, click "Move & resize" in the Slide Guide window or press ctrl-shift-m. This will enter a mode in which you can move overlays around with the mouse and resize them by dragging their bottom-right corner. It also works without iRacing: overlays that have nothing to show draw moving sample data. Click "Done moving" or press ctrl-shift-m again to go back to normal mode.
 
-Overlays can be switched on and off at runtime in the Slide Guide window. Your own slip angle overlay also has a hotkey, shift-ctrl-s. All hotkeys are configurable.
+The overlay can be switched on and off at runtime in the Slide Guide window or with shift-ctrl-s. All hotkeys are configurable.
 
-The window also has "Show in VR headset", "Scroll speed" (for both overlays; the scroll hotkeys only change your own) and "Your name for teammates" (leave it empty to use your iRacing name).
+The window also has "Show in VR headset", "Scroll speed" (for your own graph and any stacked teammates, like the scroll hotkeys) and "Your name for teammates" (leave it empty to use your iRacing name).
 
 Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that the application created and experiment by editing the (hopefully mostly self-explanatory) parameters. You can do that while the app is running -- the changes will take effect immediately whenever the file is saved.
 

@@ -127,17 +127,15 @@ function New-Shortcut([string]$path) {
     $lnk.Save()
 }
 
-# Writes the per-person settings into the user's config. They replace what's there, except the two the
-# Slide Guide window can change: a name or Teammate switch that is already set stays.
+# Writes the per-person settings into the user's config. They replace what's there, except a name that
+# is already set, because the Slide Guide window can change it.
 # tests/sim-pc.ps1 loads and tests this function on its own.
 function Merge-Overrides($cfg, $overrides) {
     foreach ($section in $overrides.PSObject.Properties) {
         if ($null -eq $cfg.($section.Name)) { $cfg | Add-Member -NotePropertyName $section.Name -NotePropertyValue (New-Object PSObject) }
         foreach ($kv in $section.Value.PSObject.Properties) {
             $current = $cfg.($section.Name).($kv.Name)
-            $setting = "$($section.Name).$($kv.Name)"
-            if ($setting -eq 'General.team_name' -and "$current".Trim()) { continue }
-            if ($setting -eq 'OverlaySlipAngleRemote.enabled' -and $null -ne $current) { continue }
+            if ("$($section.Name).$($kv.Name)" -eq 'General.team_name' -and "$current".Trim()) { continue }
             $cfg.($section.Name) | Add-Member -NotePropertyName $kv.Name -NotePropertyValue $kv.Value -Force
         }
     }

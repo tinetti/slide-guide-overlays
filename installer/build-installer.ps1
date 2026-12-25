@@ -11,7 +11,7 @@ param(
     # Anyone with the resulting installer can read the key and join the relay.
     [string]$TeamKeyFile,
     # Optional partial config.json (sections -> keys) for one person, e.g. installer\users\austin.json.
-    # setup.ps1 writes its values over the user's config, except a name or Teammate switch that is already set. Output becomes SlideGuideOverlaysSetup-<name>.exe.
+    # setup.ps1 writes its values over the user's config, except a name that is already set. Output becomes SlideGuideOverlaysSetup-<name>.exe.
     [string]$ConfigFile
 )
 

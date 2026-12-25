@@ -66,9 +66,6 @@ const Peer* drivingPeer( const PeerTable& peers, double now );
 // Moves it from `sent` (ascending seq) to `self`, discarding older ones whose echo was lost; false if it isn't there.
 bool        echoAccept( std::deque<Packet>& sent, const Packet& echo, Peer& self, double now );
 
-// Whose telemetry the remote overlay shows: the driving teammate, else `self` while I'm driving, else null.
-const Peer* viewedPeer( const PeerTable& peers, const Peer& self, double now );
-
 // This teammate's telemetry (my own as echoed by the relay when `name` is `myName`), or null unless driving within the last second.
 const Peer* peerByName( const PeerTable& peers, const Peer& self, const std::string& myName, const std::string& name, double now );
 
@@ -83,7 +80,6 @@ SlipGeom    readSlipGeom( const std::string& section );
 void        team_init();                                // (re)reads General.team_*; call at startup and on config change
 void        team_tick( ConnectionStatus status );       // once per main loop iteration, after ir_tick()
 void        team_shutdown();
-bool        team_viewedDriver( SlipInputs& in, SlipGeom& geom, std::string& name );
 bool        team_driver( const std::string& name, SlipInputs& in, SlipGeom& geom );    // false unless `name` is driving right now
 std::vector<std::string> team_names();                  // heard from this session, plus my own name; sorted
 std::string team_myName();                              // name sent to teammates, or empty while unknown

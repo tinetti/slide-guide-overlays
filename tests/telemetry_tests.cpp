@@ -260,17 +260,6 @@ static void test_echo_accept()
     CHECK( echoAccept( sent, echo, self, 10.2 ) );
     CHECK( self.last.slip.vx == 4.0f && sent.empty() );
     CHECK( !echoAccept( sent, echo, self, 10.3 ) );         // nothing outstanding
-
-    // A driving teammate wins over my own echo; mine is the fallback, with the same 1 s staleness
-    PeerTable peers;
-    Packet mate = sample();
-    CHECK( peerAccept( peers, mate, 10.0 ) );
-    CHECK( viewedPeer( peers, self, 10.5 ) == &peers["Jane Doe"] );
-    CHECK( viewedPeer( peers, self, 11.1 ) == &self );
-    CHECK( viewedPeer( peers, self, 11.3 ) == NULL );
-    self.lastSeen = 12.0;
-    self.last.driving = false;
-    CHECK( viewedPeer( peers, self, 12.0 ) == NULL );
 }
 
 static void test_precision_and_big_seq()
@@ -314,8 +303,8 @@ static void test_p95()
 static void test_panel_command()
 {
     PanelCommand c;
-    CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\",\"on\":true}", c ) );
-    CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleRemote" && c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":true}", c ) );
+    CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleFrontRear" && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":false}", c ) );
     CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleFrontRear" && !c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"exit\"}", c ) && c.type == PanelCommand::Exit );
@@ -339,11 +328,19 @@ static void test_panel_command()
         "{\"cmd\":\"format\"}",
         "{\"cmd\":\"toggle\"}",
         "{\"cmd\":\"toggle\",\"on\":true}",
-        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\"}",
-        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\",\"on\":\"yes\"}",
-        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\",\"on\":1}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\"}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":\"yes\"}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":1}",
         "{\"cmd\":\"toggle\",\"overlay\":\"General\",\"on\":true}",
-        "{\"cmd\":\"toggle\",\"overlay\":[\"OverlaySlipAngleRemote\"],\"on\":true}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"OverlayMadeUp\",\"on\":true}",
+        "{\"cmd\":\"stack\"}",
+        "{\"cmd\":\"stack\",\"name\":\"Pauly\"}",
+        "{\"cmd\":\"stack\",\"name\":\"Pauly\",\"pos\":\"left\"}",
+        "{\"cmd\":\"stack\",\"name\":\"Pauly\",\"pos\":true}",
+        "{\"cmd\":\"stack\",\"pos\":\"below\"}",
+        "{\"cmd\":\"stack\",\"name\":\"\",\"pos\":\"below\"}",
+        "{\"cmd\":\"stack\",\"name\":7,\"pos\":\"below\"}",
+        "{\"cmd\":\"toggle\",\"overlay\":[\"OverlaySlipAngleFrontRear\"],\"on\":true}",
         "{\"cmd\":\"moveResize\"}",
         "{\"cmd\":\"moveResize\",\"on\":1}",
         "{\"cmd\":\"vr\",\"on\":\"true\"}",
@@ -375,7 +372,8 @@ static void test_panel_state()
     s.vr = true;
     s.scrollSpeed = 0.35f;
     s.teamName = "Zo\xc3\xab \"Z\"";
-    s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlaySlipAngleRemote", false } };
+    s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
+    s.stack = { { "Ann & \"<b>\\", "below", false }, { "Zo\xc3\xab", "off", true } };
 
     picojson::value v;
     CHECK( picojson::parse( v, panelStateJson( s ) ).empty() && v.is<picojson::object>() );
@@ -387,8 +385,45 @@ static void test_panel_state()
     CHECK( fabs( v.get( "scrollSpeed" ).get<double>() - 0.35 ) < 1e-6 );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "overlays" ).get( "OverlaySlipAngleFrontRear" ).get<bool>() );
-    CHECK( !v.get( "overlays" ).get( "OverlaySlipAngleRemote" ).get<bool>() );
-    CHECK( v.get<picojson::object>().size() == 8 );  // nothing else, in particular no team key
+    CHECK( !v.get( "overlays" ).get( "OverlayMadeUp" ).get<bool>() );
+    const picojson::array stack = v.get( "stack" ).get<picojson::array>();
+    CHECK( stack.size() == 2 );
+    CHECK( stack[0].get( "name" ).get<std::string>() == s.stack[0].name && stack[0].get( "pos" ).get<std::string>() == "below" && !stack[0].get( "me" ).get<bool>() );
+    CHECK( stack[1].get( "name" ).get<std::string>() == s.stack[1].name && stack[1].get( "pos" ).get<std::string>() == "off" && stack[1].get( "me" ).get<bool>() );
+    CHECK( v.get<picojson::object>().size() == 9 );  // nothing else, in particular no team key
+}
+
+// Through the parser, as when the overlay's menu sends it
+static void test_stack_command()
+{
+    for( const std::string& name : { std::string( "Pauly" ), std::string( "J\xc3\xb6rg \"&\\\" <b>" ), std::string( "a\tb\n\x01" ), std::string( 128, 'x' ) } )
+        for( const std::string pos : { "off", "above", "below" } )
+        {
+            PanelCommand c;
+            CHECK( parsePanelCommand( stackCommandJson( name, pos ), c ) );
+            CHECK( c.type == PanelCommand::Stack && c.text == name && c.pos == pos );
+        }
+    PanelCommand c;
+    CHECK( !parsePanelCommand( stackCommandJson( std::string( 129, 'x' ), "above" ), c ) );
+}
+
+static void test_stack_entries()
+{
+    const auto text = []( const std::vector<StackEntry>& entries )
+    {
+        std::string s;
+        for( const StackEntry& e : entries )
+            s += e.name + "=" + e.pos + ( e.me ? "(me) " : " " );
+        return s;
+    };
+    CHECK( stackEntries( {}, {}, "" ).empty() );
+    CHECK( text( stackEntries( { "Pauly", "Austin" }, {}, "" ) ) == "Austin=off Pauly=off " );
+    // Heard and saved, only saved, and the user, who sorts last and is in the heard names too
+    CHECK( text( stackEntries( { "Pauly", "Austin", "Me" }, { { "Pauly", "below" }, { "Gone", "above" } }, "Me" ) ) == "Austin=off Gone=above Pauly=below Me=off(me) " );
+    CHECK( text( stackEntries( {}, { { "Me", "above" } }, "Me" ) ) == "Me=above(me) " );
+    CHECK( text( stackEntries( {}, { { "Zed", "above" } }, "Me" ) ) == "Zed=above Me=off(me) " );
+    // Edited by hand
+    CHECK( text( stackEntries( { "Pauly" }, { { "Pauly", "left" }, { "", "above" }, { std::string( 129, 'x' ), "above" } }, "" ) ) == "Pauly=off " );
 }
 
 static void test_sample_slip()
@@ -532,6 +567,8 @@ int main()
     test_wire_name();
     test_panel_command();
     test_panel_state();
+    test_stack_command();
+    test_stack_entries();
     test_sample_slip();
     test_stack_window();
     test_stack_vr();
