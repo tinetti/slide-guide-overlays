@@ -1,0 +1,44 @@
+{
+  "projectName": "Stacked Teammates",
+  "slug": "stacked-teammates",
+  "date": "2026-12-25",
+  "branch": "feat/stacked-teammates",
+  "baseBranch": "main",
+  "strict": false,
+  "summary": {
+    "completed": [],
+    "noops": [],
+    "failed": [
+      "Stacked rows"
+    ],
+    "skipped": [
+      "Menu and window controls"
+    ],
+    "results": [
+      {
+        "title": "Stacked rows",
+        "result": "FAIL",
+        "reviewStatus": "not-run",
+        "commitHash": null,
+        "summary": "Validation failed after build: Stacked teammate rows are complete in the working tree, and no code changes were needed this run. On the Sim PC, build, unit and smoke toggles, status, window, settings and move pass, but the official `tests/sim-pc.sh smoke stack` still FAILS: \"there already is an iRacing session\". The cause is a leftover iRacing shared-memory mapping from an ended session (status 0, ticks frozen), presumably held open by one of John's running iRacing tools (Garage 61, VRS, Trading Paints or the iRacing UI; I did not determine which). I neither closed his programs nor reused the mapping: the spec says to fail when it exists, and reuse would feed those tools fake telemetry. As supporting evidence only, the same stack case passed 3 times out of 3 in the real overlay window, from a scratch copy where only the mapping and event names were changed. The same renamed test against the app as committed before this phase showed the overlay and then failed at the first stacking step, as expected. To unblock, John closes those tools, then `tests/sim-pc.sh smoke stack` is rerun. Not checked: the VR panel on a headset, the \"(relay)\" label and the 40% dimming. This run only updated context-map.md and the implementation notes; run-2026-12-25.html and .json are untracked records I did not create, so they are left out of filesChanged.",
+        "findings": [],
+        "warnings": [],
+        "reviewCycles": 0
+      },
+      {
+        "title": "Menu and window controls",
+        "result": "SKIPPED",
+        "reviewStatus": "not-run",
+        "commitHash": null,
+        "summary": "blocked by an upstream failure",
+        "findings": [],
+        "warnings": [],
+        "reviewCycles": 0
+      }
+    ]
+  },
+  "verify": null,
+  "notesFiles": [
+    "implementation-notes-phase-1.html"
+  ]
+}

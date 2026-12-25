@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <set>
 #include "TeamTelemetry.h"
 #include "Config.h"
 #include "iracing.h"
@@ -273,10 +274,17 @@ bool echoAccept( std::deque<Packet>& sent, const Packet& echo, Peer& self, doubl
     return true;
 }
 
-const Peer* viewedPeer( const PeerTable& peers, const Peer& self, double now )
+const Peer* peerByName( const PeerTable& peers, const Peer& self, const std::string& myName, const std::string& name, double now )
 {
-    const Peer* mate = drivingPeer( peers, now );
-    return mate ? mate : isDriving( self, now ) ? &self : NULL;
+    const Peer* p = &self;
+    if( name != myName )
+    {
+        const PeerTable::const_iterator it = peers.find( name );
+        if( it == peers.end() )
+            return NULL;
+        p = &it->second;
+    }
+    return isDriving( *p, now ) ? p : NULL;
 }
 
 SlipInputs sampleSlipInputs( double t )
@@ -438,6 +446,7 @@ void team_shutdown()
     g_peers.clear();
     g_unechoed.clear();
     g_self = Peer();
+    g_myName.clear();
 }
 
 // shortcut: getaddrinfo blocks the main loop while it runs (fast when cached or for an IP literal); move it to a thread if slow DNS ever shows up as stutter.
@@ -633,18 +642,29 @@ void team_tick( ConnectionStatus status )
     printStats( driving, now );
 }
 
-bool team_viewedDriver( SlipInputs& in, SlipGeom& geom, std::string& name )
+bool team_driver( const std::string& name, SlipInputs& in, SlipGeom& geom )
 {
-    const Peer* p = viewedPeer( g_peers, g_self, nowSec() );
+    const Peer* p = peerByName( g_peers, g_self, g_myName, name, nowSec() );
     if( !p )
-    {
-        name.clear();
         return false;
-    }
     in = p->last.slip;
     geom = p->last.geom;
-    name = p->last.name;
     return true;
+}
+
+std::vector<std::string> team_names()
+{
+    std::set<std::string> names;  // g_peers can hold my own name too, after a rename
+    for( const auto& kv : g_peers )
+        names.insert( kv.first );
+    if( !g_myName.empty() )
+        names.insert( g_myName );
+    return std::vector<std::string>( names.begin(), names.end() );
+}
+
+std::string team_myName()
+{
+    return g_myName;
 }
 
 bool team_isSetUp()

@@ -42,7 +42,14 @@ p { margin: 0; }
 .caption { display: flex; align-items: center; gap: 20px; margin-top: 10px; }
 .caption > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .caption .secondary { display: block; }
-.name { display: block; font-weight: 600; font-size: 16px; }
+.name { display: block; margin: 0; font-weight: 600; font-size: 16px; }
+
+.mates { margin-top: 20px; }
+fieldset { display: flex; align-items: center; gap: 16px; min-width: 0; margin: 10px 0 0; padding: 0; border: 0; }
+legend { float: left; flex: 1; min-width: 0; padding: 0; overflow-wrap: anywhere; }  /* floated, or it would not be part of the row */
+legend .secondary { display: block; }
+fieldset label { flex: none; display: flex; align-items: center; gap: 6px; }
+input[type=radio] { width: 18px; height: 18px; margin: 0; color-scheme: dark; accent-color: #fff; }
 
 input[role=switch] {
     appearance: none; flex: none; position: relative;
@@ -109,20 +116,12 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
         </span>
     </label>
 
-    <label class="overlay">
-        <svg class="plot" viewBox="0 0 512 118" preserveAspectRatio="none" aria-hidden="true">
-            <path class="center" d="M0 59H512"/>
-            <path class="rear" d="M0 56C38 60 70 88 116 86S186 30 236 28S306 66 352 70S430 44 512 50"/>
-            <path class="front" d="M0 58C44 62 74 74 120 72S188 44 240 44S304 82 356 84S436 36 512 46"/>
-        </svg>
-        <span class="caption">
-            <span>
-                <span class="name" id="mateName">Teammate's slip angle</span>
-                <span class="secondary" id="teammate">&nbsp;</span>
-            </span>
-            <input type="checkbox" role="switch" id="mate" data-overlay="OverlaySlipAngleRemote" aria-labelledby="mateName" aria-describedby="teammate">
-        </span>
-    </label>
+    <section class="mates" aria-labelledby="matesName">
+        <h2 class="name" id="matesName">Teammates</h2>
+        <p class="secondary" id="teammate">&nbsp;</p>
+        <div id="stack"></div>
+        <p class="secondary" id="noMates"></p>
+    </section>
 </main>
 <footer>
     <label class="row">Show in VR headset <input type="checkbox" role="switch" id="vr"></label>
@@ -133,9 +132,9 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-const switches = [$("mine"), $("mate")];
 const app = window.chrome && window.chrome.webview;
 let state = null;
+let mates = "";  // whose rows are on the page
 
 const STATUS = {
     disconnected: ["iRacing isn't running", "Start iRacing and your overlay appears when you're on track"],
@@ -151,7 +150,48 @@ function setText(id, text) {
 function teammateLine(s) {
     if (!s.teamSetUp) return "Team sharing isn't set up on this PC";
     if (s.teammate) return s.teammate + " is driving now";
-    return s.iracing === "driving" ? "No teammate is driving, so this shows your own data" : "No teammate is driving";
+    return "No teammate is driving";
+}
+
+function statusDetail(s) {
+    const on = s.overlays.OverlaySlipAngleFrontRear;
+    if (s.iracing === "driving" && !on) return "Your overlay is switched off";
+    if (s.iracing === "connected" && on && s.stack.some(e => e.pos !== "off")) return "Your overlay is showing so you can watch your teammates";
+    return STATUS[s.iracing][1];
+}
+
+function mateRow(entry, i) {
+    const row = document.createElement("fieldset");
+    const legend = row.appendChild(document.createElement("legend"));
+    legend.textContent = entry.me ? "My relayed data" : entry.name;
+    if (entry.me) {
+        const hint = legend.appendChild(document.createElement("span"));
+        hint.className = "secondary";
+        hint.textContent = "Checks your connection to the team";
+    }
+    for (const [pos, text] of [["off", "Off"], ["above", "Above"], ["below", "Below"]]) {
+        const label = row.appendChild(document.createElement("label"));
+        const radio = label.appendChild(document.createElement("input"));
+        radio.type = "radio";
+        radio.name = "stack" + i;
+        radio.value = pos;
+        label.append(text);
+        sendOnChange(radio, () => ({ cmd: "stack", name: entry.name, pos }));
+    }
+    return row;
+}
+
+// New rows only when the names change, so a choice made with the keyboard keeps the focus
+function renderStack(s) {
+    const names = JSON.stringify(s.stack.map(e => [e.name, e.me]));
+    if (names !== mates) {
+        mates = names;
+        $("stack").replaceChildren(...s.stack.map(mateRow));
+    }
+    s.stack.forEach((e, i) => {
+        for (const radio of $("stack").children[i].querySelectorAll("input")) radio.checked = radio.value === e.pos;
+    });
+    setText("noMates", s.teamSetUp && !s.stack.length ? "No teammates heard from yet" : "");  // the line above says when it isn't set up
 }
 
 // Not while the user is dragging or typing in it. A control stays the active element when another
@@ -164,14 +204,13 @@ function setValue(el, value) {
 // What the app says always wins. Names arrive over the network: textContent only.
 function render() {
     if (!state) return;
-    const [main, detail] = STATUS[state.iracing];
-    const mineOff = state.iracing === "driving" && !state.overlays.OverlaySlipAngleFrontRear;
-    setText("status", main);
-    setText("statusDetail", mineOff ? "Your overlay is switched off" : detail);
+    setText("status", STATUS[state.iracing][0]);
+    setText("statusDetail", statusDetail(state));
     setText("teammate", teammateLine(state));
     setText("move", state.moveResize ? "Done moving" : "Move & resize");
     setText("moveHint", state.moveResize ? "Drag an overlay to move it. Drag its bottom-right corner to resize it." : "");
-    for (const s of switches) s.checked = state.overlays[s.dataset.overlay];
+    renderStack(state);
+    $("mine").checked = state.overlays.OverlaySlipAngleFrontRear;
     $("vr").checked = state.vr;
     $("speed").max = Math.max(2, state.scrollSpeed);  // a faster setting from config.json is shown, not changed
     setValue($("speed"), String(state.scrollSpeed));
@@ -190,7 +229,7 @@ function sendOnChange(el, command) {
     });
 }
 
-for (const s of switches) sendOnChange(s, () => ({ cmd: "toggle", overlay: s.dataset.overlay, on: s.checked }));
+sendOnChange($("mine"), () => ({ cmd: "toggle", overlay: "OverlaySlipAngleFrontRear", on: $("mine").checked }));
 sendOnChange($("vr"), () => ({ cmd: "vr", on: $("vr").checked }));
 sendOnChange($("speed"), () => ({ cmd: "scrollSpeed", value: Number($("speed").value) }));
 sendOnChange($("name"), () => ({ cmd: "teamName", value: $("name").value }));
@@ -206,8 +245,13 @@ if (app) {
     // Opened in a normal browser: sample state for layout work
     state = {
         iracing: "driving", teamSetUp: true, teammate: "Jörg Müller",
-        overlays: { OverlaySlipAngleFrontRear: true, OverlaySlipAngleRemote: false },
-        moveResize: false, vr: true, scrollSpeed: 0.35, teamName: ""
+        overlays: { OverlaySlipAngleFrontRear: true },
+        moveResize: false, vr: true, scrollSpeed: 0.35, teamName: "",
+        stack: [
+            { name: "Austin", pos: "above", me: false },
+            { name: "Jörg Müller", pos: "off", me: false },
+            { name: "Me", pos: "off", me: true }
+        ]
     };
     render();
 }

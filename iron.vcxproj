@@ -175,9 +175,9 @@
     <ClInclude Include="irsdk\yaml_parser.h" />
     <ClInclude Include="Overlay.h" />
     <ClInclude Include="OverlaySlipAngleFrontRear.h" />
-    <ClInclude Include="OverlaySlipAngleRemote.h" />
     <ClInclude Include="PanelMessages.h" />
     <ClInclude Include="picojson.h" />
+    <ClInclude Include="StackLayout.h" />
     <ClInclude Include="TeamTelemetry.h" />
     <ClInclude Include="util.h" />
     <ClInclude Include="webview2\WebView2.h" />

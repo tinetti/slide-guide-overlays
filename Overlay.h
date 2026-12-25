@@ -45,7 +45,6 @@ class Overlay
         std::string     getName() const;
         virtual bool    canEnableWhileNotDriving() const;
         virtual bool    canEnableWhileDisconnected() const;
-        virtual bool    enabledByDefault() const { return true; }  // default of the "enabled" config key
 
         void            enable( bool on );
         bool            isEnabled() const;
@@ -58,8 +57,12 @@ class Overlay
 
         void            update();
 
+        // A button drawn by the overlay, in client coordinates. It works in and outside of Move & resize.
+        virtual bool    isButton( int x, int y ) const { return false; }
+        virtual void    onButton( bool down ) {}  // pressed or released on it
+
         void            setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindowPos=true );
-        void            saveWindowPosAndSize();
+        void            saveWindowPosAndSize();  // saves the main row, not the rows stacked around it
 
         // Move the VR panel by (dx,dy,dz) meters, grow it by dw (width) / dh (height) meters, tilt it by
         // dpitch degrees and turn it by dyaw degrees (positive = face turns right). Updates the in-memory config only (caller saves). Returns false if this overlay isn't shown in VR.
@@ -74,6 +77,7 @@ class Overlay
         virtual void    onSessionChanged();
         virtual float2  getDefaultSize();
         virtual bool    hasCustomBackground();
+        virtual void    getStack( int& above, int& below ) const;  // rows drawn above and below the main one, from g_cfg
         virtual bool    canShowInVr() const;  // true => mirrored into VR via the OpenXR layer (only one overlay may return true)
 
         std::string     m_name;
@@ -86,6 +90,8 @@ class Overlay
         int             m_ypos = 0;
         int             m_width = 0;
         int             m_height = 0;
+        int             m_stackAbove = 0;  // stack that m_ypos and m_height include
+        int             m_stackBelow = 0;
 
         Microsoft::WRL::ComPtr<ID3D11Device>            m_d3dDevice;
         Microsoft::WRL::ComPtr<IDXGISwapChain1>         m_swapChain;

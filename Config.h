@@ -26,6 +26,7 @@ SOFTWARE.
 
 #include <windows.h>
 #include <atomic>
+#include <map>
 #include <thread>
 #include <vector>
 #include "picojson.h"
@@ -48,10 +49,14 @@ class Config
         std::string                 getString( const std::string& component, const std::string& key, const std::string& defaultVal );
         std::vector<std::string>    getStringVec( const std::string& component, const std::string& key, const std::vector<std::string>& defaultVal );
 
+        // String entries of a whole section; anything else in it is skipped. Doesn't add the section when it's missing.
+        std::map<std::string,std::string> getStringMap( const std::string& component );
+
         void                        setInt( const std::string& component, const std::string& key, int v );
         void                        setFloat( const std::string& component, const std::string& key, float v );
         void                        setBool( const std::string& component, const std::string& key, bool v );
         void                        setString( const std::string& component, const std::string& key, const std::string& v );
+        void                        remove( const std::string& component, const std::string& key );
 
     private:
 

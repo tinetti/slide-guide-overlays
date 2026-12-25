@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 1</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 1</h1>
+      <p class="doc-meta">Stacked Teammates · 2026-12-25 · Stacked rows</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Smoke tests: <code>stack</code> was blocked by a leftover iRacing session (resolved)</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>On the second build the desktop session was available and <code>toggles</code>, <code>status</code>, <code>window</code>, <code>settings</code> and <code>move</code> pass. <code>tests/sim-pc.sh smoke stack</code> fails with "there already is an iRacing session": <code>Local\IRSDKMemMapFileName</code> is still there from an ended session (status 0, ticks not moving). Some iRacing tool must be holding it open; Garage 61, VRS, Trading Paints and the iRacing UI were running, and which one holds it was not determined.</dd>
+          <dt>Decision</dt>
+          <dd>Kept the spec's "fail if the mapping exists" rule and reported validation as FAIL on that build. As supporting evidence, the same case passed three times in the real window from a scratch copy of the tree in which only the names of the mapping and event were changed (in <code>irsdk_defines.h</code> and <code>smoke.ps1</code>). On the third build the leftover mapping was gone (what released it is not known) and the real <code>tests/sim-pc.sh smoke stack</code> passed twice with no code change, along with every other validation command. If it comes back, close those tools first.</dd>
+          <dt>Alternative</dt>
+          <dd>Reusing the leftover mapping was rejected: the spec forbids it, and the tools that have it open would receive made-up telemetry. Closing John's programs was rejected: they are his to close.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Simulated session: order of proof</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec wants the session proven to bring up the overlay in today's app before anything else is built. The first build could not show a window, so building went on without that.</dd>
+          <dt>Decision</dt>
+          <dd>Proven afterwards, with the same renamed mapping: in the app as committed before this phase (d948e2d) the session shows the overlay on track, hides it when only connected, and the case then fails at the first stacking step, as it should.</dd>
+          <dt>Alternative</dt>
+          <dd>None; this closes the gap.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Rows: one override for the separate overlay</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec has <code>OverlaySlipAngleRemote</code> report an empty stack, but it also inherits the code that reads the names.</dd>
+          <dt>Decision</dt>
+          <dd>The names come from one virtual function, <code>stackedNames</code>, which that overlay overrides to return none. The count, the rows and the extra window height all follow from it.</dd>
+          <dt>Alternative</dt>
+          <dd>Overriding <code>getStack</code> alone would still have drawn rows there.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Rows: dimmed names in Move &amp; resize</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec dims a teammate without data, and shows moving sample data in Move &amp; resize, but doesn't say whether the name is dimmed there.</dd>
+          <dt>Decision</dt>
+          <dd>It stays dimmed, so sample data can be told from a teammate who really is driving.</dd>
+          <dt>Alternative</dt>
+          <dd>Full brightness while the sample shows.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Team telemetry: <code>team_myName()</code></h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The "(relay)" label needs to know which stacked name is the user's own; the spec lists no function for it.</dd>
+          <dt>Decision</dt>
+          <dd>Added <code>team_myName()</code>. The name is also cleared when team sharing is switched off, so <code>team_names()</code> is empty then.</dd>
+          <dt>Alternative</dt>
+          <dd>Returning a flag from <code>team_driver</code>, which can't answer when there is no data.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Text drawing: long names</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Names from <code>config.json</code> have no length limit, unlike names from the network. <code>drawText</code> read past its 256 character buffer when a text didn't fit.</dd>
+          <dt>Decision</dt>
+          <dd>Such a text is now not drawn.</dd>
+          <dt>Alternative</dt>
+          <dd>Cutting saved names to 32 characters, which would make two of them look the same.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke tests: <code>Test-Status</code> uses the shared relay</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The new fake relay class does what <code>Test-Status</code> did by hand.</dd>
+          <dt>Decision</dt>
+          <dd><code>Test-Status</code> now uses the class; its checks are the same.</dd>
+          <dt>Alternative</dt>
+          <dd>Keeping two copies of the packet code.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

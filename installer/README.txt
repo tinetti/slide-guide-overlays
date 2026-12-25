@@ -9,12 +9,13 @@ opens, and your overlay shows up while you're driving.
 
 THE WINDOW
   Shows whether iRacing is running and which teammate is driving, and has a
-  switch for each overlay: your own slip angle and your teammate's.
+  switch for the overlay.
+  - Teammates: see STACKING TEAMMATES below.
   - Move & resize: drag an overlay to move it, drag its bottom-right corner to
     resize it. This works without iRacing too, with moving sample data. Click
     "Done moving" when you're finished.
   - Show in VR headset: turns the overlay in VR on or off.
-  - Scroll speed: how fast both graphs move.
+  - Scroll speed: how fast the graphs move.
   - Your name for teammates: leave it empty to use your iRacing name.
   Closing the window only hides it; the overlays keep running. Click the Slide
   Guide icon near the clock to open it again. To quit, use "Exit Slide Guide"
@@ -23,6 +24,23 @@ THE WINDOW
   most Windows 10 PCs. Without it you get a message with a download link; the
   overlays and hotkeys still work.
   Troubleshooting log: %TEMP%\slide-guide-overlays.log
+
+STACKING TEAMMATES
+  Your teammates' graphs can be shown above or below your own. Choose Off,
+  Above or Below for each teammate under "Teammates" in the window, or on the
+  overlay itself: click the three lines in the lower left corner of your own
+  graph. Your choices are saved.
+  - The list has everyone heard from since you started the app, and everyone
+    who is stacked now. "My relayed data" is your own graph as the team
+    receives it, to check your connection.
+  - Your own graph keeps its place and size. If it's near the top of the
+    screen, a teammate above it can end up off the screen: choose Below, or
+    drag the overlay down.
+  - A teammate who isn't driving keeps a flat line and a dimmed name.
+  - While someone is stacked, the overlay also shows when you're not in the
+    car, as long as iRacing is running.
+  - This replaces the separate Teammate overlay of older versions. If you used
+    it, choose your teammates once; the old setting isn't carried over.
 
 HOTKEYS
   ctrl-shift-m       Move & resize mode (drag the overlay; drag the bottom-right

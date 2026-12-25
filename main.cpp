@@ -38,7 +38,6 @@ SOFTWARE.
 #include "Config.h"
 #include "OverlayDebug.h"
 #include "OverlaySlipAngleFrontRear.h"
-#include "OverlaySlipAngleRemote.h"
 #include "TeamTelemetry.h"
 #include "ControlPanel.h"
 #include "PanelMessages.h"
@@ -143,7 +142,7 @@ static void handleConfigChange( std::vector<Overlay*> overlays, ConnectionStatus
 
     for( Overlay* o : overlays )
     {
-        o->enable( g_cfg.getBool(o->getName(),"enabled",o->enabledByDefault()) && (
+        o->enable( g_cfg.getBool(o->getName(),"enabled",true) && (
             uiEdit ||
             status == ConnectionStatus::DRIVING ||
             status == ConnectionStatus::CONNECTED && o->canEnableWhileNotDriving() ||
@@ -151,13 +150,6 @@ static void handleConfigChange( std::vector<Overlay*> overlays, ConnectionStatus
             ));
         o->configChanged();
     }
-}
-
-static void giveFocusToIracing()
-{
-    HWND hwnd = FindWindow( "SimWinClass", NULL );
-    if( hwnd )
-        SetForegroundWindow( hwnd );
 }
 
 // config.json (and the config watcher) use the working directory. When it isn't writable, as
@@ -231,13 +223,14 @@ static std::string buildPanelState( const std::vector<Overlay*>& overlays, Conne
     s.teamSetUp = team_isSetUp();
     s.teammate = team_teammateName();
     for( Overlay* o : overlays )
-        s.overlays.push_back( std::make_pair( o->getName(), g_cfg.getBool( o->getName(), "enabled", o->enabledByDefault() ) ) );
+        s.overlays.push_back( std::make_pair( o->getName(), g_cfg.getBool( o->getName(), "enabled", true ) ) );
     s.moveResize = uiEdit;
     s.vr = g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );
     // Limited like the overlay does, in case the file was edited by hand
     s.scrollSpeed = std::min( PANEL_MAX_SCROLL_SPEED, std::max( PANEL_MIN_SCROLL_SPEED,
         g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED ) ) );
     s.teamName = g_cfg.getString( "General", "team_name", "" );
+    s.stack = stackEntries( team_names(), g_cfg.getStringMap( "StackedTeammates" ), team_myName() );
     return panelStateJson( s );
 }
 
@@ -288,7 +281,6 @@ int main()
     // Create overlays
     std::vector<Overlay*> overlays;
     overlays.push_back( new OverlaySlipAngleFrontRear() );
-    overlays.push_back( new OverlaySlipAngleRemote() );
 #ifdef _DEBUG
     overlays.push_back( new OverlayDebug() );
 #endif
@@ -346,6 +338,8 @@ int main()
 
     panel_start();
 
+    std::string myName;  // last known
+
     while( !quit )
     {
         ConnectionStatus prevStatus       = status;
@@ -363,6 +357,22 @@ int main()
 
             // Which overlays may show depends on the connection
             handleConfigChange( overlays, status, uiEdit );
+        }
+
+        // My own row is saved under my name, so it moves along when that changes
+        const std::string newName = team_myName();
+        if( !newName.empty() && newName != myName )
+        {
+            const auto stacked = g_cfg.getStringMap( "StackedTeammates" );
+            const auto mine = stacked.find( myName );
+            if( !myName.empty() && mine != stacked.end() )
+            {
+                g_cfg.remove( "StackedTeammates", myName );
+                g_cfg.setString( "StackedTeammates", newName, mine->second );
+                g_cfg.save();
+                handleConfigChange( overlays, status, uiEdit );
+            }
+            myName = newName;
         }
 
         if( ir_session.sessionType != prevSessionType )
@@ -429,28 +439,25 @@ int main()
                 switch( cmd.type )
                 {
                 case PanelCommand::Toggle:
-                    for( Overlay* o : overlays )
-                    {
-                        if( o->getName() != cmd.overlay )
-                            continue;
-                        g_cfg.getBool( cmd.overlay, "enabled", o->enabledByDefault() );
-                        g_cfg.setBool( cmd.overlay, "enabled", cmd.on );
-                    }
+                    g_cfg.getBool( cmd.overlay, "enabled", true );
+                    g_cfg.setBool( cmd.overlay, "enabled", cmd.on );
                     break;
                 case PanelCommand::Vr:
                     g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );
                     g_cfg.setBool( "OverlaySlipAngleFrontRear", "vr_enabled", cmd.on );
                     break;
                 case PanelCommand::ScrollSpeed:
-                    // Both, so the two graphs line up. The hotkeys only change the user's own.
-                    for( const char* name : { "OverlaySlipAngleFrontRear", "OverlaySlipAngleRemote" } )
-                    {
-                        g_cfg.getFloat( name, "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED );
-                        g_cfg.setFloat( name, "scroll_speed", cmd.speed );
-                    }
+                    g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED );
+                    g_cfg.setFloat( "OverlaySlipAngleFrontRear", "scroll_speed", cmd.speed );
                     break;
                 case PanelCommand::TeamName:
                     g_cfg.setString( "General", "team_name", cmd.text );
+                    break;
+                case PanelCommand::Stack:
+                    if( cmd.pos == "off" )
+                        g_cfg.remove( "StackedTeammates", cmd.text );
+                    else
+                        g_cfg.setString( "StackedTeammates", cmd.text, cmd.pos );
                     break;
                 }
 

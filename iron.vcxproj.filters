@@ -42,10 +42,10 @@
     <ClInclude Include="util.h" />
     <ClInclude Include="OverlayDebug.h" />
     <ClInclude Include="OverlaySlipAngleFrontRear.h" />
-    <ClInclude Include="OverlaySlipAngleRemote.h" />
     <ClInclude Include="TeamTelemetry.h" />
     <ClInclude Include="ControlPanel.h" />
     <ClInclude Include="PanelMessages.h" />
+    <ClInclude Include="StackLayout.h" />
     <ClInclude Include="webview2\WebView2.h" />
     <ClInclude Include="VrPublisher.h" />
     <ClInclude Include="VrShared.h" />

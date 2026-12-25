@@ -1,4 +1,5 @@
-// Assert-based tests for the team telemetry codec and the management window messages. Exit code 0 = all passed.
+// Assert-based tests for the team telemetry codec, the management window messages, the stack layout and
+// the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -6,9 +7,12 @@
 #include <deque>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
+#include "../Config.h"
 #include "../PanelMessages.h"
+#include "../StackLayout.h"
 #include "../TeamTelemetry.h"
 #include "../picojson.h"
 
@@ -256,17 +260,6 @@ static void test_echo_accept()
     CHECK( echoAccept( sent, echo, self, 10.2 ) );
     CHECK( self.last.slip.vx == 4.0f && sent.empty() );
     CHECK( !echoAccept( sent, echo, self, 10.3 ) );         // nothing outstanding
-
-    // A driving teammate wins over my own echo; mine is the fallback, with the same 1 s staleness
-    PeerTable peers;
-    Packet mate = sample();
-    CHECK( peerAccept( peers, mate, 10.0 ) );
-    CHECK( viewedPeer( peers, self, 10.5 ) == &peers["Jane Doe"] );
-    CHECK( viewedPeer( peers, self, 11.1 ) == &self );
-    CHECK( viewedPeer( peers, self, 11.3 ) == NULL );
-    self.lastSeen = 12.0;
-    self.last.driving = false;
-    CHECK( viewedPeer( peers, self, 12.0 ) == NULL );
 }
 
 static void test_precision_and_big_seq()
@@ -310,8 +303,8 @@ static void test_p95()
 static void test_panel_command()
 {
     PanelCommand c;
-    CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\",\"on\":true}", c ) );
-    CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleRemote" && c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":true}", c ) );
+    CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleFrontRear" && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":false}", c ) );
     CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleFrontRear" && !c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"exit\"}", c ) && c.type == PanelCommand::Exit );
@@ -335,11 +328,19 @@ static void test_panel_command()
         "{\"cmd\":\"format\"}",
         "{\"cmd\":\"toggle\"}",
         "{\"cmd\":\"toggle\",\"on\":true}",
-        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\"}",
-        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\",\"on\":\"yes\"}",
-        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\",\"on\":1}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\"}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":\"yes\"}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":1}",
         "{\"cmd\":\"toggle\",\"overlay\":\"General\",\"on\":true}",
-        "{\"cmd\":\"toggle\",\"overlay\":[\"OverlaySlipAngleRemote\"],\"on\":true}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"OverlayMadeUp\",\"on\":true}",
+        "{\"cmd\":\"stack\"}",
+        "{\"cmd\":\"stack\",\"name\":\"Pauly\"}",
+        "{\"cmd\":\"stack\",\"name\":\"Pauly\",\"pos\":\"left\"}",
+        "{\"cmd\":\"stack\",\"name\":\"Pauly\",\"pos\":true}",
+        "{\"cmd\":\"stack\",\"pos\":\"below\"}",
+        "{\"cmd\":\"stack\",\"name\":\"\",\"pos\":\"below\"}",
+        "{\"cmd\":\"stack\",\"name\":7,\"pos\":\"below\"}",
+        "{\"cmd\":\"toggle\",\"overlay\":[\"OverlaySlipAngleFrontRear\"],\"on\":true}",
         "{\"cmd\":\"moveResize\"}",
         "{\"cmd\":\"moveResize\",\"on\":1}",
         "{\"cmd\":\"vr\",\"on\":\"true\"}",
@@ -371,7 +372,8 @@ static void test_panel_state()
     s.vr = true;
     s.scrollSpeed = 0.35f;
     s.teamName = "Zo\xc3\xab \"Z\"";
-    s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlaySlipAngleRemote", false } };
+    s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
+    s.stack = { { "Ann & \"<b>\\", "below", false }, { "Zo\xc3\xab", "off", true } };
 
     picojson::value v;
     CHECK( picojson::parse( v, panelStateJson( s ) ).empty() && v.is<picojson::object>() );
@@ -383,8 +385,45 @@ static void test_panel_state()
     CHECK( fabs( v.get( "scrollSpeed" ).get<double>() - 0.35 ) < 1e-6 );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "overlays" ).get( "OverlaySlipAngleFrontRear" ).get<bool>() );
-    CHECK( !v.get( "overlays" ).get( "OverlaySlipAngleRemote" ).get<bool>() );
-    CHECK( v.get<picojson::object>().size() == 8 );  // nothing else, in particular no team key
+    CHECK( !v.get( "overlays" ).get( "OverlayMadeUp" ).get<bool>() );
+    const picojson::array stack = v.get( "stack" ).get<picojson::array>();
+    CHECK( stack.size() == 2 );
+    CHECK( stack[0].get( "name" ).get<std::string>() == s.stack[0].name && stack[0].get( "pos" ).get<std::string>() == "below" && !stack[0].get( "me" ).get<bool>() );
+    CHECK( stack[1].get( "name" ).get<std::string>() == s.stack[1].name && stack[1].get( "pos" ).get<std::string>() == "off" && stack[1].get( "me" ).get<bool>() );
+    CHECK( v.get<picojson::object>().size() == 9 );  // nothing else, in particular no team key
+}
+
+// Through the parser, as when the overlay's menu sends it
+static void test_stack_command()
+{
+    for( const std::string& name : { std::string( "Pauly" ), std::string( "J\xc3\xb6rg \"&\\\" <b>" ), std::string( "a\tb\n\x01" ), std::string( 128, 'x' ) } )
+        for( const std::string pos : { "off", "above", "below" } )
+        {
+            PanelCommand c;
+            CHECK( parsePanelCommand( stackCommandJson( name, pos ), c ) );
+            CHECK( c.type == PanelCommand::Stack && c.text == name && c.pos == pos );
+        }
+    PanelCommand c;
+    CHECK( !parsePanelCommand( stackCommandJson( std::string( 129, 'x' ), "above" ), c ) );
+}
+
+static void test_stack_entries()
+{
+    const auto text = []( const std::vector<StackEntry>& entries )
+    {
+        std::string s;
+        for( const StackEntry& e : entries )
+            s += e.name + "=" + e.pos + ( e.me ? "(me) " : " " );
+        return s;
+    };
+    CHECK( stackEntries( {}, {}, "" ).empty() );
+    CHECK( text( stackEntries( { "Pauly", "Austin" }, {}, "" ) ) == "Austin=off Pauly=off " );
+    // Heard and saved, only saved, and the user, who sorts last and is in the heard names too
+    CHECK( text( stackEntries( { "Pauly", "Austin", "Me" }, { { "Pauly", "below" }, { "Gone", "above" } }, "Me" ) ) == "Austin=off Gone=above Pauly=below Me=off(me) " );
+    CHECK( text( stackEntries( {}, { { "Me", "above" } }, "Me" ) ) == "Me=above(me) " );
+    CHECK( text( stackEntries( {}, { { "Zed", "above" } }, "Me" ) ) == "Zed=above Me=off(me) " );
+    // Edited by hand
+    CHECK( text( stackEntries( { "Pauly" }, { { "Pauly", "left" }, { "", "above" }, { std::string( 129, 'x' ), "above" } }, "" ) ) == "Pauly=off " );
 }
 
 static void test_sample_slip()
@@ -407,6 +446,114 @@ static void test_sample_slip()
     }
 }
 
+static bool sameRect( const RowRect& a, const RowRect& b )
+{
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+static void test_stack_window()
+{
+    const RowRect row = { 100, 300, 200, 120 };
+    CHECK( sameRect( stackWindow( row, 0, 0 ), row ) );
+    CHECK( sameRect( stackWindow( row, 1, 0 ), { 100, 180, 200, 240 } ) );
+    CHECK( sameRect( stackWindow( row, 0, 1 ), { 100, 300, 200, 240 } ) );
+    CHECK( sameRect( stackWindow( row, 2, 1 ), { 100, 60, 200, 480 } ) );
+    for( int above = 0; above <= 3; ++above )
+        for( int below = 0; below <= 3; ++below )
+            CHECK( sameRect( stackRow( stackWindow( row, above, below ), above, below ), row ) );
+
+    CHECK( sameRect( stackRow( { 0, 0, 200, 302 }, 1, 1 ), { 0, 100, 200, 100 } ) );   // leftover pixels stay at the bottom
+    CHECK( sameRect( stackRow( { 0, 0, 200, 60 }, 1, 1 ), { 0, 30, 200, 30 } ) );      // rows are at least 30 high
+    const RowRect low = stackWindow( { 5, 100, 200, 10 }, 1, 1 );
+    CHECK( sameRect( low, { 5, 70, 200, 90 } ) );
+    CHECK( sameRect( stackRow( low, 1, 1 ), { 5, 100, 200, 30 } ) );
+}
+
+static void test_stack_vr()
+{
+    for( float pitch : { 0.0f, 20.0f, 90.0f } )
+    for( float yaw : { 0.0f, -30.0f } )
+    for( float height : { 0.0f, 0.2f } )
+    for( int above = 0; above <= 2; ++above )
+    for( int below = 0; below <= 2; ++below )
+    {
+        VrPlacement row;
+        row.posX = 0.1f; row.posY = -0.2f; row.posZ = -0.7f;
+        row.pitchDeg = pitch; row.yawDeg = yaw; row.widthM = 0.4f; row.heightM = height;
+        const VrPlacement p = stackVr( row, 200, 120, above, below );
+        CHECK( p.widthM == row.widthM && p.pitchDeg == row.pitchDeg && p.yawDeg == row.yawDeg );
+        if( above + below == 0 )
+        {
+            CHECK( p.posX == row.posX && p.posY == row.posY && p.posZ == row.posZ && p.heightM == row.heightM );
+            continue;
+        }
+
+        const float rowH = height > 0 ? height : 0.24f;
+        CHECK( fabsf( p.heightM - rowH * (above + 1 + below) ) < 1e-5f );
+
+        // Center of the user's row on the panel, turned like the VR layer does: by -pitch about x, then by yaw about y
+        const float up = p.heightM / 2 - (above + 0.5f) * rowH;
+        const float a = -pitch * 3.14159265f / 180, b = yaw * 3.14159265f / 180;
+        const float y = up * cosf( a ), z = up * sinf( a );
+        CHECK( fabsf( p.posX + z * sinf( b ) - row.posX ) < 1e-5f );
+        CHECK( fabsf( p.posY + y - row.posY ) < 1e-5f );
+        CHECK( fabsf( p.posZ + z * cosf( b ) - row.posZ ) < 1e-5f );
+    }
+}
+
+static void test_peer_by_name()
+{
+    PeerTable peers;
+    Packet p = sample();
+    p.name = "A"; p.slip.vy = 1.0f;
+    CHECK( peerAccept( peers, p, 10.0 ) );
+    p.name = "B"; p.slip.vy = 2.0f; p.geom.steeringRatio = 9.0f;
+    CHECK( peerAccept( peers, p, 10.5 ) );
+    p.name = "Idle"; p.driving = false;
+    CHECK( peerAccept( peers, p, 10.5 ) );
+    p.name = "Me"; p.driving = true; p.slip.vy = 3.0f;
+    CHECK( peerAccept( peers, p, 10.5 ) );   // another PC that uses my name
+
+    Peer self;
+    self.last = sample();
+    self.last.slip.vy = 4.0f;
+    self.lastSeen = 10.5;
+
+    const Peer* a = peerByName( peers, self, "Me", "A", 10.6 );
+    const Peer* b = peerByName( peers, self, "Me", "B", 10.6 );
+    CHECK( a && a->last.slip.vy == 1.0f );
+    CHECK( b && b->last.slip.vy == 2.0f && b->last.geom.steeringRatio == 9.0f );
+    CHECK( !peerByName( peers, self, "Me", "Idle", 10.6 ) );
+    CHECK( !peerByName( peers, self, "Me", "Nobody", 10.6 ) );
+    CHECK( peerByName( peers, self, "Me", "Me", 10.6 ) == &self );
+    CHECK( !peerByName( peers, self, "Me", "A", 11.0 ) );    // A stopped 1 s ago
+    CHECK( peerByName( peers, self, "Me", "B", 11.0 ) == b );
+    CHECK( !peerByName( peers, self, "Me", "Me", 11.5 ) );
+    self.last.driving = false;
+    CHECK( !peerByName( peers, self, "Me", "Me", 10.6 ) );
+}
+
+// In memory only: nothing here may save or load, the tests run in the user's home folder
+static void test_config_lists()
+{
+    const std::vector<std::string> two = { "Throttle", "Brake" };
+    CHECK( g_cfg.getStringVec( "Test", "list", two ) == two );
+    CHECK( g_cfg.getStringVec( "Test", "list", {} ) == two );
+    CHECK( g_cfg.getStringVec( "Test", "none", {} ).empty() );
+
+    CHECK( g_cfg.getStringMap( "Stack" ).empty() );
+    g_cfg.remove( "Stack", "Pauly" );
+    CHECK( g_cfg.getStringMap( "Stack" ).empty() );
+    g_cfg.setString( "Stack", "Pauly", "below" );
+    g_cfg.setString( "Stack", "Austin", "above" );
+    g_cfg.setInt( "Stack", "Number", 7 );
+    const std::map<std::string,std::string> both = { { "Austin", "above" }, { "Pauly", "below" } };
+    CHECK( g_cfg.getStringMap( "Stack" ) == both );
+    g_cfg.remove( "Stack", "Austin" );
+    g_cfg.remove( "Stack", "Austin" );
+    CHECK( g_cfg.getStringMap( "Stack" ).size() == 1 && g_cfg.getStringMap( "Stack" ).count( "Pauly" ) == 1 );
+}
+
 int main()
 {
     test_hmac_vector();
@@ -420,7 +567,13 @@ int main()
     test_wire_name();
     test_panel_command();
     test_panel_state();
+    test_stack_command();
+    test_stack_entries();
     test_sample_slip();
+    test_stack_window();
+    test_stack_vr();
+    test_peer_by_name();
+    test_config_lists();
 
     if( g_failures )
         printf( "%d check(s) failed\n", g_failures );

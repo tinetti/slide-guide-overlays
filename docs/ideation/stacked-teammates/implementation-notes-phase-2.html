@@ -1,0 +1,166 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 2 (phase number, twice), Stacked Teammates, 2026-12-25, Menu and window controls —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 2</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 2</h1>
+      <p class="doc-meta">Stacked Teammates · 2026-12-25 · Menu and window controls</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Config: a section of the wrong type</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>A hand-edited "StackedTeammates":[1] made the first choice throw and end the app. Config.cpp is not in the spec's file list.</dd>
+          <dt>Decision</dt>
+          <dd>Config::getOrInsertComponent replaces a section that isn't an object. smoke choices starts from such a file.</dd>
+          <dt>Alternative</dt>
+          <dd>Checking only in the stack command, which leaves the same crash for every other section.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Entries: saved names the command can't carry</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Names in config.json have no length limit, but a stack command takes 1 to 128 bytes.</dd>
+          <dt>Decision</dt>
+          <dd>stackEntries leaves out empty and longer saved names. They can still be removed in config.json. Unknown positions count as off.</dd>
+          <dt>Alternative</dt>
+          <dd>Listing them with choices that would be rejected.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Page: "Team sharing isn't set up" once</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec wants this text for the empty list, but the teammate status line right above already says it.</dd>
+          <dt>Decision</dt>
+          <dd>The status line says it, and the empty list adds only "No teammates heard from yet". The overlay's menu shows either text.</dd>
+          <dt>Alternative</dt>
+          <dd>The same sentence twice in a row.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Page: status while someone is stacked</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec doesn't say what to show when the overlay itself is switched off.</dd>
+          <dt>Decision</dt>
+          <dd>"Your overlay is showing so you can watch your teammates" also needs the overlay to be switched on.</dd>
+          <dt>Alternative</dt>
+          <dd>A text that would be wrong.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Menu: giveFocusToIracing moved</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>It was private to main.cpp, but the menu needs it on the window thread.</dd>
+          <dt>Decision</dt>
+          <dd>Moved to ControlPanel.cpp. It only uses calls that are safe on any thread.</dd>
+          <dt>Alternative</dt>
+          <dd>A second copy.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Menu: closing it by clicking the Slide Guide window</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Focus goes back to iRacing if this app still has the foreground, as specified. Clicking the Slide Guide window to close the menu also counts.</dd>
+          <dt>Decision</dt>
+          <dd>Followed the spec: iRacing gets the focus in that case too.</dd>
+          <dt>Alternative</dt>
+          <dd>Tracking where the click went.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke tests: exit hotkey is posted</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Pressing ctrl-shift-w for real could close a browser window on that PC if the hotkey weren't registered.</dd>
+          <dt>Decision</dt>
+          <dd>The test posts WM_HOTKEY to the main thread. Mouse clicks and Esc are real input.</dd>
+          <dt>Alternative</dt>
+          <dd>Real key presses.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke tests: stand-in windows</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Checking who gets the focus needs an iRacing window and another program's window.</dd>
+          <dt>Decision</dt>
+          <dd>The test creates two small windows, one with iRacing's window class.</dd>
+          <dt>Alternative</dt>
+          <dd>Leaving the focus rules untested.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Docs: one mention of the old overlay</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The contract wants the docs to stop mentioning the separate Teammate overlay; the spec wants the README to tell its users to choose again.</dd>
+          <dt>Decision</dt>
+          <dd>One upgrade note in README.md and installer/README.txt.</dd>
+          <dt>Alternative</dt>
+          <dd>No hint for people whose view disappears after the upgrade.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>
