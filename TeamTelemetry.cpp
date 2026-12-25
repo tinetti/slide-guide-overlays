@@ -279,6 +279,16 @@ const Peer* viewedPeer( const PeerTable& peers, const Peer& self, double now )
     return mate ? mate : isDriving( self, now ) ? &self : NULL;
 }
 
+SlipInputs sampleSlipInputs( double t )
+{
+    SlipInputs in;
+    in.vx = 40.0f;
+    in.vy = (float)( 3.5 * sin( 0.8 * t + 0.6 ) );
+    in.yawRate = (float)( 0.5 * sin( 0.8 * t ) );
+    in.steer = (float)( 0.8 * sin( 0.5 * t + 1.0 ) );
+    return in;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Runtime
 // ---------------------------------------------------------------------------------------------

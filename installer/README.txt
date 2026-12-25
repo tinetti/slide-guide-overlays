@@ -10,6 +10,12 @@ opens, and your overlay shows up while you're driving.
 THE WINDOW
   Shows whether iRacing is running and which teammate is driving, and has a
   switch for each overlay: your own slip angle and your teammate's.
+  - Move & resize: drag an overlay to move it, drag its bottom-right corner to
+    resize it. This works without iRacing too, with moving sample data. Click
+    "Done moving" when you're finished.
+  - Show in VR headset: turns the overlay in VR on or off.
+  - Scroll speed: how fast both graphs move.
+  - Your name for teammates: leave it empty to use your iRacing name.
   Closing the window only hides it; the overlays keep running. Click the Slide
   Guide icon near the clock to open it again. To quit, use "Exit Slide Guide"
   in the window, or right-click the icon and choose Exit.
@@ -32,7 +38,7 @@ VR
   The installer registers an OpenXR API layer, so the overlay appears inside
   iRacing when it runs in OpenXR mode (works with SteamVR, Oculus/Meta, WMR and
   other OpenXR runtimes). Start Slide Guide Overlays before or after iRacing.
-  To turn VR off, set "vr_enabled": false in config.json.
+  To turn VR off, use "Show in VR headset" in the window.
   Troubleshooting log: %TEMP%\slide-guide-xr-layer.log
 
 FILES

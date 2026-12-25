@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -40,9 +40,10 @@ function Wait-Until([scriptblock]$test, [double]$seconds, [string]$what) {
     Assert $ok $what
 }
 
-Add-Type -TypeDefinition @'
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class Win
@@ -59,6 +60,55 @@ public static class Win
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT r);
+
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
+    // Overlay positions are in the coordinates of a process that isn't DPI aware
+    public static bool Place(IntPtr h, int x, int y, int w, int height)
+    {
+        IntPtr old = SetThreadDpiAwarenessContext((IntPtr)(-1));
+        try { return SetWindowPos(h, IntPtr.Zero, x, y, w, height, 0x0014); }  // SWP_NOZORDER | SWP_NOACTIVATE
+        finally { SetThreadDpiAwarenessContext(old); }
+    }
+    public static int[] Capture(IntPtr h)
+    {
+        IntPtr old = SetThreadDpiAwarenessContext((IntPtr)(-1));
+        try
+        {
+            RECT r;
+            GetWindowRect(h, out r);
+            using (var b = new Bitmap(r.r - r.l, r.b - r.t))
+            {
+                using (var g = Graphics.FromImage(b))
+                {
+                    IntPtr dc = g.GetHdc();
+                    bool ok = PrintWindow(h, dc, 2);  // PW_RENDERFULLCONTENT
+                    g.ReleaseHdc(dc);
+                    if (!ok) throw new Exception("PrintWindow failed");
+                }
+                var px = new int[b.Width * b.Height];
+                for (int y = 0; y < b.Height; y++) for (int x = 0; x < b.Width; x++) px[y * b.Width + x] = b.GetPixel(x, y).ToArgb();
+                return px;
+            }
+        }
+        finally { SetThreadDpiAwarenessContext(old); }
+    }
+    // Pixels of the front (orange) or rear (blue) trace, by default colors
+    public static int CountTrace(int[] px, bool front)
+    {
+        int n = 0;
+        foreach (int p in px) { int r = p >> 16 & 255, b = p & 255; if (front ? r > 150 && b < 80 : b > 150 && r < 100) n++; }
+        return n;
+    }
+    public static int CountDifferent(int[] a, int[] b)
+    {
+        int n = Math.Abs(a.Length - b.Length);
+        for (int i = 0; i < Math.Min(a.Length, b.Length); i++) if (a[i] != b[i]) n++;
+        return n;
+    }
 
     public static string ClassOf(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
     public static string TextOf(IntPtr h) { var s = new StringBuilder(2048); GetWindowText(h, s, 2048); return s.ToString(); }
@@ -108,7 +158,7 @@ function Get-Browsers { return @(Get-CimInstance Win32_Process -Filter "Name='ms
 
 # Null while the file is being written
 function Get-Enabled([string]$overlay) {
-    try { return (Get-Content -Raw -Path $Config | ConvertFrom-Json).$overlay.enabled } catch { return $null }
+    try { return (Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json).$overlay.enabled } catch { return $null }
 }
 
 # ---- The page, over the DevTools protocol ------------------------------------------------------
@@ -153,6 +203,25 @@ function Exit-App($p) {
     Assert ($p.ExitCode -eq 0) 'the exit code is 0'
 }
 
+# What a user does: set the control, then the browser's change event
+function Set-Control([string]$id, [string]$value) {
+    [void](Invoke-Page "(() => { const e = document.getElementById('$id'); e.value = '$value'; e.dispatchEvent(new Event('change')); })()")
+}
+
+function Get-Value([string]$id) { return Invoke-Page "document.getElementById('$id').value" }
+
+# Null while the file is being written
+function Get-Setting([string]$section, [string]$key) {
+    try { return (Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json).$section.$key } catch { return $null }
+}
+
+function Get-VisibleOverlays($p) { return @([Win]::Find($p.Id, 'overlay') | Where-Object { [Win]::IsWindowVisible($_) }) }
+
+function Switch-Move([string]$label) {
+    [void](Invoke-Page "document.getElementById('move').click()")
+    Wait-Text 'move' $label 3
+}
+
 # ---- Cases -------------------------------------------------------------------------------------
 
 function Test-Toggles {
@@ -175,14 +244,14 @@ function Test-Toggles {
     }
 
     foreach ($o in $Mine, $Mate) {
-        $c = Get-Content -Raw -Path $Config | ConvertFrom-Json
+        $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
         $want = -not $c.$o.enabled
         $c.$o.enabled = $want
         Write-Config ($c | ConvertTo-Json -Depth 32)
         Wait-Until { (Get-Switch $o) -eq $want } 5 "editing config.json sets the $o switch to $want"
     }
     # A broken config.json must not flood the log
-    $good = Get-Content -Raw -Path $Config
+    $good = Get-Content -Raw -Encoding UTF8 -Path $Config
     $want = -not (Get-Switch $Mine)
     Write-Config '{ broken'
     Start-Sleep -Seconds 3
@@ -250,6 +319,19 @@ function Test-Window {
     $dpr = Invoke-Page 'devicePixelRatio'
     Assert ([Math]::Abs($dpr - [Win]::GetDpiForWindow($hwnd) / 96) -lt 0.01) "the page scale matches the display ($dpr)"
 
+    # Placing overlays doesn't need the window
+    Switch-Move 'Done moving'
+    Wait-Until { (Get-VisibleOverlays $p).Count -eq 2 } 3 'Move & resize shows both overlays'
+    [void][Win]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    Wait-Until { -not (Test-PanelVisible $p) } 3 'the window can be closed during Move & resize'
+    Start-Sleep -Seconds 1
+    Assert ((Get-VisibleOverlays $p).Count -eq 2) 'the overlays stay'
+    [void][Win]::PostMessage($hwnd, 0x8001, [IntPtr]::Zero, [IntPtr]::Zero)  # PANEL_WM_SHOW
+    Wait-Page
+    Wait-Text 'move' 'Done moving' 2
+    Switch-Move 'Move & resize'
+    Wait-Until { (Get-VisibleOverlays $p).Count -eq 0 } 3 'and go away when it ends'
+
     foreach ($round in 1..3) {
         [void][Win]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)  # WM_CLOSE
         Wait-Until { -not (Test-PanelVisible $p) } 3 "closing hides the window (round $round)"
@@ -300,6 +382,112 @@ function Test-Window {
     Assert ([Win]::Find($p.Id, '#32770').Count -eq 0) 'the message is shown once'
 }
 
+function Test-Settings {
+    $original = @"
+{"General":{"ui_edit_hotkey":"ctrl-shift-k","exit_hotkey":"ctrl-alt-w","team_vars":["Throttle","CarIdxLap[3]"],"relay_host":"127.0.0.1","relay_port":47999,"vr_move_step":0.02,"my_note":"keep"},
+ "$Mine":{"enabled":true,"scroll_speed":3.5,"front_slip_col":[0.25,0.5,0.75,1],"toggle_hotkey":"ctrl-alt-s","cg_to_front_axle_m":1.21,"cg_to_rear_axle_m":1.52,"steering_ratio":11.5,"window_pos_x":123,"window_pos_y":45},
+ "SomethingElse":{"a":[1,"two",null,true]}}
+"@
+    Write-Config $original
+    $p = Start-App
+    Wait-Page
+    $script:flip = [bool]$ForceFail
+    Wait-Until { (Get-Value 'speed') -eq '3.5' } 2 'a speed above 2 from the file is shown'
+    Assert ((Invoke-Page "document.getElementById('speed').max") -eq '3.5') 'by a longer slider'
+    Assert ((Invoke-Page "document.getElementById('vr').checked") -eq $true) 'VR starts on'
+    Assert ((Get-Value 'name') -eq '') 'the name starts empty'
+
+    Set-Control 'speed' '0.55'
+    Wait-Until { (Get-Setting $Mine 'scroll_speed') -eq 0.55 -and (Get-Setting $Mate 'scroll_speed') -eq 0.55 } 3 'the speed is saved for both overlays'
+    [void](Invoke-Page "document.getElementById('vr').click()")
+    Wait-Until { (Get-Setting $Mine 'vr_enabled') -eq $false } 3 'VR off is saved'
+    $name = "J$([char]0xF6)rg <b>"
+    Set-Control 'name' "  $name "
+    Wait-Until { (Get-Setting 'General' 'team_name') -ceq $name } 3 'the name is saved, trimmed'
+    Wait-Until { (Get-Value 'name') -ceq $name } 3 'and shown trimmed'
+
+    # A bad value changes nothing
+    [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'scrollSpeed', value: 99 })")
+    Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command' -Quiet } 3 'an out-of-range speed is logged'
+    Assert ((Get-Setting $Mine 'scroll_speed') -eq 0.55) 'and not saved'
+
+    # New state must not overwrite typing
+    [void](Invoke-Page "(() => { const e = document.getElementById('name'); e.focus(); e.value = 'half a na'; })()")
+    [void](Invoke-Page "document.getElementById('vr').click()")
+    Wait-Until { (Get-Setting $Mine 'vr_enabled') -eq $true } 3 'VR on is saved'
+    [void](Invoke-Page "document.getElementById('vr').click()")
+    Wait-Until { (Get-Setting $Mine 'vr_enabled') -eq $false } 3 'VR off is saved again'
+    Start-Sleep -Milliseconds 1200
+    Assert ((Get-Value 'name') -ceq 'half a na') 'a name being typed is left alone'
+    [void](Invoke-Page "document.getElementById('name').blur()")
+    Wait-Until { (Get-Value 'name') -ceq $name } 3 'and follows the app again afterwards'
+    Exit-App $p
+
+    $p = Start-App
+    Wait-Page
+    Wait-Until { (Get-Value 'speed') -eq '0.55' } 3 'the speed is there after a restart'
+    Assert ((Invoke-Page "document.getElementById('vr').checked") -eq $false) 'VR is still off'
+    Assert ((Get-Value 'name') -ceq $name) 'the name is still there'
+
+    $was = $original | ConvertFrom-Json
+    $now = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+    foreach ($section in $was.PSObject.Properties) {
+        foreach ($kv in $section.Value.PSObject.Properties) {
+            if ("$($section.Name).$($kv.Name)" -eq "$Mine.scroll_speed") { continue }
+            # The app writes 0.5 as 0.50
+            $a, $b = $kv.Value, $now.($section.Name).($kv.Name) | ForEach-Object { (ConvertTo-Json -Compress -InputObject $_) -replace '(\.\d*[1-9])0+(?=[,\]]|$)', '$1' }
+            Assert ($a -ceq $b) "$($section.Name).$($kv.Name) is unchanged ($b)"
+        }
+    }
+
+    Set-Control 'name' ''
+    Wait-Until { (Get-Setting 'General' 'team_name') -ceq '' } 3 'the name can be cleared'
+    Exit-App $p
+}
+
+function Test-Move {
+    Write-Config "{`"$Mine`":{`"enabled`":true},`"$Mate`":{`"enabled`":true}}"
+    $p = Start-App
+    Wait-Page
+    $script:flip = [bool]$ForceFail
+    Assert ((Get-VisibleOverlays $p).Count -eq 0) 'no overlay is showing'
+    Switch-Move 'Done moving'
+    Wait-Text 'moveHint' 'Drag an overlay to move it. Drag its bottom-right corner to resize it.' 2
+    Wait-Until { (Get-VisibleOverlays $p).Count -eq 2 } 3 'both overlays appear'
+    Assert ((Invoke-Page 'document.documentElement.scrollHeight <= innerHeight') -eq $true) 'the page fits the window'
+
+    Start-Sleep -Seconds 4  # let the traces grow
+    foreach ($hwnd in Get-VisibleOverlays $p) {
+        $title = [Win]::TextOf($hwnd)
+        $a = [Win]::Capture($hwnd)
+        Start-Sleep -Milliseconds 700
+        $b = [Win]::Capture($hwnd)
+        $front = [Win]::CountTrace($b, $true); $rear = [Win]::CountTrace($b, $false); $diff = [Win]::CountDifferent($a, $b)
+        Assert ($front -gt 50 -and $rear -gt 50) "$title draws both traces ($front and $rear pixels)"
+        Assert ($diff -gt 50) "$title is moving ($diff pixels changed)"
+    }
+
+    foreach ($o in $Mine, $Mate) {
+        $hwnd = Get-VisibleOverlays $p | Where-Object { [Win]::TextOf($_) -eq $o }
+        Assert ([Win]::Place($hwnd, 210, 130, 620, 310)) "$o is moved and resized"
+        Wait-Until { (Get-Setting $o 'window_pos_x') -eq 210 -and (Get-Setting $o 'window_pos_y') -eq 130 -and
+                     (Get-Setting $o 'window_size_x') -eq 620 -and (Get-Setting $o 'window_size_y') -eq 310 } 3 'its place is saved'
+        Start-Sleep -Milliseconds 1000  # the save reloads the settings
+        Assert ([Win]::IsWindowVisible($hwnd)) 'it stays visible after the reload'
+    }
+
+    # The switches still work in this mode
+    [void](Invoke-Page "document.getElementById('mate').click()")
+    Wait-Until { (Get-VisibleOverlays $p).Count -eq 1 } 3 'switching the teammate overlay off hides it'
+    [void](Invoke-Page "document.getElementById('mate').click()")
+    Wait-Until { (Get-VisibleOverlays $p).Count -eq 2 } 3 'and on shows it again'
+    Assert ((Get-Setting $Mate 'window_pos_x') -eq 210) 'in the same place'
+
+    Switch-Move 'Move & resize'
+    Wait-Until { [Win]::Find($p.Id, 'overlay').Count -eq 0 } 3 'both overlays are gone'
+    Exit-App $p
+}
+
 # ---- Run ---------------------------------------------------------------------------------------
 
 $result = 'FAIL'
@@ -313,6 +501,8 @@ try {
         'toggles' { Test-Toggles }
         'status'  { Test-Status }
         'window'  { Test-Window }
+        'settings' { Test-Settings }
+        'move'    { Test-Move }
     }
     $result = 'PASS'
 }

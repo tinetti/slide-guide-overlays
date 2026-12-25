@@ -52,9 +52,13 @@ protected:
     {
     }
 
-    // Inputs for the next sample. Returns false when there are none (a neutral sample is drawn).
+    // Inputs for the next sample. Returns false when there are none (a neutral sample is drawn, or
+    // made-up driving while the overlay is being placed).
     virtual bool readInputs( SlipInputs& in, SlipGeom& geom )
     {
+        if( m_uiEditEnabled && !ir_IsOnTrackCar.getBool() )
+            return false;
+
         in.vx = ir_VelocityX.getFloat();        // Forward velocity at CG (m/s)
         in.vy = ir_VelocityY.getFloat();        // Lateral velocity at CG (m/s)
         in.yawRate = ir_YawRate.getFloat();     // Yaw rate (rad/s)
@@ -147,11 +151,25 @@ protected:
         // Get telemetry data; with none, zero velocity below yields a neutral (0 degree) sample
         SlipInputs in;
         SlipGeom geom;
-        if (!readInputs(in, geom))
+        const bool live = readInputs(in, geom);
+        const bool showSample = !live && m_uiEditEnabled;
+        if (!live)
         {
-            in = SlipInputs();
+            in = showSample ? sampleSlipInputs(GetTickCount64() / 1000.0) : SlipInputs();
             geom = SlipGeom();
         }
+
+        // Never leave sample curves beside real data
+        if (showSample != m_showingSample)
+        {
+            m_showingSample = showSample;
+            const int n = (int)m_frontSlipVtx.size();
+            m_frontSlipVtx.clear();
+            m_rearSlipVtx.clear();
+            m_balanceHistory.clear();
+            resizeHistory(n);
+        }
+
         float vx = in.vx;
         float vy = in.vy;
         float yawRate = in.yawRate;
@@ -401,6 +419,7 @@ protected:
     float m_lastFrontSlip = 0.0f;
     float m_lastRearSlip = 0.0f;
     float m_scrollSpeed = DEFAULT_SCROLL_SPEED; // Pixels per frame
+    bool m_showingSample = false; // The history holds made-up driving
 
     // Create filled geometry for understeer (red) or oversteer (green)
     void createBalanceFillPath(Microsoft::WRL::ComPtr<ID2D1PathGeometry1>& path,

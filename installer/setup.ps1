@@ -127,6 +127,22 @@ function New-Shortcut([string]$path) {
     $lnk.Save()
 }
 
+# Writes the per-person settings into the user's config. They replace what's there, except the two the
+# Slide Guide window can change: a name or Teammate switch that is already set stays.
+# tests/sim-pc.ps1 loads and tests this function on its own.
+function Merge-Overrides($cfg, $overrides) {
+    foreach ($section in $overrides.PSObject.Properties) {
+        if ($null -eq $cfg.($section.Name)) { $cfg | Add-Member -NotePropertyName $section.Name -NotePropertyValue (New-Object PSObject) }
+        foreach ($kv in $section.Value.PSObject.Properties) {
+            $current = $cfg.($section.Name).($kv.Name)
+            $setting = "$($section.Name).$($kv.Name)"
+            if ($setting -eq 'General.team_name' -and "$current".Trim()) { continue }
+            if ($setting -eq 'OverlaySlipAngleRemote.enabled' -and $null -ne $current) { continue }
+            $cfg.($section.Name) | Add-Member -NotePropertyName $kv.Name -NotePropertyValue $kv.Value -Force
+        }
+    }
+}
+
 # ---- Elevated stage: everything machine-wide -------------------------------------------------
 if ($Elevated) {
     try {
@@ -197,22 +213,15 @@ try {
     }
 
     # Per-person settings and team relay key baked in with build-installer.ps1 -ConfigFile /
-    # -TeamKeyFile. Both replace what's there: the installer carries the current key.
+    # -TeamKeyFile. The key replaces what's there: the installer carries the current one.
     $overridesFile = Join-Path $Src 'config_overrides.json'
     $keyFile = Join-Path $Src 'team_key.txt'
     if ((Test-Path $overridesFile) -or (Test-Path $keyFile)) {
         New-Item -ItemType Directory -Force -Path $SettingsDir | Out-Null
         $cfg = $null
-        if (Test-Path $newConfig) { $cfg = Get-Content -Raw -Path $newConfig | ConvertFrom-Json }
+        if (Test-Path $newConfig) { $cfg = Get-Content -Raw -Encoding UTF8 -Path $newConfig | ConvertFrom-Json }
         if ($null -eq $cfg) { $cfg = New-Object PSObject }
-        $overrides = New-Object PSObject
-        if (Test-Path $overridesFile) { $overrides = Get-Content -Raw -Path $overridesFile | ConvertFrom-Json }
-        foreach ($section in $overrides.PSObject.Properties) {
-            if ($null -eq $cfg.($section.Name)) { $cfg | Add-Member -NotePropertyName $section.Name -NotePropertyValue (New-Object PSObject) }
-            foreach ($kv in $section.Value.PSObject.Properties) {
-                $cfg.($section.Name) | Add-Member -NotePropertyName $kv.Name -NotePropertyValue $kv.Value -Force
-            }
-        }
+        if (Test-Path $overridesFile) { Merge-Overrides $cfg (Get-Content -Raw -Encoding UTF8 -Path $overridesFile | ConvertFrom-Json) }
         if (Test-Path $keyFile) {
             if ($null -eq $cfg.General) { $cfg | Add-Member -NotePropertyName General -NotePropertyValue (New-Object PSObject) }
             $cfg.General | Add-Member -NotePropertyName team_key -NotePropertyValue (Get-Content -Raw -Path $keyFile).Trim() -Force

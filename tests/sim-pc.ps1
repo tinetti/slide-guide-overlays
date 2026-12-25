@@ -2,7 +2,7 @@
 # tree) to the user's home folder. Every command syncs and builds first, so a stale exe can't pass.
 param(
     [Parameter(Mandatory = $true)][ValidateSet('build', 'unit', 'installer', 'smoke')][string]$Command,
-    [ValidateSet('', 'toggles', 'status', 'window')][string]$Case = '',
+    [ValidateSet('', 'toggles', 'status', 'window', 'settings', 'move')][string]$Case = '',
     [switch]$ForceFail
 )
 
@@ -70,7 +70,34 @@ function Get-AssignedStrings([string]$script, [string]$name) {
     $assign.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value }
 }
 
+# setup.ps1's rule for per-person settings, without running setup
+function Test-Overrides {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root 'installer\setup.ps1'), [ref]$null, [ref]$null)
+    $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Merge-Overrides' }, $true)
+    if (-not $fn) { throw 'No Merge-Overrides in setup.ps1' }
+    . ([scriptblock]::Create($fn.Extent.Text))
+
+    $overrides = '{"General":{"team_name":"Pauly","relay_host":"new.example"},"OverlaySlipAngleRemote":{"enabled":true}}'
+    $cases = @(
+        @('an empty config', '{}', 'Pauly', $true),
+        @('an existing name', '{"General":{"team_name":"Mine","relay_host":"old.example"}}', 'Mine', $true),
+        @('an empty name', '{"General":{"team_name":""}}', 'Pauly', $true),
+        @('the switch off', '{"OverlaySlipAngleRemote":{"enabled":false,"scroll_speed":0.5}}', 'Pauly', $false)
+    )
+    foreach ($case in $cases) {
+        $what, $json, $name, $enabled = $case
+        $cfg = $json | ConvertFrom-Json
+        Merge-Overrides $cfg ($overrides | ConvertFrom-Json)
+        if ($cfg.General.team_name -cne $name) { throw "Overrides with $what`: team_name is '$($cfg.General.team_name)', not '$name'." }
+        if ($cfg.OverlaySlipAngleRemote.enabled -ne $enabled) { throw "Overrides with $what`: enabled is not $enabled." }
+        if ($cfg.General.relay_host -cne 'new.example') { throw "Overrides with $what`: relay_host was not replaced." }
+    }
+    if ($cfg.OverlaySlipAngleRemote.scroll_speed -ne 0.5) { throw 'Overrides lost a setting they do not contain.' }
+    Write-Host "Overrides OK: $($cases.Count) cases"
+}
+
 function Test-Installer {
+    Test-Overrides
     Get-AssignedStrings (Join-Path $Root 'installer\uninstall.ps1') 'AppName' | Out-Null  # parses
     & (Join-Path $Root 'installer\build-installer.ps1')
     $installed = @(Get-AssignedStrings (Join-Path $Root 'installer\setup.ps1') 'Files')

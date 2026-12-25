@@ -24,6 +24,10 @@ h1 { margin: 0; font-size: 21px; line-height: 1.3; font-weight: 600; }
 p { margin: 0; }
 .secondary { color: var(--text2); font-size: 14px; }
 
+.top { display: flex; align-items: center; gap: 20px; }
+.top > div { flex: 1; min-width: 0; }
+#moveHint { margin-top: 8px; }
+
 .overlay { display: block; margin-top: 20px; }
 .plot {
     display: block; width: 100%; height: 118px;
@@ -61,6 +65,17 @@ button {
     border: 1px solid var(--border); border-radius: 6px; padding: 7px 16px;
 }
 button:hover { background: var(--ground); }
+.primary { flex: none; background: #fff; border-color: #fff; color: var(--ground); font-weight: 600; }
+.primary:hover { background: #dfe4ea; }
+
+.row { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 36px; margin-bottom: 6px; }
+input[type=range] { width: 200px; margin: 0; accent-color: #fff; }
+input[type=text] {
+    width: 200px; padding: 5px 10px; font: inherit; color: var(--text);
+    background: var(--ground); border: 1px solid var(--border); border-radius: 6px;
+}
+input[type=text]::placeholder { color: var(--text2); opacity: 1; }
+#exit { margin-top: 6px; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media (forced-colors: active) {
@@ -70,10 +85,14 @@ button:hover { background: var(--ground); }
 </head>
 <body>
 <main>
-    <div role="status">
-        <h1 id="status">Starting…</h1>
-        <p id="statusDetail" class="secondary">&nbsp;</p>
+    <div class="top">
+        <div role="status">
+            <h1 id="status">Starting…</h1>
+            <p id="statusDetail" class="secondary">&nbsp;</p>
+        </div>
+        <button type="button" id="move" class="primary">Move &amp; resize</button>
     </div>
+    <p id="moveHint" class="secondary" role="status"></p>
 
     <label class="overlay">
         <svg class="plot" viewBox="0 0 512 118" preserveAspectRatio="none" aria-hidden="true">
@@ -106,6 +125,9 @@ button:hover { background: var(--ground); }
     </label>
 </main>
 <footer>
+    <label class="row">Show in VR headset <input type="checkbox" role="switch" id="vr"></label>
+    <label class="row">Scroll speed <input type="range" id="speed" min="0.1" max="2" step="0.05"></label>
+    <label class="row">Your name for teammates <input type="text" id="name" maxlength="32" placeholder="Your iRacing name" autocomplete="off" spellcheck="false"></label>
     <button type="button" id="exit">Exit Slide Guide</button>
 </footer>
 <script>
@@ -132,6 +154,11 @@ function teammateLine(s) {
     return s.iracing === "driving" ? "No teammate is driving, so this shows your own data" : "No teammate is driving";
 }
 
+// Not while the user is dragging or typing in it
+function setValue(el, value) {
+    if (el !== document.activeElement && el.value !== value) el.value = value;
+}
+
 // What the app says always wins. Names arrive over the network: textContent only.
 function render() {
     if (!state) return;
@@ -140,19 +167,35 @@ function render() {
     setText("status", main);
     setText("statusDetail", mineOff ? "Your overlay is switched off" : detail);
     setText("teammate", teammateLine(state));
+    setText("move", state.moveResize ? "Done moving" : "Move & resize");
+    setText("moveHint", state.moveResize ? "Drag an overlay to move it. Drag its bottom-right corner to resize it." : "");
     for (const s of switches) s.checked = state.overlays[s.dataset.overlay];
+    $("vr").checked = state.vr;
+    $("speed").max = Math.max(2, state.scrollSpeed);  // a faster setting from config.json is shown, not changed
+    setValue($("speed"), String(state.scrollSpeed));
+    setValue($("name"), state.teamName);
 }
 
 function send(command) {
     if (app) app.postMessage(command);
 }
 
-for (const s of switches) {
-    s.addEventListener("change", () => {
-        send({ cmd: "toggle", overlay: s.dataset.overlay, on: s.checked });
+// "change", not "input": every command saves and reloads the settings
+function sendOnChange(el, command) {
+    el.addEventListener("change", () => {
+        send(command());
         if (app) setTimeout(render, 1000);  // back to the app's value if it didn't take the change
     });
 }
+
+for (const s of switches) sendOnChange(s, () => ({ cmd: "toggle", overlay: s.dataset.overlay, on: s.checked }));
+sendOnChange($("vr"), () => ({ cmd: "vr", on: $("vr").checked }));
+sendOnChange($("speed"), () => ({ cmd: "scrollSpeed", value: Number($("speed").value) }));
+sendOnChange($("name"), () => ({ cmd: "teamName", value: $("name").value }));
+for (const el of [$("speed"), $("name")]) {
+    el.addEventListener("blur", () => { if (app) setTimeout(render, 1000); });  // catch up on what render skipped
+}
+$("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });
 $("exit").addEventListener("click", () => send({ cmd: "exit" }));
 
 if (app) {
@@ -161,7 +204,8 @@ if (app) {
     // Opened in a normal browser: sample state for layout work
     state = {
         iracing: "driving", teamSetUp: true, teammate: "Jörg Müller",
-        overlays: { OverlaySlipAngleFrontRear: true, OverlaySlipAngleRemote: false }
+        overlays: { OverlaySlipAngleFrontRear: true, OverlaySlipAngleRemote: false },
+        moveResize: false, vr: true, scrollSpeed: 0.35, teamName: ""
     };
     render();
 }
