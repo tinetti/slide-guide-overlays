@@ -1,0 +1,56 @@
+{
+  "projectName": "Stacked Teammates",
+  "slug": "stacked-teammates",
+  "date": "2026-12-25",
+  "branch": "feat/stacked-teammates",
+  "baseBranch": "main",
+  "strict": false,
+  "summary": {
+    "completed": [
+      "Stacked rows",
+      "Menu and window controls"
+    ],
+    "noops": [],
+    "failed": [],
+    "skipped": [],
+    "results": [
+      {
+        "title": "Stacked rows",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "a9db612ad50dba4a4f90ffe177a46074ebd645b4",
+        "summary": "The user's slip overlay now draws a row for each stacked teammate above and below its own graph, set through StackedTeammates in config.json; the saved position, size and VR height still describe only the user's row. The code was already in the working tree from the earlier runs and needed no changes this time: the leftover iRacing mapping on the Sim PC is gone (what released it is unknown), and all 8 validation commands pass, with the real `smoke stack` passing twice. No automated check covers the VR panel on a headset, the \"(relay)\" label or the 40% dimming. If an iRacing tool holds the mapping open again, `smoke stack` will refuse to run. — The implementation matches the spec: layout and VR math (checked against placementOrientation in the layer), save and nudge conversion back to the user's row, per-row traces with their own sample reset, name lookup, config helpers, and the simulated session, whose offsets match irsdk_defines.h. Unit tests and the `stack` smoke case cover every listed scenario, and the deviations in the implementation notes are reasonable. Ready to commit with two low findings; this was a read-only review, so I did not build or run anything on the Sim PC, and the VR look still needs John's headset walkthrough.",
+        "findings": [
+          "low/logic OverlaySlipAngleFrontRear.h:117 (drawNetworkHeader), called from :240 — The label box is 210 px wide, about 23 characters at 16 px Consolas. Names can be 32 characters and the user's own row adds \" (relay)\", so a longer label wraps to a second line below the black background, over the graph and the readout. The old Teammate overlay had the same limit, but the suffix makes it easier to reach → Set DWRITE_WORD_WRAPPING_NO_WRAP and clip the header text, or size the background and text box from the label.",
+          "low/spec-deviation CLAUDE.md:smoke command list — The documented tests/sim-pc.sh smoke cases don't include the new `stack` case, although tests/sim-pc.sh and tests/sim-pc.ps1 now accept it. Phase 1's File Changes doesn't list CLAUDE.md and phase 2's does, so this isn't a phase 1 omission → Add `stack` to the case list with phase 2's CLAUDE.md update, or now."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Menu and window controls",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "30efa160451c0396c46225334ea2a2a6893a71fd",
+        "summary": "The overlay now has a menu button (native Off/Above/Below menu on the window thread), the management window has matching Teammates choices, and the separate Teammate overlay is gone from code, installer files and tests. Build, unit, all eight smoke cases and the installer check passed on the Sim PC. Beyond the spec's file list, Config.cpp now replaces a config section of the wrong type, because a hand-edited StackedTeammates would have crashed the app on the first choice. README.md and installer/README.txt each keep one upgrade note naming the old Teammate overlay, as the spec asks, although the contract wants no mention. Not checked: VR on a headset, and what happens when the button is clicked again while its menu is open (it may close and reopen). Closing the menu by clicking the Slide Guide window also sends focus to iRacing. Nine decisions are logged in docs/ideation/stacked-teammates/implementation-notes-phase-2.html. — The diff covers every item in the spec's file list. The menu runs on the window thread without touching g_cfg, team state or picojson, both controls send the same validated `stack` command, and no OverlaySlipAngleRemote references remain outside docs. The one change outside the spec's file list, the Config.cpp guard for hand-edited sections, is justified in the implementation notes and exercised by `smoke choices`. There are no blocking findings, so it is ready to commit from a code-reading standpoint; I did not run the build, unit, smoke or installer checks, so those results must come from the builder's Sim PC runs.",
+        "findings": [
+          "medium/logic ControlPanel.cpp:trackMenu — SetForegroundWindow( hwnd ) uses the management window itself. If that window is open behind borderless iRacing, clicking the overlay's button on track should raise the whole 560x720 window over the game until the menu closes. The spec says to follow showTrayMenu here, so this is not a spec deviation. Found by reading the code, not reproduced → For the stack menu, use a small hidden owner window on the same thread, or at least check this case in John's walkthrough",
+          "low/logic Overlay.cpp:windowProc — WM_LBUTTONUP on the button always calls onButton(), with no check for a matching button-down or a menu that was just open. Clicking the three lines again to close the menu probably reopens it, because the click dismisses the menu and the button-up then posts WM_PANEL_STACK. Not reproduced → Try it on the Sim PC; if it happens, ignore WM_PANEL_STACK for about 200 ms after trackMenu returns",
+          "low/logic ControlPanel.cpp:showStackMenu — Only a failed top-level CreatePopupMenu is logged. A failed submenu or a failed TrackPopupMenu is silent, and the latter looks the same as a cancelled menu. The spec's error table asks for one log line when the menu can't be created → Log when `sub` is NULL and skip that entry; call SetLastError(0) before TrackPopupMenu and log if it returns 0 with a non-zero GetLastError()",
+          "low/logic main.cpp:PanelCommand::TeamName — The user's own stacked row is saved under their current name. After a rename in the same window, the old name stays in StackedTeammates as a flat teammate row and \"My relayed data\" goes back to Off → When handling TeamName, move the StackedTeammates entry from the old name to the new one, or mention this in README.md and installer/README.txt",
+          "low/spec-deviation CLAUDE.md:111 — Still says inputs come from \"the virtual `readInputs(SlipInputs&, SlipGeom&)`\" that works \"by default\", but this diff made readInputs non-virtual and removed the subclass that overrode it → Drop \"virtual\" and \"by default\" from that sentence"
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      }
+    ]
+  },
+  "verify": {
+    "line": "VERIFY stacked-teammates: commits=2/2 pass=7 fail=0 judgment=2",
+    "exitCode": 0
+  },
+  "notesFiles": [
+    "implementation-notes-phase-1.html",
+    "implementation-notes-phase-2.html"
+  ]
+}

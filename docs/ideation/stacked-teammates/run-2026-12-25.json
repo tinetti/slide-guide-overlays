@@ -1,0 +1,44 @@
+{
+  "projectName": "Stacked Teammates",
+  "slug": "stacked-teammates",
+  "date": "2026-12-25",
+  "branch": "feat/stacked-teammates",
+  "baseBranch": "main",
+  "strict": false,
+  "summary": {
+    "completed": [],
+    "noops": [],
+    "failed": [
+      "Stacked rows"
+    ],
+    "skipped": [
+      "Menu and window controls"
+    ],
+    "results": [
+      {
+        "title": "Stacked rows",
+        "result": "FAIL",
+        "reviewStatus": "not-run",
+        "commitHash": null,
+        "summary": "Validation failed after build: Stacked teammate rows are built in full: layout and VR math, per-teammate data lookup, config section, row drawing, simulated iRacing session, fake relay and the `smoke stack` case. `tests/sim-pc.sh build` and `unit` pass, but all six smoke commands (stack, toggles, status, window, settings, move) refused to start and are NOT verified: John's Remote Desktop session on the Sim PC was disconnected throughout, and I did not force it back. To unblock, reconnect or log in at the Sim PC, then rerun the six smoke commands. The spec's \"prove the session in today's app first\" step was only met in part: the simulated session took the unmodified ir_tick() through DISCONNECTED, DRIVING and CONNECTED, but no real overlay window could be shown. As partial evidence, the Test-Stack steps passed over SSH against a throwaway build that draws offscreen, with the page checks stubbed; its screenshots show the rows, dimmed names, sample data and edit frame as specified. Still untested: the real composition window and PrintWindow capture, the management window page, the VR panel on a headset, the \"(relay)\" label, and Test-Status, which I rewrote to use the shared fake relay. Beyond the spec I added team_myName() for the relay label and fixed a drawText buffer over-read that long names in config.json could trigger; decisions are in docs/ideation/stacked-teammates/implementation-notes-phase-1.html.",
+        "findings": [],
+        "warnings": [],
+        "reviewCycles": 0
+      },
+      {
+        "title": "Menu and window controls",
+        "result": "SKIPPED",
+        "reviewStatus": "not-run",
+        "commitHash": null,
+        "summary": "blocked by an upstream failure",
+        "findings": [],
+        "warnings": [],
+        "reviewCycles": 0
+      }
+    ]
+  },
+  "verify": null,
+  "notesFiles": [
+    "implementation-notes-phase-1.html"
+  ]
+}
