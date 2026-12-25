@@ -10,7 +10,7 @@ cargo build --release
 sudo install -m 0755 target/release/team-relay /usr/local/bin/team-relay
 sudo install -m 0644 team-relay.service /etc/systemd/system/team-relay.service
 sudo install -d -m 0700 /etc/team-relay
-[ -e /etc/team-relay/env ] || sudo install -m 0600 /dev/null /etc/team-relay/env
+sudo test -e /etc/team-relay/env || sudo install -m 0600 /dev/null /etc/team-relay/env
 sudo systemctl daemon-reload
 
 if ! sudo grep -q '^TEAM_KEY=.' /etc/team-relay/env; then
@@ -23,4 +23,4 @@ sudo systemctl enable team-relay
 sudo systemctl restart team-relay
 sleep 1
 systemctl is-active team-relay
-sudo ss -ulpn | grep -q ':47800 ' && echo "listening on UDP 47800" || { echo "not listening on 47800 (custom BIND?)"; exit 1; }
+sudo ss -ulpn | grep ':47800 ' >/dev/null && echo "listening on UDP 47800" || { echo "not listening on 47800 (custom BIND?)"; exit 1; }
