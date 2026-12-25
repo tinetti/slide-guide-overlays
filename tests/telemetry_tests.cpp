@@ -1,9 +1,10 @@
-// Assert-based tests for the team telemetry codec, the management window messages, the stack layout and
-// the config lists. Exit code 0 = all passed.
+// Assert-based tests for the team telemetry codec, the management window messages, the rows and their
+// layout, and the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <array>
 #include <deque>
 #include <fstream>
 #include <limits>
@@ -12,6 +13,7 @@
 #include <vector>
 #include "../Config.h"
 #include "../PanelMessages.h"
+#include "../Rows.h"
 #include "../StackLayout.h"
 #include "../TeamTelemetry.h"
 #include "../picojson.h"
@@ -49,7 +51,7 @@ static Packet sample()
     p.driving = true;
     p.seq = 42;
     p.ts = 123456789;
-    p.slip.vx = 41.25f; p.slip.vy = -0.75f; p.slip.yawRate = 0.5f; p.slip.steer = 0.25f;
+    p.data.slip.vx = 41.25f; p.data.slip.vy = -0.75f; p.data.slip.yawRate = 0.5f; p.data.slip.steer = 0.25f;
     p.geom.cgToFront = 1.25f; p.geom.cgToRear = 1.5f; p.geom.steeringRatio = 12.0f;
     return p;
 }
@@ -80,7 +82,7 @@ static void test_hmac_vector()
     Packet p;
     CHECK( decodePacket( dgram.data(), dgram.size(), keyStr, p ) );
     CHECK( p.name == "Jane Doe" && p.driving && !p.echo && p.seq == 42 && p.ts == 123456789 );
-    CHECK( p.slip.vx == 41.2f && p.slip.vy == -0.8f && p.slip.yawRate == 0.12f && p.slip.steer == 0.31f );
+    CHECK( p.data.slip.vx == 41.2f && p.data.slip.vy == -0.8f && p.data.slip.yawRate == 0.12f && p.data.slip.steer == 0.31f );
     CHECK( p.geom.cgToFront == 1.3f && p.geom.cgToRear == 1.4f && p.geom.steeringRatio == 14.0f );
     CHECK( p.vars.size() == 2 );
 }
@@ -101,7 +103,7 @@ static void test_roundtrip()
         Packet out;
         CHECK( decodeStr( d, KEY, out ) );
         CHECK( out.name == in.name && out.driving == in.driving && !out.echo && out.seq == in.seq && out.ts == in.ts );
-        CHECK( out.slip.vx == in.slip.vx && out.slip.vy == in.slip.vy && out.slip.yawRate == in.slip.yawRate && out.slip.steer == in.slip.steer );
+        CHECK( out.data.slip.vx == in.data.slip.vx && out.data.slip.vy == in.data.slip.vy && out.data.slip.yawRate == in.data.slip.yawRate && out.data.slip.steer == in.data.slip.steer );
         CHECK( out.geom.cgToFront == in.geom.cgToFront && out.geom.cgToRear == in.geom.cgToRear && out.geom.steeringRatio == in.geom.steeringRatio );
         CHECK( (int)out.vars.size() == nvars );
         for( const auto& v : out.vars )  // vars come back in key order, so match by name
@@ -238,7 +240,7 @@ static void test_echo_accept()
     {
         Packet p = sample();
         p.seq = seq;
-        p.slip.vx = (float)seq;
+        p.data.slip.vx = (float)seq;
         sent.push_back( p );
     }
     Peer self;
@@ -247,7 +249,7 @@ static void test_echo_accept()
 
     echo.seq = 2;                                           // echo 1 was lost
     CHECK( echoAccept( sent, echo, self, 10.0 ) );
-    CHECK( self.last.seq == 2 && self.last.slip.vx == 2.0f && self.last.driving && self.lastSeen == 10.0 );
+    CHECK( self.last.seq == 2 && self.last.data.slip.vx == 2.0f && self.last.driving && self.lastSeen == 10.0 );
     CHECK( sent.size() == 2 );
 
     echo.seq = 1;                                           // late
@@ -258,7 +260,7 @@ static void test_echo_accept()
 
     echo.seq = 4;
     CHECK( echoAccept( sent, echo, self, 10.2 ) );
-    CHECK( self.last.slip.vx == 4.0f && sent.empty() );
+    CHECK( self.last.data.slip.vx == 4.0f && sent.empty() );
     CHECK( !echoAccept( sent, echo, self, 10.3 ) );         // nothing outstanding
 }
 
@@ -266,13 +268,13 @@ static void test_precision_and_big_seq()
 {
     Packet in = sample();
     in.seq = 9007199254740991ULL;  // 2^53 - 1, the largest seq a JSON double carries exactly
-    in.slip.vx = 12.345678f; in.slip.yawRate = -0.0123456f; in.slip.steer = 1.2345678f;
+    in.data.slip.vx = 12.345678f; in.data.slip.yawRate = -0.0123456f; in.data.slip.steer = 1.2345678f;
     in.geom.cgToFront = 1.23456f; in.geom.steeringRatio = 13.579f;
     in.vars.push_back( std::make_pair( std::string("V"), 0.123456789 ) );
     Packet out;
     CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) );
     CHECK( out.seq == in.seq );
-    CHECK( out.slip.vx == in.slip.vx && out.slip.yawRate == in.slip.yawRate && out.slip.steer == in.slip.steer );
+    CHECK( out.data.slip.vx == in.data.slip.vx && out.data.slip.yawRate == in.data.slip.yawRate && out.data.slip.steer == in.data.slip.steer );
     CHECK( out.geom.cgToFront == in.geom.cgToFront && out.geom.steeringRatio == in.geom.steeringRatio );
     CHECK( out.vars.size() == 1 && fabs( out.vars[0].second - 0.123456789 ) < 1e-8 );
     CHECK( picojson::value( 0.123 ).serialize() == "0.12" );  // config.json formatting unchanged
@@ -333,13 +335,20 @@ static void test_panel_command()
         "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":1}",
         "{\"cmd\":\"toggle\",\"overlay\":\"General\",\"on\":true}",
         "{\"cmd\":\"toggle\",\"overlay\":\"OverlayMadeUp\",\"on\":true}",
-        "{\"cmd\":\"stack\"}",
-        "{\"cmd\":\"stack\",\"name\":\"Pauly\"}",
-        "{\"cmd\":\"stack\",\"name\":\"Pauly\",\"pos\":\"left\"}",
-        "{\"cmd\":\"stack\",\"name\":\"Pauly\",\"pos\":true}",
-        "{\"cmd\":\"stack\",\"pos\":\"below\"}",
-        "{\"cmd\":\"stack\",\"name\":\"\",\"pos\":\"below\"}",
-        "{\"cmd\":\"stack\",\"name\":7,\"pos\":\"below\"}",
+        "{\"cmd\":\"place\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\"}",
+        "{\"cmd\":\"place\",\"graph\":\"off\"}",
+        "{\"cmd\":\"place\",\"place\":\"above3\",\"graph\":\"off\"}",
+        "{\"cmd\":\"place\",\"place\":7,\"graph\":\"off\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"\",\"who\":\"me\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"fuel\",\"who\":\"me\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":true,\"who\":\"me\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"brake\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"brake\",\"who\":\"you\",\"name\":\"Pauly\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"brake\",\"who\":\"mate\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"brake\",\"who\":\"mate\",\"name\":\"\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"brake\",\"who\":\"mate\",\"name\":7}",
+        "{\"cmd\":\"stack\",\"name\":\"Pauly\",\"pos\":\"below\"}",
         "{\"cmd\":\"toggle\",\"overlay\":[\"OverlaySlipAngleFrontRear\"],\"on\":true}",
         "{\"cmd\":\"moveResize\"}",
         "{\"cmd\":\"moveResize\",\"on\":1}",
@@ -373,7 +382,9 @@ static void test_panel_state()
     s.scrollSpeed = 0.35f;
     s.teamName = "Zo\xc3\xab \"Z\"";
     s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
-    s.stack = { { "Ann & \"<b>\\", "below", false }, { "Zo\xc3\xab", "off", true } };
+    s.places[1] = { "brake", "mate", "Ann & \"<b>\\" };
+    s.places[2] = { "speed", "me", "" };
+    s.drivers = { { "me", "", "Me" }, { "mate", "Zo\xc3\xab", "My relayed data" } };
 
     picojson::value v;
     CHECK( picojson::parse( v, panelStateJson( s ) ).empty() && v.is<picojson::object>() );
@@ -386,44 +397,310 @@ static void test_panel_state()
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "overlays" ).get( "OverlaySlipAngleFrontRear" ).get<bool>() );
     CHECK( !v.get( "overlays" ).get( "OverlayMadeUp" ).get<bool>() );
-    const picojson::array stack = v.get( "stack" ).get<picojson::array>();
-    CHECK( stack.size() == 2 );
-    CHECK( stack[0].get( "name" ).get<std::string>() == s.stack[0].name && stack[0].get( "pos" ).get<std::string>() == "below" && !stack[0].get( "me" ).get<bool>() );
-    CHECK( stack[1].get( "name" ).get<std::string>() == s.stack[1].name && stack[1].get( "pos" ).get<std::string>() == "off" && stack[1].get( "me" ).get<bool>() );
-    CHECK( v.get<picojson::object>().size() == 9 );  // nothing else, in particular no team key
+    const picojson::array places = v.get( "places" ).get<picojson::array>();
+    CHECK( places.size() == 4 );
+    for( size_t i = 0; i < places.size(); ++i )
+    {
+        CHECK( places[i].get( "id" ).get<std::string>() == PLACE_IDS[i] );
+        CHECK( places[i].get( "graph" ).get<std::string>() == s.places[i].graph );
+        CHECK( places[i].get( "who" ).get<std::string>() == s.places[i].who );
+        CHECK( places[i].get( "name" ).get<std::string>() == s.places[i].name );
+    }
+    const picojson::array drivers = v.get( "drivers" ).get<picojson::array>();
+    CHECK( drivers.size() == 2 );
+    CHECK( drivers[1].get( "who" ).get<std::string>() == "mate" && drivers[1].get( "name" ).get<std::string>() == "Zo\xc3\xab" && drivers[1].get( "label" ).get<std::string>() == "My relayed data" );
+    CHECK( v.get<picojson::object>().size() == 10 );  // nothing else, in particular no team key
 }
 
 // Through the parser, as when the overlay's menu sends it
-static void test_stack_command()
+static void test_place_command()
 {
-    for( const std::string& name : { std::string( "Pauly" ), std::string( "J\xc3\xb6rg \"&\\\" <b>" ), std::string( "a\tb\n\x01" ), std::string( 128, 'x' ) } )
-        for( const std::string pos : { "off", "above", "below" } )
-        {
-            PanelCommand c;
-            CHECK( parsePanelCommand( stackCommandJson( name, pos ), c ) );
-            CHECK( c.type == PanelCommand::Stack && c.text == name && c.pos == pos );
-        }
     PanelCommand c;
-    CHECK( !parsePanelCommand( stackCommandJson( std::string( 129, 'x' ), "above" ), c ) );
+    for( const char* id : PLACE_IDS )
+    {
+        for( const Graph& g : GRAPHS )
+        {
+            for( const std::string& name : { std::string( "Pauly" ), std::string( "J\xc3\xb6rg \"&\\\" <b>" ), std::string( "a\tb\n\x01" ), std::string( 128, 'x' ) } )
+            {
+                const Place p = { g.id, "mate", name };
+                CHECK( parsePanelCommand( placeCommandJson( id, p ), c ) );
+                CHECK( c.type == PanelCommand::SetPlace && c.place == id && c.row == p );
+            }
+            const Place me = { g.id, "me", "" };
+            CHECK( parsePanelCommand( placeCommandJson( id, me ), c ) && c.place == id && c.row == me );
+        }
+        CHECK( parsePanelCommand( placeCommandJson( id, Place() ), c ) );
+        CHECK( c.type == PanelCommand::SetPlace && c.place == id && c.row == Place() );
+    }
+    CHECK( !parsePanelCommand( placeCommandJson( "above1", { "brake", "mate", std::string( 129, 'x' ) } ), c ) );
+    // For "me" the name doesn't matter
+    CHECK( parsePanelCommand( "{\"cmd\":\"place\",\"place\":\"below2\",\"graph\":\"g\",\"who\":\"me\",\"name\":7}", c ) && c.row == Place( { "g", "me", "" } ) );
 }
 
-static void test_stack_entries()
+static void test_driver_entries()
 {
-    const auto text = []( const std::vector<StackEntry>& entries )
+    const auto text = []( const std::vector<DriverEntry>& entries )
     {
         std::string s;
-        for( const StackEntry& e : entries )
-            s += e.name + "=" + e.pos + ( e.me ? "(me) " : " " );
+        for( const DriverEntry& e : entries )
+            s += e.who + ":" + e.name + "=" + e.label + "|";
         return s;
     };
-    CHECK( stackEntries( {}, {}, "" ).empty() );
-    CHECK( text( stackEntries( { "Pauly", "Austin" }, {}, "" ) ) == "Austin=off Pauly=off " );
-    // Heard and saved, only saved, and the user, who sorts last and is in the heard names too
-    CHECK( text( stackEntries( { "Pauly", "Austin", "Me" }, { { "Pauly", "below" }, { "Gone", "above" } }, "Me" ) ) == "Austin=off Gone=above Pauly=below Me=off(me) " );
-    CHECK( text( stackEntries( {}, { { "Me", "above" } }, "Me" ) ) == "Me=above(me) " );
-    CHECK( text( stackEntries( {}, { { "Zed", "above" } }, "Me" ) ) == "Zed=above Me=off(me) " );
-    // Edited by hand
-    CHECK( text( stackEntries( { "Pauly" }, { { "Pauly", "left" }, { "", "above" }, { std::string( 129, 'x' ), "above" } }, "" ) ) == "Pauly=off " );
+    std::array<Place,4> none, saved;
+    CHECK( text( driverEntries( {}, none, "" ) ) == "me:=Me|" );
+    CHECK( text( driverEntries( { "Pauly", "Austin" }, none, "" ) ) == "me:=Me|mate:Austin=Austin|mate:Pauly=Pauly|" );
+    // Heard and saved, only saved, and the user, who comes last and is in the heard names too
+    saved[0] = { "slip", "mate", "Pauly" };
+    saved[1] = { "brake", "mate", "Gone" };
+    saved[2] = { "brake", "mate", "Zed" };
+    saved[3] = { "brake", "me", "" };
+    CHECK( text( driverEntries( { "Pauly", "Austin", "Own" }, saved, "Own" ) ) == "me:=Me|mate:Austin=Austin|mate:Gone=Gone|mate:Pauly=Pauly|mate:Zed=Zed|mate:Own=My relayed data|" );
+    saved[0].name = "Own";
+    CHECK( text( driverEntries( {}, saved, "Own" ) ) == "me:=Me|mate:Gone=Gone|mate:Zed=Zed|mate:Own=My relayed data|" );
+    // Names that the command would reject
+    CHECK( text( driverEntries( { "", std::string( 129, 'x' ), "Pauly" }, none, "" ) ) == "me:=Me|mate:Pauly=Pauly|" );
+}
+
+static void test_place_from_config()
+{
+    CHECK( placeFromConfig( {} ) == Place() );
+    CHECK( placeFromConfig( { { "graph", "brake" }, { "who", "mate" }, { "name", "Pauly" } } ) == Place( { "brake", "mate", "Pauly" } ) );
+    CHECK( placeFromConfig( { { "graph", "slip" }, { "who", "me" } } ) == Place( { "slip", "me", "" } ) );
+    CHECK( placeFromConfig( { { "graph", "slip" }, { "who", "me" }, { "name", "Pauly" } } ) == Place( { "slip", "me", "" } ) );
+    CHECK( placeFromConfig( { { "graph", "slip" }, { "who", "mate" }, { "name", std::string( 128, 'x' ) } } ).name.size() == 128 );
+    for( const std::map<std::string,std::string>& bad : std::vector<std::map<std::string,std::string>>{
+        { { "who", "me" } },
+        { { "graph", "" }, { "who", "me" } },
+        { { "graph", "off" }, { "who", "me" } },
+        { { "graph", "fuel" }, { "who", "me" } },
+        { { "graph", "slip" } },
+        { { "graph", "slip" }, { "who", "left" }, { "name", "Pauly" } },
+        { { "graph", "slip" }, { "who", "mate" } },
+        { { "graph", "slip" }, { "who", "mate" }, { "name", "" } },
+        { { "graph", "slip" }, { "who", "mate" }, { "name", std::string( 129, 'x' ) } } } )
+        CHECK( placeFromConfig( bad ) == Place() );
+
+    int above, below;
+    std::array<Place,4> places;
+    countRows( places, above, below );
+    CHECK( above == 0 && below == 0 );
+    places[0] = { "slip", "me", "" };
+    countRows( places, above, below );
+    CHECK( above == 1 && below == 0 );
+    places[1] = places[2] = places[3] = places[0];
+    countRows( places, above, below );
+    CHECK( above == 2 && below == 2 );
+}
+
+static void test_carry_over()
+{
+    // Names in screen order, "-" for a place that is off, then what was dropped
+    const auto run = []( const std::map<std::string,std::string>& stacked )
+    {
+        std::vector<std::string> dropped;
+        std::string s;
+        for( const Place& p : carryOver( stacked, dropped ) )
+        {
+            CHECK( p == Place() || ( p.graph == "slip" && p.who == "mate" ) );
+            s += p.name.empty() ? "-" : p.name;
+        }
+        s += "/";
+        for( const std::string& name : dropped )
+            s += name;
+        return s;
+    };
+    CHECK( run( {} ) == "----/" );
+    CHECK( run( { { "A", "above" } } ) == "-A--/" );
+    CHECK( run( { { "A", "above" }, { "B", "above" } } ) == "AB--/" );
+    CHECK( run( { { "A", "above" }, { "B", "above" }, { "C", "above" } } ) == "ABC-/" );
+    CHECK( run( { { "A", "below" } } ) == "--A-/" );
+    CHECK( run( { { "A", "below" }, { "B", "below" } } ) == "--AB/" );
+    CHECK( run( { { "A", "below" }, { "B", "below" }, { "C", "below" } } ) == "-CAB/" );
+    CHECK( run( { { "A", "above" }, { "B", "above" }, { "C", "above" }, { "D", "below" } } ) == "ABDC/" );
+    CHECK( run( { { "A", "above" }, { "B", "above" }, { "C", "above" }, { "D", "below" }, { "E", "below" } } ) == "ABDE/C" );
+    CHECK( run( { { "A", "above" }, { "B", "above" }, { "C", "above" }, { "D", "above" }, { "E", "above" } } ) == "ABCD/E" );
+    CHECK( run( { { "A", "below" }, { "B", "below" }, { "C", "below" }, { "D", "below" }, { "E", "below" } } ) == "DCAB/E" );
+    CHECK( run( { { "A", "left" }, { "", "above" }, { std::string( 129, 'x' ), "above" }, { "B", "below" } } ) == "--B-/" );
+}
+
+static void test_graph_values()
+{
+    float v[3];
+    const auto near1 = []( float a, float b ) { return fabsf( a - b ) < 1e-4f; };
+    const auto one = [&]( const char* graph, const RowData& d ) { v[0] = -1; CHECK( graphValues( graph, d, v ) == 1 ); return v[0]; };
+
+    struct Case { const char* graph; float RowData::*field; float lo, hi; };
+    for( const Case& c : { Case{ "throttle", &RowData::throttle, 0, 1 }, Case{ "brake", &RowData::brake, 0, 1 }, Case{ "delta", &RowData::delta, 2, -2 } } )
+    {
+        RowData d;
+        d.*c.field = c.lo;                    CHECK( near1( one( c.graph, d ), 0 ) );
+        d.*c.field = (c.lo + c.hi) / 2;       CHECK( near1( one( c.graph, d ), 0.5f ) );
+        d.*c.field = c.hi;                    CHECK( near1( one( c.graph, d ), 1 ) );
+        d.*c.field = c.lo - (c.hi - c.lo);    CHECK( one( c.graph, d ) == 0 );
+        d.*c.field = c.hi + (c.hi - c.lo);    CHECK( one( c.graph, d ) == 1 );
+        d.*c.field = NAN;                     CHECK( isnan( one( c.graph, d ) ) );
+    }
+
+    const float rad = 3.14159265f / 180.0f;
+    RowData d;
+    CHECK( near1( one( "steering", d ), 0.5f ) && near1( one( "yaw", d ), 0.5f ) && one( "speed", d ) == 0 && isnan( one( "delta", d ) ) );
+    d.slip.steer = 180 * rad;   CHECK( near1( one( "steering", d ), 1 ) );  // left is up
+    d.slip.steer = -180 * rad;  CHECK( near1( one( "steering", d ), 0 ) );
+    d.slip.steer = 400 * rad;   CHECK( one( "steering", d ) == 1 );
+    d.slip.steer = -400 * rad;  CHECK( one( "steering", d ) == 0 );
+    d.slip.yawRate = 60 * rad;  CHECK( near1( one( "yaw", d ), 1 ) );
+    d.slip.yawRate = -60 * rad; CHECK( near1( one( "yaw", d ), 0 ) );
+    d.slip.yawRate = 99 * rad;  CHECK( one( "yaw", d ) == 1 );
+    d.slip.yawRate = -99 * rad; CHECK( one( "yaw", d ) == 0 );
+    d.slip.vx = 3; d.slip.vy = -4;    CHECK( near1( one( "speed", d ), 5 / 89.4f ) );
+    d.slip.vx = 0; d.slip.vy = 44.7f; CHECK( near1( one( "speed", d ), 0.5f ) );
+    d.slip.vy = 89.4f;                CHECK( near1( one( "speed", d ), 1 ) );
+    d.slip.vy = 500;                  CHECK( one( "speed", d ) == 1 );
+
+    CHECK( graphValues( "g", d, v ) == 2 && near1( v[0], 0.5f ) && near1( v[1], 0.5f ) );
+    d.lat = 3 * 9.81f; d.lon = -3 * 9.81f;
+    CHECK( graphValues( "g", d, v ) == 2 && near1( v[0], 1 ) && near1( v[1], 0 ) );
+    d.lat = -99; d.lon = 99;
+    CHECK( graphValues( "g", d, v ) == 2 && v[0] == 0 && v[1] == 1 );
+
+    d.throttle = 0.25f; d.brake = 0.75f; d.slip.steer = 90 * rad;
+    CHECK( graphValues( "inputs", d, v ) == 3 && near1( v[0], 0.25f ) && near1( v[1], 0.75f ) && near1( v[2], 0.75f ) );
+
+    CHECK( graphNeedsExtra( "brake" ) && graphNeedsExtra( "delta" ) && !graphNeedsExtra( "slip" ) && !graphNeedsExtra( "speed" ) && !graphNeedsExtra( "steering" ) && !graphNeedsExtra( "yaw" ) );
+
+    // The made-up driving moves every graph and stays on it
+    for( const Graph& g : GRAPHS )
+    {
+        if( std::string( g.id ) == "slip" )
+            continue;
+        float a[3], b[3];
+        const int n = graphValues( g.id, sampleRowData( 1.0 ), a );
+        CHECK( graphValues( g.id, sampleRowData( 4.0 ), b ) == n );
+        for( int i = 0; i < n; ++i )
+            CHECK( a[i] > 0 && a[i] < 1 && b[i] > 0 && b[i] < 1 );
+        CHECK( std::string( g.id ) == "speed" || fabsf( a[0] - b[0] ) > 0.01f );
+    }
+}
+
+static Packet fullSample()
+{
+    Packet p = sample();
+    p.data.extra = true;
+    p.data.throttle = 0.8f; p.data.brake = 0.123456f; p.data.lat = 12.1f; p.data.lon = -3.4f; p.data.delta = -0.213f;
+    p.lap.valid = true; p.lap.pct = 0.4312f; p.lap.track = "roadamerica 2026 full"; p.lap.lastLap = 129.241196f; p.lap.onPit = true;
+    return p;
+}
+
+static void test_packet_rows()
+{
+    Packet in = fullSample(), out;
+    CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) );
+    CHECK( out.data.extra && out.data.throttle == in.data.throttle && out.data.brake == in.data.brake && out.data.lat == in.data.lat && out.data.lon == in.data.lon && out.data.delta == in.data.delta );
+    CHECK( out.lap.valid && out.lap.pct == in.lap.pct && out.lap.track == in.lap.track && out.lap.lastLap == in.lap.lastLap && out.lap.onPit );
+
+    // No valid delta: left out, not sent as 0
+    in.data.delta = NAN;
+    const std::string noDelta = encodePacket( in, KEY, NULL );
+    CHECK( noDelta.find( "delta" ) == std::string::npos );
+    CHECK( decodeStr( noDelta, KEY, out ) && out.data.extra && isnan( out.data.delta ) );
+
+    // An older version, and someone who isn't driving
+    CHECK( decodeStr( encodePacket( sample(), KEY, NULL ), KEY, out ) && !out.data.extra && !out.lap.valid && isnan( out.data.delta ) );
+    in.driving = false;
+    CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && !out.data.extra && !out.lap.valid );
+
+    // Whatever the new objects look like, the packet stays valid
+    const auto with = [&]( const std::string& more )
+    {
+        const bool ok = decodeStr( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":1,\"driving\":true,\"slip\":{\"VelocityX\":7,\"VelocityY\":0,\"YawRate\":0,\"SteeringWheelAngle\":0}"
+                                               ",\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}," + more + "}" ), KEY, out );
+        CHECK( ok && out.data.slip.vx == 7.0f );
+    };
+    const std::map<std::string,std::string> inputs = { { "throttle", "0.5" }, { "brake", "0" }, { "lat", "1" }, { "lon", "2" }, { "delta", "0.5" } };
+    const std::map<std::string,std::string> lap = { { "pct", "0.5" }, { "track", "\"spa\"" }, { "last", "90" }, { "pit", "true" } };
+    const auto object = []( const char* name, std::map<std::string,std::string> fields, const std::string& key, const std::string& value )
+    {
+        if( value.empty() )
+            fields.erase( key );
+        else
+            fields[key] = value;
+        std::string s;
+        for( const auto& kv : fields )
+            s += ( s.empty() ? "" : "," ) + ( "\"" + kv.first + "\":" + kv.second );
+        return "\"" + std::string( name ) + "\":{" + s + "}";
+    };
+    for( const char* junk : { "7", "[]", "{}", "null", "\"x\"" } )
+    {
+        with( std::string( "\"inputs\":" ) + junk + ",\"lap\":" + junk );
+        CHECK( !out.data.extra && !out.lap.valid );
+    }
+    for( const char* key : { "throttle", "brake", "lat", "lon" } )
+        for( const char* bad : { "", "\"1\"", "true", "null", "1e300" } )
+        {
+            with( object( "inputs", inputs, key, bad ) );
+            CHECK( !out.data.extra );
+        }
+    for( const char* bad : { "", "\"1\"", "null", "1e300" } )
+    {
+        with( object( "inputs", inputs, "delta", bad ) );
+        CHECK( out.data.extra && out.data.throttle == 0.5f && isnan( out.data.delta ) );
+    }
+    for( const char* bad : { "", "\"0.5\"", "null", "-0.01", "-1", "1", "0.99999999", "1e300" } )
+    {
+        with( object( "lap", lap, "pct", bad ) );
+        CHECK( !out.lap.valid );
+    }
+    for( const std::string& bad : { std::string(), std::string( "7" ), std::string( "\"\"" ), "\"" + std::string( 65, 'x' ) + "\"" } )
+    {
+        with( object( "lap", lap, "track", bad ) );
+        CHECK( !out.lap.valid );
+    }
+    with( object( "lap", lap, "track", "\"" + std::string( 64, 'x' ) + "\"" ) );
+    CHECK( out.lap.valid && out.lap.track.size() == 64 );
+    with( object( "lap", lap, "pct", "0" ) );
+    CHECK( out.lap.valid && out.lap.pct == 0 && out.lap.lastLap == 90 && out.lap.onPit );
+    for( const char* bad : { "", "\"90\"", "-1", "1e300" } )
+    {
+        with( object( "lap", lap, "last", bad ) );
+        CHECK( out.lap.valid && out.lap.lastLap == 0 );
+    }
+    for( const char* bad : { "", "1", "\"true\"" } )
+    {
+        with( object( "lap", lap, "pit", bad ) );
+        CHECK( out.lap.valid && !out.lap.onPit );
+    }
+
+    // picojson can't read this number at all: the packet is rejected, without an exception
+    CHECK( !decodeStr( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":1e999}" ), KEY, out ) );
+}
+
+static void test_largest_packet()
+{
+    Packet in = fullSample();
+    in.name.clear();
+    for( int i = 0; i < 32; ++i )
+        in.name += "\xf0\x9f\x98\x80";
+    in.seq = 9007199254740991ULL;
+    in.ts = 9007199254740991ULL;
+    const float worst = -1.23456789e-30f;
+    in.data.slip.vx = in.data.slip.vy = in.data.slip.yawRate = in.data.slip.steer = worst;
+    in.geom.cgToFront = in.geom.cgToRear = in.geom.steeringRatio = worst;
+    in.data.throttle = in.data.brake = in.data.lat = in.data.lon = in.data.delta = worst;
+    in.lap.pct = 1.23456789e-30f; in.lap.lastLap = 1.23456789e+30f; in.lap.onPit = false;
+    in.lap.track = std::string( 64, '"' );  // each takes two bytes
+
+    std::vector<std::string> dropped;
+    Packet out;
+    std::string d = encodePacket( in, KEY, &dropped );
+    CHECK( d.size() <= TEAM_MAX_DATAGRAM && dropped.empty() );
+    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.lap.valid && out.name == in.name && out.lap.track == in.lap.track );
+
+    // Only the extra vars are dropped to make it fit
+    for( int i = 0; i < 100; ++i )
+        in.vars.push_back( std::make_pair( "SomeLongTelemetryVarName" + std::to_string(i), -1234.5 ) );
+    d = encodePacket( in, KEY, &dropped );
+    CHECK( d.size() <= TEAM_MAX_DATAGRAM && !dropped.empty() );
+    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.lap.valid && out.vars.size() + dropped.size() == 100 );
 }
 
 static void test_sample_slip()
@@ -505,24 +782,24 @@ static void test_peer_by_name()
 {
     PeerTable peers;
     Packet p = sample();
-    p.name = "A"; p.slip.vy = 1.0f;
+    p.name = "A"; p.data.slip.vy = 1.0f;
     CHECK( peerAccept( peers, p, 10.0 ) );
-    p.name = "B"; p.slip.vy = 2.0f; p.geom.steeringRatio = 9.0f;
+    p.name = "B"; p.data.slip.vy = 2.0f; p.geom.steeringRatio = 9.0f;
     CHECK( peerAccept( peers, p, 10.5 ) );
     p.name = "Idle"; p.driving = false;
     CHECK( peerAccept( peers, p, 10.5 ) );
-    p.name = "Me"; p.driving = true; p.slip.vy = 3.0f;
+    p.name = "Me"; p.driving = true; p.data.slip.vy = 3.0f;
     CHECK( peerAccept( peers, p, 10.5 ) );   // another PC that uses my name
 
     Peer self;
     self.last = sample();
-    self.last.slip.vy = 4.0f;
+    self.last.data.slip.vy = 4.0f;
     self.lastSeen = 10.5;
 
     const Peer* a = peerByName( peers, self, "Me", "A", 10.6 );
     const Peer* b = peerByName( peers, self, "Me", "B", 10.6 );
-    CHECK( a && a->last.slip.vy == 1.0f );
-    CHECK( b && b->last.slip.vy == 2.0f && b->last.geom.steeringRatio == 9.0f );
+    CHECK( a && a->last.data.slip.vy == 1.0f );
+    CHECK( b && b->last.data.slip.vy == 2.0f && b->last.geom.steeringRatio == 9.0f );
     CHECK( !peerByName( peers, self, "Me", "Idle", 10.6 ) );
     CHECK( !peerByName( peers, self, "Me", "Nobody", 10.6 ) );
     CHECK( peerByName( peers, self, "Me", "Me", 10.6 ) == &self );
@@ -551,6 +828,9 @@ static void test_config_lists()
     CHECK( g_cfg.getStringMap( "Stack" ) == both );
     g_cfg.remove( "Stack", "Austin" );
     g_cfg.remove( "Stack", "Austin" );
+    g_cfg.setString( "Place_above1", "graph", "slip" );
+    g_cfg.setInt( "Place_above1", "who", 7 );
+    CHECK( placeFromConfig( g_cfg.getStringMap( "Place_above1" ) ) == Place() );
     CHECK( g_cfg.getStringMap( "Stack" ).size() == 1 && g_cfg.getStringMap( "Stack" ).count( "Pauly" ) == 1 );
 }
 
@@ -567,13 +847,22 @@ int main()
     test_wire_name();
     test_panel_command();
     test_panel_state();
-    test_stack_command();
-    test_stack_entries();
     test_sample_slip();
     test_stack_window();
     test_stack_vr();
     test_peer_by_name();
     test_config_lists();
+
+    const int before = g_failures;
+    test_place_command();
+    test_driver_entries();
+    test_place_from_config();
+    test_carry_over();
+    test_graph_values();
+    test_packet_rows();
+    test_largest_packet();
+    if( g_failures == before )
+        printf( "suite places: ok\n" );  // the acceptance check looks for this text
 
     if( g_failures )
         printf( "%d check(s) failed\n", g_failures );

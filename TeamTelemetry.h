@@ -10,14 +10,12 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "Rows.h"
 
 enum class ConnectionStatus;
 
 static const size_t TEAM_MAX_DATAGRAM = 1200;
 static const size_t TEAM_TAG_LEN = 32;
-
-struct SlipInputs { float vx = 0, vy = 0, yawRate = 0, steer = 0; };                    // VelocityX, VelocityY, YawRate, SteeringWheelAngle
-struct SlipGeom { float cgToFront = 1.3f, cgToRear = 1.4f, steeringRatio = 14.0f; };   // JSON keys = the overlay's config keys
 
 struct Packet
 {
@@ -26,8 +24,9 @@ struct Packet
     std::string name;
     uint64_t    seq = 0;     // < 2^53 so JSON doubles carry it exactly
     uint64_t    ts = 0;     // sender clock, microseconds
-    SlipInputs  slip;
+    RowData     data;
     SlipGeom    geom;
+    LapPos      lap;
     std::vector<std::pair<std::string,double>> vars;
 };
 
@@ -45,7 +44,8 @@ bool        hmacSha256( const std::string& key, const uint8_t* data, size_t len,
 std::string encodePacket( const Packet& p, const std::string& key, std::vector<std::string>* dropped );
 
 // Verifies the MAC over the body bytes as received, then requires v==1 and a 1..32 character name;
-// telemetry (non-echo) packets also need numeric seq and slip/geom fields. Unknown keys are ignored.
+// telemetry (non-echo) packets also need numeric seq and slip/geom fields. "inputs" and "lap" are optional:
+// malformed ones are left out (RowData::extra and LapPos::valid false). Unknown keys are ignored.
 bool        decodePacket( const uint8_t* buf, size_t len, const std::string& key, Packet& out );
 
 // Nearest-rank 95th percentile; -1 if there are no samples.
@@ -72,6 +72,7 @@ const Peer* peerByName( const PeerTable& peers, const Peer& self, const std::str
 // Made-up driving for placing overlays without live data, at `t` seconds: 40 m/s with slowly varying yaw rate,
 // lateral speed and steering, so front and rear slip differ and stay within 10 degrees (default geometry).
 SlipInputs  sampleSlipInputs( double t );
+RowData     sampleRowData( double t );                  // the same, with slowly varying inputs, G-forces and lap delta
 
 // Geometry from a slip overlay config section (cg_to_front_axle_m, cg_to_rear_axle_m, steering_ratio)
 SlipGeom    readSlipGeom( const std::string& section );
@@ -80,7 +81,9 @@ SlipGeom    readSlipGeom( const std::string& section );
 void        team_init();                                // (re)reads General.team_*; call at startup and on config change
 void        team_tick( ConnectionStatus status );       // once per main loop iteration, after ir_tick()
 void        team_shutdown();
-bool        team_driver( const std::string& name, SlipInputs& in, SlipGeom& geom );    // false unless `name` is driving right now
+bool        localRowData( RowData& out );               // the user's own data straight from iRacing; false unless on track
+LapPos      team_myLapPos();                            // the user's own position, invalid when iRacing has none
+bool        team_row( const std::string& name, RowData& data, SlipGeom& geom );        // false unless `name` is driving right now
 std::vector<std::string> team_names();                  // heard from this session, plus my own name; sorted
 std::string team_myName();                              // name sent to teammates, or empty while unknown
 bool        team_isSetUp();                             // General.team_key is set

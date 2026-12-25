@@ -397,6 +397,12 @@ ConnectionStatus ir_tick()
         sprintf( path, "WeekendInfo:SubSessionID:" );
         parseYamlInt( sessionYaml, path, &ir_session.subsessionId );
 
+        ir_session.trackName.clear();
+        parseYamlStr( sessionYaml, "WeekendInfo:TrackName:", ir_session.trackName );
+        for( char& c : ir_session.trackName )
+            if( c < 0x20 || c > 0x7e )
+                c = '_';
+
         sprintf( path, "WeekendInfo:WeekendOptions:IsFixedSetup:" );
         parseYamlInt( sessionYaml, path, &ir_session.isFixedSetup );
 

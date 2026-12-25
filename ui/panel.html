@@ -44,12 +44,16 @@ p { margin: 0; }
 .caption .secondary { display: block; }
 .name { display: block; margin: 0; font-weight: 600; font-size: 16px; }
 
-.mates { margin-top: 20px; }
-fieldset { display: flex; align-items: center; gap: 16px; min-width: 0; margin: 10px 0 0; padding: 0; border: 0; }
-legend { float: left; flex: 1; min-width: 0; padding: 0; overflow-wrap: anywhere; }  /* floated, or it would not be part of the row */
-legend .secondary { display: block; }
-fieldset label { flex: none; display: flex; align-items: center; gap: 6px; }
-input[type=radio] { width: 18px; height: 18px; margin: 0; color-scheme: dark; accent-color: #fff; }
+.graphs { margin-top: 20px; }
+.place { display: flex; align-items: center; gap: 10px; height: 34px; margin-top: 6px; }
+.place > :first-child { flex: 1; }
+.place.mine { height: 28px; padding: 0 10px; background: var(--recessed); border-radius: 6px; }
+select {
+    width: 180px; padding: 4px 8px; font: inherit; color: var(--text); color-scheme: dark;
+    background: var(--recessed); border: 1px solid var(--border); border-radius: 6px;
+}
+select[hidden] { display: block; visibility: hidden; }  /* keeps the columns in place */
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 input[role=switch] {
     appearance: none; flex: none; position: relative;
@@ -116,10 +120,10 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
         </span>
     </label>
 
-    <section class="mates" aria-labelledby="matesName">
-        <h2 class="name" id="matesName">Teammates</h2>
+    <section class="graphs" aria-labelledby="graphsName">
+        <h2 class="name" id="graphsName">Graphs</h2>
         <p class="secondary" id="teammate">&nbsp;</p>
-        <div id="stack"></div>
+        <div id="places"></div>
         <p class="secondary" id="noMates"></p>
     </section>
 </main>
@@ -134,13 +138,16 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
 const $ = id => document.getElementById(id);
 const app = window.chrome && window.chrome.webview;
 let state = null;
-let mates = "";  // whose rows are on the page
 
 const STATUS = {
     disconnected: ["iRacing isn't running", "Start iRacing and your overlay appears when you're on track"],
     connected: ["iRacing connected", "Your overlay appears when you're on track"],
     driving: ["On track", "Your overlay is showing"]
 };
+
+const PLACES = [["above2", "Top row"], ["above1", "Above my graph"], ["below1", "Below my graph"], ["below2", "Bottom row"]];
+const GRAPHS = [["slip", "Slip angle"], ["inputs", "Inputs"], ["throttle", "Throttle"], ["brake", "Brake"], ["steering", "Steering"],
+    ["speed", "Speed"], ["g", "G-forces"], ["delta", "Lap delta"], ["yaw", "Yaw rate"]];
 
 // Writing only on change keeps screen readers from repeating the status
 function setText(id, text) {
@@ -156,49 +163,73 @@ function teammateLine(s) {
 function statusDetail(s) {
     const on = s.overlays.OverlaySlipAngleFrontRear;
     if (s.iracing === "driving" && !on) return "Your overlay is switched off";
-    if (s.iracing === "connected" && on && s.stack.some(e => e.pos !== "off")) return "Your overlay is showing so you can watch your teammates";
+    if (s.iracing === "connected" && on && s.places.some(p => p.who === "mate")) return "Your overlay is showing so you can watch your teammates";
     return STATUS[s.iracing][1];
 }
 
-function mateRow(entry, i) {
-    const row = document.createElement("fieldset");
-    const legend = row.appendChild(document.createElement("legend"));
-    legend.textContent = entry.me ? "My relayed data" : entry.name;
-    if (entry.me) {
-        const hint = legend.appendChild(document.createElement("span"));
-        hint.className = "secondary";
-        hint.textContent = "Checks your connection to the team";
-    }
-    for (const [pos, text] of [["off", "Off"], ["above", "Above"], ["below", "Below"]]) {
-        const label = row.appendChild(document.createElement("label"));
-        const radio = label.appendChild(document.createElement("input"));
-        radio.type = "radio";
-        radio.name = "stack" + i;
-        radio.value = pos;
-        label.append(text);
-        sendOnChange(radio, () => ({ cmd: "stack", name: entry.name, pos }));
-    }
-    return row;
+// A driver's option value; "" is off
+function driverValue(d) {
+    return d.who && d.who + ":" + d.name;
 }
 
-// New rows only when the names change, so a choice made with the keyboard keeps the focus
-function renderStack(s) {
-    const names = JSON.stringify(s.stack.map(e => [e.name, e.me]));
-    if (names !== mates) {
-        mates = names;
-        $("stack").replaceChildren(...s.stack.map(mateRow));
+function setOptions(select, options) {
+    select.replaceChildren(...options.map(([value, text]) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = text;
+        return option;
+    }));
+}
+
+function addPlace(id, text) {
+    const row = $("places").appendChild(document.createElement("div"));
+    row.className = "place";
+    const add = (kind, labelText) => {
+        const label = row.appendChild(document.createElement("label"));
+        label.htmlFor = kind + "-" + id;
+        label.textContent = labelText;
+        const select = row.appendChild(document.createElement("select"));
+        select.id = label.htmlFor;
+        return select;
+    };
+    const driver = add("driver", text);
+    const graph = add("graph", text + ", graph");
+    graph.previousSibling.className = "unseen";
+    setOptions(graph, GRAPHS);
+    const command = () => {
+        if (!driver.value) return { cmd: "place", place: id, graph: "off" };
+        const at = driver.value.indexOf(":");
+        return { cmd: "place", place: id, graph: graph.value, who: driver.value.slice(0, at), name: driver.value.slice(at + 1) };
+    };
+    sendOnChange(driver, command);
+    sendOnChange(graph, command);
+}
+
+function renderPlaces(s) {
+    const options = [["", "Off"], ...s.drivers.map(d => [driverValue(d), d.label])];
+    const key = JSON.stringify(options);
+    for (const p of s.places) {
+        const driver = $("driver-" + p.id), graph = $("graph-" + p.id);
+        if (driver.dataset.options !== key && !inUse(driver)) {
+            driver.dataset.options = key;
+            setOptions(driver, options);
+        }
+        setValue(driver, driverValue(p));
+        setValue(graph, p.graph || "slip");
+        graph.hidden = !p.graph;
     }
-    s.stack.forEach((e, i) => {
-        for (const radio of $("stack").children[i].querySelectorAll("input")) radio.checked = radio.value === e.pos;
-    });
-    setText("noMates", s.teamSetUp && !s.stack.length ? "No teammates heard from yet" : "");  // the line above says when it isn't set up
+    setText("noMates", s.teamSetUp && !s.drivers.some(d => d.who === "mate") ? "No teammates heard from yet" : "");  // the line above says when it isn't set up
 }
 
 // Not while the user is dragging or typing in it. A control stays the active element when another
-// window gets focus: the slider must follow the hotkeys then, but a half-typed name is kept.
+// window gets focus: the slider and lists must follow the hotkeys and the overlay's menu then, but a
+// half-typed name is kept.
+function inUse(el) {
+    return el === document.activeElement && (el.type === "text" || document.hasFocus());
+}
+
 function setValue(el, value) {
-    const inUse = el === document.activeElement && (el.type !== "range" || document.hasFocus());
-    if (!inUse && el.value !== value) el.value = value;
+    if (!inUse(el) && el.value !== value) el.value = value;
 }
 
 // What the app says always wins. Names arrive over the network: textContent only.
@@ -209,7 +240,7 @@ function render() {
     setText("teammate", teammateLine(state));
     setText("move", state.moveResize ? "Done moving" : "Move & resize");
     setText("moveHint", state.moveResize ? "Drag an overlay to move it. Drag its bottom-right corner to resize it." : "");
-    renderStack(state);
+    renderPlaces(state);
     $("mine").checked = state.overlays.OverlaySlipAngleFrontRear;
     $("vr").checked = state.vr;
     $("speed").max = Math.max(2, state.scrollSpeed);  // a faster setting from config.json is shown, not changed
@@ -233,7 +264,15 @@ sendOnChange($("mine"), () => ({ cmd: "toggle", overlay: "OverlaySlipAngleFrontR
 sendOnChange($("vr"), () => ({ cmd: "vr", on: $("vr").checked }));
 sendOnChange($("speed"), () => ({ cmd: "scrollSpeed", value: Number($("speed").value) }));
 sendOnChange($("name"), () => ({ cmd: "teamName", value: $("name").value }));
-for (const el of [$("speed"), $("name")]) {
+for (const [id, text] of PLACES) {
+    if (id === "below1") {
+        const mine = $("places").appendChild(document.createElement("div"));
+        mine.className = "place mine secondary";
+        mine.appendChild(document.createElement("span")).textContent = "My slip angle";
+    }
+    addPlace(id, text);
+}
+for (const el of [$("speed"), $("name"), ...document.querySelectorAll("select")]) {
     el.addEventListener("blur", () => { if (app) setTimeout(render, 1000); });  // catch up on what render skipped
 }
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });
@@ -247,10 +286,17 @@ if (app) {
         iracing: "driving", teamSetUp: true, teammate: "Jörg Müller",
         overlays: { OverlaySlipAngleFrontRear: true },
         moveResize: false, vr: true, scrollSpeed: 0.35, teamName: "",
-        stack: [
-            { name: "Austin", pos: "above", me: false },
-            { name: "Jörg Müller", pos: "off", me: false },
-            { name: "Me", pos: "off", me: true }
+        places: [
+            { id: "above2", graph: "", who: "", name: "" },
+            { id: "above1", graph: "slip", who: "mate", name: "Austin" },
+            { id: "below1", graph: "brake", who: "mate", name: "Jörg Müller" },
+            { id: "below2", graph: "inputs", who: "me", name: "" }
+        ],
+        drivers: [
+            { who: "me", name: "", label: "Me" },
+            { who: "mate", name: "Austin", label: "Austin" },
+            { who: "mate", name: "Jörg Müller", label: "Jörg Müller" },
+            { who: "mate", name: "John", label: "My relayed data" }
         ]
     };
     render();

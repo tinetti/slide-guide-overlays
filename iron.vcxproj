@@ -177,6 +177,7 @@
     <ClInclude Include="OverlaySlipAngleFrontRear.h" />
     <ClInclude Include="PanelMessages.h" />
     <ClInclude Include="picojson.h" />
+    <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />
     <ClInclude Include="TeamTelemetry.h" />
     <ClInclude Include="util.h" />

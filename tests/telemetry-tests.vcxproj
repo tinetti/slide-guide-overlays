@@ -88,6 +88,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\PanelMessages.h" />
+    <ClInclude Include="..\Rows.h" />
     <ClInclude Include="..\StackLayout.h" />
     <ClInclude Include="..\TeamTelemetry.h" />
   </ItemGroup>

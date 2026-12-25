@@ -10,7 +10,7 @@ opens, and your overlay shows up while you're driving.
 THE WINDOW
   Shows whether iRacing is running and which teammate is driving, and has a
   switch for the overlay.
-  - Teammates: see STACKING TEAMMATES below.
+  - Graphs: see MORE GRAPHS below.
   - Move & resize: drag an overlay to move it, drag its bottom-right corner to
     resize it. This works without iRacing too, with moving sample data. Click
     "Done moving" when you're finished.
@@ -25,22 +25,25 @@ THE WINDOW
   overlays and hotkeys still work.
   Troubleshooting log: %TEMP%\slide-guide-overlays.log
 
-STACKING TEAMMATES
-  Your teammates' graphs can be shown above or below your own. Choose Off,
-  Above or Below for each teammate under "Teammates" in the window, or on the
-  overlay itself: click the three lines in the lower left corner of your own
-  graph. Your choices are saved.
-  - The list has everyone heard from since you started the app, and everyone
-    who is stacked now. "My relayed data" is your own graph as the team
-    receives it, to check your connection.
+MORE GRAPHS
+  There are four places around your own slip graph, two above and two below.
+  Each is off, or shows one graph for one driver: slip angle, inputs, throttle,
+  brake, steering, speed, G-forces, lap delta or yaw rate. Choose them under
+  "Graphs" in the window, or on the overlay itself: click the three lines in
+  the lower left corner of your own graph. Your choices are saved.
+  - You can choose yourself, everyone heard from since you started the app, and
+    "My relayed data": your own data as the team receives it, to check your
+    connection.
+  - Steering: left goes up. Lap delta compares with that driver's own best lap,
+    and faster goes up.
   - Your own graph keeps its place and size. If it's near the top of the
-    screen, a teammate above it can end up off the screen: choose Below, or
+    screen, a row above it can end up off the screen: use the places below, or
     drag the overlay down.
-  - A teammate who isn't driving keeps a flat line and a dimmed name.
-  - While someone is stacked, the overlay also shows when you're not in the
-    car, as long as iRacing is running.
-  - This replaces the separate Teammate overlay of older versions. If you used
-    it, choose your teammates once; the old setting isn't carried over.
+  - A teammate who isn't driving keeps a flat line and a dimmed label. A
+    teammate on an older version doesn't send everything; the label says so.
+  - While a place shows a teammate, the overlay also shows when you're not in
+    the car, as long as iRacing is running.
+  - Teammates stacked in an older version are carried over once, up to four.
 
 HOTKEYS
   ctrl-shift-m       Move & resize mode (drag the overlay; drag the bottom-right

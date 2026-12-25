@@ -81,6 +81,7 @@ struct Session
     Car             cars[IR_MAX_CARS];
     int             driverCarIdx = -1;
     int             localUserId = 0;     // DriverInfo:DriverUserID, the user running this sim
+    std::string     trackName;           // WeekendInfo:TrackName, includes the layout; printable ASCII, empty while unknown
     std::string     localUserName;       // that user's Drivers entry (CP-1252); empty while they aren't driving a car
     int             sof = 0;
     int             subsessionId = 0;

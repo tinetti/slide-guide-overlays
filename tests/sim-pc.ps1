@@ -2,7 +2,7 @@
 # tree) to the user's home folder. Every command syncs and builds first, so a stale exe can't pass.
 param(
     [Parameter(Mandatory = $true)][ValidateSet('build', 'unit', 'installer', 'smoke')][string]$Command,
-    [ValidateSet('', 'toggles', 'status', 'window', 'settings', 'move', 'stack', 'menu', 'choices')][string]$Case = '',
+    [ValidateSet('', 'toggles', 'status', 'window', 'settings', 'move', 'places', 'graphs', 'menu', 'choices')][string]$Case = '',
     [switch]$ForceFail
 )
 
