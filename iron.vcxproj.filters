@@ -46,6 +46,9 @@
     <ClInclude Include="VrShared.h" />
   </ItemGroup>
   <ItemGroup>
+    <ResourceCompile Include="app.rc" />
+  </ItemGroup>
+  <ItemGroup>
     <None Include="LICENSE" />
     <None Include="README.md" />
     <None Include=".gitignore" />
