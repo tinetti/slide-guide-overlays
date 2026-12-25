@@ -154,9 +154,11 @@ function teammateLine(s) {
     return s.iracing === "driving" ? "No teammate is driving, so this shows your own data" : "No teammate is driving";
 }
 
-// Not while the user is dragging or typing in it
+// Not while the user is dragging or typing in it. A control stays the active element when another
+// window gets focus: the slider must follow the hotkeys then, but a half-typed name is kept.
 function setValue(el, value) {
-    if (el !== document.activeElement && el.value !== value) el.value = value;
+    const inUse = el === document.activeElement && (el.type !== "range" || document.hasFocus());
+    if (!inUse && el.value !== value) el.value = value;
 }
 
 // What the app says always wins. Names arrive over the network: textContent only.

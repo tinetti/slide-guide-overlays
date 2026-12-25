@@ -411,6 +411,14 @@ function Test-Settings {
     Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command' -Quiet } 3 'an out-of-range speed is logged'
     Assert ((Get-Setting $Mine 'scroll_speed') -eq 0.55) 'and not saved'
 
+    # The slider keeps DOM focus when the user switches to iRacing, but must still follow the app
+    [void](Invoke-Page "(() => { document.hasFocus = () => false; const e = document.getElementById('speed'); e.focus(); e.value = '1.5'; })()")
+    [void](Invoke-Page "document.getElementById('vr').click()")
+    Wait-Until { (Get-Value 'speed') -eq '0.55' } 3 'the slider follows the app while another window has focus'
+    [void](Invoke-Page "document.getElementById('vr').click()")
+    Wait-Until { (Get-Setting $Mine 'vr_enabled') -eq $false } 3 'VR is off again'
+    [void](Invoke-Page "delete document.hasFocus")
+
     # New state must not overwrite typing
     [void](Invoke-Page "(() => { const e = document.getElementById('name'); e.focus(); e.value = 'half a na'; })()")
     [void](Invoke-Page "document.getElementById('vr').click()")

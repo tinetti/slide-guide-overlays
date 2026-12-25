@@ -361,7 +361,7 @@ int main()
             else
                 printf("iRacing connected (%s)\n", ConnectionStatusStr[(int)status]);
 
-            // Enable user-selected overlays, but only if we're driving
+            // Which overlays may show depends on the connection
             handleConfigChange( overlays, status, uiEdit );
         }
 
