@@ -1,0 +1,119 @@
+#include <stdexcept>
+#include "PanelMessages.h"
+#include "picojson.h"
+
+static bool getStr( const picojson::object& o, const char* k, std::string& out )
+{
+    picojson::object::const_iterator it = o.find( k );
+    if( it == o.end() || !it->second.is<std::string>() )
+        return false;
+    out = it->second.get<std::string>();
+    return true;
+}
+
+static bool getBool( const picojson::object& o, const char* k, bool& out )
+{
+    picojson::object::const_iterator it = o.find( k );
+    if( it == o.end() || !it->second.is<bool>() )
+        return false;
+    out = it->second.get<bool>();
+    return true;
+}
+
+static bool getFloat( const picojson::object& o, const char* k, float& out )
+{
+    picojson::object::const_iterator it = o.find( k );
+    if( it == o.end() || !it->second.is<double>() )
+        return false;
+    out = (float)it->second.get<double>();
+    return true;
+}
+
+static std::string trim( const std::string& s )
+{
+    const size_t first = s.find_first_not_of( " \t\r\n" );
+    if( first == std::string::npos )
+        return std::string();
+    return s.substr( first, s.find_last_not_of( " \t\r\n" ) - first + 1 );
+}
+
+bool parsePanelCommand( const std::string& json, PanelCommand& out )
+{
+    picojson::value v;
+    std::string err;
+    const char* last = json.data() + json.size();
+    const char* end = NULL;
+    try
+    {
+        end = picojson::parse( v, json.data(), last, &err );
+    }
+    catch( const std::overflow_error& )  // picojson throws on numbers like 1e999
+    {
+        return false;
+    }
+    if( !err.empty() || end != last || !v.is<picojson::object>() )
+        return false;
+    const picojson::object& o = v.get<picojson::object>();
+
+    PanelCommand c;
+    std::string cmd;
+    if( !getStr( o, "cmd", cmd ) )
+        return false;
+
+    if( cmd == "exit" )
+    {
+        c.type = PanelCommand::Exit;
+    }
+    else if( cmd == "toggle" )
+    {
+        c.type = PanelCommand::Toggle;
+        if( !getStr( o, "overlay", c.overlay ) || !getBool( o, "on", c.on ) )
+            return false;
+        if( c.overlay != "OverlaySlipAngleFrontRear" && c.overlay != "OverlaySlipAngleRemote" )
+            return false;
+    }
+    else if( cmd == "moveResize" || cmd == "vr" )
+    {
+        c.type = cmd == "vr" ? PanelCommand::Vr : PanelCommand::MoveResize;
+        if( !getBool( o, "on", c.on ) )
+            return false;
+    }
+    else if( cmd == "scrollSpeed" )
+    {
+        c.type = PanelCommand::ScrollSpeed;
+        if( !getFloat( o, "value", c.speed ) || !( c.speed >= PANEL_MIN_SCROLL_SPEED && c.speed <= PANEL_MAX_SCROLL_SPEED ) )
+            return false;
+    }
+    else if( cmd == "teamName" )
+    {
+        c.type = PanelCommand::TeamName;
+        if( !getStr( o, "value", c.text ) )
+            return false;
+        c.text = trim( c.text );
+    }
+    else
+    {
+        return false;
+    }
+
+    out = c;
+    return true;
+}
+
+std::string panelStateJson( const PanelState& s )
+{
+    picojson::object overlays;
+    for( const auto& kv : s.overlays )
+        overlays[kv.first] = picojson::value( kv.second );
+
+    picojson::object o;
+    o["iracing"] = picojson::value( s.iracing );
+    o["teamSetUp"] = picojson::value( s.teamSetUp );
+    o["teammate"] = picojson::value( s.teammate );
+    o["overlays"] = picojson::value( overlays );
+    o["moveResize"] = picojson::value( s.moveResize );
+    o["vr"] = picojson::value( s.vr );
+    o["scrollSpeed"] = picojson::value( (double)s.scrollSpeed );
+    o["teamName"] = picojson::value( s.teamName );
+    return picojson::value( o ).serialize();
+}

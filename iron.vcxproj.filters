@@ -17,6 +17,8 @@
     <ClCompile Include="OverlayDebug.cpp" />
     <ClCompile Include="VrPublisher.cpp" />
     <ClCompile Include="TeamTelemetry.cpp" />
+    <ClCompile Include="ControlPanel.cpp" />
+    <ClCompile Include="PanelMessages.cpp" />
   </ItemGroup>
   <ItemGroup>
     <Filter Include="irsdk">
@@ -42,6 +44,9 @@
     <ClInclude Include="OverlaySlipAngleFrontRear.h" />
     <ClInclude Include="OverlaySlipAngleRemote.h" />
     <ClInclude Include="TeamTelemetry.h" />
+    <ClInclude Include="ControlPanel.h" />
+    <ClInclude Include="PanelMessages.h" />
+    <ClInclude Include="webview2\WebView2.h" />
     <ClInclude Include="VrPublisher.h" />
     <ClInclude Include="VrShared.h" />
   </ItemGroup>
@@ -51,7 +56,12 @@
   <ItemGroup>
     <None Include="LICENSE" />
     <None Include="README.md" />
+    <None Include="ui\panel.html" />
+    <None Include="webview2\LICENSE.txt" />
     <None Include=".gitignore" />
     <None Include="config.json" />
+  </ItemGroup>
+  <ItemGroup>
+    <CopyFileToFolders Include="webview2\WebView2Loader.dll" />
   </ItemGroup>
 </Project>

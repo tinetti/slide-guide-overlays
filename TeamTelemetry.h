@@ -69,6 +69,10 @@ bool        echoAccept( std::deque<Packet>& sent, const Packet& echo, Peer& self
 // Whose telemetry the remote overlay shows: the driving teammate, else `self` while I'm driving, else null.
 const Peer* viewedPeer( const PeerTable& peers, const Peer& self, double now );
 
+// Made-up driving for placing overlays without live data, at `t` seconds: 40 m/s with slowly varying yaw rate,
+// lateral speed and steering, so front and rear slip differ and stay within 10 degrees (default geometry).
+SlipInputs  sampleSlipInputs( double t );
+
 // Geometry from a slip overlay config section (cg_to_front_axle_m, cg_to_rear_axle_m, steering_ratio)
 SlipGeom    readSlipGeom( const std::string& section );
 
@@ -77,3 +81,5 @@ void        team_init();                                // (re)reads General.tea
 void        team_tick( ConnectionStatus status );       // once per main loop iteration, after ir_tick()
 void        team_shutdown();
 bool        team_viewedDriver( SlipInputs& in, SlipGeom& geom, std::string& name );
+bool        team_isSetUp();                             // General.team_key is set
+std::string team_teammateName();                        // teammate driving right now (never this PC's own echo), or empty

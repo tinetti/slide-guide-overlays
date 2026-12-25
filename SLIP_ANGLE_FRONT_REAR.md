@@ -82,7 +82,7 @@ Note: Front slip angle subtracts the steering angle because the front wheels are
 ## Default Configuration
 
 - **Hotkey**: `Ctrl+Shift+S`
-- **Scroll speed**: `Ctrl+Shift+]` faster, `Ctrl+Shift+[` slower (`scroll_speed`, pixels per frame, default 0.35 to match iRacing's graphs, range 0.1–8; each press changes it by `scroll_speed_step`, default 0.05, and prints the new value in the console)
+- **Scroll speed**: `Ctrl+Shift+]` faster, `Ctrl+Shift+[` slower (`scroll_speed`, pixels per frame, default 0.35 to match iRacing's graphs, range 0.1–8; each press changes it by `scroll_speed_step`, default 0.05, and writes the new value to `%TEMP%\slide-guide-overlays.log`)
 - **Size**: 400x200 pixels
 - **Range**: ±15 degrees
 - **Front color**: Red (#FF4D4D)

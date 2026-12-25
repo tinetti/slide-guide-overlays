@@ -4,7 +4,7 @@
 # As the user it asks for confirmation and waits for iRacing and the app to be closed, then runs
 # itself again elevated (-Elevated) to unregister the VR layer and remove the shortcuts, the
 # Add/Remove Programs entry and the install folder. Settings in %APPDATA%\SlideGuideOverlays are
-# removed only if the user ticks the box.
+# removed only if the user says yes; the window's browser data in %LOCALAPPDATA% goes with them.
 
 param([switch]$Elevated)
 
@@ -19,6 +19,7 @@ $LayerKeys    = 'HKLM:\SOFTWARE\Khronos\OpenXR\1\ApiLayers\Implicit', 'HKCU:\SOF
 $Shortcuts    = (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) "$AppName.lnk"),
                 (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) "$AppName.lnk")
 $SettingsDir  = Join-Path $env:APPDATA 'SlideGuideOverlays'
+$BrowserDir   = Join-Path $env:LOCALAPPDATA 'SlideGuideOverlays'  # WebView2 data, no settings
 
 # Don't keep the install folder busy as our working directory
 [Environment]::CurrentDirectory = $env:TEMP
@@ -28,9 +29,9 @@ function Show-Msg([string]$text, [string]$buttons = 'OK', [string]$icon = 'Infor
     return [System.Windows.Forms.MessageBox]::Show($owner, $text, "Uninstall $AppName", $buttons, $icon).ToString()
 }
 
-function Wait-Closed([string]$processName, [string]$what, [string]$why) {
+function Wait-Closed([string]$processName, [string]$what, [string]$why, [string]$how = 'Close it') {
     while (Get-Process -Name $processName -ErrorAction SilentlyContinue) {
-        if ((Show-Msg "$what is running. $why`n`nClose it, then click Retry." 'RetryCancel' 'Warning') -ne 'Retry') { exit 1 }
+        if ((Show-Msg "$what is running. $why`n`n$how, then click Retry." 'RetryCancel' 'Warning') -ne 'Retry') { exit 1 }
     }
 }
 
@@ -62,7 +63,7 @@ try {
     if ((Show-Msg "Remove $AppName?`n`nThis deletes $Dest and unregisters the VR layer. Windows will ask for administrator rights." 'YesNo' 'Question') -ne 'Yes') { exit 1 }
 
     Wait-Closed 'iRacingSim*' 'iRacing' 'It keeps the VR layer file locked while it runs.'
-    Wait-Closed 'slide-guide-overlays' $AppName 'Its files can''t be removed while it runs.'
+    Wait-Closed 'slide-guide-overlays' $AppName 'Its files can''t be removed while it runs.' 'Right-click the Slide Guide icon near the clock and choose Exit'
 
     try {
         $p = Start-Process -FilePath $PsExe -Verb RunAs -Wait -PassThru -WindowStyle Hidden `
@@ -76,9 +77,10 @@ try {
     $msg = "$AppName has been removed."
     if (Test-Path $SettingsDir) {
         if ((Show-Msg "$msg`n`nAlso delete your settings?`n$SettingsDir" 'YesNo' 'Question') -eq 'Yes') {
-            Remove-Item -Path $SettingsDir -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path $SettingsDir, $BrowserDir -Recurse -Force -ErrorAction SilentlyContinue
         }
     } else {
+        Remove-Item -Path $BrowserDir -Recurse -Force -ErrorAction SilentlyContinue
         Show-Msg $msg | Out-Null
     }
 }

@@ -40,6 +40,8 @@ SOFTWARE.
 #include "OverlaySlipAngleFrontRear.h"
 #include "OverlaySlipAngleRemote.h"
 #include "TeamTelemetry.h"
+#include "ControlPanel.h"
+#include "PanelMessages.h"
 
 enum class Hotkey
 {
@@ -128,7 +130,11 @@ static void stepScrollSpeed( bool faster )
     printf( "Slip overlay scroll_speed: %.3f px/frame\n", next );
 }
 
-static void handleConfigChange( std::vector<Overlay*> overlays, ConnectionStatus status )
+static_assert( PANEL_MIN_SCROLL_SPEED == OverlaySlipAngleFrontRear::MIN_SCROLL_SPEED &&
+               PANEL_MAX_SCROLL_SPEED == OverlaySlipAngleFrontRear::MAX_SCROLL_SPEED, "The window and the overlay must agree on the scroll speed limits" );
+
+// uiEdit: in move & resize mode every switched-on overlay is shown, whatever iRacing is doing
+static void handleConfigChange( std::vector<Overlay*> overlays, ConnectionStatus status, bool uiEdit )
 {
     registerHotkeys();
 
@@ -138,6 +144,7 @@ static void handleConfigChange( std::vector<Overlay*> overlays, ConnectionStatus
     for( Overlay* o : overlays )
     {
         o->enable( g_cfg.getBool(o->getName(),"enabled",o->enabledByDefault()) && (
+            uiEdit ||
             status == ConnectionStatus::DRIVING ||
             status == ConnectionStatus::CONNECTED && o->canEnableWhileNotDriving() ||
             status == ConnectionStatus::DISCONNECTED && o->canEnableWhileDisconnected()
@@ -178,8 +185,67 @@ static void chooseConfigFolder()
         printf( "Could not use %s for settings.\n", dir.c_str() );
 }
 
+// One copy at a time. If another one runs, bring up its window and return false. The mutex is owned
+// (and released by Windows on exit), so starting the app while an old copy is still exiting works.
+static bool claimSingleInstance()
+{
+    HANDLE mutex = CreateMutexA( NULL, TRUE, "Local\\SlideGuideOverlays" );
+    if( mutex && GetLastError() != ERROR_ALREADY_EXISTS )
+        return true;
+
+    // The other copy may still be starting: look for its window for 2 s
+    for( int i = 0; i < 20; ++i )
+    {
+        if( HWND hwnd = FindWindowA( PANEL_WINDOW_CLASS, NULL ) )
+        {
+            DWORD pid = 0;
+            GetWindowThreadProcessId( hwnd, &pid );
+            AllowSetForegroundWindow( pid );
+            PostMessageA( hwnd, PANEL_WM_SHOW, 0, 0 );
+            return false;
+        }
+        if( !mutex )
+            Sleep( 100 );
+        else if( WaitForSingleObject( mutex, 100 ) != WAIT_TIMEOUT )
+            return true;
+    }
+    return false;
+}
+
+// There is no console. In %TEMP%, because the config watcher reloads on any write in the settings folder.
+static void openLog()
+{
+    wchar_t path[MAX_PATH + 40];
+    const DWORD n = GetTempPathW( MAX_PATH, path );
+    if( n > 0 && n < MAX_PATH )
+        wcscat( path, L"slide-guide-overlays.log" );
+    if( n == 0 || n >= MAX_PATH || !_wfreopen( path, L"w", stdout ) )
+        freopen( "NUL", "w", stdout );
+    setvbuf( stdout, NULL, _IONBF, 0 );
+}
+
+static std::string buildPanelState( const std::vector<Overlay*>& overlays, ConnectionStatus status, bool uiEdit )
+{
+    PanelState s;
+    s.iracing = status == ConnectionStatus::DRIVING ? "driving" : status == ConnectionStatus::CONNECTED ? "connected" : "disconnected";
+    s.teamSetUp = team_isSetUp();
+    s.teammate = team_teammateName();
+    for( Overlay* o : overlays )
+        s.overlays.push_back( std::make_pair( o->getName(), g_cfg.getBool( o->getName(), "enabled", o->enabledByDefault() ) ) );
+    s.moveResize = uiEdit;
+    s.vr = g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );
+    // Limited like the overlay does, in case the file was edited by hand
+    s.scrollSpeed = std::min( PANEL_MAX_SCROLL_SPEED, std::max( PANEL_MIN_SCROLL_SPEED,
+        g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED ) ) );
+    s.teamName = g_cfg.getString( "General", "team_name", "" );
+    return panelStateJson( s );
+}
+
 int main()
 {
+    if( !claimSingleInstance() )
+        return 0;
+    openLog();
     chooseConfigFolder();
 
     // Load the config and watch it for changes
@@ -214,7 +280,7 @@ int main()
                "(created the first time a setting is saved). You can edit the file at any time,\n"\
                "even while running, to customize your overlays and hotkeys.\n\n", cwd);
     }
-    printf("To exit, press %s or close this console window.\n\n", g_cfg.getString("General","exit_hotkey","").c_str() );
+    printf("To exit, press %s, or use Exit in the Slide Guide window or its icon near the clock.\n\n", g_cfg.getString("General","exit_hotkey","").c_str() );
     printf("Original iRon project: https://github.com/lespalt/iRon\n\n");
     printf("\nHappy Racing!\n");
     printf("====================================================================================\n\n");
@@ -232,6 +298,53 @@ int main()
     bool              vrNudged = false;  // VR panel moved in edit mode but not yet saved
     bool              quit     = false;
     unsigned          frameCnt = 0;
+    std::string       panelState;
+    ULONGLONG         nextPanelState = 0;
+    ULONGLONG         nextConfigLoad = 0;
+
+    const auto exitApp = [&]()
+    {
+        if( vrNudged )
+            g_cfg.save();  // don't lose VR panel placement made in move & resize mode
+        quit = true;
+    };
+
+    const auto setUiEdit = [&]( bool on )
+    {
+        if( on == uiEdit )
+            return;
+        uiEdit = on;
+
+        // Create overlays that are only shown for this mode before turning it on for them: in this
+        // mode a window saves its position whenever its size changes, including on creation
+        if( on )
+            handleConfigChange( overlays, status, uiEdit );
+
+        for( Overlay* o : overlays )
+            o->enableUiEdit( on );
+
+        registerVrNudgeHotkeys( on );
+
+        if( on )
+        {
+            printf( "Move & resize mode: arrows move the VR panel, ctrl-up/down move it away/closer, shift-left/right set its width, shift-up/down its height, shift-ctrl-up/down tilt it, shift-ctrl-left/right turn it\n" );
+            return;
+        }
+
+        // Persist VR panel nudges once, on leaving edit mode (each save triggers a config reload)
+        if( vrNudged )
+        {
+            g_cfg.save();
+            vrNudged = false;
+        }
+        handleConfigChange( overlays, status, uiEdit );
+
+        // Attempt to make iRacing the foreground window again for best perf without the user having
+        // to manually click into iRacing.
+        giveFocusToIracing();
+    };
+
+    panel_start();
 
     while( !quit )
     {
@@ -248,8 +361,8 @@ int main()
             else
                 printf("iRacing connected (%s)\n", ConnectionStatusStr[(int)status]);
 
-            // Enable user-selected overlays, but only if we're driving
-            handleConfigChange( overlays, status );
+            // Which overlays may show depends on the connection
+            handleConfigChange( overlays, status, uiEdit );
         }
 
         if( ir_session.sessionType != prevSessionType )
@@ -284,10 +397,78 @@ int main()
         }
 
         // Watch for config change signal
-        if( g_cfg.hasChanged() )
+        if( g_cfg.hasChanged() && GetTickCount64() >= nextConfigLoad )
         {
-            g_cfg.load();
-            handleConfigChange( overlays, status );
+            // A failed load stays flagged as changed: retry once a second, or its error floods the log
+            if( g_cfg.load() )
+                handleConfigChange( overlays, status, uiEdit );
+            else
+                nextConfigLoad = GetTickCount64() + 1000;
+        }
+
+        // Commands from the management window
+        std::string json;
+        while( panel_poll( json ) )
+        {
+            PanelCommand cmd;
+            if( !parsePanelCommand( json, cmd ) )
+            {
+                printf( "Ignored an invalid window command: %.200s\n", json.c_str() );
+            }
+            else if( cmd.type == PanelCommand::Exit )
+            {
+                exitApp();
+            }
+            else if( cmd.type == PanelCommand::MoveResize )
+            {
+                setUiEdit( cmd.on );
+            }
+            else
+            {
+                // The getters insert the section, which setBool and setFloat need to exist
+                switch( cmd.type )
+                {
+                case PanelCommand::Toggle:
+                    for( Overlay* o : overlays )
+                    {
+                        if( o->getName() != cmd.overlay )
+                            continue;
+                        g_cfg.getBool( cmd.overlay, "enabled", o->enabledByDefault() );
+                        g_cfg.setBool( cmd.overlay, "enabled", cmd.on );
+                    }
+                    break;
+                case PanelCommand::Vr:
+                    g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );
+                    g_cfg.setBool( "OverlaySlipAngleFrontRear", "vr_enabled", cmd.on );
+                    break;
+                case PanelCommand::ScrollSpeed:
+                    // Both, so the two graphs line up. The hotkeys only change the user's own.
+                    for( const char* name : { "OverlaySlipAngleFrontRear", "OverlaySlipAngleRemote" } )
+                    {
+                        g_cfg.getFloat( name, "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED );
+                        g_cfg.setFloat( name, "scroll_speed", cmd.speed );
+                    }
+                    break;
+                case PanelCommand::TeamName:
+                    g_cfg.setString( "General", "team_name", cmd.text );
+                    break;
+                }
+
+                g_cfg.save();
+                handleConfigChange( overlays, status, uiEdit );
+            }
+        }
+
+        // Tell the window what changed, at most 4 times a second
+        if( GetTickCount64() >= nextPanelState )
+        {
+            nextPanelState = GetTickCount64() + 250;
+            const std::string s = buildPanelState( overlays, status, uiEdit );
+            if( s != panelState )
+            {
+                panelState = s;
+                panel_setState( s );
+            }
         }
 
         // Message pump
@@ -299,32 +480,12 @@ int main()
             {
                 if( msg.wParam == (int)Hotkey::Exit )
                 {
-                    if( vrNudged )
-                        g_cfg.save();  // don't lose VR panel placement made in move & resize mode
-                    quit = true;
+                    exitApp();
                     break;
                 }
                 else if( msg.wParam == (int)Hotkey::UiEdit )
                 {
-                    uiEdit = !uiEdit;
-                    for( Overlay* o : overlays )
-                        o->enableUiEdit( uiEdit );
-
-                    registerVrNudgeHotkeys( uiEdit );
-                    if( uiEdit )
-                        printf( "Move & resize mode: arrows move the VR panel, ctrl-up/down move it away/closer, shift-left/right set its width, shift-up/down its height, shift-ctrl-up/down tilt it, shift-ctrl-left/right turn it\n" );
-
-                    // Persist VR panel nudges once, on leaving edit mode (each save triggers a config reload)
-                    if( !uiEdit && vrNudged )
-                    {
-                        g_cfg.save();
-                        vrNudged = false;
-                    }
-
-                    // When we're exiting edit mode, attempt to make iRacing the foreground window again for best perf
-                    // without the user having to manually click into iRacing.
-                    if( !uiEdit )
-                        giveFocusToIracing();
+                    setUiEdit( !uiEdit );
                 }
                 else if( msg.wParam >= (int)Hotkey::VrFirst && msg.wParam < (int)Hotkey::VrFirst + VrNudgeKeyCount )
                 {
@@ -352,7 +513,7 @@ int main()
                     }
 
                     g_cfg.save();
-                    handleConfigChange( overlays, status );
+                    handleConfigChange( overlays, status, uiEdit );
                 }
             }
 
@@ -364,6 +525,8 @@ int main()
     }
 
     printf( "Exiting.\n" );
+
+    panel_stop();
 
     // Closes the overlay windows and tells the VR layer to hide the panel
     for( Overlay* o : overlays )

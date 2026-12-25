@@ -19,7 +19,7 @@ The first run installs the binary and the unit, creates an empty `/etc/team-rela
 Deploy checklist:
 1. `relay/install.sh`, set the key, `relay/install.sh` again
 2. Forward UDP 47800 to the server and set DNS (below)
-3. From outside the LAN, check that a client's console shows `team: ... echoes=N` with N > 0 while driving
+3. From outside the LAN, check that `%TEMP%\slide-guide-overlays.log` on a client shows `team: ... echoes=N` with N > 0 while driving
 
 ## Network
 

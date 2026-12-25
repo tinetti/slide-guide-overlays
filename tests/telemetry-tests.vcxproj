@@ -77,6 +77,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="telemetry_tests.cpp" />
+    <ClCompile Include="..\PanelMessages.cpp" />
     <ClCompile Include="..\TeamTelemetry.cpp" />
     <!-- TeamTelemetry.cpp's runtime half reads g_cfg and irsdk vars -->
     <ClCompile Include="..\Config.cpp" />
@@ -86,6 +87,7 @@
     <ClCompile Include="..\irsdk\yaml_parser.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\PanelMessages.h" />
     <ClInclude Include="..\TeamTelemetry.h" />
   </ItemGroup>
   <ItemGroup>

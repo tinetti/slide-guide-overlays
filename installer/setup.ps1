@@ -42,7 +42,7 @@ $Exe          = Join-Path $Dest 'slide-guide-overlays.exe'
 $Manifest     = Join-Path $Dest 'XR_APILAYER_slideguide_overlay.json'
 $UninstallKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SlideGuideOverlays'
 $LayerKey     = 'HKLM:\SOFTWARE\Khronos\OpenXR\1\ApiLayers\Implicit'
-$Files        = 'slide-guide-overlays.exe', 'slide-guide-xr-layer.dll', 'XR_APILAYER_slideguide_overlay.json',
+$Files        = 'slide-guide-overlays.exe', 'WebView2Loader.dll', 'slide-guide-xr-layer.dll', 'XR_APILAYER_slideguide_overlay.json',
                 'install-vr-layer.ps1', 'uninstall-vr-layer.ps1', 'uninstall.ps1', 'README.txt'
 $StartMenuLnk = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) "$AppName.lnk"
 $DesktopLnk   = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) "$AppName.lnk"
@@ -111,9 +111,9 @@ function Show-Dialog([string]$text, [System.Drawing.Icon]$icon, [object[]]$butto
     return @{ Button = [string]$form.Tag; Checked = ($check -and $check.Checked) }
 }
 
-function Wait-Closed([string]$processName, [string]$what, [string]$why) {
+function Wait-Closed([string]$processName, [string]$what, [string]$why, [string]$how = 'Close it') {
     while (Get-Process -Name $processName -ErrorAction SilentlyContinue) {
-        if ((Show-Msg "$what is running. $why`n`nClose it, then click Retry." 'RetryCancel' 'Warning') -ne 'Retry') { exit 1 }
+        if ((Show-Msg "$what is running. $why`n`n$how, then click Retry." 'RetryCancel' 'Warning') -ne 'Retry') { exit 1 }
     }
 }
 
@@ -125,6 +125,22 @@ function New-Shortcut([string]$path) {
     $lnk.IconLocation = "$Exe,0"
     $lnk.Description = 'Front and rear slip angle overlay for iRacing'
     $lnk.Save()
+}
+
+# Writes the per-person settings into the user's config. They replace what's there, except the two the
+# Slide Guide window can change: a name or Teammate switch that is already set stays.
+# tests/sim-pc.ps1 loads and tests this function on its own.
+function Merge-Overrides($cfg, $overrides) {
+    foreach ($section in $overrides.PSObject.Properties) {
+        if ($null -eq $cfg.($section.Name)) { $cfg | Add-Member -NotePropertyName $section.Name -NotePropertyValue (New-Object PSObject) }
+        foreach ($kv in $section.Value.PSObject.Properties) {
+            $current = $cfg.($section.Name).($kv.Name)
+            $setting = "$($section.Name).$($kv.Name)"
+            if ($setting -eq 'General.team_name' -and "$current".Trim()) { continue }
+            if ($setting -eq 'OverlaySlipAngleRemote.enabled' -and $null -ne $current) { continue }
+            $cfg.($section.Name) | Add-Member -NotePropertyName $kv.Name -NotePropertyValue $kv.Value -Force
+        }
+    }
 }
 
 # ---- Elevated stage: everything machine-wide -------------------------------------------------
@@ -175,7 +191,7 @@ try {
     if ($r.Button -ne 'Install') { exit 1 }
 
     Wait-Closed 'iRacingSim*' 'iRacing' 'It keeps the VR layer file locked while it runs.'
-    Wait-Closed 'slide-guide-overlays' $AppName 'Its files can''t be replaced while it runs.'
+    Wait-Closed 'slide-guide-overlays' $AppName 'Its files can''t be replaced while it runs.' 'Right-click the Slide Guide icon near the clock and choose Exit'
 
     $args2 = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$PSCommandPath`"", '-Elevated')
     if ($r.Checked) { $args2 += '-DesktopShortcut' }
@@ -197,22 +213,15 @@ try {
     }
 
     # Per-person settings and team relay key baked in with build-installer.ps1 -ConfigFile /
-    # -TeamKeyFile. Both replace what's there: the installer carries the current key.
+    # -TeamKeyFile. The key replaces what's there: the installer carries the current one.
     $overridesFile = Join-Path $Src 'config_overrides.json'
     $keyFile = Join-Path $Src 'team_key.txt'
     if ((Test-Path $overridesFile) -or (Test-Path $keyFile)) {
         New-Item -ItemType Directory -Force -Path $SettingsDir | Out-Null
         $cfg = $null
-        if (Test-Path $newConfig) { $cfg = Get-Content -Raw -Path $newConfig | ConvertFrom-Json }
+        if (Test-Path $newConfig) { $cfg = Get-Content -Raw -Encoding UTF8 -Path $newConfig | ConvertFrom-Json }
         if ($null -eq $cfg) { $cfg = New-Object PSObject }
-        $overrides = New-Object PSObject
-        if (Test-Path $overridesFile) { $overrides = Get-Content -Raw -Path $overridesFile | ConvertFrom-Json }
-        foreach ($section in $overrides.PSObject.Properties) {
-            if ($null -eq $cfg.($section.Name)) { $cfg | Add-Member -NotePropertyName $section.Name -NotePropertyValue (New-Object PSObject) }
-            foreach ($kv in $section.Value.PSObject.Properties) {
-                $cfg.($section.Name) | Add-Member -NotePropertyName $kv.Name -NotePropertyValue $kv.Value -Force
-            }
-        }
+        if (Test-Path $overridesFile) { Merge-Overrides $cfg (Get-Content -Raw -Encoding UTF8 -Path $overridesFile | ConvertFrom-Json) }
         if (Test-Path $keyFile) {
             if ($null -eq $cfg.General) { $cfg | Add-Member -NotePropertyName General -NotePropertyValue (New-Object PSObject) }
             $cfg.General | Add-Member -NotePropertyName team_key -NotePropertyValue (Get-Content -Raw -Path $keyFile).Trim() -Force

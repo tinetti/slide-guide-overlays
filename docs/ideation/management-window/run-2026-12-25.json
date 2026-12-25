@@ -1,0 +1,52 @@
+{
+  "projectName": "Management Window",
+  "slug": "management-window",
+  "date": "2026-12-25",
+  "branch": "feat/management-window",
+  "baseBranch": "main",
+  "strict": true,
+  "summary": {
+    "completed": [
+      "Window, switches and tray",
+      "Everyday settings and sample data"
+    ],
+    "noops": [],
+    "failed": [],
+    "skipped": [],
+    "results": [
+      {
+        "title": "Window, switches and tray",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "89a827587306f74b50aec68022b295feb68a2fef",
+        "summary": "Added the Slide Guide window: a WebView2 page on its own thread with overlay switches, iRacing and teammate status, a tray icon and Exit. The app now runs without a console, logs to %TEMP%, allows one copy at a time, and ships the WebView2 loader in the installer. The new tests/sim-pc.sh runs builds and tests on the Sim PC; all six validation commands passed there, and a forced smoke failure and an unreachable host both exit non-zero.\n\nNot checked: dragging the window while an overlay runs, behaviour in a live iRacing session, clicking the tray menu, display scaling above 100%, the changed setup and uninstall prompts, and running the installer itself (it was only built and its file lists compared). 'Teammate is driving' was tested with a fake relay.\n\nFor the reviewer:\n- While config.json holds invalid JSON, the main loop already printed an error on every pass; that text now goes to the log file, so the log keeps growing until the file is fixed. I left Config.cpp alone because it is outside this phase.\n- build-installer.ps1 now skips git when there is no .git folder; it failed in the Sim PC's source copy without that.\n- John's installed copy was running at first, so smoke tests waited until he had closed it. No process of his was stopped. — PASS with no open findings: all five cycle 1 findings are fixed, none were refuted, and I found no regressions. tests/sim-pc.ps1:17-25 now uses quser and handles Active, Disc and no session separately. main.cpp:353-361 retries a failed config load once a second, and the toggles smoke case covers it. Pinch zoom is off (ControlPanel.cpp:169-171), the small icon no longer uses LR_SHARED (ControlPanel.cpp:459-460), and the leftover console references now point to the log. The implementation matches the spec and is ready to commit. This was a read-only review of the diff: I did not run the Sim PC build, unit, smoke or installer checks, so confirm they pass on this exact tree. The spec's manual check (dragging the window for 10 s while an overlay runs) also can't be confirmed from the diff.",
+        "findings": [],
+        "warnings": [],
+        "reviewCycles": 2
+      },
+      {
+        "title": "Everyday settings and sample data",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "b3fce46987e38a35757939279735a08a22623733",
+        "summary": "Added Move & resize (works with iRacing closed, using moving sample data), VR on/off, scroll speed and team name to the management window. setup.ps1 now keeps an existing team name and Teammate switch. All 8 validation commands pass on the Sim PC. Not checked: on-track behaviour (live data replacing the sample), a VR headset, real mouse dragging (the test uses SetWindowPos) and a full setup.ps1 run (only the merge function is tested). Any save still rounds config numbers to 2 decimals, as before. Two files outside the spec's list also changed: tests/sim-pc.sh (new case names) and a comment in installer/build-installer.ps1. The uncommitted edits in SLIP_ANGLE_FRONT_REAR.md and relay/README.md predate this phase, are not in filesChanged and should stay out of its commit. — The diff covers every item in the phase 2 spec: validated commands, one shared edit-mode function, edit mode in the enable rule on every reload, sample data with history clearing, the installer keep rules, and the requested unit and smoke cases. parsePanelCommand follows the existing pattern, and the 1e999 and 0.1f boundary traps are handled. Nothing blocks a commit; the one medium finding is a stale slider or name field after the window loses focus. This was a read-only review: I did not run the build, unit, smoke or installer checks, and the diff contains no record of their results, so confirm the spec's validation commands passed on the Sim PC before committing.",
+        "findings": [
+          "medium/logic /Users/tinetti/Projects/slide-guide-overlays/.worktrees/feat-management-window/ui/panel.html:158 (setValue) — The skip test is `el !== document.activeElement`, but activeElement stays on the slider or name field when the whole window loses focus. The blur catch-up render (line ~196) is therefore skipped too. Example: drag the slider, switch to iRacing, change the speed with the scroll hotkeys; the page keeps showing the old speed until focus moves to another control. → Skip only when the page itself has focus, e.g. `if (!(document.hasFocus() && el === document.activeElement) && el.value !== value)`. Then check that the 'half a na' assertion in tests/smoke.ps1 still holds, since the smoke window may not be in the foreground.",
+          "low/testing /Users/tinetti/Projects/slide-guide-overlays/.worktrees/feat-management-window/tests/sim-pc.ps1:73 (Test-Overrides) — The new `-Encoding UTF8` reads in installer/setup.ps1, which stop a kept name like 'Jörg' from being corrupted, have no test. The merge cases use ASCII names in in-memory JSON; the builder's notes admit this gap. → Move the config read into a small function in setup.ps1 and add a case that round-trips a UTF-8 file with a non-ASCII name, built with [char]0xF6.",
+          "low/logic /Users/tinetti/Projects/slide-guide-overlays/.worktrees/feat-management-window/main.cpp:364 — The comment 'Enable user-selected overlays, but only if we're driving' is wrong for the call it describes, which now also shows overlays in move & resize mode. → Reword it or delete it; the comment above handleConfigChange already states the rule.",
+          "low/spec-deviation /Users/tinetti/Projects/slide-guide-overlays/.worktrees/feat-management-window/relay/README.md:22 — This file and SLIP_ANGLE_FRONT_REAR.md:85 are not in the spec's File Changes. Both edits correct 'console' to the log file, which is phase 1 fallout. The builder's 'Files outside the spec's list' note does not mention them. → Keep the corrections, but add both files to implementation-notes-phase-2.html or mention them in the commit body."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      }
+    ]
+  },
+  "verify": {
+    "line": "VERIFY management-window: commits=2/2 pass=8 fail=0 judgment=1",
+    "exitCode": 0
+  },
+  "notesFiles": [
+    "implementation-notes-phase-1.html",
+    "implementation-notes-phase-2.html"
+  ]
+}

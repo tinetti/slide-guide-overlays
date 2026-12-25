@@ -38,7 +38,10 @@ SOFTWARE.
 #define HRCHECK( x_ ) do{ \
     HRESULT hr_ = x_; \
     if( FAILED(hr_) ) { \
-        printf("ERROR: failed call to %s (%s:%d), hr=0x%x\n", #x_, __FILE__, __LINE__,hr_); \
+        char msg_[1024]; \
+        snprintf( msg_, sizeof(msg_), "ERROR: failed call to %s (%s:%d), hr=0x%x\n", #x_, __FILE__, __LINE__,hr_ ); \
+        printf( "%s", msg_ ); \
+        MessageBoxA( NULL, msg_, "Slide Guide has to close", MB_OK|MB_ICONERROR|MB_SETFOREGROUND ); \
         exit(1); \
     } } while(0)
 

@@ -279,6 +279,16 @@ const Peer* viewedPeer( const PeerTable& peers, const Peer& self, double now )
     return mate ? mate : isDriving( self, now ) ? &self : NULL;
 }
 
+SlipInputs sampleSlipInputs( double t )
+{
+    SlipInputs in;
+    in.vx = 40.0f;
+    in.vy = (float)( 3.5 * sin( 0.8 * t + 0.6 ) );
+    in.yawRate = (float)( 0.5 * sin( 0.8 * t ) );
+    in.steer = (float)( 0.8 * sin( 0.5 * t + 1.0 ) );
+    return in;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Runtime
 // ---------------------------------------------------------------------------------------------
@@ -570,7 +580,7 @@ static void printStats( bool driving, double now )
         g_sent / (now - g_statsStart), g_sent, (unsigned)g_rttMs.size(), p95Str, peers );
     printf( "%s\n", line );
 
-    // No echoes: console only, so the log's latency check never reads "n/a" as 0
+    // No echoes: app log only, so the latency log's check never reads "n/a" as 0
     if( p >= 0 )
     {
         if( FILE* f = fopen( "telemetry-latency.log", "a" ) )
@@ -635,4 +645,15 @@ bool team_viewedDriver( SlipInputs& in, SlipGeom& geom, std::string& name )
     geom = p->last.geom;
     name = p->last.name;
     return true;
+}
+
+bool team_isSetUp()
+{
+    return !g_key.empty();
+}
+
+std::string team_teammateName()
+{
+    const Peer* p = drivingPeer( g_peers, nowSec() );
+    return p ? p->last.name : std::string();
 }

@@ -1,4 +1,4 @@
-// Assert-based tests for the team telemetry codec. Exit code 0 = all passed.
+// Assert-based tests for the team telemetry codec and the management window messages. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -8,6 +8,7 @@
 #include <limits>
 #include <string>
 #include <vector>
+#include "../PanelMessages.h"
 #include "../TeamTelemetry.h"
 #include "../picojson.h"
 
@@ -306,6 +307,106 @@ static void test_p95()
     CHECK( p95( w ) == 1.0f );
 }
 
+static void test_panel_command()
+{
+    PanelCommand c;
+    CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\",\"on\":true}", c ) );
+    CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleRemote" && c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":false}", c ) );
+    CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleFrontRear" && !c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"exit\"}", c ) && c.type == PanelCommand::Exit );
+    CHECK( parsePanelCommand( "{\"cmd\":\"moveResize\",\"on\":true}", c ) && c.type == PanelCommand::MoveResize && c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"moveResize\",\"on\":false}", c ) && c.type == PanelCommand::MoveResize && !c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"vr\",\"on\":true}", c ) && c.type == PanelCommand::Vr && c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"vr\",\"on\":false}", c ) && c.type == PanelCommand::Vr && !c.on );
+
+    CHECK( parsePanelCommand( "{\"cmd\":\"scrollSpeed\",\"value\":0.35}", c ) && c.type == PanelCommand::ScrollSpeed && c.speed == 0.35f );
+    CHECK( parsePanelCommand( "{\"cmd\":\"scrollSpeed\",\"value\":0.1}", c ) && c.speed == 0.1f );
+    CHECK( parsePanelCommand( "{\"cmd\":\"scrollSpeed\",\"value\":8}", c ) && c.speed == 8.0f );
+
+    CHECK( parsePanelCommand( "{\"cmd\":\"teamName\",\"value\":\"J\xc3\xb6rg\"}", c ) && c.type == PanelCommand::TeamName && c.text == "J\xc3\xb6rg" );
+    CHECK( parsePanelCommand( "{\"cmd\":\"teamName\",\"value\":\"  A \\\"B\\\" \"}", c ) && c.text == "A \"B\"" );
+    CHECK( parsePanelCommand( "{\"cmd\":\"teamName\",\"value\":\"\"}", c ) && c.text.empty() );
+    CHECK( parsePanelCommand( "{\"cmd\":\"teamName\",\"value\":\"   \"}", c ) && c.text.empty() );
+
+    for( const char* bad : {
+        "", "{", "[]", "\"exit\"", "null", "{}", "{\"cmd\":\"exit\"", "{\"cmd\":\"exit\"} x",
+        "{\"cmd\":7}",
+        "{\"cmd\":\"format\"}",
+        "{\"cmd\":\"toggle\"}",
+        "{\"cmd\":\"toggle\",\"on\":true}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\"}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\",\"on\":\"yes\"}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleRemote\",\"on\":1}",
+        "{\"cmd\":\"toggle\",\"overlay\":\"General\",\"on\":true}",
+        "{\"cmd\":\"toggle\",\"overlay\":[\"OverlaySlipAngleRemote\"],\"on\":true}",
+        "{\"cmd\":\"moveResize\"}",
+        "{\"cmd\":\"moveResize\",\"on\":1}",
+        "{\"cmd\":\"vr\",\"on\":\"true\"}",
+        "{\"cmd\":\"scrollSpeed\"}",
+        "{\"cmd\":\"scrollSpeed\",\"value\":0.09}",
+        "{\"cmd\":\"scrollSpeed\",\"value\":8.01}",
+        "{\"cmd\":\"scrollSpeed\",\"value\":-1}",
+        "{\"cmd\":\"scrollSpeed\",\"value\":\"1\"}",
+        "{\"cmd\":\"scrollSpeed\",\"value\":1e999}",
+        "{\"cmd\":\"teamName\"}",
+        "{\"cmd\":\"teamName\",\"value\":7}" } )
+    {
+        PanelCommand out;
+        out.overlay = "untouched";
+        const bool ok = parsePanelCommand( bad, out );
+        CHECK( !ok && out.overlay == "untouched" );
+        if( ok )
+            printf( "  accepted: %s\n", bad );
+    }
+}
+
+static void test_panel_state()
+{
+    PanelState s;
+    s.iracing = "driving";
+    s.teamSetUp = true;
+    s.teammate = "J\xc3\xb6rg \"<b>\\";
+    s.moveResize = true;
+    s.vr = true;
+    s.scrollSpeed = 0.35f;
+    s.teamName = "Zo\xc3\xab \"Z\"";
+    s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlaySlipAngleRemote", false } };
+
+    picojson::value v;
+    CHECK( picojson::parse( v, panelStateJson( s ) ).empty() && v.is<picojson::object>() );
+    CHECK( v.get( "iracing" ).get<std::string>() == "driving" );
+    CHECK( v.get( "teamSetUp" ).get<bool>() );
+    CHECK( v.get( "teammate" ).get<std::string>() == s.teammate );
+    CHECK( v.get( "moveResize" ).get<bool>() );
+    CHECK( v.get( "vr" ).get<bool>() );
+    CHECK( fabs( v.get( "scrollSpeed" ).get<double>() - 0.35 ) < 1e-6 );
+    CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
+    CHECK( v.get( "overlays" ).get( "OverlaySlipAngleFrontRear" ).get<bool>() );
+    CHECK( !v.get( "overlays" ).get( "OverlaySlipAngleRemote" ).get<bool>() );
+    CHECK( v.get<picojson::object>().size() == 8 );  // nothing else, in particular no team key
+}
+
+static void test_sample_slip()
+{
+    // Same math and default geometry as the overlay
+    const SlipGeom g;
+    std::vector<float> fronts;
+    for( double t : { 0.0, 1.0, 2.0, 5.0, 1e7 } )
+    {
+        const SlipInputs in = sampleSlipInputs( t );
+        const float front = ( atan2f( in.vy + in.yawRate * g.cgToFront, in.vx ) - in.steer / g.steeringRatio ) * 57.29578f;
+        const float rear = atan2f( in.vy - in.yawRate * g.cgToRear, in.vx ) * 57.29578f;
+        CHECK( in.vx == 40.0f );
+        CHECK( isfinite( front ) && isfinite( rear ) );
+        CHECK( fabsf( front ) <= 10.0f && fabsf( rear ) <= 10.0f );
+        CHECK( fabsf( front - rear ) > 0.1f );
+        for( float f : fronts )
+            CHECK( fabsf( f - front ) > 0.01f );
+        fronts.push_back( front );
+    }
+}
+
 int main()
 {
     test_hmac_vector();
@@ -317,6 +418,9 @@ int main()
     test_p95();
     test_precision_and_big_seq();
     test_wire_name();
+    test_panel_command();
+    test_panel_state();
+    test_sample_slip();
 
     if( g_failures )
         printf( "%d check(s) failed\n", g_failures );
