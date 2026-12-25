@@ -29,6 +29,7 @@ SOFTWARE.
 #include <math.h>
 #include "Overlay.h"
 #include "Config.h"
+#include "StackLayout.h"
 
 using namespace Microsoft::WRL;
 
@@ -270,7 +271,9 @@ void Overlay::configChanged()
     const int y = g_cfg.getInt(m_name,"window_pos_y", defaultY);
     const int w = g_cfg.getInt(m_name,"window_size_x", (int)defaultSize.x);
     const int h = g_cfg.getInt(m_name,"window_size_y", (int)defaultSize.y);
-    setWindowPosAndSize( x, y, w, h );
+    getStack( m_stackAbove, m_stackBelow );
+    const RowRect window = stackWindow( { x, y, w, h }, m_stackAbove, m_stackBelow );
+    setWindowPosAndSize( window.x, window.y, window.w, window.h );
 
     // VR mirroring
     if( canShowInVr() )
@@ -355,7 +358,10 @@ void Overlay::update()
     {
         ComPtr<ID3D11Texture2D> backBuffer;
         if( SUCCEEDED(m_swapChain->GetBuffer( 0, IID_PPV_ARGS(&backBuffer) )) )
-            m_vr->publish( m_d3dDevice.Get(), backBuffer.Get(), m_width, m_height, m_vrPlacement );
+        {
+            const RowRect row = stackRow( { m_xpos, m_ypos, m_width, m_height }, m_stackAbove, m_stackBelow );
+            m_vr->publish( m_d3dDevice.Get(), backBuffer.Get(), m_width, m_height, stackVr( m_vrPlacement, (float)row.w, (float)row.h, m_stackAbove, m_stackBelow ) );
+        }
     }
 
     HRCHECK(m_swapChain->Present( 1, 0 ));
@@ -390,10 +396,11 @@ void Overlay::setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindo
 
 void Overlay::saveWindowPosAndSize()
 {
-    g_cfg.setInt( m_name, "window_pos_x", m_xpos );
-    g_cfg.setInt( m_name, "window_pos_y", m_ypos );
-    g_cfg.setInt( m_name, "window_size_x", m_width );
-    g_cfg.setInt( m_name, "window_size_y", m_height  );
+    const RowRect row = stackRow( { m_xpos, m_ypos, m_width, m_height }, m_stackAbove, m_stackBelow );
+    g_cfg.setInt( m_name, "window_pos_x", row.x );
+    g_cfg.setInt( m_name, "window_pos_y", row.y );
+    g_cfg.setInt( m_name, "window_size_x", row.w );
+    g_cfg.setInt( m_name, "window_size_y", row.h );
 
     g_cfg.save();
 }
@@ -423,7 +430,7 @@ bool Overlay::nudgeVr( float dx, float dy, float dz, float dw, float dh, float d
         {
             const float2 defSize = getDefaultSize();
             const float winW = m_width  > 0 ? (float)m_width  : (float)g_cfg.getInt( m_name, "window_size_x", (int)defSize.x );
-            const float winH = m_height > 0 ? (float)m_height : (float)g_cfg.getInt( m_name, "window_size_y", (int)defSize.y );
+            const float winH = m_height > 0 ? (float)stackRow( { m_xpos, m_ypos, m_width, m_height }, m_stackAbove, m_stackBelow ).h : (float)g_cfg.getInt( m_name, "window_size_y", (int)defSize.y );
             p.heightM = p.widthM * winH / std::max( 1.0f, winW );
         }
         p.widthM  = std::max( 0.02f, p.widthM + dw );
@@ -468,5 +475,6 @@ void Overlay::onConfigChanged() {}
 void Overlay::onSessionChanged() {}
 float2 Overlay::getDefaultSize() { return float2(400,300); }
 bool Overlay::hasCustomBackground() { return false; }
+void Overlay::getStack( int& above, int& below ) const { above = below = 0; }
 bool Overlay::canShowInVr() const { return false; }
 

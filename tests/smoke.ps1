@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'stack')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -40,12 +40,19 @@ function Wait-Until([scriptblock]$test, [double]$seconds, [string]$what) {
     Assert $ok $what
 }
 
-Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+Add-Type -ReferencedAssemblies System.Drawing, System.Core -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.IO.MemoryMappedFiles;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 public static class Win
 {
     public delegate bool EnumProc(IntPtr hwnd, IntPtr l);
@@ -72,6 +79,21 @@ public static class Win
         IntPtr old = SetThreadDpiAwarenessContext((IntPtr)(-1));
         try { return SetWindowPos(h, IntPtr.Zero, x, y, w, height, 0x0014); }  // SWP_NOZORDER | SWP_NOACTIVATE
         finally { SetThreadDpiAwarenessContext(old); }
+    }
+    // left, top, width, height
+    public static int[] Rect(IntPtr h)
+    {
+        IntPtr old = SetThreadDpiAwarenessContext((IntPtr)(-1));
+        try { RECT r; GetWindowRect(h, out r); return new int[] { r.l, r.t, r.r - r.l, r.b - r.t }; }
+        finally { SetThreadDpiAwarenessContext(old); }
+    }
+    // One of several equally high rows of a capture
+    public static int[] Row(int[] px, int rows, int i)
+    {
+        int n = px.Length / rows;
+        var row = new int[n];
+        Array.Copy(px, i * n, row, 0, n);
+        return row;
     }
     public static int[] Capture(IntPtr h)
     {
@@ -130,6 +152,150 @@ public static class Win
         n.cbSize = Marshal.SizeOf(typeof(NOTIFYICONIDENTIFIER));
         RECT r;
         return Shell_NotifyIconGetRect(ref n, out r) >= 0;
+    }
+}
+
+// An iRacing session as other programs see it, with only the values the overlay reads. The layout is
+// in irsdk/irsdk_defines.h. Other iRacing tools running on this PC may react to it too.
+public sealed class FakeSim : IDisposable
+{
+    const int YamlAt = 256, VarsAt = 1024, RowAt = 4096, Tick = 48;
+    readonly MemoryMappedFile map;
+    readonly MemoryMappedViewAccessor mem;
+    readonly EventWaitHandle ready;
+    readonly Timer timer;
+    int vars = 0;
+    bool ended = false;
+
+    public FakeSim()
+    {
+        try { map = MemoryMappedFile.CreateNew("Local\\IRSDKMemMapFileName", 8192); }
+        catch (IOException) { throw new Exception("there already is an iRacing session. Close iRacing and every iRacing tool, then try again"); }
+        mem = map.CreateViewAccessor();
+        ready = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\IRSDKDataValidEvent");
+
+        AddVar("IsOnTrack", 1, 0);
+        AddVar("IsOnTrackCar", 1, 1);
+        AddVar("VelocityX", 4, 4);
+        AddVar("VelocityY", 4, 8);
+        AddVar("YawRate", 4, 12);
+        AddVar("SteeringWheelAngle", 4, 16);
+        mem.Write(RowAt + 4, 40f);
+        mem.Write(RowAt + 8, 1f);
+        mem.Write(RowAt + 12, 0.1f);
+        mem.Write(RowAt + 16, 0.2f);
+        SetOnTrack(true);
+
+        byte[] yaml = Encoding.ASCII.GetBytes("---\nWeekendInfo:\n SubSessionID: 1\nDriverInfo:\n DriverCarIdx: 0\n DriverUserID: 1\n...\n");
+        mem.WriteArray(YamlAt, yaml, 0, yaml.Length);
+
+        // irsdk_header: ver, status, tickRate, sessionInfo update/length/offset, vars count/offset, buffer count/length, padding, varBuf[0]
+        int[] header = { 2, 1, 60, 1, yaml.Length + 1, YamlAt, vars, VarsAt, 1, 20, 0, 0, 1, RowAt };
+        mem.WriteArray(0, header, 0, header.Length);
+        timer = new Timer(OnTick, null, 0, 16);
+    }
+
+    void AddVar(string name, int type, int offset)  // irsdk_bool = 1, irsdk_float = 4
+    {
+        int at = VarsAt + 144 * vars++;
+        mem.Write(at, type);
+        mem.Write(at + 4, offset);
+        mem.Write(at + 8, 1);
+        byte[] n = Encoding.ASCII.GetBytes(name);
+        mem.WriteArray(at + 16, n, 0, n.Length);
+    }
+
+    void OnTick(object state)
+    {
+        lock (mem)
+        {
+            if (ended) return;
+            mem.Write(Tick, mem.ReadInt32(Tick) + 1);
+            ready.Set();
+        }
+    }
+
+    // Off track, iRacing is only connected
+    public void SetOnTrack(bool on)
+    {
+        lock (mem) { mem.Write(RowAt, on); mem.Write(RowAt + 1, on); }
+    }
+
+    public void Dispose()
+    {
+        lock (mem)
+        {
+            if (ended) return;
+            ended = true;
+            mem.Write(4, 0);  // programs that still have the mapping open see the session end
+        }
+        timer.Dispose();
+        mem.Dispose();
+        map.Dispose();
+        ready.Dispose();
+    }
+}
+
+// A team relay with any number of teammates driving at once. It sends in the background, because the
+// app drops a teammate after a second without packets.
+public sealed class FakeRelay : IDisposable
+{
+    public readonly string Key = Guid.NewGuid().ToString("N");  // throwaway
+    public readonly int Port;
+    readonly UdpClient udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+    readonly HMACSHA256 hmac;
+    readonly Dictionary<string, double> drivers = new Dictionary<string, double>();
+    readonly Timer timer;
+    long seq = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    IPEndPoint app;  // known from its keepalives
+    int received = 0;
+    bool closed = false;
+
+    public FakeRelay()
+    {
+        Port = ((IPEndPoint)udp.Client.LocalEndPoint).Port;
+        hmac = new HMACSHA256(Encoding.ASCII.GetBytes(Key));
+        timer = new Timer(OnTick, null, 0, 50);
+    }
+
+    // Packets from the app so far
+    public int Received { get { lock (drivers) return received; } }
+
+    // Swing 0 draws straight lines, anything else moves them up and down
+    public void Drive(string name, double swing) { lock (drivers) drivers[name] = swing; }
+    public void Stop(string name) { lock (drivers) drivers.Remove(name); }
+
+    void OnTick(object state)
+    {
+        lock (drivers)
+        {
+            if (closed) return;
+            try
+            {
+                while (udp.Available > 0) { udp.Receive(ref app); received++; }
+                if (app == null) return;
+                foreach (var d in drivers)
+                {
+                    seq++;
+                    double vy = 3 + d.Value * Math.Sin(seq * 0.3);
+                    byte[] body = Encoding.UTF8.GetBytes("{\"v\":1,\"name\":\"" + d.Key + "\",\"driving\":true,\"seq\":" + seq + ",\"ts\":1," +
+                        "\"slip\":{\"VelocityX\":40,\"VelocityY\":" + vy.ToString("F4", CultureInfo.InvariantCulture) + ",\"YawRate\":0.1,\"SteeringWheelAngle\":0.2}," +
+                        "\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}}");
+                    byte[] tag = hmac.ComputeHash(body);
+                    var packet = new byte[tag.Length + body.Length];
+                    tag.CopyTo(packet, 0);
+                    body.CopyTo(packet, tag.Length);
+                    udp.Send(packet, packet.Length, app);
+                }
+            }
+            catch (SocketException) { }  // the app has exited
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (drivers) { closed = true; udp.Close(); }
+        timer.Dispose();
     }
 }
 '@
@@ -268,38 +434,24 @@ function Test-Toggles {
 }
 
 function Test-Status {
-    $udp = New-Object System.Net.Sockets.UdpClient (New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Loopback, 0))
-    $key = [Guid]::NewGuid().ToString('N')  # throwaway
-    $relayPort = $udp.Client.LocalEndPoint.Port
-    Write-Config "{`"General`":{`"team_key`":`"$key`",`"team_name`":`"Smoke Driver`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$relayPort}}"
-    $hmac = New-Object System.Security.Cryptography.HMACSHA256 (, [Text.Encoding]::ASCII.GetBytes($key))
+    $relay = New-Object FakeRelay
     try {
+        Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"team_name`":`"Smoke Driver`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)}}"
         $p = Start-App
         Wait-Page
         $script:flip = [bool]$ForceFail
         Wait-Text 'statusDetail' "Start iRacing and your overlay appears when you're on track" 2
         Wait-Text 'teammate' 'No teammate is driving' 2
-
-        # The app's keepalive says where to send
-        $from = New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Any, 0)
-        Wait-Until { $udp.Available -gt 0 } 5 'the app sends a keepalive to the relay'
-        [void]$udp.Receive([ref]$from)
+        Wait-Until { $relay.Received -gt 0 } 5 'the app sends a keepalive to the relay'
 
         $name = "Zo$([char]0xEB) <b>Tester</b>"
-        $script:seq = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        $send = {
-            $script:seq++
-            $body = [Text.Encoding]::UTF8.GetBytes("{`"v`":1,`"name`":`"$name`",`"driving`":true,`"seq`":$($script:seq),`"ts`":1," +
-                '"slip":{"VelocityX":40,"VelocityY":1,"YawRate":0.1,"SteeringWheelAngle":0.2},' +
-                '"geom":{"cg_to_front_axle_m":1.3,"cg_to_rear_axle_m":1.4,"steering_ratio":14}}')
-            $packet = [byte[]]($hmac.ComputeHash($body) + $body)
-            [void]$udp.Send($packet, $packet.Length, $from)
-        }
-        Wait-Until { & $send; try { (Get-Text 'teammate') -ceq "$name is driving now" } catch { $false } } 5 'the teammate is named'
+        $relay.Drive($name, 0)
+        Wait-Text 'teammate' "$name is driving now" 5
+        $relay.Stop($name)
         Wait-Text 'teammate' 'No teammate is driving' 3  # packets have stopped
         Exit-App $p
     }
-    finally { $udp.Close() }
+    finally { $relay.Dispose() }
 }
 
 function Test-Window {
@@ -496,6 +648,107 @@ function Test-Move {
     Exit-App $p
 }
 
+# Null puts the setting back to nobody stacked
+function Set-Stack($stack) {
+    $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+    $c.PSObject.Properties.Remove('StackedTeammates')
+    if ($stack) { $c | Add-Member 'StackedTeammates' $stack }
+    Write-Config ($c | ConvertTo-Json -Depth 32)
+}
+
+function Wait-Rect($p, [string]$want, [string]$what) {
+    Wait-Until { $o = Get-VisibleOverlays $p; $o.Count -eq 1 -and "$([Win]::Rect($o[0]))" -eq $want } 5 "$what ($want)"
+}
+
+# Which rows, from top to bottom, change within half a second
+function Get-MovingRows($p) {
+    $hwnd = (Get-VisibleOverlays $p)[0]
+    $a = [Win]::Capture($hwnd)
+    Start-Sleep -Milliseconds 500
+    $b = [Win]::Capture($hwnd)
+    return "$(0..2 | Where-Object { [Win]::CountDifferent([Win]::Row($a, 3, $_), [Win]::Row($b, 3, $_)) -gt 0 })"
+}
+
+function Test-Stack {
+    $relay = New-Object FakeRelay
+    $sim = $null
+    try {
+        # Small and fast, so a row's history fills in about half a second. A section of the wrong type is ignored.
+        Write-Config @"
+{"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port)},
+ "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1],"window_pos_x":600,"window_pos_y":400,"window_size_x":200,"window_size_y":120},
+ "StackedTeammates":[1]}
+"@
+        $a = "Zo$([char]0xEB)"; $b = 'Bert'
+        $relay.Drive($a, 0)
+        $relay.Drive($b, 0)
+        $p = Start-App
+        Wait-Page
+        $script:flip = [bool]$ForceFail
+        Assert ((Get-VisibleOverlays $p).Count -eq 0) 'no overlay is showing without iRacing'
+        $sim = New-Object FakeSim
+        Wait-Rect $p '600 400 200 120' 'on track the overlay appears, one row at the saved place'
+        $sim.SetOnTrack($false)
+        Wait-Until { (Get-VisibleOverlays $p).Count -eq 0 } 5 'with nobody stacked, leaving the track hides it'
+        $sim.SetOnTrack($true)
+        Wait-Rect $p '600 400 200 120' 'back on track it returns'
+
+        Set-Stack @{ $a = 'above'; $b = 'below'; 'Bad' = 'left'; 'Worse' = 7 }
+        Wait-Rect $p '600 280 200 360' 'one above and one below make three rows around mine'
+
+        Start-Sleep -Milliseconds 1500  # let the histories fill
+        $px = [Win]::Capture((Get-VisibleOverlays $p)[0])
+        foreach ($i in 0..2) {
+            $row = [Win]::Row($px, 3, $i)
+            Assert ([Win]::CountTrace($row, $true) -gt 50 -and [Win]::CountTrace($row, $false) -gt 50) "row $i draws both traces"
+        }
+        Assert ((Get-MovingRows $p) -eq '') 'with steady data nothing moves'
+        $relay.Drive($a, 2)
+        Start-Sleep -Milliseconds 1500
+        Assert ((Get-MovingRows $p) -eq '0') "only the top row follows the first teammate's data"
+        $relay.Drive($a, 0)
+        $relay.Drive($b, 2)
+        Start-Sleep -Milliseconds 1500
+        Assert ((Get-MovingRows $p) -eq '2') "only the bottom row follows the second teammate's data"
+
+        $sim.SetOnTrack($false)
+        Wait-Text 'status' 'iRacing connected' 3
+        Start-Sleep -Milliseconds 1500
+        Assert ((Get-MovingRows $p) -eq '2') 'off track the overlay stays and still follows the teammate'
+        $row = [Win]::Row([Win]::Capture((Get-VisibleOverlays $p)[0]), 3, 1)
+        $flat = [Win]::CountTrace($row, $false)
+        Assert ($flat -gt 50 -and [Win]::CountDifferent([Win]::Row($px, 3, 1), $row) -gt 50) 'my own row is flat'
+        $relay.Stop($b)
+        Start-Sleep -Milliseconds 2500
+        Assert ((Get-MovingRows $p) -eq '') 'a teammate who stops sending goes flat'
+        Wait-Rect $p '600 280 200 360' 'and keeps the row'
+
+        Switch-Move 'Done moving'
+        Start-Sleep -Seconds 1
+        Assert ((Get-MovingRows $p) -eq '1 2') 'in Move & resize the rows without data show moving samples'
+        Assert ([Win]::Place((Get-VisibleOverlays $p)[0], 500, 200, 240, 450)) 'the window is moved and resized'
+        Wait-Until { (Get-Setting $Mine 'window_size_y') -eq 150 } 3 'the saved height is one row'
+        Assert ("$(Get-Setting $Mine 'window_pos_x') $(Get-Setting $Mine 'window_pos_y') $(Get-Setting $Mine 'window_size_x')" -eq '500 350 240') 'the saved place is my row'
+        Start-Sleep -Milliseconds 1000  # the save reloads the settings
+        Wait-Rect $p '500 200 240 450' 'the window stays as it was'
+        Assert ((Get-Setting $Mine 'window_size_y') -eq 150) 'and the saved height too'
+        Switch-Move 'Move & resize'
+
+        $sim.SetOnTrack($true)
+        Wait-Text 'status' 'On track' 3
+        Set-Stack $null
+        Wait-Rect $p '500 350 240 150' 'with nobody stacked only my row is left, in the same place'
+        $sim.SetOnTrack($false)
+        Wait-Until { (Get-VisibleOverlays $p).Count -eq 0 } 5 'and leaving the track hides it again'
+        $sim.SetOnTrack($true)
+        Wait-Until { (Get-VisibleOverlays $p).Count -eq 1 } 5 'on track it shows'
+        $sim.Dispose()
+        Wait-Until { (Get-VisibleOverlays $p).Count -eq 0 } 5 'ending the session hides it'
+        Exit-App $p
+    }
+    finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
+}
+
 # ---- Run ---------------------------------------------------------------------------------------
 
 $result = 'FAIL'
@@ -511,6 +764,7 @@ try {
         'window'  { Test-Window }
         'settings' { Test-Settings }
         'move'    { Test-Move }
+        'stack'   { Test-Stack }
     }
     $result = 'PASS'
 }

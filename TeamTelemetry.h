@@ -69,6 +69,9 @@ bool        echoAccept( std::deque<Packet>& sent, const Packet& echo, Peer& self
 // Whose telemetry the remote overlay shows: the driving teammate, else `self` while I'm driving, else null.
 const Peer* viewedPeer( const PeerTable& peers, const Peer& self, double now );
 
+// This teammate's telemetry (my own as echoed by the relay when `name` is `myName`), or null unless driving within the last second.
+const Peer* peerByName( const PeerTable& peers, const Peer& self, const std::string& myName, const std::string& name, double now );
+
 // Made-up driving for placing overlays without live data, at `t` seconds: 40 m/s with slowly varying yaw rate,
 // lateral speed and steering, so front and rear slip differ and stay within 10 degrees (default geometry).
 SlipInputs  sampleSlipInputs( double t );
@@ -81,5 +84,8 @@ void        team_init();                                // (re)reads General.tea
 void        team_tick( ConnectionStatus status );       // once per main loop iteration, after ir_tick()
 void        team_shutdown();
 bool        team_viewedDriver( SlipInputs& in, SlipGeom& geom, std::string& name );
+bool        team_driver( const std::string& name, SlipInputs& in, SlipGeom& geom );    // false unless `name` is driving right now
+std::vector<std::string> team_names();                  // heard from this session, plus my own name; sorted
+std::string team_myName();                              // name sent to teammates, or empty while unknown
 bool        team_isSetUp();                             // General.team_key is set
 std::string team_teammateName();                        // teammate driving right now (never this PC's own echo), or empty

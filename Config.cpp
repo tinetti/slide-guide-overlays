@@ -178,9 +178,20 @@ std::vector<std::string> Config::getStringVec( const std::string& component, con
     }
 
     picojson::array& arr = value.get<picojson::array>();
-    std::vector<std::string> ret( arr.size() );
+    std::vector<std::string> ret;
     for( picojson::value& entry : arr )
         ret.push_back( entry.get<std::string>() );
+    return ret;
+}
+
+std::map<std::string,std::string> Config::getStringMap( const std::string& component )
+{
+    std::map<std::string,std::string> ret;
+    const auto it = m_pj.find( component );
+    if( it != m_pj.end() && it->second.is<picojson::object>() )
+        for( const auto& kv : it->second.get<picojson::object>() )
+            if( kv.second.is<std::string>() )
+                ret[kv.first] = kv.second.get<std::string>();
     return ret;
 }
 
@@ -206,6 +217,13 @@ void Config::setBool( const std::string& component, const std::string& key, bool
 void Config::setString( const std::string& component, const std::string& key, const std::string& v )
 {
     getOrInsertValue( component, key ).set<std::string>( v );
+}
+
+void Config::remove( const std::string& component, const std::string& key )
+{
+    const auto it = m_pj.find( component );
+    if( it != m_pj.end() && it->second.is<picojson::object>() )
+        it->second.get<picojson::object>().erase( key );
 }
 
 picojson::object& Config::getOrInsertComponent( const std::string& component, bool* existed )

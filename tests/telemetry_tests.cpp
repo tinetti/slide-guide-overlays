@@ -1,4 +1,5 @@
-// Assert-based tests for the team telemetry codec and the management window messages. Exit code 0 = all passed.
+// Assert-based tests for the team telemetry codec, the management window messages, the stack layout and
+// the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -6,9 +7,12 @@
 #include <deque>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
+#include "../Config.h"
 #include "../PanelMessages.h"
+#include "../StackLayout.h"
 #include "../TeamTelemetry.h"
 #include "../picojson.h"
 
@@ -407,6 +411,114 @@ static void test_sample_slip()
     }
 }
 
+static bool sameRect( const RowRect& a, const RowRect& b )
+{
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+static void test_stack_window()
+{
+    const RowRect row = { 100, 300, 200, 120 };
+    CHECK( sameRect( stackWindow( row, 0, 0 ), row ) );
+    CHECK( sameRect( stackWindow( row, 1, 0 ), { 100, 180, 200, 240 } ) );
+    CHECK( sameRect( stackWindow( row, 0, 1 ), { 100, 300, 200, 240 } ) );
+    CHECK( sameRect( stackWindow( row, 2, 1 ), { 100, 60, 200, 480 } ) );
+    for( int above = 0; above <= 3; ++above )
+        for( int below = 0; below <= 3; ++below )
+            CHECK( sameRect( stackRow( stackWindow( row, above, below ), above, below ), row ) );
+
+    CHECK( sameRect( stackRow( { 0, 0, 200, 302 }, 1, 1 ), { 0, 100, 200, 100 } ) );   // leftover pixels stay at the bottom
+    CHECK( sameRect( stackRow( { 0, 0, 200, 60 }, 1, 1 ), { 0, 30, 200, 30 } ) );      // rows are at least 30 high
+    const RowRect low = stackWindow( { 5, 100, 200, 10 }, 1, 1 );
+    CHECK( sameRect( low, { 5, 70, 200, 90 } ) );
+    CHECK( sameRect( stackRow( low, 1, 1 ), { 5, 100, 200, 30 } ) );
+}
+
+static void test_stack_vr()
+{
+    for( float pitch : { 0.0f, 20.0f, 90.0f } )
+    for( float yaw : { 0.0f, -30.0f } )
+    for( float height : { 0.0f, 0.2f } )
+    for( int above = 0; above <= 2; ++above )
+    for( int below = 0; below <= 2; ++below )
+    {
+        VrPlacement row;
+        row.posX = 0.1f; row.posY = -0.2f; row.posZ = -0.7f;
+        row.pitchDeg = pitch; row.yawDeg = yaw; row.widthM = 0.4f; row.heightM = height;
+        const VrPlacement p = stackVr( row, 200, 120, above, below );
+        CHECK( p.widthM == row.widthM && p.pitchDeg == row.pitchDeg && p.yawDeg == row.yawDeg );
+        if( above + below == 0 )
+        {
+            CHECK( p.posX == row.posX && p.posY == row.posY && p.posZ == row.posZ && p.heightM == row.heightM );
+            continue;
+        }
+
+        const float rowH = height > 0 ? height : 0.24f;
+        CHECK( fabsf( p.heightM - rowH * (above + 1 + below) ) < 1e-5f );
+
+        // Center of the user's row on the panel, turned like the VR layer does: by -pitch about x, then by yaw about y
+        const float up = p.heightM / 2 - (above + 0.5f) * rowH;
+        const float a = -pitch * 3.14159265f / 180, b = yaw * 3.14159265f / 180;
+        const float y = up * cosf( a ), z = up * sinf( a );
+        CHECK( fabsf( p.posX + z * sinf( b ) - row.posX ) < 1e-5f );
+        CHECK( fabsf( p.posY + y - row.posY ) < 1e-5f );
+        CHECK( fabsf( p.posZ + z * cosf( b ) - row.posZ ) < 1e-5f );
+    }
+}
+
+static void test_peer_by_name()
+{
+    PeerTable peers;
+    Packet p = sample();
+    p.name = "A"; p.slip.vy = 1.0f;
+    CHECK( peerAccept( peers, p, 10.0 ) );
+    p.name = "B"; p.slip.vy = 2.0f; p.geom.steeringRatio = 9.0f;
+    CHECK( peerAccept( peers, p, 10.5 ) );
+    p.name = "Idle"; p.driving = false;
+    CHECK( peerAccept( peers, p, 10.5 ) );
+    p.name = "Me"; p.driving = true; p.slip.vy = 3.0f;
+    CHECK( peerAccept( peers, p, 10.5 ) );   // another PC that uses my name
+
+    Peer self;
+    self.last = sample();
+    self.last.slip.vy = 4.0f;
+    self.lastSeen = 10.5;
+
+    const Peer* a = peerByName( peers, self, "Me", "A", 10.6 );
+    const Peer* b = peerByName( peers, self, "Me", "B", 10.6 );
+    CHECK( a && a->last.slip.vy == 1.0f );
+    CHECK( b && b->last.slip.vy == 2.0f && b->last.geom.steeringRatio == 9.0f );
+    CHECK( !peerByName( peers, self, "Me", "Idle", 10.6 ) );
+    CHECK( !peerByName( peers, self, "Me", "Nobody", 10.6 ) );
+    CHECK( peerByName( peers, self, "Me", "Me", 10.6 ) == &self );
+    CHECK( !peerByName( peers, self, "Me", "A", 11.0 ) );    // A stopped 1 s ago
+    CHECK( peerByName( peers, self, "Me", "B", 11.0 ) == b );
+    CHECK( !peerByName( peers, self, "Me", "Me", 11.5 ) );
+    self.last.driving = false;
+    CHECK( !peerByName( peers, self, "Me", "Me", 10.6 ) );
+}
+
+// In memory only: nothing here may save or load, the tests run in the user's home folder
+static void test_config_lists()
+{
+    const std::vector<std::string> two = { "Throttle", "Brake" };
+    CHECK( g_cfg.getStringVec( "Test", "list", two ) == two );
+    CHECK( g_cfg.getStringVec( "Test", "list", {} ) == two );
+    CHECK( g_cfg.getStringVec( "Test", "none", {} ).empty() );
+
+    CHECK( g_cfg.getStringMap( "Stack" ).empty() );
+    g_cfg.remove( "Stack", "Pauly" );
+    CHECK( g_cfg.getStringMap( "Stack" ).empty() );
+    g_cfg.setString( "Stack", "Pauly", "below" );
+    g_cfg.setString( "Stack", "Austin", "above" );
+    g_cfg.setInt( "Stack", "Number", 7 );
+    const std::map<std::string,std::string> both = { { "Austin", "above" }, { "Pauly", "below" } };
+    CHECK( g_cfg.getStringMap( "Stack" ) == both );
+    g_cfg.remove( "Stack", "Austin" );
+    g_cfg.remove( "Stack", "Austin" );
+    CHECK( g_cfg.getStringMap( "Stack" ).size() == 1 && g_cfg.getStringMap( "Stack" ).count( "Pauly" ) == 1 );
+}
+
 int main()
 {
     test_hmac_vector();
@@ -421,6 +533,10 @@ int main()
     test_panel_command();
     test_panel_state();
     test_sample_slip();
+    test_stack_window();
+    test_stack_vr();
+    test_peer_by_name();
+    test_config_lists();
 
     if( g_failures )
         printf( "%d check(s) failed\n", g_failures );
