@@ -23,4 +23,4 @@ sudo systemctl enable team-relay
 sudo systemctl restart team-relay
 sleep 1
 systemctl is-active team-relay
-sudo ss -ulpn | grep -q ':47800 ' && echo "listening on UDP 47800" || { echo "not listening on 47800 (custom BIND?)"; exit 1; }
+sudo ss -ulpn | grep ':47800 ' >/dev/null && echo "listening on UDP 47800" || { echo "not listening on 47800 (custom BIND?)"; exit 1; }
