@@ -176,6 +176,9 @@
     <ClInclude Include="VrShared.h" />
   </ItemGroup>
   <ItemGroup>
+    <ResourceCompile Include="app.rc" />
+  </ItemGroup>
+  <ItemGroup>
     <None Include=".gitignore" />
     <None Include="config.json" />
     <None Include="LICENSE" />

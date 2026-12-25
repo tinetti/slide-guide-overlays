@@ -35,6 +35,14 @@ Anything else is verified by building and running the exe against a live iRacing
 
 **New source files must be added to `iron.vcxproj`** (and `iron.vcxproj.filters`) by hand — the project does not glob.
 
+**App icon:** `app.rc` embeds `icon/app.ico`, which is committed, so building needs no image tools. After editing `icon/app.svg` (48px and up) or `icon/app-small.svg` (40px and below, less detail), regenerate it (needs librsvg and ImageMagick):
+```bash
+t=$(mktemp -d)
+for s in 16 20 24 32 40; do rsvg-convert -w $s icon/app-small.svg -o $t/$s.png; done
+for s in 48 64 128 256; do rsvg-convert -w $s icon/app.svg -o $t/$s.png; done
+magick $t/{16,20,24,32,40,48,64,128,256}.png icon/app.ico
+```
+
 **Important preprocessor definitions:**
 - `NOMINMAX` - Prevents Windows min/max macros from interfering
 - `_CRT_SECURE_NO_WARNINGS` - Disables security warnings for standard C functions
