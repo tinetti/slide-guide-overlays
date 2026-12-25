@@ -1,0 +1,133 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 1 (phase number, twice), telemetry-rows, 2026-12-25, Places and graphs —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 1</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 1</h1>
+      <p class="doc-meta">telemetry-rows · 2026-12-25 · Places and graphs</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Overlay rows — colors of the single throttle, brake and steering graphs</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec gives throttle, brake and steering colors, and also says single-line graphs use <code>COLOR_FRONT_SLIP</code>. For these three graphs both apply.</dd>
+          <dt>Decision</dt>
+          <dd>Each channel keeps its own color everywhere. Speed, lap delta and yaw rate are orange.</dd>
+          <dt>Alternative</dt>
+          <dd>Orange for all single-line graphs: then the same data has two colors.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Management window — height</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Four places are taller than the former empty Teammates list, and the <code>move</code> case checks that the page fits.</dd>
+          <dt>Decision</dt>
+          <dd><code>HEIGHT</code> in <code>ControlPanel.cpp</code> went from 720 to 800. The window still never exceeds the work area; the page scrolls then.</dd>
+          <dt>Alternative</dt>
+          <dd>A denser page.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Command — enumerator name</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec calls the command <code>Place</code>, which would hide <code>struct Place</code> inside <code>PanelCommand</code>.</dd>
+          <dt>Decision</dt>
+          <dd><code>PanelCommand::SetPlace</code>. The JSON is as specified (<code>"cmd":"place"</code>).</dd>
+          <dt>Alternative</dt>
+          <dd>Writing <code>::Place</code> in the struct.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Packets — numbers like 1e999</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>picojson throws on them, and <code>decodePacket()</code> didn't catch that, so a signed packet could end the app.</dd>
+          <dt>Decision</dt>
+          <dd>Caught, and the packet is rejected. This is the one case where a bad <code>inputs</code> object loses the packet.</dd>
+          <dt>Alternative</dt>
+          <dd>Patching picojson.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Page and menu — nobody heard from</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The page's line was hidden once the user's own name was known; the spec wants the menu's line whenever nobody was heard from.</dd>
+          <dt>Decision</dt>
+          <dd>The page is as before. The menu shows the line until a teammate is heard from.</dd>
+          <dt>Alternative</dt>
+          <dd>The same rule in both, which changes what <code>choices</code> checks today.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Page — hint for My relayed data</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>A select option has no room for "Checks your connection to the team".</dd>
+          <dt>Decision</dt>
+          <dd>Left out of the page; it is in both READMEs.</dd>
+          <dt>Alternative</dt>
+          <dd>An extra line under the places.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

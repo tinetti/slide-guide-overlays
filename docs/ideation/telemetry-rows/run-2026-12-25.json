@@ -1,0 +1,71 @@
+{
+  "projectName": "Telemetry Rows",
+  "slug": "telemetry-rows",
+  "date": "2026-12-25",
+  "branch": "feat/telemetry-rows",
+  "baseBranch": "main",
+  "strict": true,
+  "summary": {
+    "completed": [
+      "Places and graphs",
+      "Lined up",
+      "Reference lap"
+    ],
+    "noops": [],
+    "failed": [],
+    "skipped": [],
+    "results": [
+      {
+        "title": "Places and graphs",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "d6423a755fb9d53f4d778341ef07556c46ecc0f9",
+        "summary": "The stacked teammates are replaced by four fixed places around the user's own slip graph. Each place shows one of nine graphs for the user, a teammate or the user's relayed data, chosen from the overlay's menu or the window; old stacks are carried over once. Packets now carry optional `inputs` and `lap` objects, and `lap` is not displayed yet. All validation commands pass, every smoke case takes 40 s or less including sync and build, and SMOKE_FORCE_FAIL=1 is reported as a failure for places, graphs, menu and choices. I also checked the drawn rows in a capture from the Sim PC. Deviations from the spec are in docs/ideation/telemetry-rows/implementation-notes-phase-1.html: the window's client height went from 720 to 800 so the page fits, the command enumerator is `SetPlace`, and a packet containing a number like 1e999 is now rejected instead of throwing an uncaught exception. StackLayout.h has a comment-only change that is not in the spec's file list. Not checked: VR in a headset, a live iRacing session, and the metric speed label. — The diff implements the phase 1 spec closely: places, carry-over, the nine graphs, optional packet objects, the generic menu, the page, docs and project files. It follows the referenced patterns, leaves no code using the replaced stack API, and enters no approach the decision log rejects. Unit and smoke tests cover the listed cases, and the three findings are all low severity, so by reading it is ready to commit. This was a read-only review: I did not build or run anything, so confirm the build, unit, smoke (including the under-80 s limit per case) and installer commands on the Sim PC first.",
+        "findings": [
+          "low/logic ui/panel.html:221 — The page hides 'No teammates heard from yet' as soon as the user's own name is known, because 'My relayed data' counts as a mate. The overlay menu (OverlaySlipAngleFrontRear.h:onButton) keeps showing that line until a real teammate is heard from, so the two disagree. The builder's notes record this as the old page behavior, kept on purpose. → Optionally ignore the driver labelled 'My relayed data' in the noMates check, and update the matching Test-Choices assertion.",
+          "low/spec-deviation TeamTelemetry.cpp:191 — The spec says a packet stays valid whatever 'inputs' and 'lap' look like, but a literal such as 1e999 in either one rejects the whole packet, because picojson throws while parsing. The new catch is still an improvement: the exception was uncaught before. The case is tested and in the builder's notes. → Accept it and add the exception to the spec's Error Handling table; no code change needed.",
+          "low/testing tests/smoke.ps1:300 — FakeSim doesn't publish DisplayUnits and no unit test covers the speed label, so the metric branch ('Speed 0-320 km/h') in OverlaySlipAngleFrontRear.h:drawPlace is never exercised. → Add DisplayUnits to FakeSim and check that the label changes, or check it once by hand in the walkthrough after phase 3."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Lined up",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "068d1c5b369459376b2c4d57693b6fe4ff4c3bb4",
+        "summary": "Teammate rows are now lined up with the user by track position (new LapTrace.h, rowSource() in TeamTelemetry). Each teammate place has a Lined up toggle, on by default, in the overlay menu and the window, and the label says why a row is live or has no data yet. All spec validation commands passed on the Sim PC (build, unit with 'suite lineup: ok', smoke lineup/places/graphs/menu/choices/toggles). The move, settings, status and window cases passed too, before the final documentation-only edits, and SMOKE_FORCE_FAIL=1 on lineup failed as it should. Deviation: the lineup test uses a 400 px window instead of 200, so label changes are visible. This and the other gap decisions are in implementation-notes-phase-2.html. Not checked: a real iRacing session, VR, and the '(live, other track)' and '(not here yet)' labels on screen (their selection is unit tested). — The implementation matches the spec: the rate-based step rule, sender-clock feeding, clearing on track change, source selection, history restart, the lined_up setting and the menu/window controls are all there, and LapTrace.h follows the header-only StackLayout.h pattern. Unit tests cover every case the spec lists, and no Peer or trace is copied per frame. Nothing blocks the commit from a code reading, but I did not run the build, unit or smoke commands, so their results on the Sim PC still need to be confirmed; the one item worth fixing is a possible intermittent failure in the lineup smoke case.",
+        "findings": [
+          "medium/testing tests/smoke.ps1:Test-LineUp — The first wait accepts a capture as soon as the marked stretch is complete in row 0 (`$c[0] -ge 0`), then immediately asserts `$c[1] -ge 0` from the same capture. The teammate's slip edge is interpolated between 20 Hz packets, so it can sit 1 to 2 px right of mine. If the poll lands in that window, TopCenter returns -1 for row 1 and the case fails although the rows are lined up (estimated from the code at a few percent of runs, not observed) → Wait for all three centers to be >= 0 before asserting the distances. The later waits in this case already do this for rows 0 and 1",
+          "low/spec-deviation TeamTelemetry.cpp:rowSource — The spec defines LiveOldVersion as 'the teammate sends no position', but a teammate whose packets have `inputs` and no `lap` gets LiveNoSpot, labelled '(live)'. The behavior is sensible, tested, in the README and logged in the implementation notes, but the spec's enum comment no longer matches → Keep the code and correct the RowSource description in docs/ideation/telemetry-rows/spec-phase-2.md",
+          "low/spec-deviation tests/smoke.ps1:Test-LineUp — The window is 400 px wide instead of the specified 200. The reason is sound (label suffixes can't be told apart at 200) and is in the implementation notes → Keep it and update the width in the spec's smoke test section"
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Reference lap",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "255537a75a144deb59c51f42b4e9be6a36928ac7",
+        "summary": "Added the reference lap. New ReferenceLap.h/.cpp records complete laps that iRacing timed, for the user and for teammates, and keeps the best and one saved lap per track and car on disk. \"Reference lap\" can now be chosen as the driver of any place, and which lap it is can be picked from the overlay's menu. The Slide Guide window shows the current one, and the uninstaller asks before deleting laps. The build, unit tests (including 'suite laps: ok'), installer check and all 11 smoke cases passed on the Sim PC with the final code. The smoke test caught one bug, now fixed: in Move & resize, a reference row with no lap kept clearing its sample curves. The window is 24 px taller (HEIGHT 800 to 824) because the new line didn't fit. Not tested: the uninstaller's question was only checked for parsing, and nothing was tried in real iRacing or VR. — The implementation follows the phase 3 spec closely: the recorder's late-time and equal-lap rules, the validated file format, saved-over-best, the menu, the window, the uninstaller and the smoke case are all there, and the deviations I noticed (window text, height, \"none yet\" entry) are recorded in the implementation notes. I found no critical or high issues, only three low ones, so from the code it is ready to commit. This was a review by reading only: I did not run the build, unit, smoke or installer commands and found no record of their results in the phase 3 notes, so confirm those passed; the headset check and the uninstaller's question remain manual.",
+        "findings": [
+          "low/logic /Users/tinetti/Projects/slide-guide-overlays/.worktrees/feat-telemetry-rows/ReferenceLap.cpp:100 (lapWrite) — lapWrite() doesn't check that values are finite, but lapRead() rejects any file with a non-finite float. A teammate's slip and geometry values are decoded with getNum() (TeamTelemetry.cpp:136), which has no finite check, unlike getFinite() for the inputs. A number too large for a float in a teammate's packet would therefore give a saved lap that works now but is reported as damaged and gone after a restart → Decode the slip and geom fields with getFinite(), or have lapWrite() return false for non-finite values so the failure is logged when saving",
+          "low/logic /Users/tinetti/Projects/slide-guide-overlays/.worktrees/feat-telemetry-rows/ReferenceLap.cpp:lapsFolder — If SHGetKnownFolderPath fails, lapsFolder() returns an empty string and LapStore::path() becomes \"\\\\<stem>.best.lap\", the root of the current drive. The spec's error handling is to keep the lap in memory when the folder isn't available → In LapStore::write() and load(), treat an empty m_folder as unavailable: log one line and skip the file access",
+          "low/spec-deviation /Users/tinetti/Projects/slide-guide-overlays/.worktrees/feat-telemetry-rows/CLAUDE.md:112 — The 'Places' bullet still says `who` is `me` or `mate`. The new value `reference` appears only in a separate bullet further down, so the description of the config format is now wrong → Change it to `who` (`me`, `mate` or `reference`)"
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      }
+    ]
+  },
+  "verify": {
+    "line": "VERIFY telemetry-rows: commits=3/3 pass=16 fail=0 judgment=2",
+    "exitCode": 0
+  },
+  "notesFiles": [
+    "implementation-notes-phase-1.html",
+    "implementation-notes-phase-2.html",
+    "implementation-notes-phase-3.html"
+  ]
+}
