@@ -800,7 +800,8 @@ function Test-Settings {
     Wait-Until { (Get-Setting $Mine 'vr_enabled') -eq $false } 3 'VR off is saved again'
     Start-Sleep -Milliseconds 1200
     Assert ((Get-Value 'name') -ceq 'half a na') 'a name being typed is left alone'
-    [void](Invoke-Page "document.getElementById('name').blur()")
+    # The browser sends no blur event while another window is in front, as it can be here. A user leaving the field always causes one.
+    [void](Invoke-Page "(() => { const e = document.getElementById('name'), front = document.hasFocus(); e.blur(); if (!front) e.dispatchEvent(new Event('blur')); })()")
     Wait-Until { (Get-Value 'name') -ceq $name } 3 'and follows the app again afterwards'
     Exit-App $p
 
