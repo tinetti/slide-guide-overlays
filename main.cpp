@@ -42,6 +42,7 @@ SOFTWARE.
 #include "TeamTelemetry.h"
 #include "ControlPanel.h"
 #include "PanelMessages.h"
+#include "VrLayerSetup.h"
 
 enum class Hotkey
 {
@@ -254,7 +255,16 @@ static void openLog()
     setvbuf( stdout, NULL, _IONBF, 0 );
 }
 
-static std::string buildPanelState( const std::vector<Overlay*>& overlays, ConnectionStatus status, bool uiEdit )
+// The VR layer scripts are beside the exe
+static std::wstring exeFolder()
+{
+    std::vector<wchar_t> path( 32768 );  // the longest a path can be
+    const DWORD n = GetModuleFileNameW( NULL, path.data(), (DWORD)path.size() );
+    const std::wstring exe( path.data(), n );
+    return exe.substr( 0, exe.find_last_of( L'\\' ) );
+}
+
+static std::string buildPanelState( const std::vector<Overlay*>& overlays, ConnectionStatus status, bool uiEdit, const VrLayerSetup& vrLayer )
 {
     PanelState s;
     s.iracing = status == ConnectionStatus::DRIVING ? "driving" : status == ConnectionStatus::CONNECTED ? "connected" : "disconnected";
@@ -264,6 +274,8 @@ static std::string buildPanelState( const std::vector<Overlay*>& overlays, Conne
         s.overlays.push_back( std::make_pair( o->getName(), g_cfg.getBool( o->getName(), "enabled", true ) ) );
     s.moveResize = uiEdit;
     s.vr = g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );
+    s.vrLayerInstalled = vrLayer.installed();
+    s.vrLayerStatus = vrLayer.status();
     // Limited like the overlay does, in case the file was edited by hand
     s.scrollSpeed = std::min( PANEL_MAX_SCROLL_SPEED, std::max( PANEL_MIN_SCROLL_SPEED,
         g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED ) ) );
@@ -380,6 +392,8 @@ int main()
         giveFocusToIracing();
     };
 
+    VrLayerSetup vrLayer( exeFolder(), vrLayerRegistered );
+
     panel_start();
 
     std::string myName;  // last known
@@ -393,6 +407,7 @@ int main()
         status = ir_tick();
         team_tick( status );
         laps_tick( status );
+        vrLayer.tick( status != ConnectionStatus::DISCONNECTED );
         if( status != prevStatus )
         {
             if( status == ConnectionStatus::DISCONNECTED )
@@ -491,6 +506,11 @@ int main()
                 else
                     laps_useLast( cmd.text );
             }
+            else if( cmd.type == PanelCommand::VrLayer )  // changes the registry, not settings
+            {
+                if( !vrLayer.run( cmd.on ) )
+                    printf( "Ignored a VR layer command: a script is still running\n" );
+            }
             else
             {
                 // The getters insert the section, which setBool and setFloat need to exist
@@ -531,7 +551,7 @@ int main()
         if( GetTickCount64() >= nextPanelState )
         {
             nextPanelState = GetTickCount64() + 250;
-            const std::string s = buildPanelState( overlays, status, uiEdit );
+            const std::string s = buildPanelState( overlays, status, uiEdit, vrLayer );
             if( s != panelState )
             {
                 panelState = s;

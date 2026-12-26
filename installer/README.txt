@@ -79,6 +79,10 @@ VR
   iRacing when it runs in OpenXR mode (works with SteamVR, Oculus/Meta, WMR and
   other OpenXR runtimes). Start Slide Guide Overlays before or after iRacing.
   To turn VR off, use "Show in VR headset" in the window.
+  "VR support" in the window shows whether the layer is registered. Remove
+  unregisters it and Install registers it again; both ask for administrator
+  rights. Restart iRacing afterwards. Installing a newer version of Slide Guide
+  Overlays also registers it again.
   Troubleshooting log: %TEMP%\slide-guide-xr-layer.log
 
 FILES

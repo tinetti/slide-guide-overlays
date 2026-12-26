@@ -59,15 +59,15 @@ public:
 };
 ```
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_panel_command`: `{"cmd":"vrLayer","install":true}` and `false` parse to `VrLayer` with `on` set; rejected: no `install`, `"install":1`, `"install":"true"`, `"on":true` instead of `install`.
   - `test_panel_state`: `vrLayer.installed` and `vrLayer.status` are passed on; the object has 13 members.
   - `test_vr_layer_entry`: counts with type `REG_DWORD`, value 0, the file name in any case and an existing file. Doesn't count with value 1, type `REG_SZ`, another layer's name, a missing file, or text after `.json`.
   - `test_vr_layer_setup`: scripts of its own in `%TEMP%\slide guide t\u00e4st <pid>` that write a marker file, and a fake `readRegistered`. Checks: `idle` at first; `running` after `run()`, and a second `run()` returns false; the marker of the right script appears; an unchanged registration gives `unchanged`; a changed one gives `idle` without iRacing and `restart` with it; changing it back gives `idle`; `restart` ends when iRacing does; a missing script gives `unchanged`.
-- [ ] **Step 2: Run them.** `tests/sim-pc.sh unit`. Expected: FAIL, `VrLayerSetup.h` not found.
-- [ ] **Step 3: Implement.** `run()` starts `<system folder>\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<folder>\install-vr-layer.ps1"` (or `uninstall-vr-layer.ps1`) with `CreateProcessW` and `CREATE_NO_WINDOW`; a failed start is `unchanged`. `tick()` polls with a zero timeout and reads the registration when the process has ended. "Restart" means the registration differs from what it was when iRacing started (or at app start), which `tick( false )` keeps up to date.
-- [ ] **Step 4: Run them.** `tests/sim-pc.sh unit`. Expected: `All telemetry tests passed`.
-- [ ] **Step 5: Commit** `add VR layer setup and its window messages`.
+- [x] **Step 2: Run them.** `tests/sim-pc.sh unit`. Expected: FAIL, `VrLayerSetup.h` not found.
+- [x] **Step 3: Implement.** `run()` starts `<system folder>\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<folder>\install-vr-layer.ps1"` (or `uninstall-vr-layer.ps1`) with `CreateProcessW` and `CREATE_NO_WINDOW`; a failed start is `unchanged`. `tick()` polls with a zero timeout and reads the registration when the process has ended. "Restart" means the registration differs from what it was when iRacing started (or at app start), which `tick( false )` keeps up to date.
+- [x] **Step 4: Run them.** `tests/sim-pc.sh unit`. Expected: `All telemetry tests passed`.
+- [x] **Step 5: Commit** `add VR layer setup and its window messages`.
 
 ### Task 2: The row in the window
 
@@ -77,10 +77,10 @@ public:
 
 **Interfaces:** consumes everything Task 1 produces. The page's elements are `#vrLayer` (text, `role="status"`) and `#vrLayerSet` (button).
 
-- [ ] **Step 1: Write the failing smoke case** `vrlayer` (added to both `ValidateSet`s and to `sim-pc.sh`). It reads the registry itself and checks the text, the button label and that `#vr` is disabled exactly when the layer isn't registered. Then it renders each row of the spec's table by setting the page's `state` (the app only sends changes, so it stays) and checks text, label, button and switch, with `state.vr` still shown. A command without `install` is logged as invalid. It never clicks the button. In `settings`, a helper enables `#vr` before clicking it.
-- [ ] **Step 2: Run it.** `tests/sim-pc.sh smoke vrlayer`. Expected: FAIL on the `#vrLayer` text.
-- [ ] **Step 3: Implement.** Page texts are `VR support: ` plus `installed`, `not installed`, `waiting for Windows...`, `not changed`, or `installed, restart iRacing` / `not installed, restart iRacing`. The button says `Remove` when installed, otherwise `Install`, and is disabled while running. `main.cpp`: tick after `laps_tick()` with `status != DISCONNECTED`, handle the command next to `UseLap`, fill the state. Make the window as much higher as the row.
-- [ ] **Step 4: Run it.** Expected: `PASS: smoke vrlayer`. Then check in a browser with a stubbed `chrome.webview` that the button sends the right command.
-- [ ] **Step 5: Update the docs:** new files, command, smoke case, and that every install registers the layer again.
-- [ ] **Step 6: Run everything.** `tests/sim-pc.sh build`, `unit`, `installer` and all 12 smoke cases. Expected: PASS.
-- [ ] **Step 7: Commit** `add VR support row to the window`.
+- [x] **Step 1: Write the failing smoke case** `vrlayer` (added to both `ValidateSet`s and to `sim-pc.sh`). It reads the registry itself and checks the text, the button label and that `#vr` is disabled exactly when the layer isn't registered. Then it renders each row of the spec's table by setting the page's `state` (the app only sends changes, so it stays) and checks text, label, button and switch, with `state.vr` still shown. A command without `install` is logged as invalid. It never clicks the button. In `settings`, a helper enables `#vr` before clicking it.
+- [x] **Step 2: Run it.** `tests/sim-pc.sh smoke vrlayer`. Expected: FAIL on the `#vrLayer` text.
+- [x] **Step 3: Implement.** Page texts are `VR support: ` plus `installed`, `not installed`, `waiting for Windows...`, `not changed`, or `installed, restart iRacing` / `not installed, restart iRacing`. The button says `Remove` when installed, otherwise `Install`, and is disabled while running. `main.cpp`: tick after `laps_tick()` with `status != DISCONNECTED`, handle the command next to `UseLap`, fill the state. Make the window as much higher as the row.
+- [x] **Step 4: Run it.** Expected: `PASS: smoke vrlayer`. Then check in a browser with a stubbed `chrome.webview` that the button sends the right command.
+- [x] **Step 5: Update the docs:** new files, command, smoke case, and that every install registers the layer again.
+- [x] **Step 6: Run everything.** `tests/sim-pc.sh build`, `unit`, `installer` and all 12 smoke cases. Expected: PASS.
+- [x] **Step 7: Commit** `add VR support row to the window`.
