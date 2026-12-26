@@ -11,7 +11,7 @@ database is planned next.
 ## Design
 
 - "Import lap..." beside the reference lap in the Graphs section opens the Windows file picker, in
-  `Documents\iRacing\telemetry` the first time.
+  `Documents\iRacing\telemetry`.
 - The file is read in pieces on a worker thread. `LapRecorder` finds the laps, so the rules are those of live laps.
 - The window lists car, track, driver and the laps with their times, the fastest marked, each with a "Use" button.
 - "Use" saves the lap as the saved lap for the **file's** track and car, replacing one that is there. The best lap is not

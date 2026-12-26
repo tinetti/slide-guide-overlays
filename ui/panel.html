@@ -56,6 +56,15 @@ select {
 }
 select[hidden] { display: block; }
 .place [hidden] { visibility: hidden; }  /* keeps the columns in place */
+.reference { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-top: 8px; }
+.reference > p { min-width: 0; overflow-wrap: anywhere; }
+.reference > button { flex: none; }
+#import { margin-top: 8px; padding: 10px; background: var(--recessed); border-radius: 6px; }
+#importFile { overflow-wrap: anywhere; }
+#importLaps { max-height: 190px; margin: 6px 0; padding: 0; overflow-y: auto; list-style: none; }
+#importLaps li { display: flex; align-items: center; gap: 10px; padding: 4px; }
+#importLaps .time { width: 80px; font-variant-numeric: tabular-nums; }
+#importLaps .note { flex: 1; }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 input[role=switch] {
@@ -135,7 +144,16 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
         <div id="places"></div>
         <p class="secondary" id="noMates"></p>
         <p class="secondary" id="lineUpHelp"></p>
-        <p class="secondary" id="reference"></p>
+        <div class="reference">
+            <p class="secondary" id="reference"></p>
+            <button type="button" id="importLap" class="small">Import lap...</button>
+        </div>
+        <div id="import" hidden>
+            <p id="importFile"></p>
+            <p class="secondary" id="importStatus" role="status"></p>
+            <ul id="importLaps" aria-label="Laps in the file"></ul>
+            <button type="button" id="importClose" class="small">Close</button>
+        </div>
     </section>
 </main>
 <footer>
@@ -260,6 +278,43 @@ function renderPlaces(s) {
     setText("noMates", s.teamSetUp && !s.heardFromMate ? "No teammates heard from yet" : "");  // the line above says when it isn't set up
 }
 
+function importStatus(i) {
+    if (i.status === "reading") return "Reading... " + i.percent + "%";
+    if (i.status === "failed") return i.error;
+    if (i.saveFailed) return "The lap couldn't be saved";
+    if (i.saved >= 0) return "Lap " + (i.saved + 1) + " is now the reference lap for this track and car";
+    return "Use a lap as the reference lap for this track and car. It replaces a lap saved earlier.";
+}
+
+function renderImport(i) {
+    $("import").hidden = !i.status;
+    setText("importFile", i.status === "done" ? [i.car, i.track, i.driver].filter(Boolean).join(" \u00b7 ") : i.file);
+    setText("importStatus", i.status ? importStatus(i) : "");
+    setText("importClose", i.status === "reading" ? "Cancel" : "Close");
+    const list = $("importLaps");
+    const key = i.id + ":" + i.laps.length;
+    if (list.dataset.key === key) return;  // keeps the focus on a button that was clicked
+    list.dataset.key = key;
+    list.replaceChildren(...i.laps.map((time, n) => {
+        const li = document.createElement("li");
+        const add = (tag, className, text) => {
+            const el = li.appendChild(document.createElement(tag));
+            el.className = className;
+            el.textContent = text;
+            return el;
+        };
+        add("span", "", "Lap " + (n + 1));
+        add("span", "time", time);
+        add("span", "note secondary", n === i.fastest ? "fastest" : "");
+        const use = add("button", "small", "Use");
+        use.type = "button";
+        use.setAttribute("aria-label", "Use lap " + (n + 1) + ", " + time);
+        use.addEventListener("click", () => send({ cmd: "useImported", import: i.id, lap: n }));
+        return li;
+    }));
+    list.hidden = !i.laps.length;
+}
+
 // Not while the user is dragging or typing in it. A control stays the active element when another
 // window gets focus: the slider and lists must follow the hotkeys and the overlay's menu then, but a
 // half-typed name is kept.
@@ -280,6 +335,7 @@ function render() {
     setText("move", state.moveResize ? "Done moving" : "Move & resize");
     setText("moveHint", state.moveResize ? "Drag an overlay to move it. Drag its bottom-right corner to resize it." : "");
     renderPlaces(state);
+    renderImport(state.import);
     $("mine").checked = state.overlays.OverlaySlipAngleFrontRear;
     $("vr").checked = state.vr;
     $("vr").disabled = !state.vrLayer.installed;
@@ -336,6 +392,8 @@ for (const el of [$("speed"), $("speedValue"), $("name"), ...document.querySelec
 }
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });
 $("vrLayerSet").addEventListener("click", () => { if (state) send({ cmd: "vrLayer", install: !state.vrLayer.installed }); });
+$("importLap").addEventListener("click", () => send({ cmd: "importLap" }));
+$("importClose").addEventListener("click", () => send({ cmd: "closeImport" }));
 $("exit").addEventListener("click", () => send({ cmd: "exit" }));
 
 if (app) {
@@ -360,7 +418,9 @@ if (app) {
             { who: "reference", name: "", label: "Reference lap" }
         ],
         heardFromMate: true,
-        reference: "My best lap 1:47.2"
+        reference: "My best lap 1:47.2",
+        import: { id: 1, status: "done", percent: 100, file: "sample.ibt", error: "", driver: "Jörg Müller", track: "roadamerica 2026 full",
+            car: "mercedesamgevogt3", laps: ["2:09.241", "2:06.950"], fastest: 1, saved: -1, saveFailed: false }
     };
     render();
 }

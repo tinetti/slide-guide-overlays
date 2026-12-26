@@ -20,7 +20,7 @@ This project uses Visual Studio 2022 and MSBuild.
 msbuild slide-guide-overlays.sln /p:Configuration=Release /p:Platform=x64
 ```
 
-There are no linters or CI. The unit tests cover the team telemetry codec, the rows (`Rows.h`, `LapTrace.h`, `StackLayout.h`), reference laps (`ReferenceLap.h`), the VR layer setup (`VrLayerSetup.h`, with scripts of its own) and the management window's messages (`tests/telemetry-tests.vcxproj`, also in the solution; it checks the HMAC against `testdata/hmac_vector.txt`, shared with the relay's Rust tests):
+There are no linters or CI. The unit tests cover the team telemetry codec, the rows (`Rows.h`, `LapTrace.h`, `StackLayout.h`), reference laps (`ReferenceLap.h`), laps from `.ibt` files (`IbtFile.h`, `LapImport.h`), the VR layer setup (`VrLayerSetup.h`, with scripts of its own) and the management window's messages (`tests/telemetry-tests.vcxproj`, also in the solution; it checks the HMAC against `testdata/hmac_vector.txt`, shared with the relay's Rust tests):
 ```powershell
 msbuild tests\telemetry-tests.vcxproj /p:Configuration=Release /p:Platform=x64 && x64\Release\telemetry-tests.exe
 ```
@@ -29,7 +29,7 @@ From the Mac, `tests/sim-pc.sh` syncs the working tree (not HEAD, never ignored 
 ```bash
 tests/sim-pc.sh build
 tests/sim-pc.sh unit
-tests/sim-pc.sh smoke toggles   # or status, window, settings, move, places, graphs, lineup, menu, choices, reference, vrlayer: drives the real window; SMOKE_FORCE_FAIL=1 proves failures are reported
+tests/sim-pc.sh smoke toggles   # or status, window, settings, move, places, graphs, lineup, menu, choices, reference, vrlayer, import: drives the real window; SMOKE_FORCE_FAIL=1 proves failures are reported
 tests/sim-pc.sh installer       # builds the package and checks both installer file lists agree and the override rule
 ```
 The smoke cases (`tests/smoke.ps1`) run as a temporary scheduled task in John's logged-in desktop session with a scratch `config.json`. `places`, `graphs`, `lineup`, `menu` and `reference` simulate an iRacing session through its shared memory (`FakeSim`; its config needs `$LapsSetting`, or its laps end up in John's real laps folder), and `lineup`, `menu` and `reference` use the real mouse. `vrlayer` compares the VR support row with the PC's real registration and never clicks its button, because that shows a UAC prompt. They refuse to start while iRacing or the app is running, and never stop a process they didn't start.
@@ -143,6 +143,8 @@ The solution has a second project, `xr_layer/xr_layer.vcxproj` (output `slide-gu
 - `LapStore` holds the best and the saved lap for one track (with layout) and car (`CarPath`). The reference is the saved lap if there is one, otherwise the best: there is no setting for it. Everything takes the folder, track and car as parameters, so the tests can use it
 - Files: `<track>__<car>.best.lap` and `.saved.lap`, binary (layout in `ReferenceLap.cpp`; change the magic when it changes). Track and car are checked again after reading. Damaged files are ignored and logged, not deleted
 - `General.laps_folder` (default empty = `%LOCALAPPDATA%\SlideGuideOverlays\laps`): full path, read when the track or car changes. Never in the settings folder, because the config watcher is recursive. `uninstall.ps1` asks before deleting the laps
+
+**Import from `.ibt` files:** `ibtReadLaps()` (`IbtFile.h/.cpp`) turns a file into `Lap`s with `LapRecorder`, so the rules are those of live laps. It reads by file size, because iRacing fills in the row count only when it closes the file. It uses no config, window or session, so any thread can call it. `LapImport` runs it on a detached thread (a read can hang, which must not block exit) and holds the `PanelImport` state the page shows. The picker runs on the management window's thread (`panel_pickFile()` / `panel_pickedFile()`); it must keep `FOS_NOCHANGEDIR`, because `config.json` is read from the working directory. `laps_saveImported()` saves for the file's own track and car, also when others are loaded. `telemetry-tests.exe --ibt <file>...` lists the laps in real files.
 
 ### Team telemetry (`TeamTelemetry.h/.cpp`)
 

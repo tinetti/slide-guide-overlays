@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'places', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'places', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'import')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -169,6 +169,20 @@ public static class Win
         EnumChildWindows(parent, (h, l) => { all.AppendLine(TextOf(h)); return true; }, IntPtr.Zero);
         return all.ToString();
     }
+    [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, string l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, StringBuilder l);
+    // Types a path into a file picker. False while it isn't ready.
+    public static bool TypeFile(IntPtr picker, string path)
+    {
+        IntPtr edit = IntPtr.Zero;
+        EnumChildWindows(picker, (h, l) => { if (ClassOf(h) == "Edit" && GetDlgCtrlID(h) == 1148) edit = h; return true; }, IntPtr.Zero);
+        if (edit == IntPtr.Zero) return false;
+        SendMessage(edit, 0x000C, IntPtr.Zero, path);  // WM_SETTEXT
+        var typed = new StringBuilder(1024);
+        SendMessage(edit, 0x000D, (IntPtr)typed.Capacity, typed);  // WM_GETTEXT: GetWindowText can't read another process's edit box
+        return typed.ToString() == path;
+    }
     public static bool HasTrayIcon(IntPtr h, uint id)
     {
         var n = new NOTIFYICONIDENTIFIER { hWnd = h, uID = id };
@@ -295,6 +309,41 @@ public static class Lap
     public static float Last(double seconds, double start, double offset) { return Math.Floor((seconds - 0.25) / 8 + offset) - Math.Floor(start / 8 + offset) >= 2 ? 8 : 0; }
     public static float Slide(double pct) { return Marked(pct) ? 20 : 1; }  // m/s sideways at 40 m/s forward
     public static float Brake(double pct) { return Marked(pct) ? 1 : 0; }
+}
+
+// A telemetry file with two laps of 20 and 19 s. The layout is in irsdk/irsdk_defines.h.
+public static class Ibt
+{
+    public static void Write(string path)
+    {
+        string[] names = { "SessionTime", "LapDistPct", "LapLastLapTime", "VelocityX", "VelocityY", "YawRate", "SteeringWheelAngle", "Throttle", "Brake",
+                           "LatAccel", "LongAccel", "OnPitRoad", "IsOnTrack", "IsOnTrackCar" };
+        byte[] yaml = Encoding.ASCII.GetBytes("---\nWeekendInfo:\n TrackName: smoke ring\nDriverInfo:\n DriverCarIdx: 0\n Drivers:\n - CarIdx: 0\n   UserName: File Driver\n   CarPath: smokecar gt3\n...\n\0");
+        using (var w = new BinaryWriter(File.Create(path)))
+        {
+            int varsAt = 144, yamlAt = varsAt + 144 * names.Length, rowsAt = yamlAt + yaml.Length;
+            foreach (int i in new int[] { 2, 1, 60, 0, yaml.Length, yamlAt, names.Length, varsAt, 1, 8 * names.Length, 0, 0, 0, rowsAt }) w.Write(i);
+            w.Write(new byte[varsAt - 56]);
+            for (int i = 0; i < names.Length; i++)
+            {
+                w.Write(5); w.Write(8 * i); w.Write(1); w.Write(0);  // irsdk_double
+                var name = new byte[128];
+                Encoding.ASCII.GetBytes(names[i]).CopyTo(name, 0);
+                w.Write(name);
+            }
+            w.Write(yaml);
+            double[] ends = { 10, 30, 49, 69 };  // the first and last aren't whole laps
+            for (int i = 0; i < 60 * 52; i++)
+            {
+                double t = i / 60.0;
+                int lap = 0;
+                while (t >= ends[lap]) lap++;
+                double pct = lap == 0 ? 0.5 + t / 20 : (t - ends[lap - 1]) / (ends[lap] - ends[lap - 1]);
+                double last = t >= 49.25 ? 19 : t >= 30.25 ? 20 : -1;
+                foreach (double v in new double[] { t, pct, last, 40, 1, 0.1, 0.2, 0.5, 0.5, 5, 5, 0, 1, 1 }) w.Write(v);
+            }
+        }
+    }
 }
 
 // An iRacing session as other programs see it, with only the values the overlay reads. The layout is
@@ -1535,6 +1584,65 @@ function Test-Reference {
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
+function Test-Import {
+    function Click([string]$js) { [void](Invoke-Page "document.$js.click()") }
+    function Get-Pickers { return @([Win]::Find($p.Id, '#32770') | Where-Object { [Win]::IsWindowVisible($_) }) }
+    function Open-Picker {
+        Click "getElementById('importLap')"
+        Wait-Until { (Get-Pickers).Count -eq 1 } 10 'Import lap opens the file picker'
+        return (Get-Pickers)[0]
+    }
+    function Select-File([string]$path) {
+        $picker = Open-Picker
+        Wait-Until { [Win]::TypeFile($picker, $path) } 10 'a file can be typed in'
+        [void][Win]::PostMessage($picker, 0x0111, [IntPtr]1, [IntPtr]::Zero)  # Open
+        Wait-Until { (Get-Pickers).Count -eq 0 } 5 'Open closes the picker'
+    }
+    function Get-LapList { return Invoke-Page "[...document.querySelectorAll('#importLaps li')].map(l => l.textContent).join('|')" }
+    $saved = Join-Path $Laps 'smoke_ring__smokecar_gt3.saved.lap'
+    $ibt = Join-Path $RunDir 'smoke file.ibt'
+    $bad = Join-Path $RunDir 'bad.ibt'
+    [Ibt]::Write($ibt)
+    [IO.File]::WriteAllText($bad, 'not telemetry')
+    Write-Config "{`"General`":{$LapsSetting}}"
+    $p = Start-App
+    Wait-Page
+    $script:flip = [bool]$ForceFail
+    Assert ((Invoke-Page "document.getElementById('import').hidden") -eq $true) 'nothing is imported to begin with'
+
+    $picker = Open-Picker
+    Click "getElementById('importLap')"
+    Start-Sleep -Milliseconds 500
+    Assert ((Get-Pickers).Count -eq 1) 'a second click opens no second picker'
+    [void][Win]::PostMessage($picker, 0x0111, [IntPtr]2, [IntPtr]::Zero)  # Cancel
+    Wait-Until { (Get-Pickers).Count -eq 0 } 5 'Cancel closes the picker'
+    Assert ((Invoke-Page "document.getElementById('import').hidden") -eq $true) 'and imports nothing'
+
+    Select-File $ibt
+    Wait-Until { (Get-LapList) -ceq 'Lap 120.000Use|Lap 219.000fastestUse' } 5 'the window lists the laps in the file'
+    Assert ((Get-Text 'importFile') -ceq "smokecar gt3 $([char]0xb7) smoke ring $([char]0xb7) File Driver") 'with the car, track and driver'
+    Assert (-not (Test-Path $saved)) 'no lap is saved yet'
+    Click "querySelectorAll('#importLaps button')[1]"
+    Wait-Text 'importStatus' 'Lap 2 is now the reference lap for this track and car' 3
+    Assert (Test-Path $saved) "the lap is saved for the file's track and car, without iRacing"
+    Assert ("$(Get-ChildItem $Laps | ForEach-Object { $_.Name })" -ceq (Split-Path $saved -Leaf)) 'and nothing else is'
+
+    Select-File $bad
+    Wait-Text 'importStatus' "This isn't an iRacing telemetry file, or it is damaged" 5
+    Assert ((Get-LapList) -eq '') 'a bad file has no laps'
+    Click "getElementById('importClose')"
+    Wait-Until { (Invoke-Page "document.getElementById('import').hidden") -eq $true } 3 'Close hides the import'
+
+    # The settings are still found where they were, and the app can end with the picker open
+    Click "getElementById('mine')"
+    Wait-Until { (Get-Enabled $Mine) -eq $false } 3 'settings are still saved in the same folder'
+    [void](Open-Picker)
+    Exit-App $p
+
+    $f = [IO.File]::ReadAllBytes($saved)
+    Assert ([Math]::Abs([BitConverter]::ToSingle($f, 8) - 19) -lt 0.001) 'the saved lap has its time'
+}
+
 # Never clicks the button: the scripts it starts ask for administrator rights
 function Test-VrLayer {
     $key = Get-Item 'HKLM:\SOFTWARE\Khronos\OpenXR\1\ApiLayers\Implicit' -ErrorAction SilentlyContinue
@@ -1595,6 +1703,7 @@ try {
         'choices' { Test-Choices }
         'reference' { Test-Reference }
         'vrlayer' { Test-VrLayer }
+        'import' { Test-Import }
     }
     $result = 'PASS'
 }

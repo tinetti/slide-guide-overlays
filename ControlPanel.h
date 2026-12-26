@@ -28,6 +28,9 @@ void panel_showStackMenu( const std::vector<MenuEntry>& menu );  // main thread:
 // Main thread, while handling a mouse button press: whether that press (also) closed an open menu
 bool panel_closedMenuWithClick();
 
+void panel_pickFile();                           // main thread: lets the user choose an .ibt file; returns at once
+bool panel_pickedFile( std::wstring& path );     // main thread: the file they chose, once
+
 void giveFocusToIracing();                       // any thread
 
 void panel_stop();                               // close the window, remove the tray icon, join

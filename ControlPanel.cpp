@@ -26,11 +26,13 @@ namespace
     const UINT WM_PANEL_RECREATE = WM_APP + 5;   // web view process died, wParam = its generation
     const UINT WM_PANEL_QUIT     = WM_APP + 6;
     const UINT WM_PANEL_STACK    = WM_APP + 7;   // show the overlay's menu
+    const UINT WM_PANEL_PICK     = WM_APP + 8;   // show the file picker
 
     const UINT  TRAY_ID    = 1;
+    const UINT_PTR QUIT_TIMER = 1;
     const DWORD STYLE      = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     const int   WIDTH      = 560;                // client size at 96 dpi
-    const int   HEIGHT     = 866;
+    const int   HEIGHT     = 884;
     const COLORREF GROUND  = RGB( 0x2a, 0x30, 0x3b );
 
     // On the heap, and never freed if the process ends through exit() (HRCHECK): static destructors
@@ -38,10 +40,11 @@ namespace
     struct Panel
     {
         std::thread             thread;
-        std::mutex              mutex;           // guards state, commands and stackMenu
+        std::mutex              mutex;           // guards state, commands, stackMenu and picked
         std::string             state;
         std::deque<std::string> commands;
         std::vector<MenuEntry>  stackMenu;
+        std::wstring            picked;          // file chosen in the picker
         HWND                    hwnd = NULL;     // set before panel_start() returns
         std::atomic<bool>       menuOpen = false;
         std::atomic<ULONGLONG>  menuClosedAt = 0;    // GetTickCount64()
@@ -58,6 +61,7 @@ namespace
         bool                    recreated = false;
         bool                    failedBoxOpen = false;
         HWND                    menuOwner = NULL;    // never shown, see showStackMenu()
+        ComPtr<IFileOpenDialog> picker;          // while it is open
     };
     Panel* g_panel = nullptr;
 }
@@ -462,6 +466,46 @@ static void showStackMenu()
         giveFocusToIracing();
 }
 
+// Asked for by the page. Here and not on the main thread, which the picker would block.
+static void showPicker()
+{
+    Panel* p = g_panel;
+    if( p->picker )
+        return;
+    HRESULT hr = CoCreateInstance( CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS( &p->picker ) );
+    if( FAILED(hr) )
+    {
+        printf( "window: could not open the file picker (0x%08x)\n", (unsigned)hr );
+        return;
+    }
+    const COMDLG_FILTERSPEC types[] = { { L"iRacing telemetry (*.ibt)", L"*.ibt" } };
+    p->picker->SetFileTypes( 1, types );
+    p->picker->SetTitle( L"Import a lap" );
+    DWORD options = 0;
+    p->picker->GetOptions( &options );
+    // The working directory must stay: it is the settings folder
+    p->picker->SetOptions( options | FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST );
+
+    // Every time: that is where the files are
+    PWSTR documents = NULL;
+    ComPtr<IShellItem> folder;
+    if( SUCCEEDED( SHGetKnownFolderPath( FOLDERID_Documents, 0, NULL, &documents ) ) &&
+        SUCCEEDED( SHCreateItemFromParsingName( ( std::wstring( documents ) + L"\\iRacing\\telemetry" ).c_str(), NULL, IID_PPV_ARGS( &folder ) ) ) )
+        p->picker->SetFolder( folder.Get() );
+    CoTaskMemFree( documents );
+
+    hr = p->picker->Show( p->hwnd );  // messages for wndProc keep arriving
+    ComPtr<IShellItem> item;
+    PWSTR path = NULL;
+    if( SUCCEEDED(hr) && SUCCEEDED( p->picker->GetResult( &item ) ) && SUCCEEDED( item->GetDisplayName( SIGDN_FILESYSPATH, &path ) ) )
+    {
+        std::lock_guard<std::mutex> lock( p->mutex );
+        p->picked = path;
+    }
+    CoTaskMemFree( path );
+    p->picker.Reset();
+}
+
 // Client size for this dpi, but never larger than the work area
 static SIZE windowSize( UINT dpi )
 {
@@ -519,10 +563,29 @@ static LRESULT CALLBACK wndProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_PANEL_STACK:
         showStackMenu();
         return 0;
+    case WM_PANEL_PICK:
+        showPicker();
+        return 0;
     case WM_CANCELMODE:
         EndMenu();  // whichever window owns it
         break;
+    case WM_TIMER:
+        if( wParam == QUIT_TIMER )
+        {
+            KillTimer( hwnd, QUIT_TIMER );
+            PostMessageA( hwnd, WM_PANEL_QUIT, 0, 0 );
+        }
+        return 0;
     case WM_PANEL_QUIT:
+        if( p->picker )  // it runs inside showPicker(), which has to return first
+        {
+            // Its Close() only works in its own callbacks. Again until it's gone: it can have a message box open.
+            const HWND popup = GetLastActivePopup( hwnd );
+            if( popup != hwnd )
+                PostMessageA( popup, WM_COMMAND, IDCANCEL, 0 );
+            SetTimer( hwnd, QUIT_TIMER, 100, NULL );
+            return 0;
+        }
         closeWebView();
         DestroyWindow( hwnd );
         return 0;
@@ -639,6 +702,22 @@ void panel_showStackMenu( const std::vector<MenuEntry>& menu )
     }
     if( g_panel->hwnd )
         PostMessageA( g_panel->hwnd, WM_PANEL_STACK, 0, 0 );
+}
+
+void panel_pickFile()
+{
+    if( g_panel->hwnd )
+        PostMessageA( g_panel->hwnd, WM_PANEL_PICK, 0, 0 );
+}
+
+bool panel_pickedFile( std::wstring& path )
+{
+    std::lock_guard<std::mutex> lock( g_panel->mutex );
+    if( g_panel->picked.empty() )
+        return false;
+    path = std::move( g_panel->picked );
+    g_panel->picked.clear();
+    return true;
 }
 
 bool panel_closedMenuWithClick()

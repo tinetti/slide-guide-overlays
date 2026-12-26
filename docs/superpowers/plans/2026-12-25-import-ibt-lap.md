@@ -35,9 +35,9 @@ struct IbtLaps { std::string error, driver, track, car; std::vector<Lap> laps; }
 IbtLaps ibtReadLaps( const std::wstring& path, const SlipGeom& geom, const std::function<bool(int percent)>& progress );  // progress: false stops
 ```
 
-- [ ] Tests with generated files: laps, times, names, values; every kind of damage; missing variables; no laps; stopping
-- [ ] `telemetry-tests.exe --ibt <file>` lists a real file's laps
-- [ ] Implement, `tests/sim-pc.sh unit`, commit
+- [x] Tests with generated files: laps, times, names, values; every kind of damage; missing variables; no laps; stopping
+- [x] `telemetry-tests.exe --ibt <file>` lists a real file's laps
+- [x] Implement, `tests/sim-pc.sh unit`, commit
 
 ### Task 2: `LapImport`, saving, messages
 
@@ -55,11 +55,11 @@ std::string lapTimeText( float seconds, int decimals = 1 );
 void start( path, geom );  void tick();  void close();  bool use( int import, int lap, save );  const PanelImport& state() const;
 ```
 
-- [ ] Tests, implement, `tests/sim-pc.sh unit`, commit
+- [x] Tests, implement, `tests/sim-pc.sh unit`, commit
 
 ### Task 3: Window
 
 **Files:** `ControlPanel.*` (`panel_pickFile()`, `panel_pickedFile( path )`), `main.cpp`, `ui/panel.html`, `tests/smoke.ps1`, `tests/sim-pc.*`, `README.md`, `CLAUDE.md`
 
-- [ ] Smoke case `import`: pick a generated file in the real picker, use a lap, check the lap file; a bad file; exit with the picker open
-- [ ] Implement, run `unit` and the smoke cases `import`, `window`, `choices`, `reference`; try a real file; commit, PR
+- [x] Smoke case `import`: pick a generated file in the real picker, use a lap, check the lap file; a bad file; exit with the picker open
+- [x] Implement, run `unit` and the smoke cases `import`, `window`, `choices`, `reference`; try a real file; commit, PR
