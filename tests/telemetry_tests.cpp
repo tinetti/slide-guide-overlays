@@ -285,6 +285,18 @@ static void test_precision_and_big_seq()
     CHECK( picojson::value( 0.123 ).serialize() == "0.12" );  // config.json formatting unchanged
 }
 
+static void test_my_name()
+{
+    CHECK( teamMyName( "Nick", "Jane Doe", "Old Name", 7 ) == "Nick" );
+    CHECK( teamMyName( "", "Jane Doe", "Old Name", 7 ) == "Jane Doe" );
+    CHECK( teamMyName( "", "", "Old Name", 7 ) == "Old Name" );        // not listed as a driver
+    CHECK( teamMyName( "", "", "Old Name", 0 ) == "Old Name" );        // iRacing isn't running
+    CHECK( teamMyName( "", "", "", 7 ) == "User 7" );
+    CHECK( teamMyName( "", "", "", 0 ).empty() );
+    CHECK( teamMyName( std::string( 40, 'a' ), "", "", 0 ) == std::string( 32, 'a' ) );
+    CHECK( teamMyName( "", "", std::string( 40, 'a' ), 0 ) == std::string( 32, 'a' ) );   // edited by hand
+}
+
 static void test_wire_name()
 {
     CHECK( teamWireName( "Jane Doe" ) == "Jane Doe" );
@@ -1620,6 +1632,7 @@ int main()
     test_echo_accept();
     test_p95();
     test_precision_and_big_seq();
+    test_my_name();
     test_wire_name();
     test_panel_command();
     test_panel_state();
