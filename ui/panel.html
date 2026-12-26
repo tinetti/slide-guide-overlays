@@ -85,8 +85,12 @@ button:disabled, input:disabled { opacity: .5; }
 
 .row { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 36px; margin-bottom: 6px; }
 input[type=range] { width: 200px; margin: 0; accent-color: #fff; }
-input[type=text] {
-    width: 200px; padding: 5px 10px; font: inherit; color: var(--text);
+.speed { display: flex; align-items: center; gap: 10px; width: 200px; }
+.speed input[type=range] { flex: 1; min-width: 0; }
+input[type=number] { width: 72px; color-scheme: dark; }
+input[type=text] { width: 200px; }
+input[type=text], input[type=number] {
+    padding: 5px 10px; font: inherit; color: var(--text);
     background: var(--ground); border: 1px solid var(--border); border-radius: 6px;
 }
 input[type=text]::placeholder { color: var(--text2); opacity: 1; }
@@ -137,7 +141,13 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
 <footer>
     <label class="row">Show in VR headset <input type="checkbox" role="switch" id="vr" aria-describedby="vrLayer"></label>
     <div class="row"><span id="vrLayer" role="status">VR support</span> <button type="button" id="vrLayerSet" class="small" disabled>Install</button></div>
-    <label class="row">Scroll speed <input type="range" id="speed" min="0.1" max="2" step="0.05"></label>
+    <div class="row">
+        <label for="speed">Scroll speed</label>
+        <span class="speed">
+            <input type="range" id="speed" min="0.1" max="2" step="0.05">
+            <input type="number" id="speedValue" min="0.1" max="8" step="0.01" aria-label="Scroll speed, exact value">
+        </span>
+    </div>
     <label class="row">Your name for teammates <input type="text" id="name" maxlength="32" placeholder="Your iRacing name" autocomplete="off" spellcheck="false"></label>
     <button type="button" id="exit">Exit Slide Guide</button>
 </footer>
@@ -278,6 +288,7 @@ function render() {
     $("vrLayerSet").disabled = state.vrLayer.status === "running";
     $("speed").max = Math.max(2, state.scrollSpeed);  // a faster setting from config.json is shown, not changed
     setValue($("speed"), String(state.scrollSpeed));
+    if (!inUse($("speed"))) setValue($("speedValue"), String(state.scrollSpeed));  // it follows the slider while that is dragged
     setValue($("name"), state.teamName);
 }
 
@@ -296,6 +307,21 @@ function sendOnChange(el, command) {
 sendOnChange($("mine"), () => ({ cmd: "toggle", overlay: "OverlaySlipAngleFrontRear", on: $("mine").checked }));
 sendOnChange($("vr"), () => ({ cmd: "vr", on: $("vr").checked }));
 sendOnChange($("speed"), () => ({ cmd: "scrollSpeed", value: Number($("speed").value) }));
+$("speed").addEventListener("input", () => { $("speedValue").value = $("speed").value; });
+$("speedValue").addEventListener("change", () => {
+    const el = $("speedValue");
+    if (!el.value) {  // empty or not a number
+        if (state) el.value = String(state.scrollSpeed);
+        return;
+    }
+    // The settings file keeps two decimals
+    const speed = Math.round(Math.min(el.max, Math.max(el.min, Number(el.value))) * 100) / 100;
+    el.value = String(speed);
+    send({ cmd: "scrollSpeed", value: speed });
+    if (app) setTimeout(render, 1000);
+});
+// Leaving the field saves the value and lets it follow the hotkeys again
+$("speedValue").addEventListener("keydown", e => { if (e.key === "Enter") $("speedValue").blur(); });
 sendOnChange($("name"), () => ({ cmd: "teamName", value: $("name").value }));
 for (const [id, text] of PLACES) {
     if (id === "below1") {
@@ -305,7 +331,7 @@ for (const [id, text] of PLACES) {
     }
     addPlace(id, text);
 }
-for (const el of [$("speed"), $("name"), ...document.querySelectorAll("select")]) {
+for (const el of [$("speed"), $("speedValue"), $("name"), ...document.querySelectorAll("select")]) {
     el.addEventListener("blur", () => { if (app) setTimeout(render, 1000); });  // catch up on what render skipped
 }
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });

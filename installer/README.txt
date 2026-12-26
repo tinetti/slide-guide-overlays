@@ -15,7 +15,8 @@ THE WINDOW
     resize it. This works without iRacing too, with moving sample data. Click
     "Done moving" when you're finished.
   - Show in VR headset: turns the overlay in VR on or off.
-  - Scroll speed: how fast the graphs move.
+  - Scroll speed: how fast the graphs move. Drag the slider, or type a number
+    from 0.1 to 8.
   - Your name for teammates: leave it empty to use your iRacing name.
   Closing the window only hides it; the overlays keep running. Click the Slide
   Guide icon near the clock to open it again. To quit, use "Exit Slide Guide"

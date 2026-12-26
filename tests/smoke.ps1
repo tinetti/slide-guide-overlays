@@ -608,7 +608,12 @@ function Close-RuntimeMessage($p) {
 }
 
 # The switch is disabled on a PC where the VR layer isn't registered
-function Switch-Vr { [void](Invoke-Page "(() => { const e = document.getElementById('vr'); e.disabled = false; e.click(); })()") }
+# Waits until the page has caught up with the settings: until then it may still set the switch back to an older value
+function Switch-Vr {
+    Wait-Until { $saved = (Get-Setting $Mine 'vr_enabled') -ne $false
+        (Invoke-Page "state.vr === $("$saved".ToLower()) && document.getElementById('vr').checked === state.vr") -eq $true } 3 'the window shows the saved VR setting'
+    [void](Invoke-Page "(() => { const e = document.getElementById('vr'); e.disabled = false; e.click(); })()")
+}
 
 function Switch-Move([string]$label) {
     [void](Invoke-Page "document.getElementById('move').click()")
@@ -767,11 +772,32 @@ function Test-Settings {
     $script:flip = [bool]$ForceFail
     Wait-Until { (Get-Value 'speed') -eq '3.5' } 2 'a speed above 2 from the file is shown'
     Assert ((Invoke-Page "document.getElementById('speed').max") -eq '3.5') 'by a longer slider'
+    Assert ((Get-Value 'speedValue') -eq '3.5') 'and as a number'
     Assert ((Invoke-Page "document.getElementById('vr').checked") -eq $true) 'VR starts on'
     Assert ((Get-Value 'name') -eq '') 'the name starts empty'
 
     Set-Control 'speed' '0.55'
     Wait-Until { (Get-Setting $Mine 'scroll_speed') -eq 0.55 } 3 'the speed is saved'
+    Wait-Until { (Get-Value 'speedValue') -eq '0.55' } 3 'and shown as a number'
+    [void](Invoke-Page "(() => { const e = document.getElementById('speed'); e.value = '0.8'; e.dispatchEvent(new Event('input')); })()")
+    Assert ((Get-Value 'speedValue') -eq '0.8') 'the number follows the slider while it is dragged'
+    Assert ((Get-Setting $Mine 'scroll_speed') -eq 0.55) 'and nothing is saved until it is released'
+
+    # Typing a speed
+    Set-Control 'speedValue' '0.37'
+    Wait-Until { (Get-Setting $Mine 'scroll_speed') -eq 0.37 } 3 'a typed speed between two slider steps is saved'
+    Start-Sleep -Milliseconds 1200
+    Assert ((Get-Value 'speedValue') -eq '0.37') 'and stays as typed'
+    Set-Control 'speedValue' '99'
+    Wait-Until { (Get-Setting $Mine 'scroll_speed') -eq 8 } 3 'a typed speed that is too high becomes the highest'
+    Assert ((Get-Value 'speedValue') -eq '8') 'and is shown'
+    Set-Control 'speedValue' '0'
+    Wait-Until { (Get-Setting $Mine 'scroll_speed') -eq 0.1 } 3 'one that is too low becomes the lowest'
+    Set-Control 'speedValue' '0.55'
+    Wait-Until { (Get-Setting $Mine 'scroll_speed') -eq 0.55 } 3 'the speed is saved again'
+    Set-Control 'speedValue' ''
+    Wait-Until { (Get-Value 'speedValue') -eq '0.55' } 3 'an empty speed goes back to the current one'
+    Assert (-not (Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command' -Quiet)) 'and sends nothing'
     Switch-Vr
     Wait-Until { (Get-Setting $Mine 'vr_enabled') -eq $false } 3 'VR off is saved'
     $name = "J$([char]0xF6)rg <b>"
@@ -808,6 +834,7 @@ function Test-Settings {
     $p = Start-App
     Wait-Page
     Wait-Until { (Get-Value 'speed') -eq '0.55' } 3 'the speed is there after a restart'
+    Assert ((Get-Value 'speedValue') -eq '0.55') 'also as a number'
     Assert ((Invoke-Page "document.getElementById('vr').checked") -eq $false) 'VR is still off'
     Assert ((Get-Value 'name') -ceq $name) 'the name is still there'
 
