@@ -85,7 +85,7 @@ To place and resize the overlays, click "Move & resize" in the Slide Guide windo
 
 The overlay can be switched on and off at runtime in the Slide Guide window or with shift-ctrl-s. All hotkeys are configurable.
 
-The window also has "Show in VR headset", "Scroll speed" (for all graphs, like the scroll hotkeys) and "Your name for teammates" (leave it empty to use your iRacing name).
+The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "Scroll speed" (for all graphs, like the scroll hotkeys) and "Your name for teammates" (leave it empty to use your iRacing name).
 
 Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that the application created and experiment by editing the (hopefully mostly self-explanatory) parameters. You can do that while the app is running -- the changes will take effect immediately whenever the file is saved.
 
@@ -98,9 +98,9 @@ _Note that currently, the config file will be created only after the overlays ha
 The slip angle overlay can also be shown inside the headset. This works through an OpenXR API layer (`slide-guide-xr-layer.dll`) that the OpenXR loader puts into iRacing, so it works with any OpenXR runtime: SteamVR, Oculus/Meta (Quest Link, Air Link, Rift), Windows Mixed Reality, Pimax, Varjo and others.
 
 1. Build the solution. The exe, `slide-guide-xr-layer.dll`, `XR_APILAYER_slideguide_overlay.json` and the install scripts all end up in `x64\Release`.
-2. In that folder, run `install-vr-layer.ps1` once (right-click → Run with PowerShell). It asks for administrator rights and registers the layer machine-wide. Run it again if you move the folder; run `uninstall-vr-layer.ps1` to remove it.
+2. Run `slide-guide-overlays.exe` and choose Install next to "VR support" in the Slide Guide window. Windows asks for administrator rights, and the layer is registered machine-wide. Remove undoes it. If you move the folder, choose Install again. If another copy is already registered, such as the installed one, choose Remove first and then Install. The buttons run `install-vr-layer.ps1` and `uninstall-vr-layer.ps1` in that folder, which you can also run yourself. The installer registers the layer too, on every install and update, also if you removed it before.
 3. Start iRacing in **OpenXR** mode (iRacing's native Oculus and OpenVR modes are not supported). For Oculus/Meta headsets, set Meta Quest Link (Oculus) as the active OpenXR runtime, or use SteamVR's.
-4. Run `slide-guide-overlays.exe` as usual. The overlay appears in VR whenever it's showing on the desktop.
+4. The overlay appears in VR whenever it's showing on the desktop.
 
 The panel is fixed in the cockpit, relative to your recentered head position. To place it from inside the headset, press ctrl-shift-m to enter move & resize mode, then:
 

@@ -86,6 +86,12 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         if( !getBool( o, "on", c.on ) )
             return false;
     }
+    else if( cmd == "vrLayer" )
+    {
+        c.type = PanelCommand::VrLayer;
+        if( !getBool( o, "install", c.on ) )
+            return false;
+    }
     else if( cmd == "scrollSpeed" )
     {
         c.type = PanelCommand::ScrollSpeed;
@@ -228,6 +234,10 @@ std::string panelStateJson( const PanelState& s )
         drivers.push_back( picojson::value( driver ) );
     }
 
+    picojson::object vrLayer;
+    vrLayer["installed"] = picojson::value( s.vrLayerInstalled );
+    vrLayer["status"] = picojson::value( s.vrLayerStatus );
+
     picojson::object o;
     o["iracing"] = picojson::value( s.iracing );
     o["teamSetUp"] = picojson::value( s.teamSetUp );
@@ -235,6 +245,7 @@ std::string panelStateJson( const PanelState& s )
     o["overlays"] = picojson::value( overlays );
     o["moveResize"] = picojson::value( s.moveResize );
     o["vr"] = picojson::value( s.vr );
+    o["vrLayer"] = picojson::value( vrLayer );
     o["scrollSpeed"] = picojson::value( (double)s.scrollSpeed );
     o["teamName"] = picojson::value( s.teamName );
     o["places"] = picojson::value( places );

@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'places', 'graphs', 'lineup', 'menu', 'choices', 'reference')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'places', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -607,6 +607,9 @@ function Close-RuntimeMessage($p) {
     Wait-Until { [Win]::Find($p.Id, '#32770').Count -eq 0 } 3 'No closes the message'
 }
 
+# The switch is disabled on a PC where the VR layer isn't registered
+function Switch-Vr { [void](Invoke-Page "(() => { const e = document.getElementById('vr'); e.disabled = false; e.click(); })()") }
+
 function Switch-Move([string]$label) {
     [void](Invoke-Page "document.getElementById('move').click()")
     Wait-Text 'move' $label 3
@@ -769,7 +772,7 @@ function Test-Settings {
 
     Set-Control 'speed' '0.55'
     Wait-Until { (Get-Setting $Mine 'scroll_speed') -eq 0.55 } 3 'the speed is saved'
-    [void](Invoke-Page "document.getElementById('vr').click()")
+    Switch-Vr
     Wait-Until { (Get-Setting $Mine 'vr_enabled') -eq $false } 3 'VR off is saved'
     $name = "J$([char]0xF6)rg <b>"
     Set-Control 'name' "  $name "
@@ -783,21 +786,22 @@ function Test-Settings {
 
     # The slider keeps DOM focus when the user switches to iRacing, but must still follow the app
     [void](Invoke-Page "(() => { document.hasFocus = () => false; const e = document.getElementById('speed'); e.focus(); e.value = '1.5'; })()")
-    [void](Invoke-Page "document.getElementById('vr').click()")
+    Switch-Vr
     Wait-Until { (Get-Value 'speed') -eq '0.55' } 3 'the slider follows the app while another window has focus'
-    [void](Invoke-Page "document.getElementById('vr').click()")
+    Switch-Vr
     Wait-Until { (Get-Setting $Mine 'vr_enabled') -eq $false } 3 'VR is off again'
     [void](Invoke-Page "delete document.hasFocus")
 
     # New state must not overwrite typing
     [void](Invoke-Page "(() => { const e = document.getElementById('name'); e.focus(); e.value = 'half a na'; })()")
-    [void](Invoke-Page "document.getElementById('vr').click()")
+    Switch-Vr
     Wait-Until { (Get-Setting $Mine 'vr_enabled') -eq $true } 3 'VR on is saved'
-    [void](Invoke-Page "document.getElementById('vr').click()")
+    Switch-Vr
     Wait-Until { (Get-Setting $Mine 'vr_enabled') -eq $false } 3 'VR off is saved again'
     Start-Sleep -Milliseconds 1200
     Assert ((Get-Value 'name') -ceq 'half a na') 'a name being typed is left alone'
-    [void](Invoke-Page "document.getElementById('name').blur()")
+    # The browser sends no blur event while another window is in front, as it can be here. A user leaving the field always causes one.
+    [void](Invoke-Page "(() => { const e = document.getElementById('name'), front = document.hasFocus(); e.blur(); if (!front) e.dispatchEvent(new Event('blur')); })()")
     Wait-Until { (Get-Value 'name') -ceq $name } 3 'and follows the app again afterwards'
     Exit-App $p
 
@@ -1489,6 +1493,44 @@ function Test-Reference {
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
+# Never clicks the button: the scripts it starts ask for administrator rights
+function Test-VrLayer {
+    $key = Get-Item 'HKLM:\SOFTWARE\Khronos\OpenXR\1\ApiLayers\Implicit' -ErrorAction SilentlyContinue
+    $registered = [bool]($key | ForEach-Object { $_.Property } | Where-Object {
+        $_ -like '*XR_APILAYER_slideguide_overlay.json' -and $key.GetValueKind($_) -eq 'DWord' -and $key.GetValue($_) -eq 0 -and (Test-Path -LiteralPath $_ -PathType Leaf) })
+    Log "registered on this PC: $registered"
+    # Text, button, whether the button and the switch are disabled, and whether the switch is on
+    $row = "(() => { const b = document.getElementById('vrLayerSet'), v = document.getElementById('vr'); return [document.getElementById('vrLayer').textContent, b.textContent, b.disabled, v.disabled, v.checked].join('|'); })()"
+
+    Write-Config "{`"$Mine`":{`"enabled`":true,`"vr_enabled`":true}}"
+    $p = Start-App
+    Wait-Page
+    $script:flip = [bool]$ForceFail
+    $want = if ($registered) { 'VR support: installed|Remove|false|false|true' } else { 'VR support: not installed|Install|false|true|true' }
+    $got = Invoke-Page $row
+    Assert ($got -ceq $want) "the row matches the registration ($got)"
+
+    # The app sends only changes, so what is set here stays
+    foreach ($case in @(
+        @('true', 'idle', 'VR support: installed|Remove|false|false|true'),
+        @('false', 'idle', 'VR support: not installed|Install|false|true|true'),
+        @('true', 'running', 'VR support: waiting for Windows...|Remove|true|false|true'),
+        @('false', 'running', 'VR support: waiting for Windows...|Install|true|true|true'),
+        @('true', 'unchanged', 'VR support: not changed|Remove|false|false|true'),
+        @('false', 'unchanged', 'VR support: not changed|Install|false|true|true'),
+        @('true', 'restart', 'VR support: installed, restart iRacing|Remove|false|false|true'),
+        @('false', 'restart', 'VR support: not installed, restart iRacing|Install|false|true|true'))) {
+        $installed, $status, $want = $case
+        $got = Invoke-Page "state = { ...state, vrLayer: { installed: $installed, status: '$status' } }; render(); $row"
+        Assert ($got -ceq $want) "installed=$installed, $status shows '$want' ($got)"
+    }
+
+    [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'vrLayer' })")
+    Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command: {"cmd":"vrLayer"}' -Quiet } 3 'a command without install is ignored'
+    Assert ((Get-Setting $Mine 'vr_enabled') -eq $true) 'and VR stays on in the settings'
+    Exit-App $p
+}
+
 # ---- Run ---------------------------------------------------------------------------------------
 
 $result = 'FAIL'
@@ -1510,6 +1552,7 @@ try {
         'menu'    { Test-Menu }
         'choices' { Test-Choices }
         'reference' { Test-Reference }
+        'vrlayer' { Test-VrLayer }
     }
     $result = 'PASS'
 }

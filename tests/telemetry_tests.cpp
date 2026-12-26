@@ -1,5 +1,5 @@
 // Assert-based tests for the team telemetry codec, the management window messages, the rows and their
-// layout, reference laps, and the config lists. Exit code 0 = all passed.
+// layout, reference laps, the VR layer setup, and the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -20,6 +20,7 @@
 #include "../Rows.h"
 #include "../StackLayout.h"
 #include "../TeamTelemetry.h"
+#include "../VrLayerSetup.h"
 #include "../picojson.h"
 
 static int g_failures = 0;
@@ -319,6 +320,8 @@ static void test_panel_command()
     CHECK( parsePanelCommand( "{\"cmd\":\"vr\",\"on\":true}", c ) && c.type == PanelCommand::Vr && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"vr\",\"on\":false}", c ) && c.type == PanelCommand::Vr && !c.on );
 
+    CHECK( parsePanelCommand( "{\"cmd\":\"vrLayer\",\"install\":true}", c ) && c.type == PanelCommand::VrLayer && c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"vrLayer\",\"install\":false}", c ) && c.type == PanelCommand::VrLayer && !c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"scrollSpeed\",\"value\":0.35}", c ) && c.type == PanelCommand::ScrollSpeed && c.speed == 0.35f );
     CHECK( parsePanelCommand( "{\"cmd\":\"scrollSpeed\",\"value\":0.1}", c ) && c.speed == 0.1f );
     CHECK( parsePanelCommand( "{\"cmd\":\"scrollSpeed\",\"value\":8}", c ) && c.speed == 8.0f );
@@ -370,6 +373,10 @@ static void test_panel_command()
         "{\"cmd\":\"moveResize\"}",
         "{\"cmd\":\"moveResize\",\"on\":1}",
         "{\"cmd\":\"vr\",\"on\":\"true\"}",
+        "{\"cmd\":\"vrLayer\"}",
+        "{\"cmd\":\"vrLayer\",\"install\":1}",
+        "{\"cmd\":\"vrLayer\",\"install\":\"true\"}",
+        "{\"cmd\":\"vrLayer\",\"on\":true}",
         "{\"cmd\":\"scrollSpeed\"}",
         "{\"cmd\":\"scrollSpeed\",\"value\":0.09}",
         "{\"cmd\":\"scrollSpeed\",\"value\":8.01}",
@@ -396,6 +403,8 @@ static void test_panel_state()
     s.teammate = "J\xc3\xb6rg \"<b>\\";
     s.moveResize = true;
     s.vr = true;
+    s.vrLayerInstalled = true;
+    s.vrLayerStatus = "restart";
     s.scrollSpeed = 0.35f;
     s.teamName = "Zo\xc3\xab \"Z\"";
     s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
@@ -412,6 +421,8 @@ static void test_panel_state()
     CHECK( v.get( "teammate" ).get<std::string>() == s.teammate );
     CHECK( v.get( "moveResize" ).get<bool>() );
     CHECK( v.get( "vr" ).get<bool>() );
+    CHECK( v.contains( "vrLayer" ) && v.get( "vrLayer" ).contains( "installed" ) && v.get( "vrLayer" ).get( "installed" ).get<bool>() );
+    CHECK( v.contains( "vrLayer" ) && v.get( "vrLayer" ).contains( "status" ) && v.get( "vrLayer" ).get( "status" ).get<std::string>() == "restart" );
     CHECK( fabs( v.get( "scrollSpeed" ).get<double>() - 0.35 ) < 1e-6 );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
@@ -431,7 +442,7 @@ static void test_panel_state()
     CHECK( drivers[1].get( "who" ).get<std::string>() == "mate" && drivers[1].get( "name" ).get<std::string>() == "Zo\xc3\xab" && drivers[1].get( "label" ).get<std::string>() == "My relayed data" );
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
-    CHECK( v.get<picojson::object>().size() == 12 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 13 );  // nothing else, in particular no team key
 }
 
 // Through the parser, as when the overlay's menu sends it
@@ -1501,6 +1512,103 @@ static void test_use_lap_command()
     CHECK( parsePanelCommand( "{\"cmd\":\"useLap\",\"from\":\"mine\",\"name\":\"Pauly\"}", c ) && c.text.empty() );
 }
 
+static void test_vr_layer_entry()
+{
+    const std::wstring path = L"C:\\Program Files\\Slide Guide Overlays\\XR_APILAYER_slideguide_overlay.json";
+    const auto exists = [&]( const std::wstring& p ) { return _wcsicmp( p.c_str(), path.c_str() ) == 0; };
+    const auto any = []( const std::wstring& ) { return true; };
+    CHECK( vrLayerEntryCounts( { path, REG_DWORD, 0 }, exists ) );
+    CHECK( vrLayerEntryCounts( { L"c:\\program files\\slide guide overlays\\xr_apilayer_SLIDEGUIDE_overlay.JSON", REG_DWORD, 0 }, exists ) );
+    CHECK( !vrLayerEntryCounts( { path, REG_DWORD, 1 }, exists ) );  // disabled
+    CHECK( !vrLayerEntryCounts( { path, REG_SZ, 0 }, exists ) );
+    CHECK( !vrLayerEntryCounts( { L"D:\\gone\\XR_APILAYER_slideguide_overlay.json", REG_DWORD, 0 }, exists ) );
+    CHECK( !vrLayerEntryCounts( { L"C:\\Program Files\\Racelab VR\\XR_APILAYER_app_racelab_Overlay64.json", REG_DWORD, 0 }, any ) );
+    CHECK( !vrLayerEntryCounts( { path + L".bak", REG_DWORD, 0 }, any ) );
+    CHECK( !vrLayerEntryCounts( { L"", REG_DWORD, 0 }, any ) );
+}
+
+// Runs scripts of its own: the real ones ask for administrator rights
+static void test_vr_layer_setup()
+{
+    wchar_t temp[MAX_PATH];
+    GetTempPathW( MAX_PATH, temp );
+    const std::wstring dir = std::wstring( temp ) + L"slide guide t\u00e4st " + std::to_wstring( GetCurrentProcessId() );
+    CreateDirectoryW( dir.c_str(), NULL );
+    const std::wstring install = dir + L"\\install-vr-layer.ps1", uninstall = dir + L"\\uninstall-vr-layer.ps1";
+    std::ofstream( install ) << "Start-Sleep -Milliseconds 300\nSet-Content (Join-Path $PSScriptRoot 'installed.txt') x\nexit 1\n";
+    std::ofstream( uninstall ) << "Set-Content (Join-Path $PSScriptRoot 'removed.txt') x\n";
+    const auto took = [&]( const wchar_t* marker ) { return DeleteFileW( (dir + L"\\" + marker).c_str() ) != 0; };
+
+    bool registered = false;
+    {
+        VrLayerSetup s( dir, [&]() { return registered; } );
+        const auto is = [&]( const char* status ) { return strcmp( s.status(), status ) == 0; };
+        const auto finish = [&]( bool simRunning )
+        {
+            for( int i = 0; i < 300; ++i )
+            {
+                s.tick( simRunning );
+                if( !is( "running" ) )
+                    return true;
+                Sleep( 100 );
+            }
+            return false;
+        };
+        s.tick( false );
+        CHECK( !s.installed() && is( "idle" ) );
+
+        // Declined: nothing changes
+        CHECK( s.run( true ) );
+        CHECK( is( "running" ) );
+        CHECK( !s.run( true ) && !s.run( false ) );
+        CHECK( finish( false ) && took( L"installed.txt" ) && !took( L"removed.txt" ) );
+        CHECK( !s.installed() && is( "unchanged" ) );
+
+        // Only read when the script has ended
+        CHECK( s.run( true ) );
+        registered = true;
+        CHECK( !s.installed() && is( "running" ) );
+        CHECK( finish( false ) && took( L"installed.txt" ) );
+        CHECK( s.installed() && is( "idle" ) );
+
+        // While iRacing runs
+        s.tick( true );
+        CHECK( is( "idle" ) );
+        CHECK( s.run( false ) );
+        registered = false;
+        CHECK( finish( true ) && took( L"removed.txt" ) && !took( L"installed.txt" ) );
+        CHECK( !s.installed() && is( "restart" ) );
+        s.tick( true );
+        CHECK( is( "restart" ) );
+        CHECK( s.run( true ) );
+        registered = true;
+        CHECK( finish( true ) );
+        CHECK( s.installed() && is( "idle" ) );  // as iRacing was started
+        CHECK( s.run( false ) );
+        registered = false;
+        CHECK( finish( true ) && is( "restart" ) );
+        s.tick( false );
+        CHECK( !s.installed() && is( "idle" ) );
+        s.tick( true );
+        CHECK( is( "idle" ) );
+
+        DeleteFileW( install.c_str() );
+        CHECK( s.run( true ) );
+        CHECK( finish( false ) && is( "unchanged" ) );
+    }
+
+    // iRacing was already running when the app started
+    registered = true;
+    VrLayerSetup late( dir, [&]() { return registered; } );
+    late.tick( true );
+    CHECK( late.installed() && strcmp( late.status(), "idle" ) == 0 );
+
+    took( L"installed.txt" );
+    took( L"removed.txt" );
+    DeleteFileW( uninstall.c_str() );
+    CHECK( RemoveDirectoryW( dir.c_str() ) );
+}
+
 int main()
 {
     setvbuf( stdout, NULL, _IONBF, 0 );  // a crash must not hide the failures before it
@@ -1520,6 +1628,8 @@ int main()
     test_stack_vr();
     test_peer_by_name();
     test_config_lists();
+    test_vr_layer_entry();
+    test_vr_layer_setup();
 
     const int before = g_failures;
     test_place_command();
