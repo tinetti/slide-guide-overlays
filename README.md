@@ -85,7 +85,7 @@ To place and resize the overlays, click "Move & resize" in the Slide Guide windo
 
 The overlay can be switched on and off at runtime in the Slide Guide window or with shift-ctrl-s. All hotkeys are configurable.
 
-The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "Scroll speed" (for all graphs, like the scroll hotkeys) and "Your name for teammates" (leave it empty to use your iRacing name).
+The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "Scroll speed" (for all graphs, like the scroll hotkeys; drag the slider or type a value from 0.1 to 8) and "Your name for teammates" (leave it empty to use your iRacing name).
 
 Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that the application created and experiment by editing the (hopefully mostly self-explanatory) parameters. You can do that while the app is running -- the changes will take effect immediately whenever the file is saved.
 
