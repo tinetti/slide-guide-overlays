@@ -350,7 +350,7 @@ public sealed class FakeSim : IDisposable
         Set("LapDistPct", -1);
         SetOnTrack(true);
 
-        byte[] yaml = Encoding.ASCII.GetBytes("---\nWeekendInfo:\n TrackName: smoke track\n SubSessionID: 1\nDriverInfo:\n DriverCarIdx: 0\n DriverUserID: 1\n Drivers:\n - CarIdx: 0\n   UserName: Smoke Driver\n   CarPath: smokecar gt3\n...\n");
+        byte[] yaml = Encoding.ASCII.GetBytes("---\nWeekendInfo:\n TrackName: smoke track\n SubSessionID: 1\nDriverInfo:\n DriverCarIdx: 0\n DriverUserID: 1\n Drivers:\n - CarIdx: 0\n   UserName: Smoke Driver\n   UserID: 1\n   CarPath: smokecar gt3\n...\n");
         mem.WriteArray(YamlAt, yaml, 0, yaml.Length);
 
         // irsdk_header: ver, status, tickRate, sessionInfo update/length/offset, vars count/offset, buffer count/length, padding, varBuf[0]
@@ -677,8 +677,23 @@ function Test-Status {
         $relay.Stop($name)
         Wait-Text 'teammate' 'No teammate is driving' 3  # packets have stopped
         Exit-App $p
+
+        # Without a name of my own the app uses the iRacing name, and remembers it
+        Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port),$LapsSetting}}"
+        $p = Start-App
+        Wait-Page
+        Wait-Until { (Get-Drivers) -ceq 'Off|Me|Reference lap' } 3 'my name is unknown before the first session'
+        $sim = New-Object FakeSim
+        Wait-Until { (Get-Setting 'General' 'iracing_name') -ceq 'Smoke Driver' } 5 'the iRacing name is saved'
+        Assert (-not (Get-Setting 'General' 'team_name')) 'and not as a name I chose'
+        $sim.Dispose()
+        Exit-App $p
+        $p = Start-App
+        Wait-Page
+        Wait-Until { (Get-Drivers) -ceq 'Off|Me|My relayed data|Reference lap' } 5 'my name is known without iRacing after a restart'
+        Exit-App $p
     }
-    finally { $relay.Dispose() }
+    finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
 function Test-Window {

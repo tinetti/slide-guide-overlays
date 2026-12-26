@@ -314,6 +314,18 @@ std::string teamWireName( const std::string& cp1252 )
     return cutToWireLimit( out );
 }
 
+std::string teamMyName( const std::string& override, const std::string& iracingName, const std::string& remembered, int userId )
+{
+    // config.json is already UTF-8
+    if( !override.empty() )
+        return cutToWireLimit( override );
+    if( !iracingName.empty() )
+        return iracingName;
+    if( !remembered.empty() )
+        return cutToWireLimit( remembered );
+    return userId > 0 ? "User " + std::to_string( userId ) : "";
+}
+
 static bool isDriving( const Peer& p, double now )
 {
     return p.last.driving && now - p.lastSeen < 1.0;
@@ -426,6 +438,7 @@ namespace
     Peer                    g_self;         // my own telemetry as echoed by the relay
     std::string             g_myName;
     std::string             g_nameOverride;
+    std::string             g_rememberedName;   // my iRacing name, for when iRacing doesn't list me as a driver
     uint64_t                g_seq = 0;
     double                  g_nextSend = 0;
     double                  g_nextKeepalive = 0;
@@ -466,6 +479,7 @@ void team_init()
     const std::string host = g_cfg.getString( "General", "relay_host", "slideguide.tinetti.net" );
     const int port = g_cfg.getInt( "General", "relay_port", 47800 );
     g_nameOverride = g_cfg.getString( "General", "team_name", "" );
+    g_rememberedName = g_cfg.getString( "General", "iracing_name", "" );
 
     g_vars.clear();
     g_droppedWarned = false;
@@ -735,12 +749,15 @@ void team_tick( ConnectionStatus status )
     const bool driving = status == ConnectionStatus::DRIVING;
 
     // The local user, not the car's current driver (in team sessions those differ for a spectating teammate)
-    if( !g_nameOverride.empty() )
-        g_myName = cutToWireLimit( g_nameOverride );  // config.json is already UTF-8
-    else if( !ir_session.localUserName.empty() )
-        g_myName = teamWireName( ir_session.localUserName );
-    else
-        g_myName = ir_session.localUserId > 0 ? "User " + std::to_string( ir_session.localUserId ) : "";
+    const std::string iracingName = teamWireName( ir_session.localUserName );
+    // Not while the file has changes that aren't loaded (or can't be): saving would overwrite them
+    if( !iracingName.empty() && iracingName != g_rememberedName && !g_cfg.hasChanged() )
+    {
+        g_rememberedName = iracingName;
+        g_cfg.setString( "General", "iracing_name", iracingName );
+        g_cfg.save();
+    }
+    g_myName = teamMyName( g_nameOverride, iracingName, g_rememberedName, ir_session.localUserId );
 
     receive( now );
     resolveRelay( now );

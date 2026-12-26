@@ -64,6 +64,10 @@ bool        peerAccept( PeerTable& peers, const Packet& p, double now );
 // iRacing's CP-1252 user name as UTF-8, cut to the wire limit of 32 characters (never mid-sequence).
 std::string teamWireName( const std::string& cp1252 );
 
+// The name sent to teammates: General.team_name if set, otherwise the iRacing name (from teamWireName), otherwise the
+// one remembered from an earlier session, otherwise "User <id>". Empty while there is none of these.
+std::string teamMyName( const std::string& override, const std::string& iracingName, const std::string& remembered, int userId );
+
 // Most recently seen peer that is driving and was heard from within the last second, or null.
 const Peer* drivingPeer( const PeerTable& peers, double now );
 
