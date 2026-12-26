@@ -16,9 +16,9 @@ static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, SetPlace, LineUp, UseLap, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, SetPlace, LineUp, UseLap, VrLayer, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
-    bool        on = false; // Toggle, MoveResize, Vr, LineUp
+    bool        on = false; // Toggle, MoveResize, Vr, LineUp. VrLayer: install, else remove
     float       speed = 0;  // ScrollSpeed: within the limits above
     std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others
     std::string from;       // UseLap: "best", "mine" or "teammate"
@@ -37,6 +37,8 @@ struct PanelState
     std::vector<std::pair<std::string,bool>> overlays;
     bool        moveResize = false;
     bool        vr = false;
+    bool        vrLayerInstalled = false;
+    std::string vrLayerStatus;      // VrLayerSetup::status()
     float       scrollSpeed = 0;    // finite
     std::string teamName;           // as set by the user, UTF-8
     std::array<Place,4> places;     // in the order of PLACE_IDS
@@ -57,6 +59,7 @@ struct PanelState
 //   {"cmd":"lineUp","place":"above1","on":false}
 //   {"cmd":"useLap","from":"best"}      or "mine": the user's last lap
 //   {"cmd":"useLap","from":"teammate","name":"Pauly"}     their last lap; name: 1 to 128 bytes
+//   {"cmd":"vrLayer","install":true}
 //   {"cmd":"exit"}
 bool        parsePanelCommand( const std::string& json, PanelCommand& out );
 

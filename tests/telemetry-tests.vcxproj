@@ -80,6 +80,7 @@
     <ClCompile Include="..\PanelMessages.cpp" />
     <ClCompile Include="..\ReferenceLap.cpp" />
     <ClCompile Include="..\TeamTelemetry.cpp" />
+    <ClCompile Include="..\VrLayerSetup.cpp" />
     <!-- TeamTelemetry.cpp's runtime half reads g_cfg and irsdk vars -->
     <ClCompile Include="..\Config.cpp" />
     <ClCompile Include="..\iracing.cpp" />
@@ -94,6 +95,7 @@
     <ClInclude Include="..\Rows.h" />
     <ClInclude Include="..\StackLayout.h" />
     <ClInclude Include="..\TeamTelemetry.h" />
+    <ClInclude Include="..\VrLayerSetup.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\testdata\hmac_vector.txt" />

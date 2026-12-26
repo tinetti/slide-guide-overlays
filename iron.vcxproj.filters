@@ -15,6 +15,7 @@
     <ClCompile Include="Config.cpp" />
     <ClCompile Include="Overlay.cpp" />
     <ClCompile Include="OverlayDebug.cpp" />
+    <ClCompile Include="VrLayerSetup.cpp" />
     <ClCompile Include="VrPublisher.cpp" />
     <ClCompile Include="ReferenceLap.cpp" />
     <ClCompile Include="TeamTelemetry.cpp" />
@@ -51,6 +52,7 @@
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />
     <ClInclude Include="webview2\WebView2.h" />
+    <ClInclude Include="VrLayerSetup.h" />
     <ClInclude Include="VrPublisher.h" />
     <ClInclude Include="VrShared.h" />
   </ItemGroup>
