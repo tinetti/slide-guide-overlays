@@ -265,8 +265,9 @@ std::wstring LapStore::path( const wchar_t* extension ) const
 
 void LapStore::write( const Lap& lap, const wchar_t* extension ) const
 {
-    SHCreateDirectoryExW( NULL, m_folder.c_str(), NULL );
-    if( !lapWrite( path( extension ), lap ) )
+    if( !m_folder.empty() )
+        SHCreateDirectoryExW( NULL, m_folder.c_str(), NULL );
+    if( m_folder.empty() || !lapWrite( path( extension ), lap ) )
         printf( "laps: could not write %ls; the lap is kept until the track or car changes\n", fileName( path( extension ) ) );
 }
 
@@ -277,7 +278,7 @@ void LapStore::load( const std::wstring& folder, const std::string& track, const
     m_car = car;
     m_version++;
     m_best = m_saved = Lap();
-    if( track.empty() || car.empty() )
+    if( folder.empty() || track.empty() || car.empty() )
         return;
     const auto read = [&]( Lap& to, const wchar_t* extension )
     {
@@ -328,7 +329,7 @@ void LapStore::dropSaved()
         return;
     m_saved = Lap();
     m_version++;
-    if( !DeleteFileW( path( SAVED ).c_str() ) && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND )
+    if( !m_folder.empty() && !DeleteFileW( path( SAVED ).c_str() ) && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND )
         printf( "laps: could not delete %ls (error %u)\n", fileName( path( SAVED ) ), (unsigned)GetLastError() );
 }
 

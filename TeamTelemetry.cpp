@@ -227,10 +227,10 @@ bool decodePacket( const uint8_t* buf, size_t len, const std::string& key, Packe
         const picojson::object* slip = getObj( o, "slip" );
         const picojson::object* geom = getObj( o, "geom" );
         if( !slip || !geom ||
-            !getNum( *slip, "VelocityX", p.data.slip.vx ) || !getNum( *slip, "VelocityY", p.data.slip.vy ) ||
-            !getNum( *slip, "YawRate", p.data.slip.yawRate ) || !getNum( *slip, "SteeringWheelAngle", p.data.slip.steer ) ||
-            !getNum( *geom, "cg_to_front_axle_m", p.geom.cgToFront ) || !getNum( *geom, "cg_to_rear_axle_m", p.geom.cgToRear ) ||
-            !getNum( *geom, "steering_ratio", p.geom.steeringRatio ) )
+            !getFinite( *slip, "VelocityX", p.data.slip.vx ) || !getFinite( *slip, "VelocityY", p.data.slip.vy ) ||
+            !getFinite( *slip, "YawRate", p.data.slip.yawRate ) || !getFinite( *slip, "SteeringWheelAngle", p.data.slip.steer ) ||
+            !getFinite( *geom, "cg_to_front_axle_m", p.geom.cgToFront ) || !getFinite( *geom, "cg_to_rear_axle_m", p.geom.cgToRear ) ||
+            !getFinite( *geom, "steering_ratio", p.geom.steeringRatio ) )
             return false;
 
         if( const picojson::object* vars = getObj( o, "vars" ) )

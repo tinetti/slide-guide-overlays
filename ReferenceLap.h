@@ -64,6 +64,7 @@ class LapStore
 {
 public:
 
+    // An empty `folder` = there is none: laps are only kept in memory
     void        load( const std::wstring& folder, const std::string& track, const std::string& car );
     const std::string& track() const { return m_track; }
     const std::string& car() const { return m_car; }

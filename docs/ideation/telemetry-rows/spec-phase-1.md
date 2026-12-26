@@ -160,7 +160,7 @@ Optional, top level, only while driving:
 ```
 
 - `delta` is left out unless `ir_LapDeltaToBestLap_OK` is true. NAN must never reach picojson.
-- Whatever these objects look like, the packet itself stays valid. `extra` is true only if throttle, brake, lat and lon are all finite numbers. `lap.valid` only if `pct` is a number with `0 <= pct < 1` and `track` is a string of 1 to 64 bytes. `last` and `pit` default to 0 and false; a negative or non-finite `last` counts as 0.
+- Whatever these objects look like, the packet itself stays valid, unless picojson can't parse a number in it (see Error Handling). `extra` is true only if throttle, brake, lat and lon are all finite numbers. `lap.valid` only if `pct` is a number with `0 <= pct < 1` and `track` is a string of 1 to 64 bytes. `last` and `pit` default to 0 and false; a negative or non-finite `last` counts as 0.
 - `team_myLapPos()` reads `ir_LapDistPct`, `ir_session.trackName`, `ir_LapLastLapTime` and `ir_OnPitRoad`. Invalid if the variable is missing, out of range, or the track name is empty or over 64 bytes. Replace bytes outside printable ASCII in the track name with `_` once, when parsing it. Clear it before parsing.
 - `localRowData( RowData& )` reads the user's own data. The overlay's own rows and `sendPacket()` both use it, so both see the same values. The user's own rows never depend on the relay or on `team_key`.
 - Both objects are part of the fixed body, so the existing rule holds: only `General.team_vars` are dropped to stay within 1200 bytes. Test that the largest fixed body (32 four-byte characters in the name, 64 in the track) fits.
@@ -254,6 +254,8 @@ None in this phase; the contract's walkthrough comes after phase 3.
 | Error Scenario | Handling Strategy |
 | --- | --- |
 | Malformed `inputs` or `lap` | Ignore the object, keep the packet |
+| A number picojson can't parse, like `1e999`, anywhere | Reject the packet: picojson throws |
+| A `slip` or `geom` number that doesn't fit in a float | Reject the packet, as when it is missing |
 | Invalid place in config.json | That place is off |
 | Invalid command | Logged and ignored, as today |
 

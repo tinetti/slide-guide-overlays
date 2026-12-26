@@ -83,7 +83,7 @@ enum class RowSource
     NotHereYet,     // lined up, but the teammate hasn't been at this spot
     LiveNoSpot,     // the user is on pit road, out of the car, or has no position, or iRacing gives the teammate none
     LiveOtherTrack,
-    LiveOldVersion  // the teammate sends no position
+    LiveOldVersion  // the teammate sends neither position nor inputs
 };
 
 // `p` from peerByName(), `mine` the user's position while on track. If several reasons for live data apply, it is

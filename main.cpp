@@ -270,7 +270,9 @@ static std::string buildPanelState( const std::vector<Overlay*>& overlays, Conne
     s.teamName = g_cfg.getString( "General", "team_name", "" );
     s.places = OverlaySlipAngleFrontRear::readPlaces();
     s.myName = team_myName();
-    s.drivers = driverEntries( team_names(), s.places, s.myName );
+    const std::vector<std::string> names = team_names();
+    s.drivers = driverEntries( names, s.places, s.myName );
+    s.heardFromMate = heardFromMate( names, s.myName );
     s.reference = laps_referenceLabel();
     return panelStateJson( s );
 }

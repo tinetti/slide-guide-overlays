@@ -82,7 +82,7 @@ public:
         const std::vector<std::string> names = team_names();
         const std::string myName = team_myName();
         const std::vector<DriverEntry> drivers = driverEntries( names, places, myName );
-        const bool heard = std::any_of( names.begin(), names.end(), [&]( const std::string& name ) { return name != myName; } );
+        const bool heard = heardFromMate( names, myName );
 
         static const char* const LABELS[4] = { "Top row", "Above my graph", "Below my graph", "Bottom row" };
         std::vector<MenuEntry> menu;

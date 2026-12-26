@@ -115,9 +115,9 @@ enum class RowSource
     Live,           // Lined up is off, or this is the user's own relayed data
     LinedUp,
     NotHereYet,     // lined up, but the teammate hasn't been at this spot
-    LiveNoSpot,     // the user is on pit road, out of the car, or has no position
+    LiveNoSpot,     // the user is on pit road, out of the car, or has no position; or the teammate's packets have `inputs` but no `lap`
     LiveOtherTrack,
-    LiveOldVersion  // the teammate sends no position
+    LiveOldVersion  // the teammate sends neither `inputs` nor `lap`
 };
 RowSource rowSource( const Peer* p, const LapPos& mine, bool linedUp, RowData& out, SlipGeom& geom );   // pure
 ```
@@ -148,7 +148,7 @@ RowSource rowSource( const Peer* p, const LapPos& mine, bool linedUp, RowData& o
 
 - One shared clock and lap for both simulators: an **8 s** lap (0.125 laps per second, under the 0.15 limit), a position offset per driver, and a marked stretch from 0.40 to 0.50 with high `VelocityY` and full brake; low elsewhere.
 - `FakeSim.SetLapping( true )` updates `LapDistPct`, `VelocityY` and `Brake` in its timer. By default `LapDistPct` stays -1, so other cases stay live. `FakeRelay.DriveLap( name, offset )` sends `inputs`, `lap` and a **real `ts`** in microseconds (it is always 1 today).
-- `Test-LineUp`, scroll speed 1, window 200 wide (about 3.3 s of history), the teammate half a lap behind, their slip below the user's row and their brake below that, no `lined_up` setting:
+- `Test-LineUp`, scroll speed 1, window 400 wide (about 6.7 s of history; the label suffixes can't be told apart at 200), the teammate half a lap behind, their slip below the user's row and their brake below that, no `lined_up` setting:
   1. After more than a lap and a half, wait until the marked stretch is fully visible in the user's row. Its center column in both teammate rows is within 8 px.
   2. Switched off from the menu: at the same moment, the slip row doesn't have the stretch within 40 px of the user's. Switched on again from the window.
   3. On pit road, then off track: the row keeps moving and its label changes.

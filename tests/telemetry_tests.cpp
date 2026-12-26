@@ -402,6 +402,7 @@ static void test_panel_state()
     s.places[1] = { "brake", "mate", "Ann & \"<b>\\" };
     s.places[2] = { "speed", "me", "" };
     s.reference = "Zo\xc3\xab \"<b>\\ 1:46.8";
+    s.heardFromMate = true;
     s.drivers = { { "me", "", "Me" }, { "mate", "Zo\xc3\xab", "My relayed data" } };
 
     picojson::value v;
@@ -428,7 +429,9 @@ static void test_panel_state()
     const picojson::array drivers = v.get( "drivers" ).get<picojson::array>();
     CHECK( drivers.size() == 2 );
     CHECK( drivers[1].get( "who" ).get<std::string>() == "mate" && drivers[1].get( "name" ).get<std::string>() == "Zo\xc3\xab" && drivers[1].get( "label" ).get<std::string>() == "My relayed data" );
-    CHECK( v.get<picojson::object>().size() == 11 );  // nothing else, in particular no team key
+    CHECK( v.get( "heardFromMate" ).get<bool>() );
+    CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
+    CHECK( v.get<picojson::object>().size() == 12 );  // nothing else, in particular no team key
 }
 
 // Through the parser, as when the overlay's menu sends it
@@ -689,6 +692,17 @@ static void test_packet_rows()
     {
         with( object( "lap", lap, "pit", bad ) );
         CHECK( out.lap.valid && !out.lap.onPit );
+    }
+
+    // Slip and geometry are required, so a number that doesn't fit in a float rejects the packet
+    const std::string whole = "{\"v\":1,\"name\":\"A\",\"seq\":1,\"driving\":true,\"slip\":{\"VelocityX\":71,\"VelocityY\":72,\"YawRate\":73,\"SteeringWheelAngle\":74}"
+                              ",\"geom\":{\"cg_to_front_axle_m\":75,\"cg_to_rear_axle_m\":76,\"steering_ratio\":77}}";
+    CHECK( decodeStr( signedBody( whole ), KEY, out ) );
+    for( const char* number : { "71", "72", "73", "74", "75", "76", "77" } )
+    {
+        std::string bad = whole;
+        bad.replace( bad.find( number ), 2, "1e300" );
+        CHECK( !decodeStr( signedBody( bad ), KEY, out ) );
     }
 
     // picojson can't read this number at all: the packet is rejected, without an exception
@@ -1450,6 +1464,16 @@ static void test_lap_store()
     CHECK( again.offerBest( testLap( 100 ) ) && again.save( testLap( 101 ) ) && again.reference()->time == 101 );
     again.dropSaved();
     CHECK( again.reference()->time == 100 );
+
+    // No folder at all: nothing is read, written or deleted in the root of the drive
+    const std::wstring car = L"test" + std::to_wstring( GetCurrentProcessId() );
+    const std::wstring rootBest = L"\\spa__" + car + L".best.lap", rootSaved = L"\\spa__" + car + L".saved.lap";
+    again.load( L"", "spa", std::string( car.begin(), car.end() ) );
+    CHECK( again.offerBest( testLap( 100 ) ) && again.save( testLap( 101 ) ) && again.reference()->time == 101 );
+    CHECK( !exists( rootBest ) && !exists( rootSaved ) );
+    again.dropSaved();
+    CHECK( again.reference()->time == 100 );
+    DeleteFileW( rootBest.c_str() );
 }
 
 static void test_lap_text()

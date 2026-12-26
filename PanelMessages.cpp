@@ -194,6 +194,11 @@ std::vector<DriverEntry> driverEntries( const std::vector<std::string>& names, c
     return entries;
 }
 
+bool heardFromMate( const std::vector<std::string>& names, const std::string& myName )
+{
+    return std::any_of( names.begin(), names.end(), [&]( const std::string& name ) { return name != myName; } );
+}
+
 std::string panelStateJson( const PanelState& s )
 {
     picojson::object overlays;
@@ -234,6 +239,7 @@ std::string panelStateJson( const PanelState& s )
     o["teamName"] = picojson::value( s.teamName );
     o["places"] = picojson::value( places );
     o["drivers"] = picojson::value( drivers );
+    o["heardFromMate"] = picojson::value( s.heardFromMate );
     o["reference"] = picojson::value( s.reference );
     return picojson::value( o ).serialize();
 }

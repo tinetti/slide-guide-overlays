@@ -238,7 +238,7 @@ function renderPlaces(s) {
     }
     setText("lineUpHelp", s.places.some(p => p.linedUp !== undefined) ? "Lined up shows the same spot on track as your own graph" : "");
     setText("reference", s.reference ? "Reference lap: " + s.reference : "Finish a lap and your best one appears here");
-    setText("noMates", s.teamSetUp && !s.drivers.some(d => d.who === "mate") ? "No teammates heard from yet" : "");  // the line above says when it isn't set up
+    setText("noMates", s.teamSetUp && !s.heardFromMate ? "No teammates heard from yet" : "");  // the line above says when it isn't set up
 }
 
 // Not while the user is dragging or typing in it. A control stays the active element when another
@@ -319,6 +319,7 @@ if (app) {
             { who: "mate", name: "John", label: "My relayed data" },
             { who: "reference", name: "", label: "Reference lap" }
         ],
+        heardFromMate: true,
         reference: "My best lap 1:47.2"
     };
     render();

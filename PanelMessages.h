@@ -41,6 +41,7 @@ struct PanelState
     std::string teamName;           // as set by the user, UTF-8
     std::array<Place,4> places;     // in the order of PLACE_IDS
     std::vector<DriverEntry> drivers;
+    bool        heardFromMate = false;
     std::string reference;          // label of the reference lap, UTF-8; empty without one
     std::string myName;             // not sent: only places with someone else get a "linedUp"
 };
@@ -67,6 +68,9 @@ std::string lineUpCommandJson( const std::string& id, bool on );
 
 // The "useLap" command above; `name` only for "teammate"
 std::string useLapCommandJson( const std::string& from, const std::string& name = std::string() );
+
+// Whether anyone but the user is in `names`, the names heard from
+bool        heardFromMate( const std::vector<std::string>& names, const std::string& myName );
 
 std::string panelStateJson( const PanelState& s );
 

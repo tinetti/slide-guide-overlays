@@ -336,6 +336,7 @@ public sealed class FakeSim : IDisposable
         AddVar("LapDistPct", 4, 40);
         AddVar("LapLastLapTime", 4, 44);
         AddVar("SessionTime", 5, 48);
+        AddVar("DisplayUnits", 2, 56);  // 0, imperial
         Set("VelocityX", 40);
         Set("VelocityY", 1);
         Set("YawRate", 0.1f);
@@ -353,12 +354,12 @@ public sealed class FakeSim : IDisposable
         mem.WriteArray(YamlAt, yaml, 0, yaml.Length);
 
         // irsdk_header: ver, status, tickRate, sessionInfo update/length/offset, vars count/offset, buffer count/length, padding, varBuf[0]
-        int[] header = { 2, 1, 60, 1, yaml.Length + 1, YamlAt, vars, VarsAt, 1, 56, 0, 0, 1, RowAt };
+        int[] header = { 2, 1, 60, 1, yaml.Length + 1, YamlAt, vars, VarsAt, 1, 60, 0, 0, 1, RowAt };
         mem.WriteArray(0, header, 0, header.Length);
         timer = new Timer(OnTick, null, 0, 16);
     }
 
-    void AddVar(string name, int type, int offset)  // irsdk_bool = 1, irsdk_float = 4, irsdk_double = 5
+    void AddVar(string name, int type, int offset)  // irsdk_bool = 1, irsdk_int = 2, irsdk_float = 4, irsdk_double = 5
     {
         int at = VarsAt + 144 * vars++;
         mem.Write(at, type);
@@ -378,6 +379,8 @@ public sealed class FakeSim : IDisposable
             if (at < 4) mem.Write(RowAt + at, value != 0); else mem.Write(RowAt + at, value);
         }
     }
+
+    public void SetMetric() { lock (mem) mem.Write(RowAt + offsets["DisplayUnits"], 1); }
 
     // Only one at a time: the previous one goes back to where it was
     public void Swing(string name, float by)
@@ -1022,6 +1025,7 @@ function Test-Places {
 function Test-Graphs {
     $relay = New-Object FakeRelay
     $sim = $null
+    function Get-SpeedLabel { return [Win]::CountText([Win]::Row([Win]::Capture((Get-VisibleOverlays $p)[0]), 2, 0), 200, 8, 32) }
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
@@ -1064,6 +1068,14 @@ function Test-Graphs {
             $rows = Get-MovingRows $p
             Assert ($rows -eq '') "$g doesn't follow $($still[1]) ($rows)"
         }
+
+        Set-Places @{ above1 = 'speed', 'me', '' }
+        Wait-Rect $p '600 280 200 240' 'the speed row'
+        Start-Sleep -Milliseconds 500
+        $mph = Get-SpeedLabel
+        Assert ($mph -gt 50 -and (Get-SpeedLabel) -eq $mph) "the speed label is steady ($mph pixels)"
+        $sim.SetMetric()
+        Wait-Until { (Get-SpeedLabel) -ne $mph } 3 'metric units change the speed label'
 
         # A teammate on an older version, whose slip still moves. Not lined up, or the label says something in both cases.
         Set-Places @{ above1 = 'delta', 'me', ''; below1 = 'brake', 'mate', 'Bert', 'off'; below2 = 'slip', 'mate', 'Bert' }
@@ -1113,9 +1125,9 @@ function Test-LineUp {
         $script:flip = [bool]$ForceFail
 
         Start-Sleep -Seconds 13  # more than a lap and a half
-        Wait-Until { $script:c = Get-Centers; $c[0] -ge 0 } 10 'the marked stretch is in my row'
-        Assert ($c[1] -ge 0 -and [Math]::Abs($c[1] - $c[0]) -le 8) "the teammate's slip is lined up with mine (columns $c)"
-        Assert ($c[2] -ge 0 -and [Math]::Abs($c[2] - $c[0]) -le 8) 'and so is their brake'
+        Wait-Until { $script:c = Get-Centers; ($c | Measure-Object -Minimum).Minimum -ge 0 } 10 'the marked stretch is in all three rows'
+        Assert ([Math]::Abs($c[1] - $c[0]) -le 8) "the teammate's slip is lined up with mine (columns $c)"
+        Assert ([Math]::Abs($c[2] - $c[0]) -le 8) 'and so is their brake'
         $linedUp = Get-Label 1
 
         Select-Path $p (Open-Menu $p 0) 'Below my graph', 'Lined up'
@@ -1123,7 +1135,7 @@ function Test-LineUp {
         Wait-Until { (Get-Setting 'Place_below1' 'lined_up') -ceq 'off' } 3 'off is saved'
         Start-Sleep -Milliseconds 500
         # Live, their stretch comes half a lap after mine, which fits in the window too
-        Wait-Until { $script:c = Get-Centers; $c[0] -ge 0 -and $c[1] -ge 0 } 15 'both stretches are visible'
+        Wait-Until { $script:c = Get-Centers; ($c | Measure-Object -Minimum).Minimum -ge 0 } 15 'the stretch is visible in all three rows'
         Assert ([Math]::Abs($c[1] - $c[0]) -gt 40) "switched off, the slip isn't lined up (columns $c)"
         Assert ([Math]::Abs($c[2] - $c[0]) -le 8) 'the brake still is'
 
@@ -1317,12 +1329,16 @@ function Test-Choices {
         $c.General | Add-Member team_name 'Smoke Driver'
         Write-Config ($c | ConvertTo-Json -Depth 32)
         Wait-Until { (Get-Drivers) -ceq 'Off|Me|My relayed data|Reference lap' } 5 'my relayed data is listed once my name is known'
-        Wait-Text 'noMates' '' 1
+        Set-Places @{ above1 = 'slip', 'mate', 'Never Heard' }
+        Wait-Until { (Get-Drivers) -ceq 'Off|Me|Never Heard|My relayed data|Reference lap' } 5 'so is a saved teammate'
+        Assert ((Get-Text 'noMates') -ceq 'No teammates heard from yet') 'but nobody was heard from'
+        Set-Places @{}
 
         $odd = "Zo$([char]0xEB) `"&\ <b>"
         $relay.Drive('Bert', 0)
         $relay.Drive($odd, 0)
         Wait-Until { (Get-Drivers) -ceq "Off|Me|Bert|$odd|My relayed data|Reference lap" } 5 'everyone heard from is listed'
+        Wait-Text 'noMates' '' 1
         Assert ((Get-Choices) -ceq 'Off|Off|Off|Off') 'every place starts off'
 
         Set-Choice 'driver-above2' 'Bert'
