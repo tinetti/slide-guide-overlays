@@ -3,8 +3,9 @@
 #
 # As the user it asks for confirmation and waits for iRacing and the app to be closed, then runs
 # itself again elevated (-Elevated) to unregister the VR layer and remove the shortcuts, the
-# Add/Remove Programs entry and the install folder. Settings in %APPDATA%\SlideGuideOverlays are
-# removed only if the user says yes; the window's browser data in %LOCALAPPDATA% goes with them.
+# Add/Remove Programs entry and the install folder. Settings in %APPDATA%\SlideGuideOverlays and
+# laps in %LOCALAPPDATA%\SlideGuideOverlays\laps are removed only if the user says yes; the window's
+# browser data beside the laps always is.
 
 param([switch]$Elevated)
 
@@ -19,7 +20,7 @@ $LayerKeys    = 'HKLM:\SOFTWARE\Khronos\OpenXR\1\ApiLayers\Implicit', 'HKCU:\SOF
 $Shortcuts    = (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) "$AppName.lnk"),
                 (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) "$AppName.lnk")
 $SettingsDir  = Join-Path $env:APPDATA 'SlideGuideOverlays'
-$BrowserDir   = Join-Path $env:LOCALAPPDATA 'SlideGuideOverlays'  # WebView2 data, no settings
+$BrowserDir   = Join-Path $env:LOCALAPPDATA 'SlideGuideOverlays'  # WebView2 data and laps
 
 # Don't keep the install folder busy as our working directory
 [Environment]::CurrentDirectory = $env:TEMP
@@ -75,9 +76,12 @@ try {
     if ($p.ExitCode -ne 0) { exit 1 }
 
     $msg = "$AppName has been removed."
-    if (Test-Path $SettingsDir) {
-        if ((Show-Msg "$msg`n`nAlso delete your settings?`n$SettingsDir" 'YesNo' 'Question') -eq 'Yes') {
+    $kept = @($SettingsDir, (Join-Path $BrowserDir 'laps') | Where-Object { Test-Path $_ })
+    if ($kept) {
+        if ((Show-Msg "$msg`n`nAlso delete your settings and saved laps?`n$($kept -join "`n")" 'YesNo' 'Question') -eq 'Yes') {
             Remove-Item -Path $SettingsDir, $BrowserDir -Recurse -Force -ErrorAction SilentlyContinue
+        } else {
+            Remove-Item -Path (Join-Path $BrowserDir 'WebView2') -Recurse -Force -ErrorAction SilentlyContinue
         }
     } else {
         Remove-Item -Path $BrowserDir -Recurse -Force -ErrorAction SilentlyContinue

@@ -16,6 +16,7 @@
     <ClCompile Include="Overlay.cpp" />
     <ClCompile Include="OverlayDebug.cpp" />
     <ClCompile Include="VrPublisher.cpp" />
+    <ClCompile Include="ReferenceLap.cpp" />
     <ClCompile Include="TeamTelemetry.cpp" />
     <ClCompile Include="ControlPanel.cpp" />
     <ClCompile Include="PanelMessages.cpp" />
@@ -45,6 +46,9 @@
     <ClInclude Include="TeamTelemetry.h" />
     <ClInclude Include="ControlPanel.h" />
     <ClInclude Include="PanelMessages.h" />
+    <ClInclude Include="LapTrace.h" />
+    <ClInclude Include="ReferenceLap.h" />
+    <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />
     <ClInclude Include="webview2\WebView2.h" />
     <ClInclude Include="VrPublisher.h" />

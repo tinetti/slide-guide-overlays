@@ -1,0 +1,87 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 3 (phase number, twice), Telemetry Rows, 2026-12-25, Reference lap —
+  then deletes the example entry and appends real ones inside <main class="doc-content">
+      <section class="note-entry">
+        <h3>LapRecorder — the same data seen twice</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>A sample whose time hasn't moved would break continuity and drop nearly every lap.</dd>
+          <dt>Decision</dt>
+          <dd><code>LapRecorder::add()</code> ignores a sample with the same time as the one before, so it is unit tested.</dd>
+          <dt>Alternative</dt>
+          <dd>Skipping it in <code>laps_tick()</code>, which the tests can't run.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Files — LapStore</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec wants the best and saved rules in functions that take the folder, track and car.</dd>
+          <dt>Decision</dt>
+          <dd>A small class, <code>LapStore</code>, holds both laps. It also refuses a lap from another track and sets the car.</dd>
+          <dt>Alternative</dt>
+          <dd>Free functions with the same five parameters each.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Reference row — noticing another lap</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Neither the pointer nor the time shows that the reference was replaced.</dd>
+          <dt>Decision</dt>
+          <dd><code>laps_version()</code> goes up on every change of the reference. The history restarts only while the row shows real data; doing it always emptied the sample curves in Move &amp; resize on every frame (the smoke test covers this).</dd>
+          <dt>Alternative</dt>
+          <dd>Comparing the lap's driver and time.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Menu — "My best lap" without one</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Not specified: a teammate's lap can be saved before the user finishes one.</dd>
+          <dt>Decision</dt>
+          <dd>The entry stays, as "My best lap (none yet)", because it removes the saved lap.</dd>
+          <dt>Alternative</dt>
+          <dd>Hiding it.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Lap time — ties</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>107.25 is exactly between two tenths and the spec gives no result.</dd>
+          <dt>Decision</dt>
+          <dd><code>lround()</code> on tenths: 1:47.3.</dd>
+          <dt>Alternative</dt>
+          <dd><code>printf</code> rounding, which depends on the runtime.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Window — text and height</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>A bare "My best lap 1:47.2" under the places doesn't say what it is, and the extra line no longer fit.</dd>
+          <dt>Decision</dt>
+          <dd>The line reads "Reference lap: My best lap 1:47.2", and <code>HEIGHT</code> went from 800 to 824.</dd>
+          <dt>Alternative</dt>
+          <dd>A smaller plot at the top.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke tests — laps folder</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Every simulated session now completes laps.</dd>
+          <dt>Decision</dt>
+          <dd>Every config used with <code>FakeSim</code> has <code>laps_folder</code> set to the run's own folder.</dd>
+          <dt>Alternative</dt>
+          <dd>Only in the reference case, which would let the others write to the real folder.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

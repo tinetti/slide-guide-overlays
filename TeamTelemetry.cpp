@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <set>
+#include <stdexcept>
 #include "TeamTelemetry.h"
 #include "Config.h"
 #include "iracing.h"
@@ -54,10 +55,10 @@ static std::string encodeBody( const Packet& p, size_t nvars )
     o["driving"] = picojson::value( p.driving );
 
     picojson::object slip, geom, vars;
-    slip["VelocityX"] = num( p.slip.vx );
-    slip["VelocityY"] = num( p.slip.vy );
-    slip["YawRate"] = num( p.slip.yawRate );
-    slip["SteeringWheelAngle"] = num( p.slip.steer );
+    slip["VelocityX"] = num( p.data.slip.vx );
+    slip["VelocityY"] = num( p.data.slip.vy );
+    slip["YawRate"] = num( p.data.slip.yawRate );
+    slip["SteeringWheelAngle"] = num( p.data.slip.steer );
     geom["cg_to_front_axle_m"] = num( p.geom.cgToFront );
     geom["cg_to_rear_axle_m"] = num( p.geom.cgToRear );
     geom["steering_ratio"] = num( p.geom.steeringRatio );
@@ -66,6 +67,26 @@ static std::string encodeBody( const Packet& p, size_t nvars )
     o["slip"] = picojson::value( slip );
     o["geom"] = picojson::value( geom );
     o["vars"] = picojson::value( vars );
+    if( p.driving && p.data.extra )
+    {
+        picojson::object inputs;
+        inputs["throttle"] = num( p.data.throttle );
+        inputs["brake"] = num( p.data.brake );
+        inputs["lat"] = num( p.data.lat );
+        inputs["lon"] = num( p.data.lon );
+        if( std::isfinite( p.data.delta ) )
+            inputs["delta"] = num( p.data.delta );
+        o["inputs"] = picojson::value( inputs );
+    }
+    if( p.driving && p.lap.valid )
+    {
+        picojson::object lap;
+        lap["pct"] = num( p.lap.pct );
+        lap["track"] = picojson::value( p.lap.track );
+        lap["last"] = num( p.lap.lastLap );
+        lap["pit"] = picojson::value( p.lap.onPit );
+        o["lap"] = picojson::value( lap );
+    }
     const char* prev = picojson::fractional_format();
     picojson::fractional_format() = "%.9g";  // round-trips any float; config.json keeps its 2 decimals
     const std::string body = picojson::value( o ).serialize();
@@ -121,6 +142,16 @@ static bool getNum( const picojson::object& o, const char* k, float& out )
     return true;
 }
 
+// Also false for a number that doesn't fit in a float
+static bool getFinite( const picojson::object& o, const char* k, float& out )
+{
+    float f;
+    if( !getNum( o, k, f ) || !std::isfinite( f ) )
+        return false;
+    out = f;
+    return true;
+}
+
 static const picojson::object* getObj( const picojson::object& o, const char* k )
 {
     picojson::object::const_iterator it = o.find( k );
@@ -153,7 +184,14 @@ bool decodePacket( const uint8_t* buf, size_t len, const std::string& key, Packe
     std::string err;
     const char* first = (const char*)buf + TEAM_TAG_LEN;
     const char* last = (const char*)buf + len;
-    picojson::parse( v, first, last, &err );
+    try
+    {
+        picojson::parse( v, first, last, &err );
+    }
+    catch( const std::overflow_error& )  // picojson throws on numbers like 1e999
+    {
+        return false;
+    }
     if( !err.empty() || !v.is<picojson::object>() )
         return false;
     const picojson::object& o = v.get<picojson::object>();
@@ -189,16 +227,33 @@ bool decodePacket( const uint8_t* buf, size_t len, const std::string& key, Packe
         const picojson::object* slip = getObj( o, "slip" );
         const picojson::object* geom = getObj( o, "geom" );
         if( !slip || !geom ||
-            !getNum( *slip, "VelocityX", p.slip.vx ) || !getNum( *slip, "VelocityY", p.slip.vy ) ||
-            !getNum( *slip, "YawRate", p.slip.yawRate ) || !getNum( *slip, "SteeringWheelAngle", p.slip.steer ) ||
-            !getNum( *geom, "cg_to_front_axle_m", p.geom.cgToFront ) || !getNum( *geom, "cg_to_rear_axle_m", p.geom.cgToRear ) ||
-            !getNum( *geom, "steering_ratio", p.geom.steeringRatio ) )
+            !getFinite( *slip, "VelocityX", p.data.slip.vx ) || !getFinite( *slip, "VelocityY", p.data.slip.vy ) ||
+            !getFinite( *slip, "YawRate", p.data.slip.yawRate ) || !getFinite( *slip, "SteeringWheelAngle", p.data.slip.steer ) ||
+            !getFinite( *geom, "cg_to_front_axle_m", p.geom.cgToFront ) || !getFinite( *geom, "cg_to_rear_axle_m", p.geom.cgToRear ) ||
+            !getFinite( *geom, "steering_ratio", p.geom.steeringRatio ) )
             return false;
 
         if( const picojson::object* vars = getObj( o, "vars" ) )
             for( const auto& kv : *vars )
                 if( kv.second.is<double>() )
                     p.vars.push_back( std::make_pair( kv.first, kv.second.get<double>() ) );
+
+        if( const picojson::object* inputs = getObj( o, "inputs" ) )
+        {
+            p.data.extra = getFinite( *inputs, "throttle", p.data.throttle ) && getFinite( *inputs, "brake", p.data.brake ) &&
+                           getFinite( *inputs, "lat", p.data.lat ) && getFinite( *inputs, "lon", p.data.lon );
+            getFinite( *inputs, "delta", p.data.delta );
+        }
+
+        if( const picojson::object* lap = getObj( o, "lap" ) )
+        {
+            const picojson::object::const_iterator track = lap->find( "track" );
+            const picojson::object::const_iterator pit = lap->find( "pit" );
+            float lastLap = 0;
+            getFinite( *lap, "last", lastLap );
+            if( getNum( *lap, "pct", d ) && track != lap->end() && track->second.is<std::string>() )
+                p.lap = makeLapPos( d, track->second.get<std::string>(), lastLap, pit != lap->end() && pit->second.is<bool>() && pit->second.get<bool>() );
+        }
     }
 
     out = p;
@@ -222,6 +277,17 @@ bool peerAccept( PeerTable& peers, const Packet& p, double now )
     Peer& peer = peers[p.name];
     peer.last = p;
     peer.lastSeen = now;
+    if( p.driving && p.lap.valid )
+    {
+        if( peer.traceTrack != p.lap.track )
+            peer.trace.clear();
+        peer.traceTrack = p.lap.track;
+        peer.trace.add( p.lap.pct, p.data, p.ts / 1e6 );
+    }
+    if( p.driving )
+        peer.recorder.add( p.lap, p.data, p.geom, p.ts / 1e6 );
+    else
+        peer.recorder.interrupt();
     return true;
 }
 
@@ -287,6 +353,26 @@ const Peer* peerByName( const PeerTable& peers, const Peer& self, const std::str
     return isDriving( *p, now ) ? p : NULL;
 }
 
+RowSource rowSource( const Peer* p, const LapPos& mine, bool linedUp, RowData& data, SlipGeom& geom )
+{
+    if( !p )
+        return RowSource::None;
+    data = p->last.data;
+    geom = p->last.geom;
+    if( !linedUp )
+        return RowSource::Live;
+    if( !p->last.lap.valid )
+        return data.extra ? RowSource::LiveNoSpot : RowSource::LiveOldVersion;
+    if( !mine.valid || mine.onPit )  // in the pit stall the position doesn't change, which would freeze the row
+        return RowSource::LiveNoSpot;
+    if( mine.track != p->last.lap.track )
+        return RowSource::LiveOtherTrack;
+    if( p->trace.at( mine.pct, data ) )
+        return RowSource::LinedUp;
+    data = RowData();
+    return RowSource::NotHereYet;
+}
+
 SlipInputs sampleSlipInputs( double t )
 {
     SlipInputs in;
@@ -295,6 +381,19 @@ SlipInputs sampleSlipInputs( double t )
     in.yawRate = (float)( 0.5 * sin( 0.8 * t ) );
     in.steer = (float)( 0.8 * sin( 0.5 * t + 1.0 ) );
     return in;
+}
+
+RowData sampleRowData( double t )
+{
+    RowData d;
+    d.slip = sampleSlipInputs( t );
+    d.extra = true;
+    d.throttle = (float)( 0.5 + 0.4 * sin( 0.7 * t ) );
+    d.brake = (float)( 0.5 - 0.4 * sin( 0.7 * t + 0.5 ) );
+    d.lat = (float)( 15.0 * sin( 0.8 * t ) );
+    d.lon = (float)( 10.0 * sin( 0.7 * t + 0.3 ) );
+    d.delta = (float)( 1.2 * sin( 0.4 * t ) );
+    return d;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -510,6 +609,31 @@ static void receive( double now )
     }
 }
 
+bool localRowData( RowData& out )
+{
+    if( !ir_IsOnTrack.getBool() || !ir_IsOnTrackCar.getBool() )  // both, like ir_tick()
+        return false;
+
+    out.slip.vx = ir_VelocityX.getFloat();                  // Forward velocity at CG (m/s)
+    out.slip.vy = ir_VelocityY.getFloat();                  // Lateral velocity at CG (m/s)
+    out.slip.yawRate = ir_YawRate.getFloat();               // Yaw rate (rad/s)
+    out.slip.steer = ir_SteeringWheelAngle.getFloat();      // Steering wheel angle (rad)
+    out.extra = true;
+    out.throttle = ir_Throttle.getFloat();
+    out.brake = ir_Brake.getFloat();
+    out.lat = ir_LatAccel.getFloat();
+    out.lon = ir_LongAccel.getFloat();
+    out.delta = ir_LapDeltaToBestLap_OK.getBool() ? ir_LapDeltaToBestLap.getFloat() : NAN;
+    return true;
+}
+
+LapPos team_myLapPos()
+{
+    if( !ir_LapDistPct.isValid() )  // or it would read as 0, the start line
+        return LapPos();
+    return makeLapPos( ir_LapDistPct.getFloat(), ir_session.trackName, ir_LapLastLapTime.getFloat(), ir_OnPitRoad.getBool() );
+}
+
 static void sendPacket( bool driving )
 {
     if( !g_resolved || g_myName.empty() )
@@ -523,10 +647,8 @@ static void sendPacket( bool driving )
     p.geom = readSlipGeom( "OverlaySlipAngleFrontRear" );  // this PC's tuning for the car being driven
     if( driving )
     {
-        p.slip.vx = ir_VelocityX.getFloat();
-        p.slip.vy = ir_VelocityY.getFloat();
-        p.slip.yawRate = ir_YawRate.getFloat();
-        p.slip.steer = ir_SteeringWheelAngle.getFloat();
+        localRowData( p.data );
+        p.lap = team_myLapPos();
 
         for( TeamVar& v : g_vars )
         {
@@ -642,14 +764,21 @@ void team_tick( ConnectionStatus status )
     printStats( driving, now );
 }
 
-bool team_driver( const std::string& name, SlipInputs& in, SlipGeom& geom )
+RowSource team_row( const std::string& name, const LapPos& mine, bool linedUp, RowData& data, SlipGeom& geom )
 {
-    const Peer* p = peerByName( g_peers, g_self, g_myName, name, nowSec() );
-    if( !p )
-        return false;
-    in = p->last.slip;
-    geom = p->last.geom;
-    return true;
+    return rowSource( peerByName( g_peers, g_self, g_myName, name, nowSec() ), mine, linedUp && name != g_myName, data, geom );
+}
+
+std::vector<std::pair<std::string,const Lap*>> team_lastLaps( const std::string& track )
+{
+    std::vector<std::pair<std::string,const Lap*>> laps;
+    for( const auto& kv : g_peers )
+    {
+        const Lap* lap = kv.second.recorder.last();
+        if( lap && lap->track == track && kv.first != g_myName )
+            laps.push_back( std::make_pair( kv.first, lap ) );
+    }
+    return laps;
 }
 
 std::vector<std::string> team_names()

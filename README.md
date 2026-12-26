@@ -37,15 +37,37 @@ To use this fork, you'll need to build from source (see "Building from source" b
 
 Shows the front and rear axle slip angles separately, so you can see which end of the car is sliding more (understeer vs. oversteer). Toggle it with shift-ctrl-s. Make the graph scroll faster or slower with shift-ctrl-] and shift-ctrl-[. The car geometry (CG-to-axle distances, steering ratio) is configurable per car; see [SLIP_ANGLE_FRONT_REAR.md](SLIP_ANGLE_FRONT_REAR.md) for the math and tuning guide.
 
-#### Stacking teammates
+#### More graphs around it
 
-If team sharing is set up, your teammates' graphs can be shown above or below your own, each drawn with that teammate's car geometry. Click the three lines in the lower left corner of your own graph and choose Off, Above or Below for each teammate, or make the same choice under "Teammates" in the Slide Guide window, which also works before you're on track. The choices are saved, and the rows move, resize and appear in VR together with your own graph. The menu itself can't be used inside the headset.
+There are four places around your own slip graph: two above it and two below. Each is off, or shows one graph for one driver. Click the three lines in the lower left corner of your own graph and choose a place, a driver and a graph, or make the same choices under "Graphs" in the Slide Guide window, which also works before you're on track. The choices are saved, and the rows move, resize and appear in VR together with your own graph. The menu itself can't be used inside the headset.
 
-- The list has every teammate heard from since you started the app, everyone who is stacked now, and yourself: "my relayed data" is your own graph as the team receives it, to check your connection.
-- Your own graph keeps its place and size; the overlay grows around it. If your graph is near the top of the screen, a teammate stacked above it can end up partly or completely off the screen. The overlay doesn't move by itself: choose Below, or drag it down.
-- A teammate who isn't driving keeps the row, with a dimmed name and a flat line.
-- While someone is stacked, the overlay stays up when you leave the car, as long as iRacing is running, so you can watch a teammate's stint.
-- This replaces the separate Teammate overlay of earlier versions. If you used it, you have to choose your teammates once, because its setting isn't carried over.
+| Graph | Shows |
+| --- | --- |
+| Slip angle | The same graph as your own, with that driver's car geometry |
+| Inputs | Throttle (green), brake (red, filled) and steering (white) in one graph |
+| Throttle, Brake | 0 to 100% |
+| Steering | 180 degrees each way; turning left goes up |
+| Speed | 0 to 200 mph, or 0 to 320 km/h if iRacing is set to metric |
+| G-forces | 3 G each way: sideways (orange) and forward (blue) |
+| Lap delta | 2 seconds each way against that driver's **own** best lap; faster goes up |
+| Yaw rate | 60 degrees per second each way |
+
+- The drivers are you, every teammate heard from since you started the app, everyone in a place now, "My relayed data": your own data as the team receives it, to check your connection, and the reference lap (see below). Your own graphs ("Me") and the reference lap need no team sharing.
+- **Lined up:** a teammate's row shows what they did at the spot on track where you are now, the last time they passed it, so both graphs show the same corner above each other. It is on to begin with. Switch it off per place, in the overlay's menu or the Slide Guide window, to see what they are doing right now. "My relayed data" is always live.
+- When a row can't be lined up, its label says so. "(live)": you are on pit road or out of the car, or iRacing gives no position. "(live, other track)": the teammate is on another track or layout. "(live, needs the new version)": the teammate has to update this app. "(not here yet)", with a flat line: they haven't been at this spot since you started the app.
+- Your own slip graph keeps its place and size; the overlay grows around it. If it is near the top of the screen, a row above it can end up partly or completely off the screen. The overlay doesn't move by itself: use the places below, or drag it down.
+- A teammate who isn't driving keeps the row, with a dimmed label and a flat line. A teammate on an older version of this app only has slip angle, steering, speed and yaw rate; the label of the other graphs says so.
+- While a place shows a teammate, the overlay stays up when you leave the car, as long as iRacing is running, so you can watch their stint.
+- Teammates stacked in an earlier version are carried over once, as slip angle graphs. There are four places, so of a longer stack the rest is left out.
+
+#### The reference lap
+
+Choose "Reference lap" as the driver of a place to compare with a whole lap, also when you drive alone. Its row shows what was done on that lap at the spot on track where you are now, for any of the graphs, and you can use it in several places at once. The label says whose lap it is and its time.
+
+- To begin with it is your best lap for this track, layout and car. The app records your laps while it runs, so there is none until you finish your first one: from the start line to the start line, without a reset, a tow or the pits, and with a time from iRacing. Going off track doesn't rule a lap out. A faster lap replaces it.
+- To compare with another lap, click the three lines on the overlay and open "Reference lap" at the bottom of the menu. "Use my last lap" and "Use Pauly's last lap" save that lap, and it stays the reference until you save another one. "My best lap" deletes the saved lap and goes back to your best. Your best lap is kept all along.
+- A teammate's lap is offered once they have driven a complete lap on this track while you were both running the app. They need an up-to-date version of this app.
+- Laps are kept in `%LOCALAPPDATA%\SlideGuideOverlays\laps`, at most two files per track and car. To use another folder, set `laps_folder` under `General` in config.json to its full path. Don't put it inside the settings folder: every lap would reload the settings.
 
 ---
 
@@ -53,7 +75,7 @@ If team sharing is set up, your teammates' graphs can be shown above or below yo
 
 The app does not require installation. Just copy `slide-guide-overlays.exe` and `WebView2Loader.dll` to the same folder of your choice. Make sure the folder is not write protected, as the application will attempt to save its configuration file in the working directory.
 
-To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. The Slide Guide window opens. It says whether iRacing is running and which teammate is driving, and has a switch for the overlay, the choices for stacking teammates, a "Move & resize" button, and settings for VR, scroll speed and the name your teammates see. Closing the window only hides it: the overlays keep running, and the Slide Guide icon near the clock opens it again. To quit, click "Exit Slide Guide" in the window, right-click the icon and choose Exit, or press ctrl-shift-w. Messages go to `%TEMP%\slide-guide-overlays.log`. Once you're in the car in iRacing, the overlays should show up, and you can configure things to your liking. We recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but this hasn't been extensively tested.
+To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. The Slide Guide window opens. It says whether iRacing is running and which teammate is driving, and has a switch for the overlay, the choices for the graphs around your own, a "Move & resize" button, and settings for VR, scroll speed and the name your teammates see. Closing the window only hides it: the overlays keep running, and the Slide Guide icon near the clock opens it again. To quit, click "Exit Slide Guide" in the window, right-click the icon and choose Exit, or press ctrl-shift-w. Messages go to `%TEMP%\slide-guide-overlays.log`. Once you're in the car in iRacing, the overlays should show up, and you can configure things to your liking. We recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but this hasn't been extensively tested.
 
 ---
 
@@ -63,7 +85,7 @@ To place and resize the overlays, click "Move & resize" in the Slide Guide windo
 
 The overlay can be switched on and off at runtime in the Slide Guide window or with shift-ctrl-s. All hotkeys are configurable.
 
-The window also has "Show in VR headset", "Scroll speed" (for your own graph and any stacked teammates, like the scroll hotkeys) and "Your name for teammates" (leave it empty to use your iRacing name).
+The window also has "Show in VR headset", "Scroll speed" (for all graphs, like the scroll hotkeys) and "Your name for teammates" (leave it empty to use your iRacing name).
 
 Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that the application created and experiment by editing the (hopefully mostly self-explanatory) parameters. You can do that while the app is running -- the changes will take effect immediately whenever the file is saved.
 

@@ -27,21 +27,23 @@ SOFTWARE.
 #include "Overlay.h"
 #include "Config.h"
 #include "iracing.h"
+#include "ReferenceLap.h"
+#include "Rows.h"
 #include "StackLayout.h"
 #include "TeamTelemetry.h"
 #include "PanelMessages.h"
 #include "ControlPanel.h"
 #include <cmath>
 #include <algorithm>
+#include <array>
 #include <functional>
-#include <map>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
 
-// The user's own graph (the main row), with an equally large row for each stacked teammate above and below
-// it. The saved position and size are the main row's (StackLayout.h).
+// The user's own graph (the main row), with an equally large row for each place above and below it that is
+// on (Rows.h). The saved position and size are the main row's (StackLayout.h).
 class OverlaySlipAngleFrontRear : public Overlay
 {
 public:
@@ -51,12 +53,13 @@ public:
     {
     }
 
-    // Reads the config, because this is asked before onConfigChanged() and while the overlay is disabled
+    // To watch teammates. Reads the config, because this is asked before onConfigChanged() and while the overlay is disabled.
     virtual bool canEnableWhileNotDriving() const
     {
-        int above, below;
-        getStack(above, below);
-        return above + below > 0;
+        for( const Place& p : readPlaces() )
+            if( p.who == "mate" )
+                return true;
+        return false;
     }
 
     virtual bool isButton( int x, int y ) const
@@ -66,7 +69,7 @@ public:
         return PtInRect( &r, p ) != FALSE;
     }
 
-    // The menu to stack teammates
+    // The menu to choose what each place shows, and the reference lap
     virtual void onButton( bool down )
     {
         if( down )
@@ -75,60 +78,119 @@ public:
             return;
         m_buttonPressed = false;
 
-        std::vector<StackMenuItem> items;
-        for( const StackEntry& e : stackEntries( team_names(), g_cfg.getStringMap( "StackedTeammates" ), team_myName() ) )
-            items.push_back( { e.name, e.me ? "Stack my relayed data" : "Stack " + e.name, e.pos } );
-        if( items.empty() )
-            items.push_back( { "", team_isSetUp() ? "No teammates heard from yet" : "Team sharing isn't set up on this PC", "" } );
-        panel_showStackMenu( items );
+        const std::array<Place,4> places = readPlaces();
+        const std::vector<std::string> names = team_names();
+        const std::string myName = team_myName();
+        const std::vector<DriverEntry> drivers = driverEntries( names, places, myName );
+        const bool heard = heardFromMate( names, myName );
+
+        static const char* const LABELS[4] = { "Top row", "Above my graph", "Below my graph", "Bottom row" };
+        std::vector<MenuEntry> menu;
+        for( size_t i = 0; i < places.size(); ++i )
+        {
+            MenuEntry place;
+            place.label = LABELS[i];
+            place.children.push_back( choice( "Off", PLACE_IDS[i], Place(), places[i] ) );
+            for( const DriverEntry& d : drivers )
+            {
+                MenuEntry driver;
+                driver.label = d.label;
+                for( const Graph& g : GRAPHS )
+                    driver.children.push_back( choice( g.label, PLACE_IDS[i], { g.id, d.who, d.name }, places[i] ) );
+                place.children.push_back( driver );
+            }
+            if( !team_isSetUp() || !heard )
+            {
+                MenuEntry note;
+                note.label = team_isSetUp() ? "No teammates heard from yet" : "Team sharing isn't set up on this PC";
+                place.children.push_back( note );
+            }
+            if( canLineUp( places[i], myName ) )
+            {
+                MenuEntry linedUp;
+                linedUp.label = "Lined up";
+                linedUp.command = lineUpCommandJson( PLACE_IDS[i], !places[i].linedUp );
+                linedUp.checked = places[i].linedUp;
+                linedUp.separatorBefore = true;
+                place.children.push_back( linedUp );
+            }
+            menu.push_back( place );
+        }
+        menu.push_back( referenceMenu() );
+        panel_showStackMenu( menu );
+    }
+
+    // What the config says. Invalid places are off.
+    static std::array<Place,4> readPlaces()
+    {
+        std::array<Place,4> places;
+        for( size_t i = 0; i < places.size(); ++i )
+            places[i] = placeFromConfig( g_cfg.getStringMap( std::string( "Place_" ) + PLACE_IDS[i] ) );
+        return places;
     }
 
 protected:
 
-    // Lower left corner of the main row. From the same names as onUpdate().
+    // Lower left corner of the main row. From the same places as onUpdate().
     RECT buttonRect() const
     {
-        const RowRect row = stackRow( { 0, 0, m_width, m_height }, (int)m_aboveNames.size(), (int)m_belowNames.size() );
+        int above, below;
+        countRows( m_places, above, below );
+        const RowRect row = stackRow( { 0, 0, m_width, m_height }, above, below );
         const LONG bottom = row.y + row.h - 5;
         return { 5, bottom - 28, 33, bottom };
     }
 
-    // Inputs for the next sample. Returns false when there are none (a neutral sample is drawn, or
-    // made-up driving while the overlay is being placed).
-    bool readInputs( SlipInputs& in, SlipGeom& geom )
+    static MenuEntry choice( const std::string& label, const char* id, const Place& p, const Place& current )
     {
-        if( !ir_IsOnTrack.getBool() || !ir_IsOnTrackCar.getBool() )  // both, like ir_tick()
-            return false;
-
-        in.vx = ir_VelocityX.getFloat();        // Forward velocity at CG (m/s)
-        in.vy = ir_VelocityY.getFloat();        // Lateral velocity at CG (m/s)
-        in.yawRate = ir_YawRate.getFloat();     // Yaw rate (rad/s)
-        in.steer = ir_SteeringWheelAngle.getFloat(); // Steering wheel angle (rad)
-
-        // Car geometry (configurable, with reasonable defaults); can be tuned per car for accuracy
-        geom = readSlipGeom( m_name );
-        return true;
+        MenuEntry e;
+        e.label = label;
+        e.command = placeCommandJson( id, p );
+        e.checked = p == current;
+        e.radio = true;
+        return e;
     }
 
-    // Teammates saved as "above" or "below", in name order
-    std::vector<std::string> stackedNames( const char* side ) const
+    // Which lap is the reference
+    static MenuEntry referenceMenu()
     {
-        std::vector<std::string> names;
-        for( const auto& kv : g_cfg.getStringMap( "StackedTeammates" ) )
-            if( kv.second == side )
-                names.push_back( kv.first );
-        return names;
+        MenuEntry menu;
+        menu.label = "Reference lap";
+        menu.separatorBefore = true;
+        const auto add = [&]( const std::string& label, const Lap* lap, const std::string& command ) -> MenuEntry&
+        {
+            MenuEntry e;
+            e.label = label + " (" + ( lap ? lapTimeText( lap->time ) : "none yet" ) + ")";
+            e.command = command;
+            menu.children.push_back( e );
+            return menu.children.back();
+        };
+
+        if( laps_isSaved() )
+        {
+            MenuEntry saved;
+            saved.label = laps_referenceLabel();
+            saved.checked = true;
+            menu.children.push_back( saved );
+        }
+        MenuEntry& best = add( "My best lap", laps_best(), useLapCommandJson( "best" ) );
+        best.checked = !laps_isSaved();
+        best.radio = true;
+        if( laps_last() )
+            add( "Use my last lap", laps_last(), useLapCommandJson( "mine" ) );
+        for( const auto& kv : team_lastLaps( ir_session.trackName ) )
+            add( "Use " + kv.first + "'s last lap", kv.second, useLapCommandJson( "teammate", kv.first ) );
+        return menu;
     }
 
     virtual void getStack( int& above, int& below ) const
     {
-        above = (int)stackedNames( "above" ).size();
-        below = (int)stackedNames( "below" ).size();
+        countRows( readPlaces(), above, below );
     }
 
-    // Network icon (three linked nodes) and whose data this is, so it can't be mistaken for the user's own.
-    // Returns the height used.
-    float drawNetworkHeader( IDWriteTextFormat* fmt, const std::string& label, float opacity )
+    // What this row shows, for teammates after a network icon (three linked nodes), so it can't be mistaken
+    // for the user's own. Returns the height used.
+    float drawRowHeader( IDWriteTextFormat* fmt, const std::string& label, float opacity, bool network )
     {
         // On one line, with the background as wide as the name needs
         wchar_t text[256];
@@ -141,18 +203,22 @@ protected:
             layout->GetMetrics( &metrics );
         }
 
+        const float textX = network ? 40.0f : 15.0f;
         m_brush->SetColor( COLOR_TEXT_BACKGROUND );
-        m_renderTarget->FillRectangle( D2D1::RectF( 5, 5, std::max( 255.0f, 45 + metrics.width ), 33 ), m_brush.Get() );
+        m_renderTarget->FillRectangle( D2D1::RectF( 5, 5, std::max( 255.0f, textX + 5 + metrics.width ), 33 ), m_brush.Get() );
 
         m_brush->SetColor( float4(1, 1, 1, opacity) );
-        const float2 top(19, 12), left(12, 26), right(26, 26);
-        m_renderTarget->DrawLine( top, left, m_brush.Get(), 1.5f );
-        m_renderTarget->DrawLine( top, right, m_brush.Get(), 1.5f );
-        for( const float2& node : { top, left, right } )
-            m_renderTarget->FillEllipse( D2D1::Ellipse( node, 3.5f, 3.5f ), m_brush.Get() );
+        if( network )
+        {
+            const float2 top(19, 12), left(12, 26), right(26, 26);
+            m_renderTarget->DrawLine( top, left, m_brush.Get(), 1.5f );
+            m_renderTarget->DrawLine( top, right, m_brush.Get(), 1.5f );
+            for( const float2& node : { top, left, right } )
+                m_renderTarget->FillEllipse( D2D1::Ellipse( node, 3.5f, 3.5f ), m_brush.Get() );
+        }
 
         if( layout )
-            m_renderTarget->DrawTextLayout( float2(40, 9), layout.Get(), m_brush.Get() );
+            m_renderTarget->DrawTextLayout( float2(textX, 9), layout.Get(), m_brush.Get() );
         return 28.0f;
     }
 
@@ -168,6 +234,10 @@ protected:
     float4 COLOR_OVERSTEER = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
     float4 COLOR_UNDERSTEER_FILL = float4(1.0f, 0.5f, 0.0f, 0.4f); // Orange fill
     float4 COLOR_OVERSTEER_FILL = float4(0.2f, 0.5f, 1.0f, 0.4f);  // Blue fill
+    float4 COLOR_THROTTLE = float4(0.38f, 0.91f, 0.31f, 0.9f);   // Green
+    float4 COLOR_BRAKE = float4(0.93f, 0.03f, 0.13f, 0.9f);      // Red
+    float4 COLOR_BRAKE_FILL = float4(0.93f, 0.03f, 0.13f, 0.3f); // Red fill
+    float4 COLOR_STEERING = float4(1.0f, 1.0f, 1.0f, 0.6f);      // White
 
     virtual float2 getDefaultSize()
     {
@@ -188,18 +258,15 @@ protected:
         const int n = std::max(2, (int)ceilf(float(m_width - 1) / m_scrollSpeed) + 1);
         resizeHistory(m_trace, n);
 
-        m_aboveNames = stackedNames("above");
-        m_belowNames = stackedNames("below");
-        std::map<std::string, Trace> traces;  // without the names that are no longer stacked
-        for (const std::vector<std::string>* names : { &m_aboveNames, &m_belowNames })
+        const std::array<Place, 4> places = readPlaces();
+        for (size_t i = 0; i < places.size(); ++i)
         {
-            for (const std::string& name : *names)
-            {
-                traces[name] = m_mateTraces[name];
-                resizeHistory(traces[name], n);
-            }
+            if (!(places[i] == m_places[i]))
+                m_placeTraces[i] = Trace();  // never an old curve under a new label
+            if (!places[i].graph.empty())
+                resizeHistory(m_placeTraces[i], n);
         }
-        m_mateTraces.swap(traces);
+        m_places = places;
     }
 
 public:
@@ -216,9 +283,12 @@ protected:
         std::vector<float2> frontSlipVtx;
         std::vector<float2> rearSlipVtx;
         std::vector<float> balanceHistory; // Positive = understeer, negative = oversteer
+        std::array<std::vector<float>, 3> values; // The lines of the other graphs, like y above; NAN = no value
         float lastFrontSlip = 0.0f;
         float lastRearSlip = 0.0f;
         bool showingSample = false; // The history holds made-up driving
+        unsigned lapVersion = 0; // laps_version() of the reference lap in the history
+        bool linedUp = false; // The history is a teammate's at the user's spots, not what they did at the time
     };
 
     // Resize the sample history, keeping the newest samples (right side) and padding older ones with neutral values
@@ -229,6 +299,8 @@ protected:
 
         std::vector<float2> front(n), rear(n);
         std::vector<float> balance(n);
+        std::array<std::vector<float>, 3> values;
+        values.fill(std::vector<float>(n, NAN));
         const int oldN = (int)t.frontSlipVtx.size();
         for (int i = 0; i < n; ++i)
         {
@@ -237,31 +309,43 @@ protected:
             front[i] = float2(float(i), have ? t.frontSlipVtx[src].y : 1.0f); // 1.0 = bottom (0 degrees absolute)
             rear[i] = float2(float(i), have ? t.rearSlipVtx[src].y : 1.0f);
             balance[i] = have ? t.balanceHistory[src] : 0.0f;                // Neutral
+            for (size_t k = 0; have && k < values.size(); ++k)
+                values[k][i] = t.values[k][src];
         }
         t.frontSlipVtx.swap(front);
         t.rearSlipVtx.swap(rear);
         t.balanceHistory.swap(balance);
+        t.values.swap(values);
     }
 
     virtual void onUpdate()
     {
-        // From the names read in onConfigChanged(): a frame drawn while the window is being resized for a
-        // new stack still shows the old rows, squeezed or stretched
-        const int above = (int)m_aboveNames.size();
-        const int below = (int)m_belowNames.size();
+        // From the places read in onConfigChanged(): a frame drawn while the window is being resized for a
+        // new number of rows still shows the old ones, squeezed or stretched
+        int above, below;
+        countRows(m_places, above, below);
         const int rowH = stackRow({ 0, 0, m_width, m_height }, above, below).h;
+
+        if (!m_textFormat)
+            HRCHECK(m_dwriteFactory->CreateTextFormat(L"Consolas", NULL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL, 16.0f, L"en-us", &m_textFormat));
 
         m_renderTarget->BeginDraw();
 
-        SlipInputs in;
-        SlipGeom geom;
-        const bool live = readInputs(in, geom);
-        drawRow(m_trace, live, in, geom, above * rowH, rowH, "");
+        RowData mine;
+        const bool onTrack = localRowData(mine);
+        const LapPos spot = onTrack ? team_myLapPos() : LapPos();
+        const SlipGeom geom = readSlipGeom(m_name);  // can be tuned per car for accuracy
+        drawRow(m_trace, onTrack, mine.slip, geom, above * rowH, rowH, "", false);
 
-        for (int i = 0; i < above; ++i)
-            drawTeammateRow(m_aboveNames[i], i * rowH, rowH);
-        for (int i = 0; i < below; ++i)
-            drawTeammateRow(m_belowNames[i], (above + 1 + i) * rowH, rowH);
+        int row = 0;
+        for (size_t i = 0; i < m_places.size(); ++i)
+        {
+            if (i == 2)
+                row++;  // the main row
+            if (!m_places[i].graph.empty())
+                drawPlace(m_places[i], m_placeTraces[i], onTrack, mine, geom, spot, rowH * row++, rowH);
+        }
 
         m_brush->SetColor(g_cfg.getFloat4(m_name, "centerline_col", COLOR_CENTERLINE));
         for (int i = 1; i <= above + below; ++i)
@@ -286,28 +370,198 @@ protected:
         }
     }
 
-    void drawTeammateRow(const std::string& name, int top, int height)
+    // Why a row doesn't show what its driver did at the user's spot
+    static const char* sourceNote(RowSource source)
     {
-        SlipInputs in;
-        SlipGeom geom;
-        const bool live = team_driver(name, in, geom);
-        drawRow(m_mateTraces[name], live, in, geom, top, height, name == team_myName() ? name + " (relay)" : name);
+        return source == RowSource::NotHereYet     ? " (not here yet)"
+             : source == RowSource::LiveNoSpot     ? " (live)"
+             : source == RowSource::LiveOtherTrack ? " (live, other track)"
+             : source == RowSource::LiveOldVersion ? " (live, needs the new version)"
+             : "";
     }
 
-    // Adds a sample to the trace and draws the row. Without live data that is a neutral (0 degree) sample,
-    // or made-up driving while the overlay is being placed. An empty label means the main row.
-    void drawRow(Trace& t, bool live, SlipInputs in, SlipGeom geom, int top, int height, const std::string& label)
+    // `data`, `geom` and `spot` are the user's own
+    void drawPlace(const Place& p, Trace& t, bool live, RowData data, SlipGeom geom, const LapPos& spot, int top, int height)
+    {
+        const bool mate = p.who == "mate";
+        RowSource source = RowSource::Live;
+        if (mate)
+        {
+            source = team_row(p.name, spot, p.linedUp, data, geom);
+            live = source != RowSource::None;
+
+            // Never lined-up curves beside live ones. A short dropout keeps the history.
+            const bool linedUp = source == RowSource::LinedUp || source == RowSource::NotHereYet;
+            if (live && linedUp != t.linedUp)
+            {
+                restartHistory(t);
+                t.linedUp = linedUp;
+            }
+        }
+
+        // The reference lap at the user's spot, also on pit road. A resting car where it has no data.
+        const bool reference = p.who == "reference";
+        const Lap* lap = reference ? laps_reference() : NULL;
+        bool known = true;
+        if (reference)
+        {
+            known = lap && spot.valid && lap->trace.at(spot.pct, data);
+            if (!known)
+                data = RowData();
+            if (lap)
+                geom = lap->geom;
+            live = live && lap;
+            if (live && t.lapVersion != laps_version())  // never two laps in one curve
+            {
+                restartHistory(t);
+                t.lapVersion = laps_version();
+            }
+        }
+
+        std::string label = reference ? laps_referenceLabel() : !mate ? "Me" : p.name == team_myName() ? p.name + " (relay)" : p.name;
+        label += " - ";
+        if (reference && !lap)
+            label = "Reference lap: none yet";
+        else if (p.graph == "speed")
+            label += ir_DisplayUnits.getInt() == 0 ? "Speed 0-200 mph" : "Speed 0-320 km/h";
+        else if (p.graph == "g")
+            label += "G +/-3, side orange, forward blue";
+        else
+            label += graphLabel(p.graph);
+
+        if (source == RowSource::NotHereYet)
+            label += sourceNote(source);  // the sample is neutral, which says nothing about the teammate's version
+        else if (live && known && !data.extra && graphNeedsExtra(p.graph))
+        {
+            label += " (needs the new version)";
+            data = RowData();
+        }
+        else
+        {
+            label += sourceNote(source);
+            if (live && known && p.graph == "delta" && std::isnan(data.delta))
+                label += " (no best lap yet)";
+        }
+
+        if (p.graph == "slip")
+            drawRow(t, live, data.slip, geom, top, height, label, mate);
+        else
+            drawGraphRow(t, p.graph, live, data, top, height, label, mate);
+    }
+
+    // Empties the history, but keeps its length
+    void restartHistory(Trace& t)
+    {
+        const int n = std::max(1, (int)t.frontSlipVtx.size());
+        t = Trace();
+        resizeHistory(t, n);
+    }
+
+    // Never leave sample curves beside real data, and always leave room for a sample
+    void separateSamples(Trace& t, bool showSample)
+    {
+        if (showSample == t.showingSample && !t.frontSlipVtx.empty())
+            return;
+        restartHistory(t);
+        t.showingSample = showSample;
+    }
+
+    // Adds a sample to the trace and draws a row with any graph but slip angles. Without live data that is a
+    // resting car, or made-up driving while the overlay is being placed.
+    void drawGraphRow(Trace& t, const std::string& graph, bool live, RowData data, int top, int height, const std::string& label, bool network)
     {
         const float w = (float)m_width;
         const float h = (float)height;
 
-        // Make code below safe against indexing
-        if (t.frontSlipVtx.empty())
-            t.frontSlipVtx.resize(1);
-        if (t.rearSlipVtx.empty())
-            t.rearSlipVtx.resize(1);
-        if (t.balanceHistory.empty())
-            t.balanceHistory.resize(1);
+        const bool showSample = !live && m_uiEditEnabled;
+        if (!live)
+            data = showSample ? sampleRowData(GetTickCount64() / 1000.0) : RowData();
+        separateSamples(t, showSample);
+
+        float sample[3];
+        const int lines = graphValues(graph, data, sample);
+        for (int k = 0; k < lines; ++k)
+        {
+            std::vector<float>& v = t.values[k];
+            v.erase(v.begin());
+            v.push_back(1.0f - sample[k]);  // 0 = top
+        }
+
+        const float thickness = g_cfg.getFloat(m_name, "line_thickness", 2.0f);
+
+        // Everything below draws in row coordinates and can't leave the row
+        m_renderTarget->SetTransform(D2D1::Matrix3x2F::Translation(0, (float)top));
+        m_renderTarget->PushAxisAlignedClip(D2D1::RectF(0, 0, w, h), D2D1_ANTIALIAS_MODE_ALIASED);
+
+        if (graphHasCenter(graph))
+        {
+            m_brush->SetColor(g_cfg.getFloat4(m_name, "centerline_col", COLOR_CENTERLINE));
+            m_renderTarget->DrawLine(float2(0, 0.5f * h), float2(w, 0.5f * h), m_brush.Get(), 1.5f);
+        }
+
+        if (graph == "inputs")
+        {
+            m_brush->SetColor(COLOR_BRAKE_FILL);  // tells brake and throttle apart by more than color
+            m_renderTarget->FillGeometry(createValuePath(t.values[1], h, thickness, true).Get(), m_brush.Get());
+        }
+
+        const float4 colors[3] = {
+            graph == "inputs" || graph == "throttle" ? COLOR_THROTTLE : graph == "brake" ? COLOR_BRAKE : graph == "steering" ? COLOR_STEERING : COLOR_FRONT_SLIP,
+            graph == "inputs" ? COLOR_BRAKE : COLOR_REAR_SLIP,
+            COLOR_STEERING
+        };
+        for (int k = 0; k < lines; ++k)
+        {
+            m_brush->SetColor(colors[k]);
+            m_renderTarget->DrawGeometry(createValuePath(t.values[k], h, thickness, false).Get(), m_brush.Get(), thickness);
+        }
+
+        drawRowHeader(m_textFormat.Get(), label, live ? 0.9f : 0.4f, network);
+
+        m_renderTarget->PopAxisAlignedClip();
+        m_renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
+    }
+
+    // The line through the values, newest at the right edge and with a gap where there are none, or the area under it
+    Microsoft::WRL::ComPtr<ID2D1PathGeometry1> createValuePath(const std::vector<float>& values, float h, float thickness, bool fill)
+    {
+        const int newest = (int)values.size() - 1;
+        const auto coord = [&](int i, float y) {
+            return float2((float)m_width - 0.5f - (newest - i) * m_scrollSpeed, 0.5f * thickness + y * (h - thickness));
+        };
+
+        Microsoft::WRL::ComPtr<ID2D1PathGeometry1> path;
+        Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+        HRCHECK(m_d2dFactory->CreatePathGeometry(&path));
+        HRCHECK(path->Open(&sink));
+        bool open = false;
+        for (int i = 0; i <= newest + 1; ++i)
+        {
+            if (i > newest || std::isnan(values[i]))
+            {
+                if (open && fill)
+                    sink->AddLine(coord(i - 1, 1.0f));
+                if (open)
+                    sink->EndFigure(fill ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
+                open = false;
+                continue;
+            }
+            if (!open)
+                sink->BeginFigure(coord(i, fill ? 1.0f : values[i]), fill ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
+            if (open || fill)
+                sink->AddLine(coord(i, values[i]));
+            open = true;
+        }
+        HRCHECK(sink->Close());
+        return path;
+    }
+
+    // Adds a sample to the trace and draws the row. Without live data that is a neutral (0 degree) sample,
+    // or made-up driving while the overlay is being placed. An empty label means the main row.
+    void drawRow(Trace& t, bool live, SlipInputs in, SlipGeom geom, int top, int height, const std::string& label, bool network)
+    {
+        const float w = (float)m_width;
+        const float h = (float)height;
 
         const bool showSample = !live && m_uiEditEnabled;
         if (!live)
@@ -316,14 +570,7 @@ protected:
             geom = SlipGeom();
         }
 
-        // Never leave sample curves beside real data
-        if (showSample != t.showingSample)
-        {
-            const int n = (int)t.frontSlipVtx.size();
-            t = Trace();
-            t.showingSample = showSample;
-            resizeHistory(t, n);
-        }
+        separateSamples(t, showSample);
 
         float vx = in.vx;
         float vy = in.vy;
@@ -495,16 +742,8 @@ protected:
         m_brush->SetColor(g_cfg.getFloat4(m_name, "rear_slip_col", COLOR_REAR_SLIP));
         m_renderTarget->DrawGeometry(rearPath.Get(), m_brush.Get(), thickness);
 
-        Microsoft::WRL::ComPtr<IDWriteTextFormat> textFormat;
-        m_dwriteFactory->CreateTextFormat(
-            L"Consolas", NULL,
-            DWRITE_FONT_WEIGHT_BOLD,
-            DWRITE_FONT_STYLE_NORMAL,
-            DWRITE_FONT_STRETCH_NORMAL,
-            16.0f, L"en-us", &textFormat
-        );
         const float headerHeight = label.empty() ? 0.0f
-            : drawNetworkHeader(textFormat.Get(), label, live ? 0.9f : 0.4f);
+            : drawRowHeader(m_textFormat.Get(), label, live ? 0.9f : 0.4f, network);
 
         // Draw labels and values (compact upper left corner).
         // Not the old "show_current_values" key: existing config.json files have its former default (true) saved.
@@ -542,13 +781,13 @@ protected:
             char buf[64];
             sprintf(buf, "F: %+.1f° |%.1f°|", t.lastFrontSlip, fabs(t.lastFrontSlip));
             m_brush->SetColor(g_cfg.getFloat4(m_name, "front_slip_col", COLOR_FRONT_SLIP));
-            drawText(buf, textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
+            drawText(buf, m_textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
             textY += lineHeight;
 
             // Rear slip (green) - show with sign and absolute value
             sprintf(buf, "R: %+.1f° |%.1f°|", t.lastRearSlip, fabs(t.lastRearSlip));
             m_brush->SetColor(g_cfg.getFloat4(m_name, "rear_slip_col", COLOR_REAR_SLIP));
-            drawText(buf, textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
+            drawText(buf, m_textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
             textY += lineHeight;
 
             // Balance indicator
@@ -556,12 +795,12 @@ protected:
             {
                 textY += 5; // Small gap
                 m_brush->SetColor(balanceCol);
-                drawText(balanceStr, textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
+                drawText(balanceStr, m_textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
 
                 // Show balance value
                 textY += lineHeight;
                 sprintf(buf, "Δ: %.1f°", balance);
-                drawText(buf, textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
+                drawText(buf, m_textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
             }
         }
 
@@ -572,9 +811,9 @@ protected:
 protected:
 
     Trace m_trace; // The main row's
-    std::map<std::string, Trace> m_mateTraces;
-    std::vector<std::string> m_aboveNames; // Stacked teammates, top to bottom
-    std::vector<std::string> m_belowNames;
+    std::array<Place, 4> m_places; // As of onConfigChanged()
+    std::array<Trace, 4> m_placeTraces;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> m_textFormat;
     float m_scrollSpeed = DEFAULT_SCROLL_SPEED; // Pixels per frame
     bool m_buttonPressed = false;
 

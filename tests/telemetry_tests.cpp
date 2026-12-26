@@ -1,17 +1,23 @@
-// Assert-based tests for the team telemetry codec, the management window messages, the stack layout and
-// the config lists. Exit code 0 = all passed.
+// Assert-based tests for the team telemetry codec, the management window messages, the rows and their
+// layout, reference laps, and the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <windows.h>
+#include <array>
 #include <deque>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <string>
 #include <vector>
 #include "../Config.h"
+#include "../LapTrace.h"
 #include "../PanelMessages.h"
+#include "../ReferenceLap.h"
+#include "../Rows.h"
 #include "../StackLayout.h"
 #include "../TeamTelemetry.h"
 #include "../picojson.h"
@@ -49,7 +55,7 @@ static Packet sample()
     p.driving = true;
     p.seq = 42;
     p.ts = 123456789;
-    p.slip.vx = 41.25f; p.slip.vy = -0.75f; p.slip.yawRate = 0.5f; p.slip.steer = 0.25f;
+    p.data.slip.vx = 41.25f; p.data.slip.vy = -0.75f; p.data.slip.yawRate = 0.5f; p.data.slip.steer = 0.25f;
     p.geom.cgToFront = 1.25f; p.geom.cgToRear = 1.5f; p.geom.steeringRatio = 12.0f;
     return p;
 }
@@ -80,7 +86,7 @@ static void test_hmac_vector()
     Packet p;
     CHECK( decodePacket( dgram.data(), dgram.size(), keyStr, p ) );
     CHECK( p.name == "Jane Doe" && p.driving && !p.echo && p.seq == 42 && p.ts == 123456789 );
-    CHECK( p.slip.vx == 41.2f && p.slip.vy == -0.8f && p.slip.yawRate == 0.12f && p.slip.steer == 0.31f );
+    CHECK( p.data.slip.vx == 41.2f && p.data.slip.vy == -0.8f && p.data.slip.yawRate == 0.12f && p.data.slip.steer == 0.31f );
     CHECK( p.geom.cgToFront == 1.3f && p.geom.cgToRear == 1.4f && p.geom.steeringRatio == 14.0f );
     CHECK( p.vars.size() == 2 );
 }
@@ -101,7 +107,7 @@ static void test_roundtrip()
         Packet out;
         CHECK( decodeStr( d, KEY, out ) );
         CHECK( out.name == in.name && out.driving == in.driving && !out.echo && out.seq == in.seq && out.ts == in.ts );
-        CHECK( out.slip.vx == in.slip.vx && out.slip.vy == in.slip.vy && out.slip.yawRate == in.slip.yawRate && out.slip.steer == in.slip.steer );
+        CHECK( out.data.slip.vx == in.data.slip.vx && out.data.slip.vy == in.data.slip.vy && out.data.slip.yawRate == in.data.slip.yawRate && out.data.slip.steer == in.data.slip.steer );
         CHECK( out.geom.cgToFront == in.geom.cgToFront && out.geom.cgToRear == in.geom.cgToRear && out.geom.steeringRatio == in.geom.steeringRatio );
         CHECK( (int)out.vars.size() == nvars );
         for( const auto& v : out.vars )  // vars come back in key order, so match by name
@@ -238,7 +244,7 @@ static void test_echo_accept()
     {
         Packet p = sample();
         p.seq = seq;
-        p.slip.vx = (float)seq;
+        p.data.slip.vx = (float)seq;
         sent.push_back( p );
     }
     Peer self;
@@ -247,7 +253,7 @@ static void test_echo_accept()
 
     echo.seq = 2;                                           // echo 1 was lost
     CHECK( echoAccept( sent, echo, self, 10.0 ) );
-    CHECK( self.last.seq == 2 && self.last.slip.vx == 2.0f && self.last.driving && self.lastSeen == 10.0 );
+    CHECK( self.last.seq == 2 && self.last.data.slip.vx == 2.0f && self.last.driving && self.lastSeen == 10.0 );
     CHECK( sent.size() == 2 );
 
     echo.seq = 1;                                           // late
@@ -258,7 +264,7 @@ static void test_echo_accept()
 
     echo.seq = 4;
     CHECK( echoAccept( sent, echo, self, 10.2 ) );
-    CHECK( self.last.slip.vx == 4.0f && sent.empty() );
+    CHECK( self.last.data.slip.vx == 4.0f && sent.empty() );
     CHECK( !echoAccept( sent, echo, self, 10.3 ) );         // nothing outstanding
 }
 
@@ -266,13 +272,13 @@ static void test_precision_and_big_seq()
 {
     Packet in = sample();
     in.seq = 9007199254740991ULL;  // 2^53 - 1, the largest seq a JSON double carries exactly
-    in.slip.vx = 12.345678f; in.slip.yawRate = -0.0123456f; in.slip.steer = 1.2345678f;
+    in.data.slip.vx = 12.345678f; in.data.slip.yawRate = -0.0123456f; in.data.slip.steer = 1.2345678f;
     in.geom.cgToFront = 1.23456f; in.geom.steeringRatio = 13.579f;
     in.vars.push_back( std::make_pair( std::string("V"), 0.123456789 ) );
     Packet out;
     CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) );
     CHECK( out.seq == in.seq );
-    CHECK( out.slip.vx == in.slip.vx && out.slip.yawRate == in.slip.yawRate && out.slip.steer == in.slip.steer );
+    CHECK( out.data.slip.vx == in.data.slip.vx && out.data.slip.yawRate == in.data.slip.yawRate && out.data.slip.steer == in.data.slip.steer );
     CHECK( out.geom.cgToFront == in.geom.cgToFront && out.geom.steeringRatio == in.geom.steeringRatio );
     CHECK( out.vars.size() == 1 && fabs( out.vars[0].second - 0.123456789 ) < 1e-8 );
     CHECK( picojson::value( 0.123 ).serialize() == "0.12" );  // config.json formatting unchanged
@@ -333,13 +339,33 @@ static void test_panel_command()
         "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":1}",
         "{\"cmd\":\"toggle\",\"overlay\":\"General\",\"on\":true}",
         "{\"cmd\":\"toggle\",\"overlay\":\"OverlayMadeUp\",\"on\":true}",
-        "{\"cmd\":\"stack\"}",
-        "{\"cmd\":\"stack\",\"name\":\"Pauly\"}",
-        "{\"cmd\":\"stack\",\"name\":\"Pauly\",\"pos\":\"left\"}",
-        "{\"cmd\":\"stack\",\"name\":\"Pauly\",\"pos\":true}",
-        "{\"cmd\":\"stack\",\"pos\":\"below\"}",
-        "{\"cmd\":\"stack\",\"name\":\"\",\"pos\":\"below\"}",
-        "{\"cmd\":\"stack\",\"name\":7,\"pos\":\"below\"}",
+        "{\"cmd\":\"place\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\"}",
+        "{\"cmd\":\"place\",\"graph\":\"off\"}",
+        "{\"cmd\":\"place\",\"place\":\"above3\",\"graph\":\"off\"}",
+        "{\"cmd\":\"place\",\"place\":7,\"graph\":\"off\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"\",\"who\":\"me\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"fuel\",\"who\":\"me\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":true,\"who\":\"me\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"brake\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"brake\",\"who\":\"you\",\"name\":\"Pauly\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"brake\",\"who\":\"mate\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"brake\",\"who\":\"mate\",\"name\":\"\"}",
+        "{\"cmd\":\"place\",\"place\":\"above1\",\"graph\":\"brake\",\"who\":\"mate\",\"name\":7}",
+        "{\"cmd\":\"lineUp\",\"on\":true}",
+        "{\"cmd\":\"lineUp\",\"place\":\"above1\"}",
+        "{\"cmd\":\"lineUp\",\"place\":\"above3\",\"on\":true}",
+        "{\"cmd\":\"lineUp\",\"place\":\"above1\",\"on\":1}",
+        "{\"cmd\":\"lineUp\",\"place\":\"above1\",\"on\":\"off\"}",
+        "{\"cmd\":\"useLap\"}",
+        "{\"cmd\":\"useLap\",\"from\":\"\"}",
+        "{\"cmd\":\"useLap\",\"from\":\"saved\"}",
+        "{\"cmd\":\"useLap\",\"from\":7}",
+        "{\"cmd\":\"useLap\",\"name\":\"Pauly\"}",
+        "{\"cmd\":\"useLap\",\"from\":\"teammate\"}",
+        "{\"cmd\":\"useLap\",\"from\":\"teammate\",\"name\":\"\"}",
+        "{\"cmd\":\"useLap\",\"from\":\"teammate\",\"name\":7}",
+        "{\"cmd\":\"stack\",\"name\":\"Pauly\",\"pos\":\"below\"}",
         "{\"cmd\":\"toggle\",\"overlay\":[\"OverlaySlipAngleFrontRear\"],\"on\":true}",
         "{\"cmd\":\"moveResize\"}",
         "{\"cmd\":\"moveResize\",\"on\":1}",
@@ -373,7 +399,11 @@ static void test_panel_state()
     s.scrollSpeed = 0.35f;
     s.teamName = "Zo\xc3\xab \"Z\"";
     s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
-    s.stack = { { "Ann & \"<b>\\", "below", false }, { "Zo\xc3\xab", "off", true } };
+    s.places[1] = { "brake", "mate", "Ann & \"<b>\\" };
+    s.places[2] = { "speed", "me", "" };
+    s.reference = "Zo\xc3\xab \"<b>\\ 1:46.8";
+    s.heardFromMate = true;
+    s.drivers = { { "me", "", "Me" }, { "mate", "Zo\xc3\xab", "My relayed data" } };
 
     picojson::value v;
     CHECK( picojson::parse( v, panelStateJson( s ) ).empty() && v.is<picojson::object>() );
@@ -384,46 +414,328 @@ static void test_panel_state()
     CHECK( v.get( "vr" ).get<bool>() );
     CHECK( fabs( v.get( "scrollSpeed" ).get<double>() - 0.35 ) < 1e-6 );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
+    CHECK( v.get( "reference" ).get<std::string>() == s.reference );
     CHECK( v.get( "overlays" ).get( "OverlaySlipAngleFrontRear" ).get<bool>() );
     CHECK( !v.get( "overlays" ).get( "OverlayMadeUp" ).get<bool>() );
-    const picojson::array stack = v.get( "stack" ).get<picojson::array>();
-    CHECK( stack.size() == 2 );
-    CHECK( stack[0].get( "name" ).get<std::string>() == s.stack[0].name && stack[0].get( "pos" ).get<std::string>() == "below" && !stack[0].get( "me" ).get<bool>() );
-    CHECK( stack[1].get( "name" ).get<std::string>() == s.stack[1].name && stack[1].get( "pos" ).get<std::string>() == "off" && stack[1].get( "me" ).get<bool>() );
-    CHECK( v.get<picojson::object>().size() == 9 );  // nothing else, in particular no team key
+    const picojson::array places = v.get( "places" ).get<picojson::array>();
+    CHECK( places.size() == 4 );
+    for( size_t i = 0; i < places.size(); ++i )
+    {
+        CHECK( places[i].get( "id" ).get<std::string>() == PLACE_IDS[i] );
+        CHECK( places[i].get( "graph" ).get<std::string>() == s.places[i].graph );
+        CHECK( places[i].get( "who" ).get<std::string>() == s.places[i].who );
+        CHECK( places[i].get( "name" ).get<std::string>() == s.places[i].name );
+    }
+    const picojson::array drivers = v.get( "drivers" ).get<picojson::array>();
+    CHECK( drivers.size() == 2 );
+    CHECK( drivers[1].get( "who" ).get<std::string>() == "mate" && drivers[1].get( "name" ).get<std::string>() == "Zo\xc3\xab" && drivers[1].get( "label" ).get<std::string>() == "My relayed data" );
+    CHECK( v.get( "heardFromMate" ).get<bool>() );
+    CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
+    CHECK( v.get<picojson::object>().size() == 12 );  // nothing else, in particular no team key
 }
 
 // Through the parser, as when the overlay's menu sends it
-static void test_stack_command()
+static void test_place_command()
 {
-    for( const std::string& name : { std::string( "Pauly" ), std::string( "J\xc3\xb6rg \"&\\\" <b>" ), std::string( "a\tb\n\x01" ), std::string( 128, 'x' ) } )
-        for( const std::string pos : { "off", "above", "below" } )
-        {
-            PanelCommand c;
-            CHECK( parsePanelCommand( stackCommandJson( name, pos ), c ) );
-            CHECK( c.type == PanelCommand::Stack && c.text == name && c.pos == pos );
-        }
     PanelCommand c;
-    CHECK( !parsePanelCommand( stackCommandJson( std::string( 129, 'x' ), "above" ), c ) );
+    for( const char* id : PLACE_IDS )
+    {
+        for( const Graph& g : GRAPHS )
+        {
+            for( const std::string& name : { std::string( "Pauly" ), std::string( "J\xc3\xb6rg \"&\\\" <b>" ), std::string( "a\tb\n\x01" ), std::string( 128, 'x' ) } )
+            {
+                const Place p = { g.id, "mate", name };
+                CHECK( parsePanelCommand( placeCommandJson( id, p ), c ) );
+                CHECK( c.type == PanelCommand::SetPlace && c.place == id && c.row == p );
+            }
+            const Place me = { g.id, "me", "" };
+            CHECK( parsePanelCommand( placeCommandJson( id, me ), c ) && c.place == id && c.row == me );
+        }
+        CHECK( parsePanelCommand( placeCommandJson( id, Place() ), c ) );
+        CHECK( c.type == PanelCommand::SetPlace && c.place == id && c.row == Place() );
+    }
+    CHECK( !parsePanelCommand( placeCommandJson( "above1", { "brake", "mate", std::string( 129, 'x' ) } ), c ) );
+    CHECK( parsePanelCommand( placeCommandJson( "above1", { "brake", "reference", "" } ), c ) && c.row == Place( { "brake", "reference", "" } ) );
+    // For "me" the name doesn't matter
+    CHECK( parsePanelCommand( "{\"cmd\":\"place\",\"place\":\"below2\",\"graph\":\"g\",\"who\":\"me\",\"name\":7}", c ) && c.row == Place( { "g", "me", "" } ) );
 }
 
-static void test_stack_entries()
+static void test_driver_entries()
 {
-    const auto text = []( const std::vector<StackEntry>& entries )
+    const auto text = []( const std::vector<DriverEntry>& entries )
     {
         std::string s;
-        for( const StackEntry& e : entries )
-            s += e.name + "=" + e.pos + ( e.me ? "(me) " : " " );
+        for( const DriverEntry& e : entries )
+            s += e.who + ":" + e.name + "=" + e.label + "|";
         return s;
     };
-    CHECK( stackEntries( {}, {}, "" ).empty() );
-    CHECK( text( stackEntries( { "Pauly", "Austin" }, {}, "" ) ) == "Austin=off Pauly=off " );
-    // Heard and saved, only saved, and the user, who sorts last and is in the heard names too
-    CHECK( text( stackEntries( { "Pauly", "Austin", "Me" }, { { "Pauly", "below" }, { "Gone", "above" } }, "Me" ) ) == "Austin=off Gone=above Pauly=below Me=off(me) " );
-    CHECK( text( stackEntries( {}, { { "Me", "above" } }, "Me" ) ) == "Me=above(me) " );
-    CHECK( text( stackEntries( {}, { { "Zed", "above" } }, "Me" ) ) == "Zed=above Me=off(me) " );
-    // Edited by hand
-    CHECK( text( stackEntries( { "Pauly" }, { { "Pauly", "left" }, { "", "above" }, { std::string( 129, 'x' ), "above" } }, "" ) ) == "Pauly=off " );
+    std::array<Place,4> none, saved;
+    CHECK( text( driverEntries( {}, none, "" ) ) == "me:=Me|reference:=Reference lap|" );
+    CHECK( text( driverEntries( { "Pauly", "Austin" }, none, "" ) ) == "me:=Me|mate:Austin=Austin|mate:Pauly=Pauly|reference:=Reference lap|" );
+    // Heard and saved, only saved, and the user, who comes last and is in the heard names too
+    saved[0] = { "slip", "mate", "Pauly" };
+    saved[1] = { "brake", "mate", "Gone" };
+    saved[2] = { "brake", "mate", "Zed" };
+    saved[3] = { "brake", "me", "" };
+    CHECK( text( driverEntries( { "Pauly", "Austin", "Own" }, saved, "Own" ) ) == "me:=Me|mate:Austin=Austin|mate:Gone=Gone|mate:Pauly=Pauly|mate:Zed=Zed|mate:Own=My relayed data|reference:=Reference lap|" );
+    saved[0].name = "Own";
+    CHECK( text( driverEntries( {}, saved, "Own" ) ) == "me:=Me|mate:Gone=Gone|mate:Zed=Zed|mate:Own=My relayed data|reference:=Reference lap|" );
+    // Names that the command would reject
+    CHECK( text( driverEntries( { "", std::string( 129, 'x' ), "Pauly" }, none, "" ) ) == "me:=Me|mate:Pauly=Pauly|reference:=Reference lap|" );
+}
+
+static void test_place_from_config()
+{
+    CHECK( placeFromConfig( {} ) == Place() );
+    CHECK( placeFromConfig( { { "graph", "brake" }, { "who", "mate" }, { "name", "Pauly" } } ) == Place( { "brake", "mate", "Pauly" } ) );
+    CHECK( placeFromConfig( { { "graph", "slip" }, { "who", "me" } } ) == Place( { "slip", "me", "" } ) );
+    CHECK( placeFromConfig( { { "graph", "slip" }, { "who", "me" }, { "name", "Pauly" } } ) == Place( { "slip", "me", "" } ) );
+    CHECK( placeFromConfig( { { "graph", "g" }, { "who", "reference" }, { "name", "Pauly" } } ) == Place( { "g", "reference", "" } ) );
+    CHECK( placeFromConfig( { { "graph", "slip" }, { "who", "mate" }, { "name", std::string( 128, 'x' ) } } ).name.size() == 128 );
+    for( const std::map<std::string,std::string>& bad : std::vector<std::map<std::string,std::string>>{
+        { { "who", "me" } },
+        { { "graph", "" }, { "who", "me" } },
+        { { "graph", "off" }, { "who", "me" } },
+        { { "graph", "fuel" }, { "who", "me" } },
+        { { "graph", "slip" } },
+        { { "graph", "slip" }, { "who", "left" }, { "name", "Pauly" } },
+        { { "graph", "slip" }, { "who", "mate" } },
+        { { "graph", "slip" }, { "who", "mate" }, { "name", "" } },
+        { { "graph", "slip" }, { "who", "mate" }, { "name", std::string( 129, 'x' ) } } } )
+        CHECK( placeFromConfig( bad ) == Place() );
+
+    int above, below;
+    std::array<Place,4> places;
+    countRows( places, above, below );
+    CHECK( above == 0 && below == 0 );
+    places[0] = { "slip", "me", "" };
+    countRows( places, above, below );
+    CHECK( above == 1 && below == 0 );
+    places[1] = places[2] = places[3] = places[0];
+    countRows( places, above, below );
+    CHECK( above == 2 && below == 2 );
+}
+
+static void test_carry_over()
+{
+    // Names in screen order, "-" for a place that is off, then what was dropped
+    const auto run = []( const std::map<std::string,std::string>& stacked )
+    {
+        std::vector<std::string> dropped;
+        std::string s;
+        for( const Place& p : carryOver( stacked, dropped ) )
+        {
+            CHECK( p == Place() || ( p.graph == "slip" && p.who == "mate" ) );
+            s += p.name.empty() ? "-" : p.name;
+        }
+        s += "/";
+        for( const std::string& name : dropped )
+            s += name;
+        return s;
+    };
+    CHECK( run( {} ) == "----/" );
+    CHECK( run( { { "A", "above" } } ) == "-A--/" );
+    CHECK( run( { { "A", "above" }, { "B", "above" } } ) == "AB--/" );
+    CHECK( run( { { "A", "above" }, { "B", "above" }, { "C", "above" } } ) == "ABC-/" );
+    CHECK( run( { { "A", "below" } } ) == "--A-/" );
+    CHECK( run( { { "A", "below" }, { "B", "below" } } ) == "--AB/" );
+    CHECK( run( { { "A", "below" }, { "B", "below" }, { "C", "below" } } ) == "-CAB/" );
+    CHECK( run( { { "A", "above" }, { "B", "above" }, { "C", "above" }, { "D", "below" } } ) == "ABDC/" );
+    CHECK( run( { { "A", "above" }, { "B", "above" }, { "C", "above" }, { "D", "below" }, { "E", "below" } } ) == "ABDE/C" );
+    CHECK( run( { { "A", "above" }, { "B", "above" }, { "C", "above" }, { "D", "above" }, { "E", "above" } } ) == "ABCD/E" );
+    CHECK( run( { { "A", "below" }, { "B", "below" }, { "C", "below" }, { "D", "below" }, { "E", "below" } } ) == "DCAB/E" );
+    CHECK( run( { { "A", "left" }, { "", "above" }, { std::string( 129, 'x' ), "above" }, { "B", "below" } } ) == "--B-/" );
+}
+
+static void test_graph_values()
+{
+    float v[3];
+    const auto near1 = []( float a, float b ) { return fabsf( a - b ) < 1e-4f; };
+    const auto one = [&]( const char* graph, const RowData& d ) { v[0] = -1; CHECK( graphValues( graph, d, v ) == 1 ); return v[0]; };
+
+    struct Case { const char* graph; float RowData::*field; float lo, hi; };
+    for( const Case& c : { Case{ "throttle", &RowData::throttle, 0, 1 }, Case{ "brake", &RowData::brake, 0, 1 }, Case{ "delta", &RowData::delta, 2, -2 } } )
+    {
+        RowData d;
+        d.*c.field = c.lo;                    CHECK( near1( one( c.graph, d ), 0 ) );
+        d.*c.field = (c.lo + c.hi) / 2;       CHECK( near1( one( c.graph, d ), 0.5f ) );
+        d.*c.field = c.hi;                    CHECK( near1( one( c.graph, d ), 1 ) );
+        d.*c.field = c.lo - (c.hi - c.lo);    CHECK( one( c.graph, d ) == 0 );
+        d.*c.field = c.hi + (c.hi - c.lo);    CHECK( one( c.graph, d ) == 1 );
+        d.*c.field = NAN;                     CHECK( isnan( one( c.graph, d ) ) );
+    }
+
+    const float rad = 3.14159265f / 180.0f;
+    RowData d;
+    CHECK( near1( one( "steering", d ), 0.5f ) && near1( one( "yaw", d ), 0.5f ) && one( "speed", d ) == 0 && isnan( one( "delta", d ) ) );
+    d.slip.steer = 180 * rad;   CHECK( near1( one( "steering", d ), 1 ) );  // left is up
+    d.slip.steer = -180 * rad;  CHECK( near1( one( "steering", d ), 0 ) );
+    d.slip.steer = 400 * rad;   CHECK( one( "steering", d ) == 1 );
+    d.slip.steer = -400 * rad;  CHECK( one( "steering", d ) == 0 );
+    d.slip.yawRate = 60 * rad;  CHECK( near1( one( "yaw", d ), 1 ) );
+    d.slip.yawRate = -60 * rad; CHECK( near1( one( "yaw", d ), 0 ) );
+    d.slip.yawRate = 99 * rad;  CHECK( one( "yaw", d ) == 1 );
+    d.slip.yawRate = -99 * rad; CHECK( one( "yaw", d ) == 0 );
+    d.slip.vx = 3; d.slip.vy = -4;    CHECK( near1( one( "speed", d ), 5 / 89.4f ) );
+    d.slip.vx = 0; d.slip.vy = 44.7f; CHECK( near1( one( "speed", d ), 0.5f ) );
+    d.slip.vy = 89.4f;                CHECK( near1( one( "speed", d ), 1 ) );
+    d.slip.vy = 500;                  CHECK( one( "speed", d ) == 1 );
+
+    CHECK( graphValues( "g", d, v ) == 2 && near1( v[0], 0.5f ) && near1( v[1], 0.5f ) );
+    d.lat = 3 * 9.81f; d.lon = -3 * 9.81f;
+    CHECK( graphValues( "g", d, v ) == 2 && near1( v[0], 1 ) && near1( v[1], 0 ) );
+    d.lat = -99; d.lon = 99;
+    CHECK( graphValues( "g", d, v ) == 2 && v[0] == 0 && v[1] == 1 );
+
+    d.throttle = 0.25f; d.brake = 0.75f; d.slip.steer = 90 * rad;
+    CHECK( graphValues( "inputs", d, v ) == 3 && near1( v[0], 0.25f ) && near1( v[1], 0.75f ) && near1( v[2], 0.75f ) );
+
+    CHECK( graphNeedsExtra( "brake" ) && graphNeedsExtra( "delta" ) && !graphNeedsExtra( "slip" ) && !graphNeedsExtra( "speed" ) && !graphNeedsExtra( "steering" ) && !graphNeedsExtra( "yaw" ) );
+
+    // The made-up driving moves every graph and stays on it
+    for( const Graph& g : GRAPHS )
+    {
+        if( std::string( g.id ) == "slip" )
+            continue;
+        float a[3], b[3];
+        const int n = graphValues( g.id, sampleRowData( 1.0 ), a );
+        CHECK( graphValues( g.id, sampleRowData( 4.0 ), b ) == n );
+        for( int i = 0; i < n; ++i )
+            CHECK( a[i] > 0 && a[i] < 1 && b[i] > 0 && b[i] < 1 );
+        CHECK( std::string( g.id ) == "speed" || fabsf( a[0] - b[0] ) > 0.01f );
+    }
+}
+
+static Packet fullSample()
+{
+    Packet p = sample();
+    p.data.extra = true;
+    p.data.throttle = 0.8f; p.data.brake = 0.123456f; p.data.lat = 12.1f; p.data.lon = -3.4f; p.data.delta = -0.213f;
+    p.lap.valid = true; p.lap.pct = 0.4312f; p.lap.track = "roadamerica 2026 full"; p.lap.lastLap = 129.241196f; p.lap.onPit = true;
+    return p;
+}
+
+static void test_packet_rows()
+{
+    Packet in = fullSample(), out;
+    CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) );
+    CHECK( out.data.extra && out.data.throttle == in.data.throttle && out.data.brake == in.data.brake && out.data.lat == in.data.lat && out.data.lon == in.data.lon && out.data.delta == in.data.delta );
+    CHECK( out.lap.valid && out.lap.pct == in.lap.pct && out.lap.track == in.lap.track && out.lap.lastLap == in.lap.lastLap && out.lap.onPit );
+
+    // No valid delta: left out, not sent as 0
+    in.data.delta = NAN;
+    const std::string noDelta = encodePacket( in, KEY, NULL );
+    CHECK( noDelta.find( "delta" ) == std::string::npos );
+    CHECK( decodeStr( noDelta, KEY, out ) && out.data.extra && isnan( out.data.delta ) );
+
+    // An older version, and someone who isn't driving
+    CHECK( decodeStr( encodePacket( sample(), KEY, NULL ), KEY, out ) && !out.data.extra && !out.lap.valid && isnan( out.data.delta ) );
+    in.driving = false;
+    CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && !out.data.extra && !out.lap.valid );
+
+    // Whatever the new objects look like, the packet stays valid
+    const auto with = [&]( const std::string& more )
+    {
+        const bool ok = decodeStr( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":1,\"driving\":true,\"slip\":{\"VelocityX\":7,\"VelocityY\":0,\"YawRate\":0,\"SteeringWheelAngle\":0}"
+                                               ",\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}," + more + "}" ), KEY, out );
+        CHECK( ok && out.data.slip.vx == 7.0f );
+    };
+    const std::map<std::string,std::string> inputs = { { "throttle", "0.5" }, { "brake", "0" }, { "lat", "1" }, { "lon", "2" }, { "delta", "0.5" } };
+    const std::map<std::string,std::string> lap = { { "pct", "0.5" }, { "track", "\"spa\"" }, { "last", "90" }, { "pit", "true" } };
+    const auto object = []( const char* name, std::map<std::string,std::string> fields, const std::string& key, const std::string& value )
+    {
+        if( value.empty() )
+            fields.erase( key );
+        else
+            fields[key] = value;
+        std::string s;
+        for( const auto& kv : fields )
+            s += ( s.empty() ? "" : "," ) + ( "\"" + kv.first + "\":" + kv.second );
+        return "\"" + std::string( name ) + "\":{" + s + "}";
+    };
+    for( const char* junk : { "7", "[]", "{}", "null", "\"x\"" } )
+    {
+        with( std::string( "\"inputs\":" ) + junk + ",\"lap\":" + junk );
+        CHECK( !out.data.extra && !out.lap.valid );
+    }
+    for( const char* key : { "throttle", "brake", "lat", "lon" } )
+        for( const char* bad : { "", "\"1\"", "true", "null", "1e300" } )
+        {
+            with( object( "inputs", inputs, key, bad ) );
+            CHECK( !out.data.extra );
+        }
+    for( const char* bad : { "", "\"1\"", "null", "1e300" } )
+    {
+        with( object( "inputs", inputs, "delta", bad ) );
+        CHECK( out.data.extra && out.data.throttle == 0.5f && isnan( out.data.delta ) );
+    }
+    for( const char* bad : { "", "\"0.5\"", "null", "-0.01", "-1", "1", "0.99999999", "1e300" } )
+    {
+        with( object( "lap", lap, "pct", bad ) );
+        CHECK( !out.lap.valid );
+    }
+    for( const std::string& bad : { std::string(), std::string( "7" ), std::string( "\"\"" ), "\"" + std::string( 65, 'x' ) + "\"" } )
+    {
+        with( object( "lap", lap, "track", bad ) );
+        CHECK( !out.lap.valid );
+    }
+    with( object( "lap", lap, "track", "\"" + std::string( 64, 'x' ) + "\"" ) );
+    CHECK( out.lap.valid && out.lap.track.size() == 64 );
+    with( object( "lap", lap, "pct", "0" ) );
+    CHECK( out.lap.valid && out.lap.pct == 0 && out.lap.lastLap == 90 && out.lap.onPit );
+    for( const char* bad : { "", "\"90\"", "-1", "1e300" } )
+    {
+        with( object( "lap", lap, "last", bad ) );
+        CHECK( out.lap.valid && out.lap.lastLap == 0 );
+    }
+    for( const char* bad : { "", "1", "\"true\"" } )
+    {
+        with( object( "lap", lap, "pit", bad ) );
+        CHECK( out.lap.valid && !out.lap.onPit );
+    }
+
+    // Slip and geometry are required, so a number that doesn't fit in a float rejects the packet
+    const std::string whole = "{\"v\":1,\"name\":\"A\",\"seq\":1,\"driving\":true,\"slip\":{\"VelocityX\":71,\"VelocityY\":72,\"YawRate\":73,\"SteeringWheelAngle\":74}"
+                              ",\"geom\":{\"cg_to_front_axle_m\":75,\"cg_to_rear_axle_m\":76,\"steering_ratio\":77}}";
+    CHECK( decodeStr( signedBody( whole ), KEY, out ) );
+    for( const char* number : { "71", "72", "73", "74", "75", "76", "77" } )
+    {
+        std::string bad = whole;
+        bad.replace( bad.find( number ), 2, "1e300" );
+        CHECK( !decodeStr( signedBody( bad ), KEY, out ) );
+    }
+
+    // picojson can't read this number at all: the packet is rejected, without an exception
+    CHECK( !decodeStr( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":1e999}" ), KEY, out ) );
+}
+
+static void test_largest_packet()
+{
+    Packet in = fullSample();
+    in.name.clear();
+    for( int i = 0; i < 32; ++i )
+        in.name += "\xf0\x9f\x98\x80";
+    in.seq = 9007199254740991ULL;
+    in.ts = 9007199254740991ULL;
+    const float worst = -1.23456789e-30f;
+    in.data.slip.vx = in.data.slip.vy = in.data.slip.yawRate = in.data.slip.steer = worst;
+    in.geom.cgToFront = in.geom.cgToRear = in.geom.steeringRatio = worst;
+    in.data.throttle = in.data.brake = in.data.lat = in.data.lon = in.data.delta = worst;
+    in.lap.pct = 1.23456789e-30f; in.lap.lastLap = 1.23456789e+30f; in.lap.onPit = false;
+    in.lap.track = std::string( 64, '"' );  // each takes two bytes
+
+    std::vector<std::string> dropped;
+    Packet out;
+    std::string d = encodePacket( in, KEY, &dropped );
+    CHECK( d.size() <= TEAM_MAX_DATAGRAM && dropped.empty() );
+    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.lap.valid && out.name == in.name && out.lap.track == in.lap.track );
+
+    // Only the extra vars are dropped to make it fit
+    for( int i = 0; i < 100; ++i )
+        in.vars.push_back( std::make_pair( "SomeLongTelemetryVarName" + std::to_string(i), -1234.5 ) );
+    d = encodePacket( in, KEY, &dropped );
+    CHECK( d.size() <= TEAM_MAX_DATAGRAM && !dropped.empty() );
+    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.lap.valid && out.vars.size() + dropped.size() == 100 );
 }
 
 static void test_sample_slip()
@@ -505,24 +817,24 @@ static void test_peer_by_name()
 {
     PeerTable peers;
     Packet p = sample();
-    p.name = "A"; p.slip.vy = 1.0f;
+    p.name = "A"; p.data.slip.vy = 1.0f;
     CHECK( peerAccept( peers, p, 10.0 ) );
-    p.name = "B"; p.slip.vy = 2.0f; p.geom.steeringRatio = 9.0f;
+    p.name = "B"; p.data.slip.vy = 2.0f; p.geom.steeringRatio = 9.0f;
     CHECK( peerAccept( peers, p, 10.5 ) );
     p.name = "Idle"; p.driving = false;
     CHECK( peerAccept( peers, p, 10.5 ) );
-    p.name = "Me"; p.driving = true; p.slip.vy = 3.0f;
+    p.name = "Me"; p.driving = true; p.data.slip.vy = 3.0f;
     CHECK( peerAccept( peers, p, 10.5 ) );   // another PC that uses my name
 
     Peer self;
     self.last = sample();
-    self.last.slip.vy = 4.0f;
+    self.last.data.slip.vy = 4.0f;
     self.lastSeen = 10.5;
 
     const Peer* a = peerByName( peers, self, "Me", "A", 10.6 );
     const Peer* b = peerByName( peers, self, "Me", "B", 10.6 );
-    CHECK( a && a->last.slip.vy == 1.0f );
-    CHECK( b && b->last.slip.vy == 2.0f && b->last.geom.steeringRatio == 9.0f );
+    CHECK( a && a->last.data.slip.vy == 1.0f );
+    CHECK( b && b->last.data.slip.vy == 2.0f && b->last.geom.steeringRatio == 9.0f );
     CHECK( !peerByName( peers, self, "Me", "Idle", 10.6 ) );
     CHECK( !peerByName( peers, self, "Me", "Nobody", 10.6 ) );
     CHECK( peerByName( peers, self, "Me", "Me", 10.6 ) == &self );
@@ -551,11 +863,647 @@ static void test_config_lists()
     CHECK( g_cfg.getStringMap( "Stack" ) == both );
     g_cfg.remove( "Stack", "Austin" );
     g_cfg.remove( "Stack", "Austin" );
+    g_cfg.setString( "Place_above1", "graph", "slip" );
+    g_cfg.setInt( "Place_above1", "who", 7 );
+    CHECK( placeFromConfig( g_cfg.getStringMap( "Place_above1" ) ) == Place() );
     CHECK( g_cfg.getStringMap( "Stack" ).size() == 1 && g_cfg.getStringMap( "Stack" ).count( "Pauly" ) == 1 );
+}
+
+// ---- Lined up ----
+
+// A lap with every value depending on the position
+static RowData lapSample( double pct, float offset = 0 )
+{
+    RowData d;
+    d.slip.vy = (float)( 10 * pct ) + offset;
+    d.extra = true;
+    d.brake = (float)pct;
+    d.delta = (float)( pct - 0.5 ) + offset;
+    return d;
+}
+
+// Bins with a value between two positions, both included
+static int known( const LapTrace& trace, int first = 0, int last = LAP_BINS - 1 )
+{
+    RowData d;
+    int n = 0;
+    for( int i = first; i <= last; ++i )
+        n += trace.at( ( i + 0.5f ) / LAP_BINS, d );
+    return n;
+}
+
+static void test_lap_trace()
+{
+    RowData d;
+    for( const int hz : { 20, 60 } )
+    {
+        LapTrace trace;
+        CHECK( !trace.at( 0.5f, d ) );
+        const double step = 1.0 / ( 90 * hz );  // a 90 s lap
+        int broken = 0;
+        for( int i = 0; i < 90 * hz; ++i )
+            broken += !trace.add( (float)( i * step ), lapSample( i * step ), 1000 + i / (double)hz );
+        CHECK( broken == 1 );  // the first sample continues nothing
+        CHECK( known( trace ) >= LAP_BINS - LAP_BINS / ( 90 * hz ) - 1 );  // all but the last step to the line
+        const double tolerance = step + 1.0 / LAP_BINS;
+        for( double pct = 0; pct < 0.999; pct += 0.00037 )
+        {
+            CHECK( trace.at( (float)pct, d ) && d.extra );
+            CHECK( fabs( d.slip.vy - 10 * pct ) <= 10 * tolerance && fabs( d.brake - pct ) <= tolerance && fabs( d.delta - ( pct - 0.5 ) ) <= tolerance );
+        }
+
+        // The next lap, up to the middle: behind the car the new values, ahead the old ones
+        for( int i = 0; i <= 45 * hz; ++i )
+            CHECK( trace.add( (float)( i * step ), lapSample( i * step, 5 ), 1090 + i / (double)hz ) );
+        CHECK( known( trace ) == LAP_BINS );
+        CHECK( trace.at( 0.25f, d ) && fabs( d.slip.vy - 7.5 ) <= 10 * tolerance );
+        CHECK( trace.at( 0.499f, d ) && d.slip.vy > 9 );
+        CHECK( trace.at( 0.501f, d ) && fabs( d.slip.vy - 5.01 ) <= 10 * tolerance );
+        trace.clear();
+        CHECK( known( trace ) == 0 );
+        CHECK( !trace.add( 0.5f, lapSample( 0.5 ), 1200 ) );
+    }
+
+    // Two samples: whether the second continues the first, and how many bins have a value then
+    const auto two = []( float a, float b, double dt, bool continues, int bins )
+    {
+        LapTrace trace;
+        CHECK( !trace.add( a, lapSample( a ), 50 ) );
+        CHECK( trace.add( b, lapSample( b ), 50 + dt ) == continues );
+        const int n = known( trace );
+        CHECK( n == bins );
+        if( n != bins )
+            printf( "  %g -> %g in %g s: %d bins\n", a, b, dt, n );
+        return trace;
+    };
+    const LapTrace wrap = two( 0.99806f, 0.00206f, 0.05, true, 33 );    // over the line: bins 7984 to 7999 and 0 to 16
+    CHECK( known( wrap, 7984, 7999 ) == 16 && known( wrap, 0, 16 ) == 17 );
+    two( 0.50006f, 0.52006f, 0.2, true, 161 );      // three lost packets
+    two( 0.50006f, 0.52006f, 0.3, false, 2 );       // too many
+    two( 0.50006f, 0.52006f, 0.1, false, 2 );       // 0.2 laps per second
+    two( 0.50006f, 0.50106f, 0, false, 2 );
+    two( 0.50006f, 0.50106f, -5, false, 2 );        // the sender restarted
+    two( 0.50006f, 0.49906f, 0.05, false, 2 );      // backwards
+    two( 0.00006f, 0.99906f, 0.05, false, 2 );      // backwards over the line
+    two( 0.50006f, 0.50006f, 0.05, true, 1 );       // standing still
+    two( 0.2f, 0.7f, 0.05, false, 2 );
+
+    // A reset as measured: to the line, then to the pits, in consecutive samples
+    for( const double dt : { 1 / 60.0, 1 / 20.0 } )
+    {
+        LapTrace trace;
+        CHECK( !trace.add( 0.41204f, lapSample( 0.41204 ), 50 ) );
+        CHECK( !trace.add( 0.0f, lapSample( 0 ), 50 + dt ) );
+        CHECK( !trace.add( 0.04987f, lapSample( 0.04987 ), 50 + 2 * dt ) );
+        CHECK( known( trace ) == 3 );
+        CHECK( trace.add( 0.05f, lapSample( 0.05 ), 50 + 3 * dt ) );  // and on from there
+    }
+
+    // Between a known and an unknown value it is unknown
+    LapTrace trace;
+    RowData unknown;
+    trace.add( 0.5f, unknown, 50 );
+    CHECK( trace.add( 0.505f, lapSample( 0.505 ), 50.05 ) );
+    CHECK( trace.at( 0.5025f, d ) && !d.extra && isnan( d.delta ) && d.slip.vy > 2 && d.slip.vy < 3 );
+    CHECK( trace.at( 0.505f, d ) && d.extra && d.delta == lapSample( 0.505 ).delta );
+
+    // Outside the lap. Such a sample isn't remembered either.
+    const float last = std::nextafter( 1.0f, 0.0f );
+    for( const float bad : { -1.0f, -0.0001f, 1.0f, 2.0f, NAN, INFINITY } )
+    {
+        LapTrace t;
+        CHECK( !t.add( bad, d, 50 ) && known( t ) == 0 && !t.at( bad, d ) );
+        t.add( 0.5f, d, 50 );
+        CHECK( !t.add( bad, d, 50.05 ) && known( t ) == 1 && !t.at( bad, d ) );
+        CHECK( t.add( 0.5005f, d, 50.1 ) );
+    }
+    CHECK( !trace.add( last, d, 60 ) && trace.at( last, d ) );
+}
+
+static Packet lapPacket( uint64_t seq, float pct, const char* track )
+{
+    Packet p = sample();
+    p.seq = seq;
+    p.ts = 5000000 + seq * 50000;
+    p.data = lapSample( pct );
+    p.lap = makeLapPos( pct, track, 0, false );
+    return p;
+}
+
+static void test_peer_trace()
+{
+    PeerTable peers;
+    RowData d;
+    // The arrival times don't matter
+    CHECK( peerAccept( peers, lapPacket( 1, 0.500f, "spa" ), 10.0 ) );
+    CHECK( peerAccept( peers, lapPacket( 2, 0.502f, "spa" ), 13.0 ) );
+    const Peer& peer = peers["Jane Doe"];
+    CHECK( peer.trace.at( 0.501f, d ) && fabsf( d.brake - 0.501f ) < 0.001f );
+
+    CHECK( !peerAccept( peers, lapPacket( 2, 0.7f, "spa" ), 13.1 ) );
+    CHECK( !peer.trace.at( 0.7f, d ) );  // a replay adds nothing
+
+    Packet idle = sample();
+    idle.driving = false;
+    idle.seq = 3;
+    CHECK( peerAccept( peers, idle, 13.2 ) );
+    CHECK( peer.trace.at( 0.501f, d ) );
+    CHECK( peerAccept( peers, lapPacket( 4, 0.1f, "spa" ), 13.3 ) );
+    CHECK( peer.trace.at( 0.501f, d ) && peer.trace.at( 0.1f, d ) );
+
+    idle.seq = 5;
+    CHECK( peerAccept( peers, idle, 13.4 ) );
+    CHECK( peerAccept( peers, lapPacket( 6, 0.2f, "spa endurance" ), 13.5 ) );  // another track, also after a break
+    CHECK( !peer.trace.at( 0.501f, d ) && !peer.trace.at( 0.1f, d ) && peer.trace.at( 0.2f, d ) );
+}
+
+static void test_row_source()
+{
+    PeerTable peers;
+    CHECK( peerAccept( peers, lapPacket( 1, 0.500f, "spa" ), 10.0 ) );
+    Packet now = lapPacket( 2, 0.502f, "spa" );
+    now.data.slip.vy = 99;
+    now.geom.steeringRatio = 9;
+    CHECK( peerAccept( peers, now, 10.05 ) );
+    const Peer* peer = &peers["Jane Doe"];
+
+    RowData d;
+    SlipGeom g;
+    const auto source = [&]( const Peer* p, const LapPos& mine, bool linedUp = true )
+    {
+        d = RowData();
+        d.slip.vy = -1;
+        g = SlipGeom();
+        return rowSource( p, mine, linedUp, d, g );
+    };
+    const auto live = [&]() { return d.slip.vy == 99 && g.steeringRatio == 9; };
+    const LapPos there = makeLapPos( 0.5, "spa", 0, false );
+    const LapPos pits = makeLapPos( 0.5, "spa", 0, true );
+
+    CHECK( source( NULL, there ) == RowSource::None && d.slip.vy == -1 );
+    CHECK( source( peer, there, false ) == RowSource::Live && live() );
+    CHECK( source( peer, there ) == RowSource::LinedUp && d.slip.vy == 5 && g.steeringRatio == 9 );
+    CHECK( source( peer, makeLapPos( 0.6, "spa", 0, false ) ) == RowSource::NotHereYet && d.slip.vy == 0 && !d.extra && g.steeringRatio == 9 );
+    CHECK( source( peer, LapPos() ) == RowSource::LiveNoSpot && live() );
+    CHECK( source( peer, pits ) == RowSource::LiveNoSpot && live() );
+    CHECK( source( peer, makeLapPos( 0.5, "spa endurance", 0, false ) ) == RowSource::LiveOtherTrack && live() );
+    CHECK( source( peer, makeLapPos( 0.5, "spa endurance", 0, true ) ) == RowSource::LiveNoSpot && live() );
+
+    // Their pit road is like any other spot
+    Packet p = lapPacket( 3, 0.503f, "spa" );
+    p.lap.onPit = true;
+    CHECK( peerAccept( peers, p, 10.1 ) );
+    CHECK( source( peer, makeLapPos( 0.503, "spa", 0, false ) ) == RowSource::LinedUp );
+
+    // No position although their version sends one: iRacing had none
+    p = now;
+    p.seq = 4;
+    p.lap = LapPos();
+    CHECK( peerAccept( peers, p, 10.15 ) );
+    CHECK( source( peer, there ) == RowSource::LiveNoSpot && live() );
+    p.seq = 5;
+    p.data.extra = false;
+    CHECK( peerAccept( peers, p, 10.2 ) );
+    for( const LapPos& mine : { there, pits, LapPos() } )
+        CHECK( source( peer, mine ) == RowSource::LiveOldVersion && live() );
+    CHECK( source( peer, there, false ) == RowSource::Live && live() );
+}
+
+static void test_line_up_setting()
+{
+    PanelCommand c;
+    for( const char* id : PLACE_IDS )
+        for( const bool on : { true, false } )
+            CHECK( parsePanelCommand( lineUpCommandJson( id, on ), c ) && c.type == PanelCommand::LineUp && c.place == id && c.on == on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"lineUp\",\"place\":\"above1\",\"on\":false}", c ) && c.place == "above1" && !c.on );
+
+    std::map<std::string,std::string> section = { { "graph", "slip" }, { "who", "mate" }, { "name", "Pauly" } };
+    CHECK( placeFromConfig( section ).linedUp );
+    for( const char* on : { "on", "", "false" } )
+    {
+        section["lined_up"] = on;
+        CHECK( placeFromConfig( section ).linedUp );
+    }
+    section["lined_up"] = "off";
+    const Place off = placeFromConfig( section );
+    CHECK( !off.linedUp && off == Place( { "slip", "mate", "Pauly" } ) );  // the menu still marks the graph
+
+    CHECK( keepsLinedUp( off, { "brake", "mate", "Pauly" } ) );
+    CHECK( !keepsLinedUp( off, { "slip", "mate", "Austin" } ) );
+    CHECK( !keepsLinedUp( off, { "slip", "me", "" } ) );
+    CHECK( !keepsLinedUp( off, Place() ) );
+
+    CHECK( canLineUp( off, "Own" ) && canLineUp( off, "" ) );
+    CHECK( !canLineUp( off, "Pauly" ) && !canLineUp( { "slip", "me", "" }, "Own" ) && !canLineUp( Place(), "Own" ) && !canLineUp( { "slip", "reference", "" }, "Own" ) );
+
+    // The window gets it only where it applies
+    PanelState s;
+    s.myName = "Own";
+    s.places = { { { "slip", "mate", "Pauly" }, off, { "slip", "mate", "Own" }, { "slip", "me", "" } } };
+    picojson::value v;
+    CHECK( picojson::parse( v, panelStateJson( s ) ).empty() );
+    const picojson::array places = v.get( "places" ).get<picojson::array>();
+    CHECK( places[0].get( "linedUp" ).get<bool>() && !places[1].get( "linedUp" ).get<bool>() );
+    CHECK( !places[2].contains( "linedUp" ) && !places[3].contains( "linedUp" ) );
+}
+
+// ---- Laps ----
+
+// A car on a track, with iRacing publishing a lap's time some time after the line
+struct TestDrive
+{
+    LapRecorder rec;
+    int         hz;
+    double      pct, t = 1000;
+    std::string track = "spa";
+    bool        pit = false;
+    int         repeat = 1;         // how often each sample is seen
+    float       lastLap = 25;       // of an earlier lap
+    double      publishAt = -1;
+    float       publish = 0;
+
+    TestDrive( int hz_, double pct_ ) : hz( hz_ ), pct( pct_ + 0.0003 ) {}  // no sample exactly on the line, which rounds to 1: no position
+
+    // Returns the number of laps completed on the way. `official`: the time of a lap that ends here; negative = not timed.
+    int drive( double laps, double lapTime, float official, double late = 0.25 )
+    {
+        int completed = 0;
+        const int n = (int)lround( laps * lapTime * hz );
+        for( int i = 0; i < n; ++i )
+        {
+            t += 1.0 / hz;
+            pct += 1 / ( lapTime * hz );
+            if( pct >= 1 )
+            {
+                pct -= 1;
+                publishAt = official < 0 ? -1 : t + late;
+                publish = official;
+            }
+            if( publishAt >= 0 && t >= publishAt - 1e-6 )
+            {
+                lastLap = publish;
+                publishAt = -1;
+            }
+            for( int k = 0; k < repeat; ++k )
+                completed += rec.add( makeLapPos( pct, track, lastLap, pit ), lapSample( pct ), { 1, 2, 3 }, t );
+        }
+        return completed;
+    }
+    float last() const { return rec.last() ? rec.last()->time : 0; }
+};
+
+static void test_lap_recorder()
+{
+    for( const int hz : { 20, 60 } )
+    {
+        for( const double late : { 0.0, 0.2, 0.33, 2.0 } )
+        {
+            TestDrive d( hz, 0.5 );
+            CHECK( d.drive( 0.7, 20, 25, late ) == 0 && !d.rec.last() );  // from the middle: not a lap
+            CHECK( d.drive( 0.79, 20, 20.03f, late ) == 0 );
+            CHECK( d.drive( 0.21, 20, 20.03f, late ) == 1 && d.last() == 20.03f );
+            const Lap* lap = d.rec.last();
+            CHECK( lap->track == "spa" && lap->driver.empty() && lap->geom.steeringRatio == 3 && lap->trace.filled() == LAP_BINS );
+            RowData r;
+            for( double pct = 0.003; pct < 1; pct += 0.0137 )
+                CHECK( lap->trace.at( (float)pct, r ) && fabs( r.brake - pct ) < 0.004 );
+            CHECK( d.drive( 1, 21, 21.02f, late ) == 1 && d.last() == 21.02f );  // slower ones count here too
+        }
+
+        // The time before is close: never taken for this lap's
+        TestDrive d( hz, 0.8 );
+        d.drive( 0.4, 20, 25 );
+        for( const float official : { 20.0f, 20.1f, 20.0f, 20.05f } )
+        {
+            CHECK( d.drive( 1, 20, official, 0.33 ) == 1 && d.last() == official );
+        }
+        // Two equal laps: the time doesn't change
+        CHECK( d.drive( 0.8 + 1.4 / 20, 20, 20.05f ) == 0 );
+        CHECK( d.drive( 0.2 - 1.4 / 20, 20, 20.05f ) == 1 && d.last() == 20.05f );
+        // Too late
+        TestDrive slow( hz, 0.8 );
+        slow.drive( 0.4, 20, 25 );
+        CHECK( slow.drive( 1, 20, 20.1f, 3.2 ) == 0 && !slow.rec.last() );
+
+        // Not timed: iRacing's value stays, or becomes 0 (-1 in iRacing). The next lap counts again.
+        TestDrive u( hz, 0.8 );
+        u.drive( 0.4, 20, 25 );
+        CHECK( u.drive( 1, 20, -1 ) == 0 && !u.rec.last() );
+        CHECK( u.drive( 1, 20, 0 ) == 0 && !u.rec.last() );
+        CHECK( u.drive( 1, 20, 30 ) == 0 && !u.rec.last() );  // a time that can't be this lap's
+        CHECK( u.drive( 1, 20, 20 ) == 1 && u.last() == 20 );
+
+        // The main loop can see the same data twice
+        TestDrive twice( hz, 0.8 );
+        twice.repeat = 2;
+        twice.drive( 0.4, 20, 25 );
+        CHECK( twice.drive( 1, 20, 20 ) == 1 );
+
+        // Out of the pits, which are after the line, then in again before and across it
+        TestDrive p( hz, 0.02 );
+        p.pit = true;
+        p.drive( 0.05, 20, -1 );
+        p.pit = false;
+        CHECK( p.drive( 1, 20, 21 ) == 0 );             // the out lap
+        CHECK( p.drive( 0.85, 20, -1 ) == 0 );
+        p.pit = true;
+        CHECK( p.drive( 0.2, 20, 20 ) == 0 );           // the line is crossed on pit road
+        p.pit = false;
+        CHECK( p.drive( 1, 20, 22 ) == 0 );             // so this lap didn't start there either
+        CHECK( p.drive( 1, 20, 20.2f ) == 1 && p.last() == 20.2f );
+
+        // A reset as measured: to the line, then to the pits
+        TestDrive reset( hz, 0.8 );
+        reset.drive( 0.6, 20, 25 );
+        reset.pct = 0;
+        CHECK( reset.drive( 0.001, 20, 20 ) == 0 );
+        reset.pct = 0.04987;
+        reset.pit = true;
+        CHECK( reset.drive( 0.05, 20, 20 ) == 0 );
+        reset.pit = false;
+        CHECK( reset.drive( 1, 20, 20 ) == 0 && !reset.rec.last() );
+        CHECK( reset.drive( 1, 20, 20.1f ) == 1 );
+
+        // Anything else that breaks a lap: out of the car, no position, a gap, the clock
+        for( int what = 0; what < 4; ++what )
+        {
+            TestDrive b( hz, 0.8 );
+            b.drive( 0.7, 20, 25 );
+            if( what == 0 )
+                b.rec.interrupt();
+            else if( what == 1 )
+                CHECK( !b.rec.add( LapPos(), RowData(), SlipGeom(), b.t + 0.001 ) );
+            else
+                b.t += what == 2 ? 0.3 : -500;
+            CHECK( b.drive( 0.7, 20, 20 ) == 0 && !b.rec.last() );
+            CHECK( b.drive( 1, 20, 20.1f ) == 1 );
+        }
+
+        // The clock goes back while a lap waits for its time
+        TestDrive c( hz, 0.8 );
+        c.drive( 0.4, 20, 25 );
+        CHECK( c.drive( 0.805, 20, 20, 0.33 ) == 0 );
+        c.t -= 500;
+        c.publishAt -= 500;
+        CHECK( c.drive( 0.2, 20, 20 ) == 0 );
+
+        // Another track in the middle of a lap
+        CHECK( d.rec.last() );
+        d.track = "spa endurance";
+        CHECK( d.drive( 0.1, 20, 20 ) == 0 && !d.rec.last() );
+        CHECK( d.drive( 0.9, 20, 20.2f ) == 0 && !d.rec.last() );
+        CHECK( d.drive( 1, 20, 20.3f ) == 1 && d.rec.last()->track == "spa endurance" );
+        d.rec.clear();
+        CHECK( !d.rec.last() );
+    }
+
+    for( const int percent : { 0, 90, 94, 95, 97 } )
+    {
+        LapTrace trace;
+        for( int i = 0; i < LAP_BINS * percent / 100; ++i )
+            trace.setBin( i, RowData() );
+        CHECK( lapComplete( trace ) == ( percent >= 95 ) );
+    }
+
+    // A teammate's laps, by the sender's clock
+    PeerTable peers;
+    float last = 0;
+    for( int i = 0; i < 20 * 25; ++i )
+    {
+        const double laps = 0.5003 + i / 200.0;  // 10 s each
+        Packet p = lapPacket( i + 1, 0, "spa" );
+        if( i > 304 )
+            last = 10.02f;
+        p.lap = makeLapPos( laps - floor( laps ), "spa", last, false );
+        CHECK( peerAccept( peers, p, 5 ) );
+    }
+    const Lap* lap = peers["Jane Doe"].recorder.last();
+    CHECK( lap && lap->time == 10.02f && lap->track == "spa" && lap->geom.steeringRatio == sample().geom.steeringRatio );
+    Packet idle = sample();
+    idle.driving = false;
+    idle.seq = 1000;
+    CHECK( peerAccept( peers, idle, 6 ) && peers["Jane Doe"].recorder.last() == lap );
+}
+
+static Lap testLap( float time, const char* driver = "", const char* track = "spa", const char* car = "gt3" )
+{
+    Lap lap;
+    lap.driver = driver;
+    lap.track = track;
+    lap.car = car;
+    lap.time = time;
+    lap.geom = { 1.1f, 1.2f, 13 };
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        RowData d = sampleRowData( i / 100.0 );
+        if( i % 3 == 0 )
+            d.delta = NAN;
+        d.extra = i % 5 != 0;
+        if( i % 50 )
+            lap.trace.setBin( i, d );
+    }
+    return lap;
+}
+
+static bool sameRow( const RowData& a, const RowData& b )
+{
+    return a.slip.vx == b.slip.vx && a.slip.vy == b.slip.vy && a.slip.yawRate == b.slip.yawRate && a.slip.steer == b.slip.steer && a.extra == b.extra &&
+           a.throttle == b.throttle && a.brake == b.brake && a.lat == b.lat && a.lon == b.lon && ( a.delta == b.delta || ( isnan( a.delta ) && isnan( b.delta ) ) );
+}
+
+static std::string readBytes( const std::wstring& path )
+{
+    std::ifstream f( path.c_str(), std::ios::binary );
+    return std::string( std::istreambuf_iterator<char>( f ), std::istreambuf_iterator<char>() );
+}
+
+static void writeBytes( const std::wstring& path, const std::string& bytes )
+{
+    std::ofstream f( path.c_str(), std::ios::binary );
+    f.write( bytes.data(), bytes.size() );
+}
+
+static bool exists( const std::wstring& path )
+{
+    return GetFileAttributesW( path.c_str() ) != INVALID_FILE_ATTRIBUTES;
+}
+
+// A new folder that doesn't exist yet. The files are removed by the tests that make them.
+static std::wstring testFolder()
+{
+    wchar_t temp[MAX_PATH] = {};
+    GetTempPathW( MAX_PATH, temp );
+    return std::wstring( temp ) + L"slide-guide-laps-\x00eb-" + std::to_wstring( GetCurrentProcessId() );
+}
+
+static void test_lap_files()
+{
+    const std::wstring folder = testFolder(), path = folder + L"\\a.lap";
+    Lap in = testLap( 107.2f, "J\xc3\xb6rg \"<b>\\" ), out;
+    CHECK( !lapWrite( path, in ) );  // no folder
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    CHECK( !lapRead( path, out ) );
+    CHECK( lapWrite( path, in ) && !exists( path + L".tmp" ) );
+    CHECK( lapRead( path, out ) );
+    CHECK( out.driver == in.driver && out.track == "spa" && out.car == "gt3" && out.time == 107.2f );
+    CHECK( out.geom.cgToFront == 1.1f && out.geom.cgToRear == 1.2f && out.geom.steeringRatio == 13 );
+    int same = 0;
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        RowData a, b;
+        const bool hadIt = in.trace.getBin( i, a ), hasIt = out.trace.getBin( i, b );
+        same += hadIt == hasIt && sameRow( a, b );
+    }
+    CHECK( same == LAP_BINS );
+    CHECK( lapWrite( path, testLap( 99 ) ) && lapRead( path, out ) && out.time == 99 );  // replaces
+
+    // The longest names
+    in.driver = in.track = in.car = std::string( 128, 'x' );
+    CHECK( lapWrite( path, in ) && lapRead( path, out ) && out.car == in.car );
+    in.car += 'x';
+    CHECK( !lapWrite( path, in ) && lapRead( path, out ) );
+
+    CHECK( lapWrite( path, testLap( 99, "Jo" ) ) );
+    const std::string good = readBytes( path );
+    const auto bad = [&]( const std::string& bytes )
+    {
+        writeBytes( path, bytes );
+        Lap lap;
+        lap.time = 7;
+        const bool rejected = !lapRead( path, lap ) && lap.time == 7 && lap.track.empty();
+        return rejected && readBytes( path ) == bytes;  // the file is left as it was
+    };
+    // magic 4, bins 4, time 4, geometry 12, "Jo" 3, "spa" 4, "gt3" 4, flags, values
+    const size_t flags = 35, values = flags + LAP_BINS;
+    CHECK( good.size() == values + LAP_BINS * 36 );
+    for( const size_t size : { (size_t)0, (size_t)2, (size_t)4, (size_t)6, (size_t)8, (size_t)10, (size_t)12, (size_t)20, (size_t)24, (size_t)25, (size_t)26,
+                               (size_t)27, (size_t)30, (size_t)31, (size_t)33, flags, flags + 9, values, values + 5, good.size() - 1 } )
+        CHECK( bad( good.substr( 0, size ) ) );
+    CHECK( bad( good + "x" ) );
+    CHECK( bad( good + std::string( 100000, '\0' ) ) );
+    const auto with = [&]( size_t at, const void* data, size_t len ) { std::string s = good; s.replace( at, len, (const char*)data, len ); return s; };
+    CHECK( bad( with( 3, "2", 1 ) ) );
+    const int bins = LAP_BINS - 1;
+    CHECK( bad( with( 4, &bins, 4 ) ) );
+    for( const float f : { 0.0f, -1.0f, (float)NAN, (float)INFINITY } )
+        CHECK( bad( with( 8, &f, 4 ) ) );
+    const float nan = NAN, inf = INFINITY;
+    CHECK( bad( with( 12, &inf, 4 ) ) );
+    CHECK( bad( with( values + 36 * 100, &nan, 4 ) ) );
+    CHECK( bad( with( good.size() - 4, &inf, 4 ) ) );
+    CHECK( bad( with( 24, "\xff", 1 ) ) );
+    CHECK( bad( with( 31, "\x7f", 1 ) ) );
+    writeBytes( path, good );
+    CHECK( lapRead( path, out ) && out.driver == "Jo" );
+
+    CHECK( lapFileStem( "roadamerica 2026 full", "porsche992rgt3" ) == "roadamerica_2026_full__porsche992rgt3" );
+    CHECK( lapFileStem( "..\\a/b:*?", "\"\xeb|" ) == ".._a_b________" );
+
+    DeleteFileW( path.c_str() );
+    CHECK( RemoveDirectoryW( folder.c_str() ) );  // nothing else is left in it
+}
+
+static void test_lap_store()
+{
+    const std::wstring folder = testFolder();
+    const std::wstring best = folder + L"\\spa__gt3.best.lap", saved = folder + L"\\spa__gt3.saved.lap";
+    LapStore s;
+    CHECK( !s.offerBest( testLap( 90 ) ) && !s.reference() );  // before the track and car are known
+    s.load( folder, "spa", "gt3" );
+    CHECK( !s.best() && !s.saved() && !s.reference() && !exists( folder ) );
+
+    unsigned v = s.version();
+    const auto changed = [&]() { const bool c = s.version() != v; v = s.version(); return c; };
+    CHECK( s.offerBest( testLap( 90 ) ) && s.reference()->time == 90 && exists( best ) && changed() );
+    CHECK( !s.offerBest( testLap( 90 ) ) && !s.offerBest( testLap( 91 ) ) && s.best()->time == 90 && !changed() );
+    CHECK( s.offerBest( testLap( 89 ) ) && s.reference()->time == 89 && changed() );
+
+    // A teammate's lap in another car, slower than the best
+    CHECK( s.save( testLap( 95, "Pauly", "spa", "lmp2" ) ) && changed() );
+    CHECK( s.reference() == s.saved() && s.saved()->driver == "Pauly" && s.saved()->car == "gt3" && exists( saved ) );
+    CHECK( s.offerBest( testLap( 88 ) ) && s.best()->time == 88 && s.reference()->time == 95 && !changed() );
+    CHECK( !s.save( testLap( 80, "Pauly", "spa endurance" ) ) && !s.offerBest( testLap( 80, "", "spa endurance" ) ) && s.reference()->time == 95 && !changed() );
+
+    // After a restart
+    LapStore again;
+    again.load( folder, "spa", "gt3" );
+    CHECK( again.reference() && again.reference()->driver == "Pauly" && again.best()->time == 88 );
+    again.dropSaved();
+    CHECK( again.reference()->time == 88 && !exists( saved ) && exists( best ) );
+    again.dropSaved();
+    again.load( folder, "spa", "gt3" );
+    CHECK( !again.saved() && again.reference()->time == 88 );
+
+    // Never for another track, layout or car, also when the file names are the same
+    for( const auto& other : std::vector<std::pair<std::string,std::string>>{ { "spa endurance", "gt3" }, { "spa", "gt4" }, { "", "gt3" }, { "spa", "" } } )
+    {
+        again.load( folder, other.first, other.second );
+        CHECK( !again.reference() );
+    }
+    again.load( folder, "s a", "gt3" );
+    CHECK( again.offerBest( testLap( 70, "", "s a" ) ) );
+    again.load( folder, "s_a", "gt3" );
+    CHECK( !again.reference() );
+    again.load( folder, "s a", "gt3" );
+    CHECK( again.reference() && again.reference()->time == 70 );
+
+    // A damaged file is ignored, and a new best replaces it
+    writeBytes( best, "SGL1" );
+    again.load( folder, "spa", "gt3" );
+    CHECK( !again.reference() && readBytes( best ) == "SGL1" );
+    CHECK( again.offerBest( testLap( 100 ) ) );
+    again.load( folder, "spa", "gt3" );
+    CHECK( again.reference() && again.reference()->time == 100 );
+
+    DeleteFileW( best.c_str() );
+    DeleteFileW( ( folder + L"\\s_a__gt3.best.lap" ).c_str() );
+    CHECK( RemoveDirectoryW( folder.c_str() ) );
+
+    // A folder that can't be made: the lap still works
+    again.load( L"relative", "spa", "gt3" );
+    CHECK( again.offerBest( testLap( 100 ) ) && again.save( testLap( 101 ) ) && again.reference()->time == 101 );
+    again.dropSaved();
+    CHECK( again.reference()->time == 100 );
+
+    // No folder at all: nothing is read, written or deleted in the root of the drive
+    const std::wstring car = L"test" + std::to_wstring( GetCurrentProcessId() );
+    const std::wstring rootBest = L"\\spa__" + car + L".best.lap", rootSaved = L"\\spa__" + car + L".saved.lap";
+    again.load( L"", "spa", std::string( car.begin(), car.end() ) );
+    CHECK( again.offerBest( testLap( 100 ) ) && again.save( testLap( 101 ) ) && again.reference()->time == 101 );
+    CHECK( !exists( rootBest ) && !exists( rootSaved ) );
+    again.dropSaved();
+    CHECK( again.reference()->time == 100 );
+    DeleteFileW( rootBest.c_str() );
+}
+
+static void test_lap_text()
+{
+    CHECK( lapTimeText( 59.9f ) == "59.9" );
+    CHECK( lapTimeText( 59.96f ) == "1:00.0" );
+    CHECK( lapTimeText( 60.0f ) == "1:00.0" );
+    CHECK( lapTimeText( 8.0f ) == "8.0" );
+    CHECK( lapTimeText( 107.25f ) == "1:47.3" );
+    CHECK( lapTimeText( 119.96f ) == "2:00.0" );
+    CHECK( lapTimeText( 600.0f ) == "10:00.0" );
+    CHECK( lapLabel( testLap( 107.2f ), false ) == "My best lap 1:47.2" );
+    CHECK( lapLabel( testLap( 107.9f ), true ) == "My lap 1:47.9" );
+    CHECK( lapLabel( testLap( 106.8f, "Pauly" ), true ) == "Pauly 1:46.8" );
+}
+
+static void test_use_lap_command()
+{
+    PanelCommand c;
+    for( const char* from : { "best", "mine" } )
+        CHECK( parsePanelCommand( useLapCommandJson( from ), c ) && c.type == PanelCommand::UseLap && c.from == from && c.text.empty() );
+    for( const std::string& name : { std::string( "Pauly" ), std::string( "J\xc3\xb6rg \"&\\\" <b>" ), std::string( 128, 'x' ) } )
+        CHECK( parsePanelCommand( useLapCommandJson( "teammate", name ), c ) && c.type == PanelCommand::UseLap && c.from == "teammate" && c.text == name );
+    CHECK( !parsePanelCommand( useLapCommandJson( "teammate", std::string( 129, 'x' ) ), c ) );
+    CHECK( parsePanelCommand( "{\"cmd\":\"useLap\",\"from\":\"mine\",\"name\":\"Pauly\"}", c ) && c.text.empty() );
 }
 
 int main()
 {
+    setvbuf( stdout, NULL, _IONBF, 0 );  // a crash must not hide the failures before it
     test_hmac_vector();
     test_roundtrip();
     test_cap_1200();
@@ -567,13 +1515,39 @@ int main()
     test_wire_name();
     test_panel_command();
     test_panel_state();
-    test_stack_command();
-    test_stack_entries();
     test_sample_slip();
     test_stack_window();
     test_stack_vr();
     test_peer_by_name();
     test_config_lists();
+
+    const int before = g_failures;
+    test_place_command();
+    test_driver_entries();
+    test_place_from_config();
+    test_carry_over();
+    test_graph_values();
+    test_packet_rows();
+    test_largest_packet();
+    if( g_failures == before )
+        printf( "suite places: ok\n" );  // the acceptance check looks for this text
+
+    const int beforeLineup = g_failures;
+    test_lap_trace();
+    test_peer_trace();
+    test_row_source();
+    test_line_up_setting();
+    if( g_failures == beforeLineup )
+        printf( "suite lineup: ok\n" );  // here too
+
+    const int beforeLaps = g_failures;
+    test_lap_recorder();
+    test_lap_files();
+    test_lap_store();
+    test_lap_text();
+    test_use_lap_command();
+    if( g_failures == beforeLaps )
+        printf( "suite laps: ok\n" );  // and here
 
     if( g_failures )
         printf( "%d check(s) failed\n", g_failures );

@@ -10,14 +10,14 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "LapTrace.h"
+#include "ReferenceLap.h"
+#include "Rows.h"
 
 enum class ConnectionStatus;
 
 static const size_t TEAM_MAX_DATAGRAM = 1200;
 static const size_t TEAM_TAG_LEN = 32;
-
-struct SlipInputs { float vx = 0, vy = 0, yawRate = 0, steer = 0; };                    // VelocityX, VelocityY, YawRate, SteeringWheelAngle
-struct SlipGeom { float cgToFront = 1.3f, cgToRear = 1.4f, steeringRatio = 14.0f; };   // JSON keys = the overlay's config keys
 
 struct Packet
 {
@@ -26,8 +26,9 @@ struct Packet
     std::string name;
     uint64_t    seq = 0;     // < 2^53 so JSON doubles carry it exactly
     uint64_t    ts = 0;     // sender clock, microseconds
-    SlipInputs  slip;
+    RowData     data;
     SlipGeom    geom;
+    LapPos      lap;
     std::vector<std::pair<std::string,double>> vars;
 };
 
@@ -35,6 +36,9 @@ struct Peer
 {
     Packet  last;
     double  lastSeen = 0;   // seconds, same clock as the `now` passed in
+    LapTrace    trace;      // what they did where on `traceTrack`. Large: never copy a Peer per frame
+    std::string traceTrack; // not in `last`, because packets sent while not driving have no position
+    LapRecorder recorder;   // their complete laps
 };
 typedef std::map<std::string, Peer> PeerTable;
 
@@ -45,7 +49,8 @@ bool        hmacSha256( const std::string& key, const uint8_t* data, size_t len,
 std::string encodePacket( const Packet& p, const std::string& key, std::vector<std::string>* dropped );
 
 // Verifies the MAC over the body bytes as received, then requires v==1 and a 1..32 character name;
-// telemetry (non-echo) packets also need numeric seq and slip/geom fields. Unknown keys are ignored.
+// telemetry (non-echo) packets also need numeric seq and slip/geom fields. "inputs" and "lap" are optional:
+// malformed ones are left out (RowData::extra and LapPos::valid false). Unknown keys are ignored.
 bool        decodePacket( const uint8_t* buf, size_t len, const std::string& key, Packet& out );
 
 // Nearest-rank 95th percentile; -1 if there are no samples.
@@ -53,7 +58,7 @@ float       p95( std::vector<float> samples );
 
 // Replay rule shared with the relay: accept iff the sender is new or seq is higher than its last
 // accepted one (kept forever; senders seed seq from wall-clock ms so a restart still goes up).
-// Accepted packets are stored.
+// Accepted packets are stored, and added to the sender's trace and laps by the sender's clock.
 bool        peerAccept( PeerTable& peers, const Packet& p, double now );
 
 // iRacing's CP-1252 user name as UTF-8, cut to the wire limit of 32 characters (never mid-sequence).
@@ -69,9 +74,26 @@ bool        echoAccept( std::deque<Packet>& sent, const Packet& echo, Peer& self
 // This teammate's telemetry (my own as echoed by the relay when `name` is `myName`), or null unless driving within the last second.
 const Peer* peerByName( const PeerTable& peers, const Peer& self, const std::string& myName, const std::string& name, double now );
 
+// Which data a teammate's row shows, and why
+enum class RowSource
+{
+    None,           // not driving, or not heard from within the last second
+    Live,           // Lined up is off, or this is the user's own relayed data
+    LinedUp,
+    NotHereYet,     // lined up, but the teammate hasn't been at this spot
+    LiveNoSpot,     // the user is on pit road, out of the car, or has no position, or iRacing gives the teammate none
+    LiveOtherTrack,
+    LiveOldVersion  // the teammate sends neither position nor inputs
+};
+
+// `p` from peerByName(), `mine` the user's position while on track. If several reasons for live data apply, it is
+// the one that lasts longest: the old version, then no spot, then the other track. Leaves `data` and `geom` alone for None.
+RowSource   rowSource( const Peer* p, const LapPos& mine, bool linedUp, RowData& data, SlipGeom& geom );
+
 // Made-up driving for placing overlays without live data, at `t` seconds: 40 m/s with slowly varying yaw rate,
 // lateral speed and steering, so front and rear slip differ and stay within 10 degrees (default geometry).
 SlipInputs  sampleSlipInputs( double t );
+RowData     sampleRowData( double t );                  // the same, with slowly varying inputs, G-forces and lap delta
 
 // Geometry from a slip overlay config section (cg_to_front_axle_m, cg_to_rear_axle_m, steering_ratio)
 SlipGeom    readSlipGeom( const std::string& section );
@@ -80,7 +102,10 @@ SlipGeom    readSlipGeom( const std::string& section );
 void        team_init();                                // (re)reads General.team_*; call at startup and on config change
 void        team_tick( ConnectionStatus status );       // once per main loop iteration, after ir_tick()
 void        team_shutdown();
-bool        team_driver( const std::string& name, SlipInputs& in, SlipGeom& geom );    // false unless `name` is driving right now
+bool        localRowData( RowData& out );               // the user's own data straight from iRacing; false unless on track
+LapPos      team_myLapPos();                            // the user's own position, invalid when iRacing has none
+RowSource   team_row( const std::string& name, const LapPos& mine, bool linedUp, RowData& data, SlipGeom& geom );  // rowSource() for this driver; my own name is always live
+std::vector<std::pair<std::string,const Lap*>> team_lastLaps( const std::string& track );   // teammates with a complete lap there, by name; good until the next team_tick()
 std::vector<std::string> team_names();                  // heard from this session, plus my own name; sorted
 std::string team_myName();                              // name sent to teammates, or empty while unknown
 bool        team_isSetUp();                             // General.team_key is set

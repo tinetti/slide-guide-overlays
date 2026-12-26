@@ -16,10 +16,14 @@ void panel_start();                              // create the thread and show t
 void panel_setState( const std::string& json );  // main thread: latest state for the page
 bool panel_poll( std::string& json );            // main thread: next command from the page or tray
 
-// One submenu of the overlay's menu: Off, Above and Below, sent back as a "stack" command for `name`.
-// An empty name makes it a single disabled line. UTF-8.
-struct StackMenuItem { std::string name, label, pos; };
-void panel_showStackMenu( const std::vector<StackMenuItem>& items );  // main thread: opens it at the mouse; returns at once
+// One line of the overlay's menu, or a submenu if it has children. UTF-8.
+struct MenuEntry
+{
+    std::string label, command;     // command: JSON for panel_poll() when chosen. No command and no children: a disabled line, which can be checked
+    bool        checked = false, radio = false, separatorBefore = false;
+    std::vector<MenuEntry> children;
+};
+void panel_showStackMenu( const std::vector<MenuEntry>& menu );  // main thread: opens it at the mouse; returns at once
 
 // Main thread, while handling a mouse button press: whether that press (also) closed an open menu
 bool panel_closedMenuWithClick();

@@ -2,12 +2,13 @@
 
 // JSON messages between the management window's page (ui/panel.html) and the main loop. No window or
 // iRacing dependencies, so tests/telemetry_tests.cpp can exercise it. Main thread only: picojson's
-// number format is a process-wide global (see TeamTelemetry.cpp). stackCommandJson() is the exception.
+// number format is a process-wide global (see TeamTelemetry.cpp).
 
-#include <map>
+#include <array>
 #include <string>
 #include <utility>
 #include <vector>
+#include "Rows.h"
 
 // Same limits as OverlaySlipAngleFrontRear, which the tests can't include. main.cpp checks that they match.
 static constexpr float PANEL_MIN_SCROLL_SPEED = 0.1f;
@@ -15,21 +16,18 @@ static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, Stack, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, SetPlace, LineUp, UseLap, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
-    bool        on = false; // Toggle, MoveResize, Vr
+    bool        on = false; // Toggle, MoveResize, Vr, LineUp
     float       speed = 0;  // ScrollSpeed: within the limits above
-    std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. Stack: the teammate, not empty
-    std::string pos;        // Stack: "off", "above" or "below"
+    std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others
+    std::string from;       // UseLap: "best", "mine" or "teammate"
+    std::string place;      // SetPlace, LineUp: one of PLACE_IDS
+    Place       row;        // SetPlace: what it shows, or off
 };
 
-// A teammate (or the user, as echoed by the relay) who can be stacked around the user's own graph
-struct StackEntry
-{
-    std::string name;       // UTF-8
-    std::string pos;        // "off", "above" or "below"
-    bool        me = false;
-};
+// Someone whose data a place can show: Place::who and Place::name, and what the user sees. UTF-8.
+struct DriverEntry { std::string who, name, label; };
 
 struct PanelState
 {
@@ -41,7 +39,11 @@ struct PanelState
     bool        vr = false;
     float       scrollSpeed = 0;    // finite
     std::string teamName;           // as set by the user, UTF-8
-    std::vector<StackEntry> stack;
+    std::array<Place,4> places;     // in the order of PLACE_IDS
+    std::vector<DriverEntry> drivers;
+    bool        heardFromMate = false;
+    std::string reference;          // label of the reference lap, UTF-8; empty without one
+    std::string myName;             // not sent: only places with someone else get a "linedUp"
 };
 
 // False on anything but these:
@@ -50,15 +52,28 @@ struct PanelState
 //   {"cmd":"vr","on":true}
 //   {"cmd":"scrollSpeed","value":0.35}
 //   {"cmd":"teamName","value":"Jane"}
-//   {"cmd":"stack","name":"Pauly","pos":"below"}     pos: off, above or below; name: 1 to 128 bytes
+//   {"cmd":"place","place":"above1","graph":"brake","who":"mate","name":"Pauly"}     name: 1 to 128 bytes, ignored for "me" and "reference"
+//   {"cmd":"place","place":"above1","graph":"off"}
+//   {"cmd":"lineUp","place":"above1","on":false}
+//   {"cmd":"useLap","from":"best"}      or "mine": the user's last lap
+//   {"cmd":"useLap","from":"teammate","name":"Pauly"}     their last lap; name: 1 to 128 bytes
 //   {"cmd":"exit"}
 bool        parsePanelCommand( const std::string& json, PanelCommand& out );
 
-// The "stack" command above. Written without picojson, so the window thread may call it.
-std::string stackCommandJson( const std::string& name, const std::string& pos );
+// The "place" command above, for one of PLACE_IDS
+std::string placeCommandJson( const std::string& id, const Place& p );
+
+// The "lineUp" command above, for one of PLACE_IDS
+std::string lineUpCommandJson( const std::string& id, bool on );
+
+// The "useLap" command above; `name` only for "teammate"
+std::string useLapCommandJson( const std::string& from, const std::string& name = std::string() );
+
+// Whether anyone but the user is in `names`, the names heard from
+bool        heardFromMate( const std::vector<std::string>& names, const std::string& myName );
 
 std::string panelStateJson( const PanelState& s );
 
-// Everyone who can be stacked: names heard from, saved names (name -> position) and the user's own, if
-// known. Sorted by name, the user last. Leaves out saved names that the "stack" command would reject.
-std::vector<StackEntry> stackEntries( const std::vector<std::string>& names, const std::map<std::string,std::string>& saved, const std::string& myName );
+// Everyone a place can show: the user, then the names heard from and those in the places sorted by name,
+// then the user as echoed by the relay, if their name is known, then the reference lap. Leaves out names that the command would reject.
+std::vector<DriverEntry> driverEntries( const std::vector<std::string>& names, const std::array<Place,4>& places, const std::string& myName );

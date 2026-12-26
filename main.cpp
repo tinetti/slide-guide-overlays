@@ -38,6 +38,7 @@ SOFTWARE.
 #include "Config.h"
 #include "OverlayDebug.h"
 #include "OverlaySlipAngleFrontRear.h"
+#include "ReferenceLap.h"
 #include "TeamTelemetry.h"
 #include "ControlPanel.h"
 #include "PanelMessages.h"
@@ -127,6 +128,43 @@ static void stepScrollSpeed( bool faster )
 
     g_cfg.setFloat( "OverlaySlipAngleFrontRear", "scroll_speed", next );
     printf( "Slip overlay scroll_speed: %.3f px/frame\n", next );
+}
+
+static void savePlace( const std::string& id, const Place& p )
+{
+    const std::string section = "Place_" + id;
+    if( !keepsLinedUp( placeFromConfig( g_cfg.getStringMap( section ) ), p ) )
+        g_cfg.remove( section, "lined_up" );
+    const std::pair<const char*, std::string> values[] = { { "graph", p.graph }, { "who", p.who }, { "name", p.name } };
+    for( const auto& kv : values )
+    {
+        if( kv.second.empty() )
+            g_cfg.remove( section, kv.first );
+        else
+            g_cfg.setString( section, kv.first, kv.second );
+    }
+}
+
+// Earlier versions saved a stack of teammates. Runs once, because it removes that.
+static void carryOverStack()
+{
+    const std::map<std::string,std::string> stacked = g_cfg.getStringMap( "StackedTeammates" );
+    std::vector<std::string> dropped;
+    const std::array<Place,4> places = carryOver( stacked, dropped );
+    if( places == std::array<Place,4>() )
+        return;
+    for( const char* id : PLACE_IDS )
+        if( g_cfg.getStringMap( std::string( "Place_" ) + id ).count( "graph" ) )
+            return;
+
+    for( size_t i = 0; i < places.size(); ++i )
+        if( !places[i].graph.empty() )
+            savePlace( PLACE_IDS[i], places[i] );
+    for( const auto& kv : stacked )
+        g_cfg.remove( "StackedTeammates", kv.first );
+    g_cfg.save();
+    for( const std::string& name : dropped )
+        printf( "No place left for the stacked teammate %s\n", name.c_str() );
 }
 
 static_assert( PANEL_MIN_SCROLL_SPEED == OverlaySlipAngleFrontRear::MIN_SCROLL_SPEED &&
@@ -230,7 +268,12 @@ static std::string buildPanelState( const std::vector<Overlay*>& overlays, Conne
     s.scrollSpeed = std::min( PANEL_MAX_SCROLL_SPEED, std::max( PANEL_MIN_SCROLL_SPEED,
         g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED ) ) );
     s.teamName = g_cfg.getString( "General", "team_name", "" );
-    s.stack = stackEntries( team_names(), g_cfg.getStringMap( "StackedTeammates" ), team_myName() );
+    s.places = OverlaySlipAngleFrontRear::readPlaces();
+    s.myName = team_myName();
+    const std::vector<std::string> names = team_names();
+    s.drivers = driverEntries( names, s.places, s.myName );
+    s.heardFromMate = heardFromMate( names, s.myName );
+    s.reference = laps_referenceLabel();
     return panelStateJson( s );
 }
 
@@ -243,6 +286,7 @@ int main()
 
     // Load the config and watch it for changes
     g_cfg.load();
+    carryOverStack();
     g_cfg.watchForChanges();
     team_init();
 
@@ -348,6 +392,7 @@ int main()
         // Refresh connection and session info
         status = ir_tick();
         team_tick( status );
+        laps_tick( status );
         if( status != prevStatus )
         {
             if( status == ConnectionStatus::DISCONNECTED )
@@ -359,16 +404,21 @@ int main()
             handleConfigChange( overlays, status, uiEdit );
         }
 
-        // My own row is saved under my name, so it moves along when that changes
+        // My relayed data is saved under my name, so it moves along when that changes
         const std::string newName = team_myName();
         if( !newName.empty() && newName != myName )
         {
-            const auto stacked = g_cfg.getStringMap( "StackedTeammates" );
-            const auto mine = stacked.find( myName );
-            if( !myName.empty() && mine != stacked.end() )
+            bool moved = false;
+            const std::array<Place,4> places = OverlaySlipAngleFrontRear::readPlaces();
+            for( size_t i = 0; i < places.size(); ++i )
             {
-                g_cfg.remove( "StackedTeammates", myName );
-                g_cfg.setString( "StackedTeammates", newName, mine->second );
+                if( myName.empty() || places[i].name != myName )
+                    continue;
+                savePlace( PLACE_IDS[i], { places[i].graph, places[i].who, newName } );
+                moved = true;
+            }
+            if( moved )
+            {
                 g_cfg.save();
                 handleConfigChange( overlays, status, uiEdit );
             }
@@ -421,7 +471,8 @@ int main()
         while( panel_poll( json ) )
         {
             PanelCommand cmd;
-            if( !parsePanelCommand( json, cmd ) )
+            if( !parsePanelCommand( json, cmd ) ||
+                cmd.type == PanelCommand::LineUp && !canLineUp( placeFromConfig( g_cfg.getStringMap( "Place_" + cmd.place ) ), team_myName() ) )
             {
                 printf( "Ignored an invalid window command: %.200s\n", json.c_str() );
             }
@@ -432,6 +483,13 @@ int main()
             else if( cmd.type == PanelCommand::MoveResize )
             {
                 setUiEdit( cmd.on );
+            }
+            else if( cmd.type == PanelCommand::UseLap )  // changes files, not settings
+            {
+                if( cmd.from == "best" )
+                    laps_useBest();
+                else
+                    laps_useLast( cmd.text );
             }
             else
             {
@@ -453,11 +511,14 @@ int main()
                 case PanelCommand::TeamName:
                     g_cfg.setString( "General", "team_name", cmd.text );
                     break;
-                case PanelCommand::Stack:
-                    if( cmd.pos == "off" )
-                        g_cfg.remove( "StackedTeammates", cmd.text );
+                case PanelCommand::SetPlace:
+                    savePlace( cmd.place, cmd.row );
+                    break;
+                case PanelCommand::LineUp:
+                    if( cmd.on )
+                        g_cfg.remove( "Place_" + cmd.place, "lined_up" );  // on is the default
                     else
-                        g_cfg.setString( "StackedTeammates", cmd.text, cmd.pos );
+                        g_cfg.setString( "Place_" + cmd.place, "lined_up", "off" );
                     break;
                 }
 

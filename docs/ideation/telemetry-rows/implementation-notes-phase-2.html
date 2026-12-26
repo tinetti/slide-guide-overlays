@@ -1,0 +1,87 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 1 (phase number, twice), telemetry-rows, 2026-12-25, Lined up —
+  then deletes the example entry and appends real ones inside <main class="doc-content">
+      <section class="note-entry">
+        <h3>Row source — several reasons at once</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec doesn't say which label wins, for example with the user on pit road and a teammate on an old version.</dd>
+          <dt>Decision</dt>
+          <dd>The one that lasts longest: old version, then no spot, then other track. Written down at <code>rowSource()</code> and tested.</dd>
+          <dt>Alternative</dt>
+          <dd>No spot first: then the old version isn't mentioned until the user is on track.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Row source — new version without a position</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd><code>LiveOldVersion</code> is specified as &quot;the teammate sends no position&quot;, but iRacing can also have none for a teammate who is up to date.</dd>
+          <dt>Decision</dt>
+          <dd>If the packet has <code>inputs</code>, the label is the plain &quot;(live)&quot;.</dd>
+          <dt>Alternative</dt>
+          <dd>Telling an up-to-date teammate to update.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Setting — same graph with another setting</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Comparing <code>linedUp</code> in <code>operator==</code> would unmark the current graph in the menu of a live row.</dd>
+          <dt>Decision</dt>
+          <dd><code>operator==</code> ignores it. The history restarts because the source changes.</dd>
+          <dt>Alternative</dt>
+          <dd>A separate comparison for the menu.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Setting — where the keep/remove rule lives</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The rule has to be unit tested, but <code>savePlace()</code> is static in <code>main.cpp</code>.</dd>
+          <dt>Decision</dt>
+          <dd><code>keepsLinedUp()</code> and <code>canLineUp()</code> in <code>Rows.h</code>, used by <code>main.cpp</code>, the menu and the page's state.</dd>
+          <dt>Alternative</dt>
+          <dd>Checking it only in the smoke tests.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke test — window width</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec says 200 wide. There, a teammate's label fills the row, so a changed suffix can't be seen.</dd>
+          <dt>Decision</dt>
+          <dd>400 wide (still less than a lap) and a one-letter name. Mine and the live stretch then also fit together, so the &quot;off&quot; check measures a real distance instead of a missing stretch.</dd>
+          <dt>Alternative</dt>
+          <dd>200 wide without checking labels.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke test — center of the marked stretch</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec asks for a line above half height, but the label's background covers part of that.</dd>
+          <dt>Decision</dt>
+          <dd>The stretch is driven past the top of the scale, and the helper reads the top four pixel rows, above the label.</dd>
+          <dt>Alternative</dt>
+          <dd>Colors through the label's background.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Window — room for the checkbox</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>A row had no room beside two 180 px lists.</dd>
+          <dt>Decision</dt>
+          <dd>The lists are 144 px wide. <code>HEIGHT</code> stays 800.</dd>
+          <dt>Alternative</dt>
+          <dd>A second line per place.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

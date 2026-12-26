@@ -11,7 +11,6 @@
 #include <wrl.h>
 #include <wrl/event.h>
 #include "ControlPanel.h"
-#include "PanelMessages.h"
 #include "webview2/WebView2.h"
 
 using Microsoft::WRL::Callback;
@@ -31,7 +30,7 @@ namespace
     const UINT  TRAY_ID    = 1;
     const DWORD STYLE      = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     const int   WIDTH      = 560;                // client size at 96 dpi
-    const int   HEIGHT     = 720;
+    const int   HEIGHT     = 824;
     const COLORREF GROUND  = RGB( 0x2a, 0x30, 0x3b );
 
     // On the heap, and never freed if the process ends through exit() (HRCHECK): static destructors
@@ -39,10 +38,10 @@ namespace
     struct Panel
     {
         std::thread             thread;
-        std::mutex              mutex;           // guards state, commands and stackItems
+        std::mutex              mutex;           // guards state, commands and stackMenu
         std::string             state;
         std::deque<std::string> commands;
-        std::vector<StackMenuItem> stackItems;
+        std::vector<MenuEntry>  stackMenu;
         HWND                    hwnd = NULL;     // set before panel_start() returns
         std::atomic<bool>       menuOpen = false;
         std::atomic<ULONGLONG>  menuClosedAt = 0;    // GetTickCount64()
@@ -391,50 +390,62 @@ void giveFocusToIracing()
         SetForegroundWindow( hwnd );
 }
 
+// Adds the entries and their submenus. An entry's command goes to `commands`, and its id is that position + 1.
+static void fillMenu( HMENU menu, const std::vector<MenuEntry>& entries, std::vector<std::string>& commands )
+{
+    for( const MenuEntry& e : entries )
+    {
+        if( e.separatorBefore )
+            AppendMenuW( menu, MF_SEPARATOR, 0, NULL );
+
+        std::wstring label;
+        for( const wchar_t c : utf8ToWide( e.label ) )
+            label += c == L'&' ? std::wstring( L"&&" ) : std::wstring( 1, c );  // a single & underlines the next letter
+
+        if( !e.children.empty() )
+        {
+            HMENU sub = CreatePopupMenu();
+            if( !sub )
+            {
+                printf( "window: could not create a submenu (error %u)\n", (unsigned)GetLastError() );
+                continue;
+            }
+            fillMenu( sub, e.children, commands );
+            AppendMenuW( menu, MF_POPUP, (UINT_PTR)sub, label.c_str() );
+            continue;
+        }
+        if( e.command.empty() )
+        {
+            AppendMenuW( menu, MF_STRING | MF_GRAYED | (e.checked ? MF_CHECKED : 0), 0, label.c_str() );
+            continue;
+        }
+        commands.push_back( e.command );
+        AppendMenuW( menu, MF_STRING | (e.checked ? MF_CHECKED : 0), commands.size(), label.c_str() );
+        const UINT pos = GetMenuItemCount( menu ) - 1;
+        if( e.checked && e.radio )
+            CheckMenuRadioItem( menu, pos, pos, pos, MF_BYPOSITION );
+    }
+}
+
 // Asked for by the overlay's button. Here and not on the main thread, which a menu would block.
 static void showStackMenu()
 {
     if( g_panel->menuOpen )
         return;
-    std::vector<StackMenuItem> items;
+    std::vector<MenuEntry> entries;
     {
         std::lock_guard<std::mutex> lock( g_panel->mutex );
-        items = g_panel->stackItems;
+        entries = g_panel->stackMenu;
     }
 
     HMENU menu = CreatePopupMenu();
     if( !menu )
     {
-        printf( "window: could not create the teammate menu (error %u)\n", (unsigned)GetLastError() );
+        printf( "window: could not create the overlay's menu (error %u)\n", (unsigned)GetLastError() );
         return;
     }
-    static const char* const POS[] = { "off", "above", "below" };
-    static const wchar_t* const POS_LABEL[] = { L"Off", L"Above", L"Below" };
-    for( size_t i = 0; i < items.size(); ++i )
-    {
-        std::wstring label;
-        for( const wchar_t c : utf8ToWide( items[i].label ) )
-            label += c == L'&' ? std::wstring( L"&&" ) : std::wstring( 1, c );  // a single & underlines the next letter
-        if( items[i].name.empty() )
-        {
-            AppendMenuW( menu, MF_STRING | MF_GRAYED, 0, label.c_str() );
-            continue;
-        }
-        HMENU sub = CreatePopupMenu();
-        if( !sub )
-        {
-            printf( "window: could not create a teammate's submenu (error %u)\n", (unsigned)GetLastError() );
-            continue;
-        }
-        const UINT first = 1 + 3 * (UINT)i;
-        for( UINT k = 0; k < 3; ++k )
-        {
-            AppendMenuW( sub, MF_STRING, first + k, POS_LABEL[k] );
-            if( items[i].pos == POS[k] )
-                CheckMenuRadioItem( sub, k, k, k, MF_BYPOSITION );
-        }
-        AppendMenuW( menu, MF_POPUP, (UINT_PTR)sub, label.c_str() );
-    }
+    std::vector<std::string> commands;
+    fillMenu( menu, entries, commands );
 
     // Read here: this thread is DPI aware and the overlay's isn't
     POINT pt = {};
@@ -442,7 +453,7 @@ static void showStackMenu()
     // Not owned by the Slide Guide window: a menu's owner comes to the front, which would cover iRacing
     const int cmd = trackMenu( g_panel->menuOwner, menu, pt.x, pt.y );
     if( cmd > 0 )
-        queueCommand( stackCommandJson( items[(cmd - 1) / 3].name, POS[(cmd - 1) % 3] ) );
+        queueCommand( commands[cmd - 1] );
 
     // Not if the menu was closed by clicking another program
     DWORD pid = 0;
@@ -620,11 +631,11 @@ void panel_setState( const std::string& json )
         PostMessageA( g_panel->hwnd, WM_PANEL_STATE, 0, 0 );
 }
 
-void panel_showStackMenu( const std::vector<StackMenuItem>& items )
+void panel_showStackMenu( const std::vector<MenuEntry>& menu )
 {
     {
         std::lock_guard<std::mutex> lock( g_panel->mutex );
-        g_panel->stackItems = items;
+        g_panel->stackMenu = menu;
     }
     if( g_panel->hwnd )
         PostMessageA( g_panel->hwnd, WM_PANEL_STACK, 0, 0 );

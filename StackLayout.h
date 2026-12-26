@@ -1,6 +1,6 @@
 #pragma once
 
-// Where stacked teammate rows go around the user's own row. What is saved always describes the user's
+// Where the other rows go around the user's own row. What is saved always describes the user's
 // own row; the whole window and VR panel are calculated from it here. No Overlay or config dependency,
 // so tests/telemetry_tests.cpp can exercise it.
 
