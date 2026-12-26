@@ -2,8 +2,8 @@
 # self-extracting package (built by build-installer.ps1 with IExpress) was extracted to.
 #
 # Two stages:
-# - As the user who started setup: asks for options (desktop shortcut), waits for iRacing and the
-#   app to be closed, then starts this script again elevated (one UAC prompt).
+# - As the user who started setup: asks for options (desktop shortcut), waits for the app to be
+#   closed (iRacing may keep running), then starts this script again elevated (one UAC prompt).
 # - Elevated (-Elevated): copies the app to Program Files\Slide Guide Overlays, creates the Start
 #   menu shortcut (all users) and optionally a desktop shortcut (Public desktop), writes the
 #   Add/Remove Programs entry (HKLM) and runs install-vr-layer.ps1 from the install folder to
@@ -131,7 +131,22 @@ function New-Shortcut([string]$path) {
 if ($Elevated) {
     try {
         New-Item -ItemType Directory -Force -Path $Dest | Out-Null
-        foreach ($f in $Files) { Copy-Item -Path (Join-Path $Src $f) -Destination $Dest -Force }
+        # Layer DLLs set aside by earlier installs; still locked if an old iRacing has them loaded
+        Get-ChildItem -Path $Dest -Filter '*.dll.old*' -File -ErrorAction SilentlyContinue |
+            ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+        foreach ($f in $Files) {
+            $from = Join-Path $Src $f
+            $to   = Join-Path $Dest $f
+            if ($f -like '*.dll' -and (Test-Path $to)) {
+                # A running iRacing keeps the layer DLL loaded, so it can't be overwritten. It can be
+                # renamed, though: move it aside and copy the new one in. iRacing keeps using the
+                # old one until it restarts (the exe and layer can be different builds, see VrShared.h).
+                if ((Get-FileHash $from).Hash -eq (Get-FileHash $to).Hash) { continue }
+                try { Copy-Item -Path $from -Destination $to -Force -ErrorAction Stop; continue } catch { }
+                Rename-Item -LiteralPath $to -NewName "$f.old-$(Get-Date -Format 'yyyyMMddHHmmss')" -ErrorAction Stop
+            }
+            Copy-Item -Path $from -Destination $to -Force
+        }
 
         New-Shortcut $StartMenuLnk
         if ($DesktopShortcut) { New-Shortcut $DesktopLnk }
@@ -174,7 +189,7 @@ try {
     $r = Show-Dialog $intro ([System.Drawing.SystemIcons]::Question) @(@('Install', 'Install'), @('Cancel', 'Cancel')) 'Create a desktop shortcut' $wantDesktop
     if ($r.Button -ne 'Install') { exit 1 }
 
-    Wait-Closed 'iRacingSim*' 'iRacing' 'It keeps the VR layer file locked while it runs.'
+    # iRacing may keep running: the elevated stage moves a locked layer DLL aside
     Wait-Closed 'slide-guide-overlays' $AppName 'Its files can''t be replaced while it runs.'
 
     $args2 = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$PSCommandPath`"", '-Elevated')
@@ -207,7 +222,8 @@ try {
     $msg = "$AppName is installed in:`n$Dest`n`n" +
            "Start it from $where. Your settings (config.json) are saved in:`n$SettingsDir`n`n"
     if ($layerOk) {
-        $msg += 'The VR overlay shows up the next time iRacing starts in OpenXR mode.'
+        $msg += 'The VR overlay shows up in iRacing in OpenXR mode. If iRacing was already running, ' +
+                'it keeps the VR layer it started with until it restarts.'
     } else {
         $msg += 'The VR layer was not registered. To add it later, run install-vr-layer.ps1 in the install folder.'
     }
