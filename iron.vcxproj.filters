@@ -17,6 +17,8 @@
     <ClCompile Include="OverlayDebug.cpp" />
     <ClCompile Include="VrLayerSetup.cpp" />
     <ClCompile Include="VrPublisher.cpp" />
+    <ClCompile Include="IbtFile.cpp" />
+    <ClCompile Include="LapImport.cpp" />
     <ClCompile Include="ReferenceLap.cpp" />
     <ClCompile Include="TeamTelemetry.cpp" />
     <ClCompile Include="ControlPanel.cpp" />
@@ -48,6 +50,8 @@
     <ClInclude Include="ControlPanel.h" />
     <ClInclude Include="PanelMessages.h" />
     <ClInclude Include="LapTrace.h" />
+    <ClInclude Include="IbtFile.h" />
+    <ClInclude Include="LapImport.h" />
     <ClInclude Include="ReferenceLap.h" />
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />

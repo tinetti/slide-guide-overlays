@@ -257,10 +257,23 @@ std::string lapFileStem( const std::string& track, const std::string& car )
 static const wchar_t* const BEST = L".best.lap";
 static const wchar_t* const SAVED = L".saved.lap";
 
+static std::wstring lapPath( const std::wstring& folder, const std::string& track, const std::string& car, const wchar_t* extension )
+{
+    const std::string stem = lapFileStem( track, car );
+    return folder + L"\\" + std::wstring( stem.begin(), stem.end() ) + extension;
+}
+
+bool lapSaveTo( const std::wstring& folder, const Lap& lap )
+{
+    if( folder.empty() || lap.track.empty() || lap.car.empty() )
+        return false;
+    SHCreateDirectoryExW( NULL, folder.c_str(), NULL );
+    return lapWrite( lapPath( folder, lap.track, lap.car, SAVED ), lap );
+}
+
 std::wstring LapStore::path( const wchar_t* extension ) const
 {
-    const std::string stem = lapFileStem( m_track, m_car );
-    return m_folder + L"\\" + std::wstring( stem.begin(), stem.end() ) + extension;
+    return lapPath( m_folder, m_track, m_car, extension );
 }
 
 void LapStore::write( const Lap& lap, const wchar_t* extension ) const
@@ -333,14 +346,15 @@ void LapStore::dropSaved()
         printf( "laps: could not delete %ls (error %u)\n", fileName( path( SAVED ) ), (unsigned)GetLastError() );
 }
 
-std::string lapTimeText( float seconds )
+std::string lapTimeText( float seconds, int decimals )
 {
-    const long tenths = lround( seconds * 10.0 );  // before splitting, or 119.96 becomes 1:60.0
-    char s[32];
-    if( tenths < 600 )
-        sprintf( s, "%ld.%ld", tenths / 10, tenths % 10 );
+    const long scale = lround( pow( 10, decimals ) );
+    const long n = lround( (double)seconds * scale );  // before splitting, or 119.96 becomes 1:60.0
+    char s[48];
+    if( n < 60 * scale )
+        sprintf( s, "%ld.%0*ld", n / scale, decimals, n % scale );
     else
-        sprintf( s, "%ld:%02ld.%ld", tenths / 600, tenths / 10 % 60, tenths % 10 );
+        sprintf( s, "%ld:%02ld.%0*ld", n / ( 60 * scale ), n / scale % 60, decimals, n % scale );
     return s;
 }
 
@@ -441,6 +455,12 @@ bool laps_useLast( const std::string& teammate )
     }
     printf( "laps: %s has no complete lap on this track\n", teammate.empty() ? "the user" : teammate.c_str() );
     return false;
+}
+
+bool laps_saveImported( const Lap& lap )
+{
+    // The store keeps a lap that can't be written, but only for the current track and car
+    return lap.track == g_store.track() && lap.car == g_store.car() ? g_store.save( lap ) : lapSaveTo( lapsFolder(), lap );
 }
 
 void laps_useBest()

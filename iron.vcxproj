@@ -162,6 +162,8 @@
     <ClCompile Include="Overlay.cpp" />
     <ClCompile Include="OverlayDebug.cpp" />
     <ClCompile Include="PanelMessages.cpp" />
+    <ClCompile Include="IbtFile.cpp" />
+    <ClCompile Include="LapImport.cpp" />
     <ClCompile Include="ReferenceLap.cpp" />
     <ClCompile Include="TeamTelemetry.cpp" />
     <ClCompile Include="VrLayerSetup.cpp" />
@@ -180,6 +182,8 @@
     <ClInclude Include="PanelMessages.h" />
     <ClInclude Include="picojson.h" />
     <ClInclude Include="LapTrace.h" />
+    <ClInclude Include="IbtFile.h" />
+    <ClInclude Include="LapImport.h" />
     <ClInclude Include="ReferenceLap.h" />
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />
