@@ -16,7 +16,7 @@ static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, SetPlace, LineUp, UseLap, VrLayer, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, SetPlace, LineUp, UseLap, ImportLap, UseImported, CloseImport, VrLayer, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Vr, LineUp. VrLayer: install, else remove
     float       speed = 0;  // ScrollSpeed: within the limits above
@@ -24,10 +24,25 @@ struct PanelCommand
     std::string from;       // UseLap: "best", "mine" or "teammate"
     std::string place;      // SetPlace, LineUp: one of PLACE_IDS
     Place       row;        // SetPlace: what it shows, or off
+    int         import = 0, lap = 0;    // UseImported: PanelImport::id and position in its laps
 };
 
 // Someone whose data a place can show: Place::who and Place::name, and what the user sees. UTF-8.
 struct DriverEntry { std::string who, name, label; };
+
+// The laps of an .ibt file (LapImport.h)
+struct PanelImport
+{
+    int         id = 0;             // another one for every file
+    std::string status;             // "reading", "failed", "done", or empty: nothing to show
+    int         percent = 0;        // while reading
+    std::string file, error;        // UTF-8
+    std::string driver, track, car; // UTF-8
+    std::vector<std::string> laps;  // their times
+    int         fastest = -1;       // position in `laps`
+    int         saved = -1;         // the one saved last, -1 = none
+    bool        saveFailed = false;
+};
 
 struct PanelState
 {
@@ -45,6 +60,7 @@ struct PanelState
     std::vector<DriverEntry> drivers;
     bool        heardFromMate = false;
     std::string reference;          // label of the reference lap, UTF-8; empty without one
+    PanelImport import;
     std::string myName;             // not sent: only places with someone else get a "linedUp"
 };
 
@@ -59,6 +75,9 @@ struct PanelState
 //   {"cmd":"lineUp","place":"above1","on":false}
 //   {"cmd":"useLap","from":"best"}      or "mine": the user's last lap
 //   {"cmd":"useLap","from":"teammate","name":"Pauly"}     their last lap; name: 1 to 128 bytes
+//   {"cmd":"importLap"}                 choose an .ibt file
+//   {"cmd":"useImported","import":1,"lap":0}      PanelImport::id, position in its laps
+//   {"cmd":"closeImport"}
 //   {"cmd":"vrLayer","install":true}
 //   {"cmd":"exit"}
 bool        parsePanelCommand( const std::string& json, PanelCommand& out );

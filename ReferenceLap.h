@@ -58,6 +58,7 @@ private:
 bool        lapWrite( const std::wstring& path, const Lap& lap );   // to a temporary file beside it, which then replaces it
 bool        lapRead( const std::wstring& path, Lap& lap );          // false if missing, damaged or another version; leaves `lap` alone then
 std::string lapFileStem( const std::string& track, const std::string& car );
+bool        lapSaveTo( const std::wstring& folder, const Lap& lap );    // as the saved lap for its own track and car
 
 // The best and the saved lap for one track and car. A lap that can't be written is kept in memory.
 class LapStore
@@ -89,7 +90,7 @@ private:
     unsigned     m_version = 0;
 };
 
-std::string lapTimeText( float seconds );               // "59.9", "1:47.2"
+std::string lapTimeText( float seconds, int decimals = 1 );     // "59.9", "1:47.2"
 std::string lapLabel( const Lap& lap, bool saved );     // "My best lap 1:47.2", "My lap 1:47.9", "Pauly 1:46.8"
 
 // Runtime, for the current track and car. The pointers are good until the next laps_tick() or team_tick().
@@ -101,4 +102,5 @@ bool        laps_isSaved();
 unsigned    laps_version();                             // changes whenever the reference does
 std::string laps_referenceLabel();                      // empty without one
 bool        laps_useLast( const std::string& teammate );    // saves their last lap as the reference; empty = the user's own
+bool        laps_saveImported( const Lap& lap );        // as the saved lap for its own track and car, whatever the current ones are
 void        laps_useBest();                             // deletes the saved lap

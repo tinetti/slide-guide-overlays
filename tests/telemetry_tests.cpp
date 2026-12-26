@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 #include "../Config.h"
+#include "../IbtFile.h"
+#include "../LapImport.h"
 #include "../LapTrace.h"
 #include "../PanelMessages.h"
 #include "../ReferenceLap.h"
@@ -21,6 +23,7 @@
 #include "../StackLayout.h"
 #include "../TeamTelemetry.h"
 #include "../VrLayerSetup.h"
+#include "../irsdk/irsdk_defines.h"
 #include "../picojson.h"
 
 static int g_failures = 0;
@@ -380,6 +383,13 @@ static void test_panel_command()
         "{\"cmd\":\"useLap\",\"from\":\"teammate\"}",
         "{\"cmd\":\"useLap\",\"from\":\"teammate\",\"name\":\"\"}",
         "{\"cmd\":\"useLap\",\"from\":\"teammate\",\"name\":7}",
+        "{\"cmd\":\"useImported\"}",
+        "{\"cmd\":\"useImported\",\"import\":1}",
+        "{\"cmd\":\"useImported\",\"lap\":0}",
+        "{\"cmd\":\"useImported\",\"import\":1,\"lap\":-1}",
+        "{\"cmd\":\"useImported\",\"import\":1,\"lap\":0.5}",
+        "{\"cmd\":\"useImported\",\"import\":1,\"lap\":1e9}",
+        "{\"cmd\":\"useImported\",\"import\":\"1\",\"lap\":0}",
         "{\"cmd\":\"stack\",\"name\":\"Pauly\",\"pos\":\"below\"}",
         "{\"cmd\":\"toggle\",\"overlay\":[\"OverlaySlipAngleFrontRear\"],\"on\":true}",
         "{\"cmd\":\"moveResize\"}",
@@ -454,7 +464,8 @@ static void test_panel_state()
     CHECK( drivers[1].get( "who" ).get<std::string>() == "mate" && drivers[1].get( "name" ).get<std::string>() == "Zo\xc3\xab" && drivers[1].get( "label" ).get<std::string>() == "My relayed data" );
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
-    CHECK( v.get<picojson::object>().size() == 13 );  // nothing else, in particular no team key
+    CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
+    CHECK( v.get<picojson::object>().size() == 14 );  // nothing else, in particular no team key
 }
 
 // Through the parser, as when the overlay's menu sends it
@@ -1508,6 +1519,7 @@ static void test_lap_text()
     CHECK( lapTimeText( 107.25f ) == "1:47.3" );
     CHECK( lapTimeText( 119.96f ) == "2:00.0" );
     CHECK( lapTimeText( 600.0f ) == "10:00.0" );
+    CHECK( lapTimeText( 129.2412f, 3 ) == "2:09.241" && lapTimeText( 59.9996f, 3 ) == "1:00.000" && lapTimeText( 8.05f, 3 ) == "8.050" );
     CHECK( lapLabel( testLap( 107.2f ), false ) == "My best lap 1:47.2" );
     CHECK( lapLabel( testLap( 107.9f ), true ) == "My lap 1:47.9" );
     CHECK( lapLabel( testLap( 106.8f, "Pauly" ), true ) == "Pauly 1:46.8" );
@@ -1522,6 +1534,287 @@ static void test_use_lap_command()
         CHECK( parsePanelCommand( useLapCommandJson( "teammate", name ), c ) && c.type == PanelCommand::UseLap && c.from == "teammate" && c.text == name );
     CHECK( !parsePanelCommand( useLapCommandJson( "teammate", std::string( 129, 'x' ) ), c ) );
     CHECK( parsePanelCommand( "{\"cmd\":\"useLap\",\"from\":\"mine\",\"name\":\"Pauly\"}", c ) && c.text.empty() );
+}
+
+// ---- .ibt files ----
+
+struct TestIbt
+{
+    std::string track = "spa 2024", car = "gt3", name = "J\xf6rg M\xfcller";    // CP-1252
+    std::vector<double> laps = { 20, 19, 21 };  // after half a lap. The last one counts too, a second is driven after it.
+    std::string leaveOut;       // this variable
+    double nanAt = -1;          // seconds
+    bool onTrack = true;
+    int badOffset = 0;          // added to the offset of VelocityX
+
+    std::string yaml() const
+    {
+        return "---\nWeekendInfo:\n TrackName: " + track + "\n TrackID: 5\nDriverInfo:\n DriverCarIdx: 3\n DriverUserID: 7\n Drivers:\n"
+               " - CarIdx: 0\n   UserName: Pace Car\n   UserID: -1\n   CarPath: safety\n - CarIdx: 3\n   UserName: " + name + "\n   UserID: 7\n   CarPath: " + car + "\n...\n";
+    }
+
+    std::string bytes() const
+    {
+        struct Var { const char* name; int type, size; };
+        const std::vector<Var> all = { { "SessionTime", irsdk_double, 8 }, { "LapDistPct", irsdk_float, 4 }, { "LapLastLapTime", irsdk_float, 4 },
+            { "VelocityX", irsdk_float, 4 }, { "VelocityY", irsdk_float, 4 }, { "YawRate", irsdk_float, 4 }, { "SteeringWheelAngle", irsdk_float, 4 },
+            { "Throttle", irsdk_float, 4 }, { "Brake", irsdk_float, 4 }, { "LatAccel", irsdk_float, 4 }, { "LongAccel", irsdk_float, 4 },
+            { "LapDeltaToBestLap", irsdk_float, 4 }, { "LapDeltaToBestLap_OK", irsdk_bool, 1 }, { "OnPitRoad", irsdk_bool, 1 }, { "IsOnTrack", irsdk_bool, 1 }, { "IsOnTrackCar", irsdk_bool, 1 } };
+        std::string heads;
+        int rowSize = 0, count = 0;
+        for( const Var& v : all )
+        {
+            irsdk_varHeader h;
+            h.clear();
+            h.type = v.type;
+            h.offset = rowSize + ( strcmp( v.name, "VelocityX" ) == 0 ? badOffset : 0 );
+            h.count = 1;
+            strcpy( h.name, v.name );
+            rowSize += v.size;
+            if( leaveOut == v.name )
+                continue;
+            heads.append( (const char*)&h, sizeof(h) );
+            count++;
+        }
+        const std::string info = yaml() + '\0';
+        irsdk_header head = {};
+        head.ver = 2;
+        head.status = 1;
+        head.tickRate = 60;
+        head.sessionInfoLen = (int)info.size();
+        head.numVars = count;
+        head.varHeaderOffset = sizeof(irsdk_header) + sizeof(irsdk_diskSubHeader);
+        head.sessionInfoOffset = head.varHeaderOffset + (int)heads.size();
+        head.numBuf = 1;
+        head.bufLen = rowSize;
+        head.varBuf[0].bufOffset = head.sessionInfoOffset + (int)info.size();
+        const irsdk_diskSubHeader sub = {};  // iRacing fills in the number of rows when it closes the file
+        std::string out( (const char*)&head, sizeof(head) );
+        out.append( (const char*)&sub, sizeof(sub) );
+        out += heads + info;
+
+        double t = 100, pct = 0.5, last = -1, pending = 0, pendingAt = 0;
+        std::vector<double> todo = { 20 };
+        todo.insert( todo.end(), laps.begin(), laps.end() );
+        const auto put = [&]( const auto& v ) { out.append( (const char*)&v, sizeof(v) ); };
+        double lineAt = t - 10;
+        for( size_t lap = 0; lap <= todo.size(); )
+        {
+            if( lap == todo.size() && t > lineAt + 1 )
+                break;
+            if( pending && t >= pendingAt )
+            {
+                last = pending;
+                pending = 0;
+            }
+            const bool bad = nanAt >= 0 && fabs( t - 100 - nanAt ) < 0.01;
+            put( t ); put( (float)pct ); put( (float)last );
+            put( bad ? (float)NAN : 40.0f ); put( (float)lap ); put( 0.1f ); put( 0.2f );
+            put( (float)pct ); put( 1 - (float)pct ); put( 5.0f ); put( -5.0f );
+            put( 0.25f ); put( pct > 0.5 ); put( false ); put( onTrack ); put( onTrack );
+            t += 1 / 60.0;
+            const double time = lap < todo.size() ? todo[lap] : 20;
+            pct += 1 / 60.0 / time;
+            if( pct >= 1 )
+            {
+                pct -= 1;
+                const double at = t - pct * time;
+                if( lap > 0 )
+                {
+                    pending = at - lineAt;
+                    pendingAt = t + 0.25;
+                }
+                lineAt = at;
+                lap++;
+            }
+        }
+        return out;
+    }
+};
+
+static bool always( int ) { return true; }
+
+static void test_ibt_file()
+{
+    const std::wstring folder = testFolder(), path = folder + L"\\a.ibt";
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    const SlipGeom geom = { 1.1f, 1.2f, 13 };
+    const auto read = [&]( const std::string& bytes ) { writeBytes( path, bytes ); return ibtReadLaps( path, geom, always ); };
+    const auto fails = [&]( const std::string& bytes ) { const IbtLaps r = read( bytes ); return !r.error.empty() && r.laps.empty(); };
+
+    const std::string good = TestIbt().bytes();
+    IbtLaps r = read( good );
+    CHECK( r.error.empty() && r.driver == "J\xc3\xb6rg M\xc3\xbcller" && r.track == "spa 2024" && r.car == "gt3" );
+    CHECK( r.laps.size() == 3 );
+    const float times[] = { 20, 19, 21 };
+    for( size_t i = 0; i < r.laps.size() && i < 3; ++i )
+    {
+        const Lap& lap = r.laps[i];
+        CHECK( fabs( lap.time - times[i] ) < 0.001 && lap.track == r.track && lap.car == r.car && lap.driver == r.driver );
+        CHECK( lap.geom.cgToFront == 1.1f && lap.geom.cgToRear == 1.2f && lap.geom.steeringRatio == 13 );
+        RowData d;
+        CHECK( lap.trace.at( 0.25f, d ) && d.slip.vx == 40 && d.slip.vy == (float)( i + 1 ) && d.slip.yawRate == 0.1f && d.slip.steer == 0.2f );
+        CHECK( d.extra && fabs( d.throttle - 0.25 ) < 0.002 && fabs( d.brake - 0.75 ) < 0.002 && d.lat == 5 && d.lon == -5 && isnan( d.delta ) );
+        CHECK( lap.trace.at( 0.75f, d ) && d.delta == 0.25f );
+    }
+
+    // Progress goes up to 100, and stops the reading
+    int before = -1, calls = 0;
+    bool rising = true;
+    r = ibtReadLaps( path, geom, [&]( int percent ) { rising &= percent >= before && percent <= 100; before = percent; calls++; return true; } );
+    CHECK( rising && calls > 0 && before == 100 && r.laps.size() == 3 );
+    r = ibtReadLaps( path, geom, []( int ) { return false; } );
+    CHECK( r.laps.empty() && !r.error.empty() );
+
+    // Cut off anywhere. The laps that are whole still count.
+    for( const size_t size : { (size_t)0, (size_t)4, (size_t)100, sizeof(irsdk_header), (size_t)143, (size_t)200, (size_t)1500, (size_t)2600, good.size() / 8 } )
+        CHECK( fails( good.substr( 0, size ) ) );
+    CHECK( read( good.substr( 0, good.size() / 2 + 7 ) ).laps.size() == 1 );
+    CHECK( fails( "not telemetry" ) && fails( std::string( 100000, '\0' ) ) && fails( std::string( 100000, '\xff' ) ) );
+
+    // Numbers in the header that can't be
+    for( const size_t field : { offsetof( irsdk_header, sessionInfoLen ), offsetof( irsdk_header, sessionInfoOffset ), offsetof( irsdk_header, numVars ),
+                                offsetof( irsdk_header, varHeaderOffset ), offsetof( irsdk_header, bufLen ), offsetof( irsdk_header, varBuf ) + offsetof( irsdk_varBuf, bufOffset ) } )
+        for( const int value : { -1, 0, 0x7fffffff, (int)0x80000000 } )
+        {
+            std::string s = good;
+            memcpy( &s[field], &value, 4 );
+            CHECK( fails( s ) );
+        }
+
+    TestIbt t;
+    for( const int offset : { -1000, 1000, 0x7ffffff0 } )
+    {
+        t.badOffset = offset;
+        CHECK( fails( t.bytes() ) );
+    }
+    for( const char* name : { "SessionTime", "LapDistPct", "LapLastLapTime", "VelocityX", "SteeringWheelAngle", "OnPitRoad", "IsOnTrackCar" } )
+    {
+        t = TestIbt();
+        t.leaveOut = name;
+        CHECK( fails( t.bytes() ) );
+    }
+    t = TestIbt();
+    t.leaveOut = "LapDeltaToBestLap";
+    r = read( t.bytes() );
+    RowData d;
+    CHECK( r.laps.size() == 3 && r.laps[0].trace.at( 0.75f, d ) && isnan( d.delta ) );
+
+    t = TestIbt();
+    t.nanAt = 15;  // in the first whole lap
+    CHECK( read( t.bytes() ).laps.size() == 2 );
+    t = TestIbt();
+    t.onTrack = false;
+    CHECK( fails( t.bytes() ) );
+    t = TestIbt();
+    t.laps = {};
+    CHECK( fails( t.bytes() ) );
+    for( const std::string& bad : { std::string(), std::string( 129, 'x' ) } )
+    {
+        t = TestIbt();
+        t.car = bad;
+        CHECK( fails( t.bytes() ) );
+        t = TestIbt();
+        t.track = bad;
+        CHECK( fails( t.bytes() ) );
+    }
+    t = TestIbt();
+    t.track = "sp\xe4";  // like ir_tick()
+    CHECK( read( t.bytes() ).track == "sp_" );
+
+    CHECK( DeleteFileW( path.c_str() ) );  // so it was closed
+    CHECK( !ibtReadLaps( path, geom, always ).error.empty() );
+    CHECK( RemoveDirectoryW( folder.c_str() ) );
+}
+
+static void test_lap_import()
+{
+    const std::wstring folder = testFolder(), path = folder + L"\\\x00eb.ibt", saved = folder + L"\\spa_2024__gt3.saved.lap";
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    writeBytes( path, TestIbt().bytes() );
+
+    // For the file's own track and car
+    CHECK( lapSaveTo( folder, testLap( 95, "Pauly", "spa 2024" ) ) && exists( saved ) );
+    LapStore store;
+    store.load( folder, "spa 2024", "gt3" );
+    CHECK( store.saved() && store.saved()->time == 95 && !store.best() );
+    CHECK( !lapSaveTo( L"", testLap( 95 ) ) && !lapSaveTo( folder, testLap( 95, "", "" ) ) && !lapSaveTo( folder, testLap( 95, "", "spa", "" ) ) );
+
+    LapImport import;
+    const auto finish = [&]() { for( int i = 0; i < 1000 && import.state().status == "reading"; ++i ) { Sleep( 10 ); import.tick(); } };
+    int saves = 0;
+    const auto save = [&]( const Lap& lap ) { saves++; return lapSaveTo( folder, lap ); };
+    CHECK( import.state().status.empty() && !import.use( 0, 0, save ) );
+    import.start( path, SlipGeom() );
+    CHECK( import.state().status == "reading" && import.state().file == "\xc3\xab.ibt" );
+    const int first = import.state().id;
+    CHECK( !import.use( first, 0, save ) );
+    finish();
+    const PanelImport& s = import.state();
+    CHECK( s.status == "done" && s.error.empty() && s.track == "spa 2024" && s.car == "gt3" && s.driver == "J\xc3\xb6rg M\xc3\xbcller" );
+    CHECK( s.laps == std::vector<std::string>( { "20.000", "19.000", "21.000" } ) && s.fastest == 1 && s.saved == -1 );
+    CHECK( !import.use( first, 3, save ) && !import.use( first, -1, save ) && !import.use( first + 1, 0, save ) && saves == 0 );
+    CHECK( import.use( first, 1, save ) && s.saved == 1 && !s.saveFailed );
+    store.load( folder, "spa 2024", "gt3" );
+    CHECK( store.saved() && fabs( store.saved()->time - 19 ) < 0.001 && store.saved()->driver == s.driver );
+    CHECK( import.use( first, 0, []( const Lap& ) { return false; } ) && s.saved == -1 && s.saveFailed );
+
+    // As the page gets it
+    PanelState state;
+    state.import = s;
+    picojson::value v;
+    CHECK( picojson::parse( v, panelStateJson( state ) ).empty() );
+    const picojson::value& i = v.get( "import" );
+    CHECK( i.get( "id" ).get<double>() == first && i.get( "status" ).get<std::string>() == "done" && i.get( "fastest" ).get<double>() == 1 );
+    CHECK( i.get( "laps" ).get<picojson::array>().size() == 3 && i.get( "driver" ).get<std::string>() == s.driver && i.get( "saveFailed" ).get<bool>() );
+    PanelCommand c;
+    CHECK( parsePanelCommand( "{\"cmd\":\"importLap\"}", c ) && c.type == PanelCommand::ImportLap );
+    CHECK( parsePanelCommand( "{\"cmd\":\"closeImport\"}", c ) && c.type == PanelCommand::CloseImport );
+    CHECK( parsePanelCommand( "{\"cmd\":\"useImported\",\"import\":12,\"lap\":3}", c ) && c.type == PanelCommand::UseImported && c.import == 12 && c.lap == 3 );
+
+    // Another file: the old list's buttons do nothing
+    import.start( folder + L"\\missing.ibt", SlipGeom() );
+    CHECK( import.state().id != first && import.state().laps.empty() );
+    finish();
+    CHECK( import.state().status == "failed" && !import.state().error.empty() && !import.use( first, 0, save ) && !import.use( import.state().id, 0, save ) );
+    import.close();
+    CHECK( import.state().status.empty() );
+
+    // Closed or gone while reading
+    import.start( path, SlipGeom() );
+    import.close();
+    import.tick();
+    CHECK( import.state().status.empty() );
+    {
+        LapImport gone;
+        gone.start( path, SlipGeom() );
+    }
+    bool deleted = false;
+    for( int n = 0; n < 500 && !deleted; ++n )  // once the workers have noticed
+    {
+        deleted = DeleteFileW( path.c_str() ) != 0;
+        if( !deleted )
+            Sleep( 10 );
+    }
+    CHECK( deleted );
+    DeleteFileW( saved.c_str() );
+    CHECK( RemoveDirectoryW( folder.c_str() ) );
+}
+
+// telemetry-tests.exe --ibt <file>...: the laps in real files
+static int listIbt( int argc, wchar_t** argv )
+{
+    int failed = 0;
+    for( int i = 2; i < argc; ++i )
+    {
+        const ULONGLONG start = GetTickCount64();
+        const IbtLaps r = ibtReadLaps( argv[i], SlipGeom(), always );
+        printf( "%s | %s | %d laps | %llu ms | %s\n", r.track.c_str(), r.car.c_str(), (int)r.laps.size(), GetTickCount64() - start, r.error.c_str() );
+        for( const Lap& lap : r.laps )
+            printf( "  %s (%d of %d positions)\n", lapTimeText( lap.time, 3 ).c_str(), lap.trace.filled(), LAP_BINS );
+        failed += !r.error.empty();
+    }
+    return failed;
 }
 
 static void test_vr_layer_entry()
@@ -1621,9 +1914,11 @@ static void test_vr_layer_setup()
     CHECK( RemoveDirectoryW( dir.c_str() ) );
 }
 
-int main()
+int wmain( int argc, wchar_t** argv )
 {
     setvbuf( stdout, NULL, _IONBF, 0 );  // a crash must not hide the failures before it
+    if( argc > 2 && wcscmp( argv[1], L"--ibt" ) == 0 )
+        return listIbt( argc, argv );
     test_hmac_vector();
     test_roundtrip();
     test_cap_1200();
@@ -1669,6 +1964,8 @@ int main()
     test_lap_store();
     test_lap_text();
     test_use_lap_command();
+    test_ibt_file();
+    test_lap_import();
     if( g_failures == beforeLaps )
         printf( "suite laps: ok\n" );  // and here
 

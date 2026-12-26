@@ -41,6 +41,7 @@ SOFTWARE.
 #include "ReferenceLap.h"
 #include "TeamTelemetry.h"
 #include "ControlPanel.h"
+#include "LapImport.h"
 #include "PanelMessages.h"
 #include "VrLayerSetup.h"
 
@@ -264,7 +265,7 @@ static std::wstring exeFolder()
     return exe.substr( 0, exe.find_last_of( L'\\' ) );
 }
 
-static std::string buildPanelState( const std::vector<Overlay*>& overlays, ConnectionStatus status, bool uiEdit, const VrLayerSetup& vrLayer )
+static std::string buildPanelState( const std::vector<Overlay*>& overlays, ConnectionStatus status, bool uiEdit, const VrLayerSetup& vrLayer, const LapImport& lapImport )
 {
     PanelState s;
     s.iracing = status == ConnectionStatus::DRIVING ? "driving" : status == ConnectionStatus::CONNECTED ? "connected" : "disconnected";
@@ -286,6 +287,7 @@ static std::string buildPanelState( const std::vector<Overlay*>& overlays, Conne
     s.drivers = driverEntries( names, s.places, s.myName );
     s.heardFromMate = heardFromMate( names, s.myName );
     s.reference = laps_referenceLabel();
+    s.import = lapImport.state();
     return panelStateJson( s );
 }
 
@@ -393,6 +395,7 @@ int main()
     };
 
     VrLayerSetup vrLayer( exeFolder(), vrLayerRegistered );
+    LapImport lapImport;
 
     panel_start();
 
@@ -481,6 +484,12 @@ int main()
                 nextConfigLoad = GetTickCount64() + 1000;
         }
 
+        // An .ibt file to import laps from
+        std::wstring ibt;
+        if( panel_pickedFile( ibt ) )
+            lapImport.start( ibt, readSlipGeom( "OverlaySlipAngleFrontRear" ) );
+        lapImport.tick();
+
         // Commands from the management window
         std::string json;
         while( panel_poll( json ) )
@@ -505,6 +514,19 @@ int main()
                     laps_useBest();
                 else
                     laps_useLast( cmd.text );
+            }
+            else if( cmd.type == PanelCommand::ImportLap )
+            {
+                panel_pickFile();
+            }
+            else if( cmd.type == PanelCommand::UseImported )  // changes files, not settings
+            {
+                if( !lapImport.use( cmd.import, cmd.lap, laps_saveImported ) )
+                    printf( "Ignored a lap that isn't in the list any more\n" );
+            }
+            else if( cmd.type == PanelCommand::CloseImport )
+            {
+                lapImport.close();
             }
             else if( cmd.type == PanelCommand::VrLayer )  // changes the registry, not settings
             {
@@ -551,7 +573,7 @@ int main()
         if( GetTickCount64() >= nextPanelState )
         {
             nextPanelState = GetTickCount64() + 250;
-            const std::string s = buildPanelState( overlays, status, uiEdit, vrLayer );
+            const std::string s = buildPanelState( overlays, status, uiEdit, vrLayer, lapImport );
             if( s != panelState )
             {
                 panelState = s;

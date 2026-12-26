@@ -32,6 +32,15 @@ static bool getFloat( const picojson::object& o, const char* k, float& out )
     return true;
 }
 
+static bool getIndex( const picojson::object& o, const char* k, int& out )
+{
+    float f = 0;
+    if( !getFloat( o, k, f ) || !( f >= 0 && f <= 100000 ) || f != (int)f )
+        return false;
+    out = (int)f;
+    return true;
+}
+
 static bool getPlaceId( const picojson::object& o, std::string& out )
 {
     return getStr( o, "place", out ) && std::find( std::begin( PLACE_IDS ), std::end( PLACE_IDS ), out ) != std::end( PLACE_IDS );
@@ -139,6 +148,16 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         else if( c.from != "best" && c.from != "mine" )
             return false;
     }
+    else if( cmd == "importLap" || cmd == "closeImport" )
+    {
+        c.type = cmd == "importLap" ? PanelCommand::ImportLap : PanelCommand::CloseImport;
+    }
+    else if( cmd == "useImported" )
+    {
+        c.type = PanelCommand::UseImported;
+        if( !getIndex( o, "import", c.import ) || !getIndex( o, "lap", c.lap ) )
+            return false;
+    }
     else
     {
         return false;
@@ -234,6 +253,23 @@ std::string panelStateJson( const PanelState& s )
         drivers.push_back( picojson::value( driver ) );
     }
 
+    picojson::array laps;
+    for( const std::string& time : s.import.laps )
+        laps.push_back( picojson::value( time ) );
+    picojson::object import;
+    import["id"] = picojson::value( (double)s.import.id );
+    import["status"] = picojson::value( s.import.status );
+    import["percent"] = picojson::value( (double)s.import.percent );
+    import["file"] = picojson::value( s.import.file );
+    import["error"] = picojson::value( s.import.error );
+    import["driver"] = picojson::value( s.import.driver );
+    import["track"] = picojson::value( s.import.track );
+    import["car"] = picojson::value( s.import.car );
+    import["laps"] = picojson::value( laps );
+    import["fastest"] = picojson::value( (double)s.import.fastest );
+    import["saved"] = picojson::value( (double)s.import.saved );
+    import["saveFailed"] = picojson::value( s.import.saveFailed );
+
     picojson::object vrLayer;
     vrLayer["installed"] = picojson::value( s.vrLayerInstalled );
     vrLayer["status"] = picojson::value( s.vrLayerStatus );
@@ -252,5 +288,6 @@ std::string panelStateJson( const PanelState& s )
     o["drivers"] = picojson::value( drivers );
     o["heardFromMate"] = picojson::value( s.heardFromMate );
     o["reference"] = picojson::value( s.reference );
+    o["import"] = picojson::value( import );
     return picojson::value( o ).serialize();
 }
