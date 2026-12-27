@@ -2,19 +2,21 @@ Slide Guide Overlays
 ====================
 
 A small overlay for iRacing that shows front and rear axle slip angles, for
-understeer/oversteer analysis, on your monitor and (through OpenXR) in VR.
+understeer/oversteer analysis, on your monitor and (through OpenXR) in VR. It
+can show other graphs, your teammates and a reference lap too.
 
 Start it from the Start menu (or the desktop shortcut, if you chose one). The Slide Guide window
-opens, and your overlay shows up while you're driving.
+opens. Click "Add a panel" there, drag the panel to where you want it and click
+"Done moving". Your panels show up while you're driving.
 
 THE WINDOW
   Shows whether iRacing is running and which teammate is driving, and has a
-  switch for the overlay.
-  - Graphs: see MORE GRAPHS below.
-  - Move & resize: drag an overlay to move it, drag its bottom-right corner to
+  switch to show your panels.
+  - Panels: see PANELS below.
+  - Move & resize: drag a stack to move it, drag its bottom-right corner to
     resize it. This works without iRacing too, with moving sample data. Click
     "Done moving" when you're finished.
-  - Show in VR headset: turns the overlay in VR on or off.
+  - Show in VR headset: turns your panels in VR on or off.
   - Scroll speed: how fast the graphs move. Drag the slider, or type a number
     from 0.1 to 8.
   - Your name for teammates: leave it empty to use your iRacing name.
@@ -26,59 +28,66 @@ THE WINDOW
   overlays and hotkeys still work.
   Troubleshooting log: %TEMP%\slide-guide-overlays.log
 
-MORE GRAPHS
-  There are four places around your own slip graph, two above and two below.
-  Each is off, or shows one graph for one driver: slip angle, inputs, throttle,
-  brake, steering, speed, G-forces, lap delta or yaw rate. Choose them under
-  "Graphs" in the window, or on the overlay itself: click the three lines in
-  the lower left corner of your own graph. Your choices are saved.
-  - You can choose yourself, everyone heard from since you started the app, and
-    "My relayed data": your own data as the team receives it, to check your
-    connection.
+PANELS
+  A panel shows one graph for one driver: slip angle, inputs, throttle, brake,
+  steering, speed, G-forces, lap delta or yaw rate. Panels directly above each
+  other form a stack, which moves and resizes as one. You can have up to 4
+  stacks of up to 5 panels each. To begin with there are none.
+  - In the window: "Add a panel" adds the first one. "Add above" and "Add below"
+    put more in the same stack, and "New panel somewhere else" starts a new
+    stack. Then choose each panel's driver and graph.
+  - On a panel: click the three lines in its lower left corner. That panel's
+    menu has the same choices, also "Move up", "Move down" and "Remove". What
+    isn't possible is gray.
+  - You can choose yourself, everyone heard from since you started the app, the
+    reference lap (see below) and "My relayed data": your own data as the team
+    receives it, to check your connection.
   - Steering: left goes up. Lap delta compares with that driver's own best lap,
     and faster goes up.
-  - Lined up: a teammate's row shows what they did at the spot on track where
-    you are now, the last time they passed it. Switch it off per row to see what
-    they are doing right now. If a row can't be lined up, its label says "live"
-    and why: you're on pit road or out of the car, they're on another track, or
-    they need to update this app. "Not here yet" means they haven't been at
-    this spot since you started the app.
-  - Your own graph keeps its place and size. If it's near the top of the
-    screen, a row above it can end up off the screen: use the places below, or
-    drag the overlay down.
+  - Lined up: a teammate's panel shows what they did at the spot on track where
+    you are now, the last time they passed it. Switch it off per panel to see
+    what they are doing right now. If a panel can't be lined up, its label says
+    "live" and why: you're on pit road or out of the car, they're on another
+    track, or they need to update this app. "Not here yet" means they haven't
+    been at this spot since you started the app.
+  - Adding a panel above or below another one doesn't move or resize that panel.
+    Near the top of the screen, a panel added above can end up off the screen:
+    add below instead, or drag the stack down.
   - A teammate who isn't driving keeps a flat line and a dimmed label. A
     teammate on an older version doesn't send everything; the label says so.
-  - While a place shows a teammate, the overlay also shows when you're not in
-    the car, as long as iRacing is running.
-  - Teammates stacked in an older version are carried over once, up to four.
+  - A stack with a teammate in it also shows when you're not in the car, as long
+    as iRacing is running.
+  - Your panels are saved in config.json (see FILES) under "Layout". Panels from
+    versions before this one aren't carried over: add them again.
 
 REFERENCE LAP
-  Choose "Reference lap" as the driver of a place to compare with a whole lap,
-  also when you drive alone. The row shows what was done on that lap at the spot
-  on track where you are now.
+  Choose "Reference lap" as the driver of a panel to compare with a whole lap,
+  also when you drive alone. It shows what was done on that lap at the spot on
+  track where you are now.
   - It is your best lap for this track and car. There is none until you finish a
     complete lap with a time from iRacing while the app runs, without the pits
     or a reset. A faster lap replaces it.
-  - To use another lap, click the three lines on the overlay and open "Reference
+  - To use another lap, click the three lines on any panel and open "Reference
     lap": "Use my last lap", or a teammate's last lap. It is saved until you
     choose another one. "My best lap" goes back to your best.
   - A teammate's lap is offered after they finished one on this track. They need
     an up-to-date version of this app.
 
 HOTKEYS
-  ctrl-shift-m       Move & resize mode (drag the overlay; drag the bottom-right
+  ctrl-shift-m       Move & resize mode (drag a stack; drag its bottom-right
                      corner to resize). While it's on, the arrow keys move the
                      VR panel, ctrl-up/down move it away/closer, shift-arrows
                      resize it, shift-ctrl-up/down tilt it, shift-ctrl-
                      left/right turn it.
-  shift-ctrl-s       Show/hide the slip angle overlay
+  shift-ctrl-s       Show/hide your panels
   shift-ctrl-]  [    Scroll speed up / down
   ctrl-shift-w       Exit
 
 VR
-  The installer registers an OpenXR API layer, so the overlay appears inside
+  The installer registers an OpenXR API layer, so your panels appear inside
   iRacing when it runs in OpenXR mode (works with SteamVR, Oculus/Meta, WMR and
-  other OpenXR runtimes). Start Slide Guide Overlays before or after iRacing.
+  other OpenXR runtimes). For now that is one stack: the first one in the
+  window. Start Slide Guide Overlays before or after iRacing.
   To turn VR off, use "Show in VR headset" in the window.
   "VR support" in the window shows whether the layer is registered. Remove
   unregisters it and Install registers it again; both ask for administrator

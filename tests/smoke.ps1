@@ -235,6 +235,26 @@ public static class Win
         }
         finally { SetThreadDpiAwarenessContext(old); }
     }
+    // Presses at one point in the window and releases at another
+    public static void DragIn(IntPtr h, int x1, int y1, int x2, int y2)
+    {
+        int width = Rect(h)[2];
+        IntPtr old = SetThreadDpiAwarenessContext((IntPtr)(-4));
+        try
+        {
+            RECT r;
+            GetWindowRect(h, out r);
+            double scale = (r.r - r.l) / (double)width;
+            SetCursorPos(r.l + (int)(x1 * scale), r.t + (int)(y1 * scale));
+            Thread.Sleep(100);
+            mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+            Thread.Sleep(50);
+            SetCursorPos(r.l + (int)(x2 * scale), r.t + (int)(y2 * scale));
+            Thread.Sleep(100);
+            mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+        }
+        finally { SetThreadDpiAwarenessContext(old); }
+    }
     public static void Escape()
     {
         keybd_event(0x1B, 0, 0, UIntPtr.Zero);
@@ -776,6 +796,42 @@ function Get-Drivers { return Invoke-Page "[...document.querySelector('.panel se
 function Set-Choice([string]$id, [string]$text) {
     $js = "(() => { const e = document.getElementById('$id'); e.selectedIndex = [...e.options].findIndex(o => o.textContent === $(ConvertTo-Json $text)); e.dispatchEvent(new Event('change')); })()"
     [void](Invoke-Page $js)
+}
+
+# ---- The panel menu ----------------------------------------------------------------------------
+
+# Open menu windows: the menu, then its open submenu
+function Get-Menus($p) { return @([Win]::Find($p.Id, '#32768') | Where-Object { [Win]::IsWindowVisible($_) }) }
+
+# Clicks the button of a panel in the overlay at this rectangle. row: from 0 at the top. Rows are 120 high.
+function Open-Menu($p, [string]$rect, [int]$row) {
+    [Win]::ClickIn((Get-Overlay $p $rect), 19, ($row + 1) * 120 - 19)
+    Wait-Until { (Get-Menus $p).Count -eq 1 } 3 "a click on the button of row $row opens its menu"
+    return (Get-Menus $p)[0]
+}
+
+# Clicks one label after the other, each in the submenu that the one before opened. $script:items has the last one's lines.
+function Select-Path($p, $menu, [string[]]$path) {
+    $open = @()
+    foreach ($label in $path) {
+        $script:items = [Win]::MenuItems($menu)
+        $i = [Array]::IndexOf(@($script:items | ForEach-Object { $_.TrimEnd('*') }), $label)
+        Assert ($i -ge 0) "the menu has '$label' ($($script:items -join '|'))"
+        [Win]::ClickMenuItem($menu, $i)
+        $open += $menu
+        if ($open.Count -eq $path.Count) { break }
+        Wait-Until { (Get-Menus $p).Count -eq $open.Count + 1 } 3 'its submenu opens'
+        $menu = Get-Menus $p | Where-Object { $open -notcontains $_ }
+    }
+    Wait-Until { (Get-Menus $p).Count -eq 0 } 3 "$label closes the menu"
+}
+
+# The menu's lines, without choosing one
+function Get-MenuText($p, [string]$rect, [int]$row) {
+    $text = [Win]::MenuItems((Open-Menu $p $rect $row)) -join '|'
+    [Win]::Escape()
+    Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'Esc closes the menu'
+    return $text
 }
 
 # ---- Cases -------------------------------------------------------------------------------------
@@ -1370,7 +1426,8 @@ function Test-LineUp {
         Click-Control 'up-21'
         Wait-Until { (Get-Layout) -ceq 'slip me/slip mate B|brake mate B' } 3 'and back'
 
-        Click-Control 'linedUp-21'
+        Select-Path $p (Open-Menu $p $OtherRect 0) 'Lined up'
+        Assert ($script:items -ccontains 'Lined up*') "it was on ($($script:items -join '|'))"
         Wait-Until { (Get-Layout) -ceq 'slip me/slip mate B (live)|brake mate B' } 3 'off is saved'
         Start-Sleep -Milliseconds 500
         # Live, their stretch comes half a lap after mine, which fits in the window too
@@ -1379,7 +1436,7 @@ function Test-LineUp {
         Assert ([Math]::Abs($c[2] - $c[0]) -le 8) 'the brake still is'
 
         Wait-Until { (Invoke-Page "document.getElementById('linedUp-21').checked") -eq $false } 2 'the window shows that it is off'
-        Click-Control 'linedUp-21'
+        Select-Path $p (Open-Menu $p $OtherRect 0) 'Lined up'
         Wait-Until { (Get-Layout) -ceq 'slip me/slip mate B|brake mate B' } 3 'on is saved'
         Start-Sleep -Milliseconds 500
         Wait-Until { $script:c = Get-Centers $p; $c[0] -ge 0 -and $c[1] -ge 0 } 15 'both stretches are visible again'
@@ -1403,8 +1460,175 @@ function Test-LineUp {
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
-# Tests the menu on the overlay, which has no button until every panel gets its own
-function Test-Menu { Log 'SKIPPED: the overlay has no menu button now. It returns with a menu for each panel (panel stacks, phase 3).' }
+# Every action in the panels' menus, with the real mouse. Stack 1 has three panels, stack 2 one.
+function Test-Menu {
+    $relay = New-Object FakeRelay
+    $sim = $null; $iracing = $null; $other = $null
+    $three = '600 200 200 360'; $five = '600 80 200 600'; $two = '900 200 200 120'
+    function Wait-Layout([string]$want, [string]$text) { Wait-Until { (Get-Layout) -ceq $want } 3 "$text ($want)" }
+    try {
+        Write-Config @"
+{"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
+ "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1]},
+ "Layout":$(Get-LayoutJson (New-Stack 1 '600 200 200 120' 'slip me', 'slip mate Bert', 'g reference'), (New-Stack 2 $two 'speed me'))}
+"@
+        $odd = "Zo$([char]0xEB) `"&\"
+        $oddItem = "Zo$([char]0xEB) `"&&\"
+        $graphs = 'Slip angle|Inputs|Throttle|Brake|Steering|Speed|G-forces|Lap delta|Yaw rate'
+        $relay.Drive('Bert', 2)
+        $relay.Drive($odd, 0)
+        $sim = New-Object FakeSim
+        $iracing = New-Object FakeWindow('SimWinClass', 40, 40)
+        $other = New-Object FakeWindow('SlideGuideSmokeOther', 240, 40)
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        Wait-Rects $p $three, $two 'both stacks'
+        Wait-Until { (Get-Drivers) -ceq "Me|Bert|$odd|My relayed data|Reference lap" } 5 'both teammates are heard from'
+        $script:flip = [bool]$ForceFail
+
+        # The middle panel's menu, and that nothing waits for it
+        $menu = Open-Menu $p $three 1
+        $items = [Win]::MenuItems($menu) -join '|'
+        Assert ($items -ceq 'Driver|Graph|Lined up*|-|Add above|Add below|Move up|Move down|New panel somewhere else|-|Reference lap|-|Remove') "a teammate's panel has every action ($items)"
+        Assert ([Win]::GetForegroundWindow() -ne (Get-Panel $p)) 'the Slide Guide window stays behind the game'
+        $before = $relay.Received
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        Start-Sleep -Milliseconds 1000
+        $moving = Get-MovingRows (Get-Overlay $p $three) 3
+        Start-Sleep -Milliseconds ([Math]::Max(0, 3000 - $clock.ElapsedMilliseconds))
+        $n = $relay.Received - $before
+        Assert ((Get-Menus $p).Count -eq 1) 'the menu is still open after 3 s'
+        Assert ($n -ge 40) "packets kept coming while it was open ($n)"
+        Assert ($moving -eq '1') "and the teammate's row kept moving ($moving)"
+
+        Select-Path $p $menu 'Driver', $oddItem
+        Assert (($script:items -join '|') -ceq "Me|Bert*|$oddItem|My relayed data|Reference lap") "everyone is listed, with the current driver marked ($($script:items -join '|'))"
+        Wait-Layout "slip me|slip mate $odd|g reference/speed me" 'another driver keeps the graph'
+        Wait-Until { [Win]::GetForegroundWindow() -eq $iracing.Hwnd } 2 'iRacing gets the focus back'
+        Select-Path $p (Open-Menu $p $three 1) 'Graph', 'Brake'
+        Assert (($script:items -join '|') -ceq $graphs.Replace('Slip angle', 'Slip angle*')) "the current graph was marked ($($script:items -join '|'))"
+        Wait-Layout "slip me|brake mate $odd|g reference/speed me" 'another graph keeps the driver'
+        Select-Path $p (Open-Menu $p $three 1) 'Lined up'
+        Wait-Layout "slip me|brake mate $odd (live)|g reference/speed me" 'Lined up is switched off'
+        Select-Path $p (Open-Menu $p $three 1) 'Lined up'
+        Assert ($script:items -ccontains 'Lined up') 'it was shown as off'
+        Wait-Layout "slip me|brake mate $odd|g reference/speed me" 'and is on again'
+        Select-Path $p (Open-Menu $p $three 1) 'Driver', 'My relayed data'
+        Wait-Layout 'slip me|brake mate Smoke Driver|g reference/speed me' 'my relayed data can be shown'
+        $items = Get-MenuText $p $three 1
+        Assert ($items -clike 'Driver|Graph|-|Add above|*') "and has nothing to line up ($items)"
+
+        # The ends of a stack, up to five panels
+        $items = Get-MenuText $p $three 0
+        Assert ($items -ceq 'Driver|Graph|-|Add above|Add below|Move up-|Move down|New panel somewhere else|-|Reference lap|-|Remove') "the first panel can't move up ($items)"
+        $items = Get-MenuText $p $three 2
+        Assert ($items -ceq 'Driver|Graph|-|Add above|Add below|Move up|Move down-|New panel somewhere else|-|Reference lap|-|Remove') "nor the last one down ($items)"
+        Select-Path $p (Open-Menu $p $three 2) 'Add below'
+        Wait-Layout 'slip me|brake mate Smoke Driver|g reference|slip me/speed me' 'Add below adds a panel below'
+        Wait-Rects $p '600 200 200 480', $two 'without moving the others'
+        Select-Path $p (Open-Menu $p '600 200 200 480' 0) 'Add above'
+        Wait-Layout 'slip me|slip me|brake mate Smoke Driver|g reference|slip me/speed me' 'Add above adds one above'
+        Wait-Rects $p $five, $two 'without moving the others either'
+        $items = Get-MenuText $p $five 2
+        Assert ($items -clike '*|Add above-|Add below-|Move up|Move down|New panel somewhere else|*') "a stack of five is full ($items)"
+        Select-Path $p (Open-Menu $p $five 2) 'Move up'
+        Wait-Layout 'slip me|brake mate Smoke Driver|slip me|g reference|slip me/speed me' 'Move up'
+        Select-Path $p (Open-Menu $p $five 3) 'Move down'
+        Wait-Layout 'slip me|brake mate Smoke Driver|slip me|slip me|g reference/speed me' 'Move down'
+        Select-Path $p (Open-Menu $p $five 4) 'Remove'
+        Wait-Rects $p '600 80 200 480', $two 'Remove leaves the others where they are'
+        Select-Path $p (Open-Menu $p '600 80 200 480' 0) 'Remove'
+        Wait-Layout 'brake mate Smoke Driver|slip me|slip me/speed me' 'both are saved'
+        Wait-Rects $p $three, $two 'the stack is back where it began'
+
+        # What closes a menu, and what doesn't open one
+        $saved = Get-Content -Raw -Encoding UTF8 $Config
+        [Win]::DragIn((Get-Overlay $p $three), 19, 101, 19, 221)
+        Start-Sleep -Milliseconds 500
+        Assert ((Get-Menus $p).Count -eq 0) 'pressing one button and releasing on another opens nothing'
+        $menu = Open-Menu $p $three 1
+        [Win]::ClickIn((Get-Overlay $p $three), 9, 211)  # the menu opened at the mouse and covers the rest of the button
+        Wait-Until { (Get-Menus $p) -notcontains $menu } 3 'clicking the button again closes the menu'
+        Start-Sleep -Milliseconds 500
+        Assert ((Get-Menus $p).Count -eq 0) 'and does not open it again'
+        $menu = Open-Menu $p $three 1
+        [Win]::ClickIn((Get-Overlay $p $three), 19, 101)
+        Wait-Until { (Get-Menus $p) -notcontains $menu } 3 "so does another panel's button"
+        Start-Sleep -Milliseconds 500
+        Assert ((Get-Menus $p).Count -eq 0) 'which does not open its own'
+        [void](Open-Menu $p $three 1)
+        [Win]::ClickIn($other.Hwnd, 75, 50)
+        Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'a click on another program closes the menu'
+        Start-Sleep -Milliseconds 500
+        Assert ([Win]::GetForegroundWindow() -eq $other.Hwnd) 'and that program keeps the focus'
+        Assert ((Get-Content -Raw -Encoding UTF8 $Config) -ceq $saved) 'none of it changes the settings'
+        Assert (-not (Select-String -Path $AppLog -SimpleMatch 'window: could not' -Quiet)) 'closing a menu is not logged as a failure'
+
+        # Any change to the settings places the overlays again, which must not put them over an open menu
+        $menu = Open-Menu $p $three 0
+        [IO.File]::SetLastWriteTime($Config, [DateTime]::Now)
+        Start-Sleep -Milliseconds 700
+        Select-Path $p $menu 'Graph', 'Throttle'
+        Wait-Layout 'throttle mate Smoke Driver|slip me|slip me/speed me' 'a menu stays on top when the settings are loaded again'
+
+        # The panel goes away while its menu is open
+        $menu = Open-Menu $p $three 0  # panel 12: the new layout keeps 11
+        Set-Layout (New-Stack 1 '600 200 200 120' 'slip me'), (New-Stack 2 $two 'speed me')
+        Wait-Rects $p '600 200 200 120', $two 'the panel is removed'
+        Select-Path $p $menu 'Remove'
+        Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command' -Quiet } 3 'its command is ignored and logged'
+        Assert ((Get-Layout) -ceq 'slip me/speed me') 'and removes nothing else'
+
+        # New stacks, and Move & resize
+        Select-Path $p (Open-Menu $p $two 0) 'New panel somewhere else'
+        Wait-Text 'move' 'Done moving' 3
+        Wait-Layout 'slip me/speed me/slip me' 'a panel somewhere else is a new stack'
+        Wait-Rects $p '600 200 200 120', $two, (Get-SavedRect 3) 'with its own window'
+        Start-Sleep -Milliseconds 500  # the reload after the save would put it back
+        [void][Win]::Place((Get-Overlay $p (Get-SavedRect 3)), 900, 340, 200, 120)
+        Wait-Until { (Get-SavedRect 3) -eq '900 340 200 120' } 3 'which can be moved'
+        Start-Sleep -Milliseconds 500
+        Select-Path $p (Open-Menu $p '900 340 200 120' 0) 'Add below'
+        Wait-Rects $p '600 200 200 120', $two, '900 340 200 240' 'the menu works in Move & resize too'
+        Select-Path $p (Open-Menu $p '900 340 200 240' 1) 'Add below'
+        Wait-Rects $p '600 200 200 120', $two, '900 340 200 360' 'also on the second panel'
+        Select-Path $p (Open-Menu $p '900 340 200 360' 1) 'New panel somewhere else'
+        Wait-Layout 'slip me/speed me/slip me|slip me|slip me/slip me' "a middle panel's button doesn't start a drag, and adds a fourth stack"
+        Wait-Rects $p '600 200 200 120', $two, '900 340 200 360', (Get-SavedRect 4) 'which gets its window'
+        Start-Sleep -Milliseconds 500
+        [void][Win]::Place((Get-Overlay $p (Get-SavedRect 4)), 600, 340, 200, 120)
+        Wait-Until { (Get-SavedRect 4) -eq '600 340 200 120' } 3 'it is moved'
+        Start-Sleep -Milliseconds 500
+        $items = Get-MenuText $p '600 340 200 120' 0
+        Assert ($items -clike '*|Add above|Add below|Move up-|Move down-|New panel somewhere else-|*') "there is no room for a fifth stack ($items)"
+        Select-Path $p (Open-Menu $p '600 340 200 120' 0) 'Remove'
+        Wait-Rects $p '600 200 200 120', $two, '900 340 200 360' 'removing its only panel removes the stack'
+        Switch-Move 'Move & resize'
+
+        # Without the Slide Guide window
+        [void][Win]::PostMessage((Get-Panel $p), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)  # WM_CLOSE
+        Wait-Until { -not (Test-PanelVisible $p) } 3 'the window is closed'
+        Select-Path $p (Open-Menu $p '900 340 200 360' 2) 'Graph', 'Yaw rate'
+        Wait-Layout 'slip me/speed me/slip me|slip me|yaw me' 'the menu works without it'
+        [void](Open-Menu $p $two 0)
+        [Win]::PostHotkey((Get-Overlay $p $two), 4)  # Hotkey::Exit
+        Assert ($p.WaitForExit(8000)) 'the exit hotkey works while the menu is open'
+        Assert ($p.ExitCode -eq 0) 'the exit code is 0'
+
+        $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = Join-Path $RunDir 'no-runtime'
+        Set-Layout (New-Stack 1 '600 200 200 120' 'slip me')
+        $p = Start-App
+        Wait-Until { [Win]::Find($p.Id, '#32770').Count -gt 0 } 10 'a missing runtime shows a message'
+        Close-RuntimeMessage $p
+        Wait-Rects $p '600 200 200 120' 'the overlay shows without the runtime'
+        Select-Path $p (Open-Menu $p '600 200 200 120' 0) 'Graph', 'Speed'
+        Wait-Layout 'speed me' 'the menu works without the runtime'
+        Select-Path $p (Open-Menu $p '600 200 200 120' 0) 'Remove'
+        Wait-Layout '' 'also to remove the last panel of all'
+        Wait-Until { (Get-VisibleOverlays $p).Count -eq 0 } 3 'which leaves nothing on screen'
+    }
+    finally { foreach ($d in $sim, $iracing, $other, $relay) { if ($d) { $d.Dispose() } } }
+}
 
 function Test-Choices {
     $relay = New-Object FakeRelay
@@ -1557,8 +1781,6 @@ function Test-Reference {
         Wait-Rects $p $MyRect, $OtherRect 'my stack and the reference lap'
         return $p
     }
-    # Until the overlay's menu is back there is no control for this
-    function Use-Lap([string]$js) { [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'useLap', $js })") }
     $best = 'smoke_track__smokecar_gt3.best.lap'
     $saved = 'smoke_track__smokecar_gt3.saved.lap'
     try {
@@ -1589,10 +1811,12 @@ function Test-Reference {
         Wait-Text 'reference' 'Reference lap: My best lap 8.0' 2
         Wait-Stretch $true 'the best lap is lined up with my row'
 
-        Use-Lap "from: 'mine'"
+        Select-Path $p (Open-Menu $p $OtherRect 0) 'Reference lap', 'Use my last lap (8.0)'
+        Assert (($script:items -join '|') -ceq "My best lap (8.0)*|Use my last lap (8.0)|Use B's last lap (8.0)") "the menu lists the laps ($($script:items -join '|'))"
         Wait-Until { (Get-Laps) -ceq "$best $saved" } 3 'my last lap is saved'
         Wait-Text 'reference' 'Reference lap: My lap 8.0' 2
-        Use-Lap "from: 'teammate', name: 'B'"
+        Select-Path $p (Open-Menu $p $MyRect 0) 'Reference lap', "Use B's last lap (8.0)"  # any panel's menu has it
+        Assert (($script:items -join '|') -ceq "My lap 8.0*-|My best lap (8.0)|Use my last lap (8.0)|Use B's last lap (8.0)") "with the saved one marked ($($script:items -join '|'))"
         Wait-Text 'reference' 'Reference lap: B 8.0' 3
         Wait-Stretch $false "the teammate's lap has its stretch later"
         Exit-App $p
@@ -1600,7 +1824,7 @@ function Test-Reference {
         $p = Start-OnTrack
         Wait-Text 'reference' 'Reference lap: B 8.0' 2
         Wait-Stretch $false 'the saved lap is still there after a restart'
-        Use-Lap "from: 'best'"
+        Select-Path $p (Open-Menu $p $OtherRect 1) 'Reference lap', 'My best lap (8.0)'
         Wait-Until { (Get-Laps) -ceq $best } 3 'My best lap deletes the saved one'
         Wait-Stretch $true 'and the best lap is back'
         Exit-App $p

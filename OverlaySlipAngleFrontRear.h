@@ -74,7 +74,115 @@ public:
         return stack && std::any_of( stack->panels.begin(), stack->panels.end(), []( const Panel& p ) { return p.show.who == "mate"; } );
     }
 
+    virtual bool isButton( int x, int y ) const { return buttonAt( x, y ) != 0; }
+
+    // The menu of a panel: everything the window can change about it, and the reference lap
+    virtual void onButton( int x, int y, bool down )
+    {
+        const int id = buttonAt( x, y );
+        if( down )
+        {
+            m_pressedPanel = panel_closedMenuWithClick() ? 0 : id;  // a click on a button also closes an open menu
+            return;
+        }
+        const bool same = id != 0 && id == m_pressedPanel;
+        m_pressedPanel = 0;
+        if( same )
+            showMenu( id );
+    }
+
 protected:
+
+    // Lower left corner of a panel, from the same rows as onUpdate(). Never over the panel above.
+    RECT buttonRect( int row ) const
+    {
+        const RowRect r = stackRow( { 0, 0, m_width, m_height }, 0, (int)m_panels.size() - 1 );
+        const LONG top = row * r.h, bottom = top + r.h - 5;
+        return { 5, std::max( top, bottom - 28 ), 33, bottom };
+    }
+
+    // The id of the panel whose button is there, 0 = none
+    int buttonAt( int x, int y ) const
+    {
+        const POINT p = { x, y };
+        for( size_t i = 0; i < m_panels.size(); ++i )
+        {
+            const RECT r = buttonRect( (int)i );
+            if( PtInRect( &r, p ) )
+                return m_panels[i].id;
+        }
+        return 0;
+    }
+
+    // Without a command it can't be chosen
+    static MenuEntry entry( const std::string& label, const std::string& command )
+    {
+        MenuEntry e;
+        e.label = label;
+        e.command = command;
+        return e;
+    }
+
+    static MenuEntry choice( const std::string& label, int panelId, const Place& p, bool checked )
+    {
+        MenuEntry e = entry( label, setPanelJson( panelId, p ) );
+        e.checked = checked;
+        e.radio = true;
+        return e;
+    }
+
+    static MenuEntry driverMenu( const Layout& layout, const Panel& panel, const std::string& myName )
+    {
+        const Place& show = panel.show;
+        const std::vector<std::string> names = team_names();
+        MenuEntry menu = entry( "Driver", "" );
+        for( const DriverEntry& d : driverEntries( names, shownPlaces( layout ), myName ) )
+            menu.children.push_back( choice( d.label, panel.id, { show.graph, d.who, d.name }, d.who == show.who && d.name == show.name ) );
+        if( !team_isSetUp() )
+            menu.children.push_back( entry( "Team sharing isn't set up on this PC", "" ) );
+        else if( !heardFromMate( names, myName ) )
+            menu.children.push_back( entry( "No teammates heard from yet", "" ) );
+        return menu;
+    }
+
+    static MenuEntry graphMenu( const Panel& panel )
+    {
+        const Place& show = panel.show;
+        MenuEntry menu = entry( "Graph", "" );
+        for( const Graph& g : GRAPHS )
+            menu.children.push_back( choice( g.label, panel.id, { g.id, show.who, show.name }, show.graph == g.id ) );
+        return menu;
+    }
+
+    static void showMenu( int panelId )
+    {
+        const Layout layout = readLayout();
+        const Stack* stack = nullptr;
+        const Panel* panel = findPanel( layout, panelId, &stack );
+        if( !panel )
+            return;
+        const std::string myName = team_myName();
+        const bool canAdd = stack->panels.size() < MAX_PANELS;
+        const bool first = stack->panels.front().id == panelId;
+        const bool last = stack->panels.back().id == panelId;
+
+        std::vector<MenuEntry> menu = { driverMenu( layout, *panel, myName ), graphMenu( *panel ) };
+        if( canLineUp( panel->show, myName ) )
+        {
+            menu.push_back( entry( "Lined up", lineUpPanelJson( panelId, !panel->show.linedUp ) ) );
+            menu.back().checked = panel->show.linedUp;
+        }
+        menu.push_back( entry( "Add above", canAdd ? addPanelJson( "above", panelId ) : "" ) );
+        menu.back().separatorBefore = true;
+        menu.push_back( entry( "Add below", canAdd ? addPanelJson( "below", panelId ) : "" ) );
+        menu.push_back( entry( "Move up", first ? "" : movePanelJson( panelId, true ) ) );
+        menu.push_back( entry( "Move down", last ? "" : movePanelJson( panelId, false ) ) );
+        menu.push_back( entry( "New panel somewhere else", layout.stacks.size() < MAX_STACKS ? addPanelJson( "new" ) : "" ) );
+        menu.push_back( referenceMenu() );
+        menu.push_back( entry( "Remove", removePanelJson( panelId ) ) );
+        menu.back().separatorBefore = true;
+        panel_showStackMenu( menu );
+    }
 
     // Which lap is the reference
     static MenuEntry referenceMenu()
@@ -298,7 +406,26 @@ protected:
         for (int i = 1; i < rows; ++i)
             m_renderTarget->DrawLine(float2(0, i * rowH + 0.5f), float2((float)m_width, i * rowH + 0.5f), m_brush.Get(), 1.0f);
 
+        drawButtons();
+
         m_renderTarget->EndDraw();
+    }
+
+    // Three lines on each panel, faint until the mouse is over them
+    void drawButtons()
+    {
+        POINT mouse = {};
+        const int hovered = GetCursorPos(&mouse) && ScreenToClient(m_hwnd, &mouse) ? buttonAt(mouse.x, mouse.y) : 0;
+        for (size_t row = 0; row < m_panels.size(); ++row)
+        {
+            m_brush->SetColor(float4(1, 1, 1, m_panels[row].id == hovered ? 0.9f : 0.35f));
+            const RECT r = buttonRect((int)row);
+            for (int i = 0; i < 3; ++i)
+            {
+                const float y = r.top + 8.0f + i * 6.0f;
+                m_renderTarget->DrawLine(float2(r.left + 6.0f, y), float2(r.right - 6.0f, y), m_brush.Get(), 2.0f);
+            }
+        }
     }
 
     // Why a row doesn't show what its driver did at the user's spot
@@ -744,6 +871,7 @@ protected:
     OverlayPlacement m_placement; // The last known
     std::vector<Panel> m_panels; // As of onConfigChanged()
     std::map<int, Trace> m_traces; // By Panel::id
+    int m_pressedPanel = 0; // Panel::id whose button the mouse was pressed on, 0 = none
     Microsoft::WRL::ComPtr<IDWriteTextFormat> m_textFormat;
     float m_scrollSpeed = DEFAULT_SCROLL_SPEED; // Pixels per frame
 

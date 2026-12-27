@@ -40,7 +40,7 @@ static LRESULT CALLBACK windowProc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
 
     if( o && (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP) && o->isButton( GET_X_LPARAM( lparam ), GET_Y_LPARAM( lparam ) ) )
     {
-        o->onButton( msg == WM_LBUTTONDOWN );
+        o->onButton( GET_X_LPARAM( lparam ), GET_Y_LPARAM( lparam ), msg == WM_LBUTTONDOWN );
         return 0;
     }
 
@@ -374,7 +374,7 @@ void Overlay::setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindo
     h = std::max( h, 30 );
 
     if( callSetWindowPos )
-        SetWindowPos( m_hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE|SWP_SHOWWINDOW );
+        SetWindowPos( m_hwnd, NULL, x, y, w, h, SWP_NOZORDER|SWP_NOACTIVATE|SWP_SHOWWINDOW );  // topmost since it was created. Raised again, it would cover an open menu.
     
     m_xpos = x;
     m_ypos = y;
