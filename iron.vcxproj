@@ -223,6 +223,10 @@
     </CopyFileToFolders>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- The same rule as parseVersion(): the app never checks for updates with any other version -->
+  <Target Name="CheckAppVersion" BeforeTargets="PrepareForBuild" Condition="'$(AppVersion)'!=''">
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(AppVersion)', '^[2-9][0-9][0-9][0-9]\.(1[0-2]|[1-9])\.(3[01]|[12][0-9]|[1-9])(\.[1-9][0-9]?[0-9]?)?\z'))" Text="AppVersion '$(AppVersion)' isn't valid. Use year.month.day or year.month.day.n without leading zeros, such as 2026.12.27." />
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>

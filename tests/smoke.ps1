@@ -693,7 +693,7 @@ public sealed class FakeUpdateServer : IDisposable
             }
             catch (IOException) { }  // that client is gone
             catch (SocketException) { return; }  // stopped
-            catch (ObjectDisposedException) { return; }
+            catch (InvalidOperationException) { return; }  // stopped between two clients, or disposed
         }
     }
 
