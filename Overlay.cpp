@@ -493,9 +493,9 @@ bool Overlay::nudgeVr( float dx, float dy, float dz, float dw, float dh, float d
     m_vrPlacement = p;
 
     if( p.heightM > 0 )
-        printf( "VR panel: x %.3f  y %.3f  z %.3f  width %.3f  height %.3f m  pitch %.1f  yaw %.1f deg\n", p.posX, p.posY, p.posZ, p.widthM, p.heightM, p.pitchDeg, p.yawDeg );
+        printf( "VR stack in slot %d: x %.3f  y %.3f  z %.3f  width %.3f  height %.3f m  pitch %.1f  yaw %.1f deg\n", getVrSlot(), p.posX, p.posY, p.posZ, p.widthM, p.heightM, p.pitchDeg, p.yawDeg );
     else
-        printf( "VR panel: x %.3f  y %.3f  z %.3f  width %.3f m (height follows window)  pitch %.1f  yaw %.1f deg\n", p.posX, p.posY, p.posZ, p.widthM, p.pitchDeg, p.yawDeg );
+        printf( "VR stack in slot %d: x %.3f  y %.3f  z %.3f  width %.3f m (height follows window)  pitch %.1f  yaw %.1f deg\n", getVrSlot(), p.posX, p.posY, p.posZ, p.widthM, p.pitchDeg, p.yawDeg );
     return true;
 }
 

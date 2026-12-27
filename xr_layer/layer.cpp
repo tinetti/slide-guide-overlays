@@ -129,6 +129,7 @@ struct SlotState
     ComPtr<IDXGIKeyedMutex>         sharedMutex[2];
 
     bool                            loggedWaitError = false;
+    bool                            loggedSwapchainError = false;
 };
 
 struct SessionState
@@ -325,11 +326,15 @@ static bool createSwapchain( SlotState& s, uint32_t w, uint32_t h )
     XrResult r = next_xrCreateSwapchain( g_s.session, &ci, &s.swapchain );
     if( XR_FAILED(r) )
     {
-        logf( "slot %d: xrCreateSwapchain(%ux%u) failed: %d", slotNo( s ), w, h, (int)r );
+        if( !s.loggedSwapchainError )  // retried every second
+            logf( "slot %d: xrCreateSwapchain(%ux%u) failed: %d", slotNo( s ), w, h, (int)r );
+        s.loggedSwapchainError = true;
         s.swapchain = XR_NULL_HANDLE;
         s.nextSwapchainAttemptMs = now + 1000;
         return false;
     }
+
+    s.loggedSwapchainError = false;
 
     uint32_t n = 0;
     next_xrEnumerateSwapchainImages( s.swapchain, 0, &n, nullptr );

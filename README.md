@@ -117,7 +117,7 @@ After an update of this app, start iRacing again: a layer from before this versi
 
 The stacks are fixed in the cockpit, relative to your recentered head position. To place them from inside the headset, press ctrl-shift-m to enter move & resize mode. The keys below change one stack, the one with the thick orange outline (with a single stack there is no such outline):
 
-- **Ctrl-shift-n:** select the next stack (`vr_select_hotkey` under `General`). Clicking a stack on the desktop selects it too, and so does adding one.
+- **Ctrl-shift-n:** select the next stack (`vr_select_hotkey` under `General`). Clicking a stack on the desktop selects it too, and so does adding one. While you drag a stack with the mouse, the others disappear from the headset until you let go.
 - **Arrow keys:** move it left, right, up and down
 - **Ctrl-up / ctrl-down:** move it farther away or closer
 - **Shift-right / shift-left:** make it wider or narrower
@@ -134,8 +134,8 @@ You can also edit the placement directly in `config.json`, in each entry of `sta
 | `vr_pos_x` / `vr_pos_y` / `vr_pos_z` | `0` / `-0.25` / `-0.6` | Position in meters: right / up / back (negative z is forward) |
 | `vr_yaw` | `0` | Degrees; positive turns the panel to face right (for a panel on your left) |
 | `vr_pitch` | `20` | Degrees; positive tilts the top away so a low panel faces up at you |
-| `vr_width` | `0.3` | Panel width in meters |
-| `vr_height` | `0` | Panel height in meters; `0` follows the window's aspect ratio. Set automatically the first time you resize in move & resize mode |
+| `vr_width` | `0.3` | Width of the stack in meters |
+| `vr_height` | `0` | Height of one panel in the stack, in meters; `0` follows that panel's shape on the desktop. Set automatically the first time you resize in move & resize mode |
 
 The panel's resolution is the desktop window's size, so a larger window gives a sharper panel. If nothing shows up, check `%TEMP%\slide-guide-xr-layer.log`, which the layer writes each time iRacing starts. The exe must run on the same GPU as iRacing. To disable the layer without uninstalling it, set the environment variable `DISABLE_XR_APILAYER_SLIDEGUIDE_OVERLAY=1`.
 

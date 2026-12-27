@@ -1320,7 +1320,6 @@ function Test-Stacks {
         $rate = Get-Rate
         Assert ($rate -ge 16) "teammates still get my data 20 times a second with four stacks ($rate)"
 
-        # The first stack in the list goes first: the next one takes over VR
         foreach ($i in 1..4) {
             Click-Control "remove-$($i)1"
             Wait-Rects $p @($four | Select-Object -Skip $i) "removing the last panel of stack $i removes its window"
