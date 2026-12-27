@@ -2405,6 +2405,66 @@ static void test_vr_quad_room()
     CHECK( vrQuadRoom( 1, 16, -1 ) == 0 );
 }
 
+// ---- Slip graph curves ----
+
+static void test_smoothed()
+{
+    const auto near_ = []( float a, float b ) { return fabsf( a - b ) < 1e-5f; };
+
+    CHECK( smoothed( {} ).empty() );
+    CHECK( smoothed( { 0.4f } ) == std::vector<float>( { 0.4f } ) );
+
+    // A constant stays the same, also at the ends
+    for( float v : smoothed( std::vector<float>( 20, 0.3f ) ) )
+        CHECK( near_( v, 0.3f ) );
+
+    // One sample is spread over 0.1 s (6 samples at 60 Hz), evenly to both sides, so nothing moves in time
+    std::vector<float> spike( 21, 0.0f );
+    spike[10] = 6.0f;
+    const std::vector<float> s = smoothed( spike );
+    CHECK( s.size() == spike.size() );
+    CHECK( near_( s[6], 0 ) && near_( s[14], 0 ) );
+    CHECK( near_( s[7], 0.5f ) && near_( s[13], 0.5f ) );
+    for( int i = 8; i <= 12; ++i )
+        CHECK( near_( s[i], 1.0f ) );
+
+    // The newest sample counts only what is there: itself and the three before it
+    std::vector<float> step( 10, 0.0f );
+    step[9] = 7.0f;
+    CHECK( near_( smoothed( step )[9], 2.0f ) );
+}
+
+static void test_gap_areas()
+{
+    typedef std::vector<GapPoint> Area;
+    const auto same = []( const Area& a, const Area& b )
+    {
+        if( a.size() != b.size() )
+            return false;
+        for( size_t i = 0; i < a.size(); ++i )
+            if( fabsf( a[i].x - b[i].x ) > 1e-5f || fabsf( a[i].y - b[i].y ) > 1e-5f )
+                return false;
+        return true;
+    };
+
+    CHECK( gapAreas( {}, {} ).empty() );
+    CHECK( gapAreas( { 0.5f, 0.5f }, { 0.5f, 0.5f } ).empty() );    // no gap
+    CHECK( gapAreas( { 0.8f, 0.8f }, { 0.2f, 0.2f } ).empty() );    // the other one is above
+
+    // Above all the time, by however little: along the upper line and back along the lower one
+    std::vector<Area> r = gapAreas( { 0.50f, 0.50f }, { 0.51f, 0.51f } );
+    CHECK( r.size() == 1 && same( r[0], { { 0, 0.50f }, { 1, 0.50f }, { 1, 0.51f }, { 0, 0.51f } } ) );
+
+    // The lines cross between samples: the areas of both sides meet there
+    const std::vector<float> a = { 0.2f, 0.6f, 0.2f }, b = { 0.4f, 0.4f, 0.4f };
+    r = gapAreas( a, b );
+    CHECK( r.size() == 2 );
+    CHECK( r.size() == 2 && same( r[0], { { 0, 0.2f }, { 0.5f, 0.4f }, { 0, 0.4f } } ) );
+    CHECK( r.size() == 2 && same( r[1], { { 1.5f, 0.4f }, { 2, 0.2f }, { 2, 0.4f } } ) );
+    r = gapAreas( b, a );
+    CHECK( r.size() == 1 && same( r[0], { { 0.5f, 0.4f }, { 1, 0.4f }, { 1.5f, 0.4f }, { 1, 0.6f } } ) );
+}
+
 int wmain( int argc, wchar_t** argv )
 {
     setvbuf( stdout, NULL, _IONBF, 0 );  // a crash must not hide the failures before it
@@ -2423,6 +2483,8 @@ int wmain( int argc, wchar_t** argv )
     test_panel_command();
     test_panel_state();
     test_sample_slip();
+    test_smoothed();
+    test_gap_areas();
     test_stack_window();
     test_stack_vr();
     test_peer_by_name();

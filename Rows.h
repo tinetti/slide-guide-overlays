@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <map>
 #include <math.h>
+#include <stdlib.h>
 #include <string>
 
 struct SlipInputs { float vx = 0, vy = 0, yawRate = 0, steer = 0; };                    // VelocityX, VelocityY, YawRate, SteeringWheelAngle
@@ -115,6 +116,64 @@ inline int graphValues( const std::string& graph, const RowData& d, float out[3]
            : graph == "yaw"      ? graphScale( d.slip.yawRate * r2d, -60, 60 )
            : NAN;
     return 1;
+}
+
+// ---- The curves of the slip graph ----
+
+// Each value averaged over 0.1 s (6 samples at 60 Hz), as much before it as after it, so nothing moves in time.
+// At the ends only what is there counts: the newest values still change a little as others follow.
+inline std::vector<float> smoothed( const std::vector<float>& values )
+{
+    static const float WEIGHTS[4] = { 1, 1, 1, 0.5f };  // by distance
+    const int n = (int)values.size();
+    std::vector<float> out( n );
+    for( int i = 0; i < n; ++i )
+    {
+        float sum = 0, weights = 0;
+        for( int k = std::max( 0, i - 3 ); k <= std::min( n - 1, i + 3 ); ++k )
+        {
+            sum += WEIGHTS[abs( k - i )] * values[k];
+            weights += WEIGHTS[abs( k - i )];
+        }
+        out[i] = sum / weights;
+    }
+    return out;
+}
+
+struct GapPoint { float x, y; };    // x = sample index, can be between two samples
+
+// The outlines of the areas between two curves of the same length where `upper` is above `lower` (0 = top)
+inline std::vector<std::vector<GapPoint>> gapAreas( const std::vector<float>& upper, const std::vector<float>& lower )
+{
+    std::vector<std::vector<GapPoint>> areas;
+    const int n = (int)upper.size();
+    const auto isAbove = [&]( int i ) { return upper[i] < lower[i]; };
+    const auto crossing = [&]( int i ) -> GapPoint     // between samples i and i+1
+    {
+        const float before = lower[i] - upper[i], after = lower[i+1] - upper[i+1];
+        const float t = before / (before - after);
+        return { i + t, upper[i] + t * (upper[i+1] - upper[i]) };
+    };
+    for( int i = 0; i < n; ++i )
+    {
+        if( !isAbove( i ) )
+            continue;
+        const int start = i;
+        while( i + 1 < n && isAbove( i + 1 ) )
+            ++i;
+
+        std::vector<GapPoint> area;
+        if( start > 0 )
+            area.push_back( crossing( start - 1 ) );
+        for( int k = start; k <= i; ++k )
+            area.push_back( { (float)k, upper[k] } );
+        if( i + 1 < n )
+            area.push_back( crossing( i ) );
+        for( int k = i; k >= start; --k )
+            area.push_back( { (float)k, lower[k] } );
+        areas.push_back( area );
+    }
+    return areas;
 }
 
 // ---- What a panel shows ----
