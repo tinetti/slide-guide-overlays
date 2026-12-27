@@ -293,6 +293,48 @@ bool movePanel( Layout& l, int panelId, bool up )
     return true;
 }
 
+bool placePanel( Layout& l, int panelId, bool above, int nextId )
+{
+    size_t s, p, nextS, nextP;
+    if( panelId == nextId || !locate( l, panelId, s, p ) || !locate( l, nextId, nextS, nextP ) )
+        return false;
+    const Panel panel = l.stacks[s].panels[p];
+    if( s == nextS )
+    {
+        // The rows stay where they are, so `top` does too
+        size_t to = nextP + ( above ? 0 : 1 );
+        if( p < to )
+            --to;
+        if( to == p )
+            return false;
+        std::vector<Panel>& panels = l.stacks[s].panels;
+        panels.erase( panels.begin() + p );
+        panels.insert( panels.begin() + to, panel );
+        return true;
+    }
+    if( l.stacks[nextS].panels.size() >= MAX_PANELS )
+        return false;
+    removePanel( l, panelId );      // possible, because there is another stack
+    locate( l, nextId, nextS, nextP );
+    Stack& stack = l.stacks[nextS];
+    stack.panels.insert( stack.panels.begin() + nextP + ( above ? 0 : 1 ), panel );
+    if( above )
+        stack.top--;
+    return true;
+}
+
+bool splitPanel( Layout& l, int panelId, int screenW, int screenH )
+{
+    size_t s, p;
+    if( !locate( l, panelId, s, p ) || l.stacks[s].panels.size() == 1 || l.stacks.size() >= MAX_STACKS )
+        return false;
+    const Panel panel = l.stacks[s].panels[p];
+    removePanel( l, panelId );
+    addStack( l, panel.show, screenW, screenH );
+    l.stacks.back().panels[0] = panel;      // keeps its id
+    return true;
+}
+
 bool removePanel( Layout& l, int panelId )
 {
     size_t s, p;

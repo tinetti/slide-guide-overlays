@@ -170,6 +170,10 @@ static bool changeLayout( const PanelCommand& cmd )
     case PanelCommand::MovePanel:
         ok = movePanel( layout, cmd.panel, cmd.on );
         break;
+    case PanelCommand::PlacePanel:
+        ok = cmd.at == "new" ? splitPanel( layout, cmd.panel, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) )
+                             : placePanel( layout, cmd.panel, cmd.at == "above", cmd.next );
+        break;
     case PanelCommand::RemovePanel:
         ok = removePanel( layout, cmd.panel );
         break;
@@ -182,7 +186,7 @@ static bool changeLayout( const PanelCommand& cmd )
 static bool isLayoutCommand( const PanelCommand& cmd )
 {
     return cmd.type == PanelCommand::AddPanel || cmd.type == PanelCommand::SetPanel || cmd.type == PanelCommand::LineUp ||
-           cmd.type == PanelCommand::MovePanel || cmd.type == PanelCommand::RemovePanel;
+           cmd.type == PanelCommand::MovePanel || cmd.type == PanelCommand::PlacePanel || cmd.type == PanelCommand::RemovePanel;
 }
 
 // One overlay for each stack in the layout. Returns the new ones. Not from a window procedure: a drag runs

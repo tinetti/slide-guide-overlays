@@ -41,9 +41,9 @@ static bool getIndex( const picojson::object& o, const char* k, int& out )
     return true;
 }
 
-static bool getPanelId( const picojson::object& o, int& out )
+static bool getPanelId( const picojson::object& o, int& out, const char* k = "panel" )
 {
-    return getIndex( o, "panel", out ) && out > 0;
+    return getIndex( o, k, out ) && out > 0;
 }
 
 // "graph", "who" and "name". False unless it shows something.
@@ -153,6 +153,19 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
     {
         c.type = PanelCommand::MovePanel;
         if( !getPanelId( o, c.panel ) || !getBool( o, "up", c.on ) )
+            return false;
+    }
+    else if( cmd == "placePanel" )
+    {
+        c.type = PanelCommand::PlacePanel;
+        if( !getPanelId( o, c.panel ) || !getStr( o, "at", c.at ) )
+            return false;
+        if( c.at == "above" || c.at == "below" )
+        {
+            if( !getPanelId( o, c.next, "next" ) )
+                return false;
+        }
+        else if( c.at != "new" )
             return false;
     }
     else if( cmd == "removePanel" )
