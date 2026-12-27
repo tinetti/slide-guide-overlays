@@ -1879,6 +1879,12 @@ function Test-Choices {
         Wait-Until { (Get-Layout) -clike 'brake me|*' } 3 'another driver keeps the graph'
         Set-Choice 'driver-11' 'Bert'
         Wait-Until { (Get-Layout) -clike 'brake mate Bert|*' } 3 'but not Lined up'
+        Wait-Until { (Invoke-Page 'state.stacks[0].panels[0].name') -ceq 'Bert' } 2 'the page has caught up'
+        [void](Invoke-Page 'window.older = state')
+        Set-Choice 'graph-11' 'Speed'
+        [void](Invoke-Page 'state = window.older; render()')
+        Set-Choice 'driver-11' 'Me'
+        Wait-Until { (Get-Layout) -clike 'speed me|*' } 3 'an older state from the app undoes neither of two quick changes'
 
         # Adding, moving and removing
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me', 'brake me')

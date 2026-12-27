@@ -375,6 +375,7 @@ function createPanel(id) {
     const graph = addSelect("graph");
     setOptions(graph, GRAPHS);
     const command = () => {
+        row.heldUntil = performance.now() + 900;
         const at = driver.value.indexOf(":");
         return { cmd: "setPanel", panel: id, graph: graph.value, who: driver.value.slice(0, at), name: driver.value.slice(at + 1) };
     };
@@ -420,8 +421,11 @@ function renderPanel(p, at, first, last, only, options, key) {
         driver.dataset.options = key;
         setOptions(driver, options);
     }
-    setValue(driver, driverValue(p));
-    setValue($("graph-" + p.id), p.graph);
+    // Both are sent together. A state from before a change would put the other one back, and the next change would send that.
+    if (!(performance.now() < $("panel-" + p.id).heldUntil)) {
+        setValue(driver, driverValue(p));
+        setValue($("graph-" + p.id), p.graph);
+    }
     const plot = $("panel-" + p.id).querySelector(".plot");
     if (plot.dataset.graph !== p.graph) {
         plot.dataset.graph = p.graph;
