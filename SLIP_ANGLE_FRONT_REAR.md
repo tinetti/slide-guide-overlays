@@ -49,10 +49,17 @@ Note: Front slip angle subtracts the steering angle because the front wheels are
 
 ### Graph Elements
 
-- **Red line**: Front axle slip angle
-- **Cyan/Blue line**: Rear axle slip angle
-- **Gray center line**: Zero slip angle
-- **Light red zones**: High slip angle warning areas
+The graph shows absolute slip angles from 0 (bottom) to 8 degrees (top). Larger angles are cut off at the top.
+
+- **Orange line**: Front axle slip angle
+- **Blue line**: Rear axle slip angle
+- **Orange area**: The gap while the front slips more (understeer)
+- **Blue area**: The gap while the rear slips more (oversteer)
+- **Green band**: Target zone, 3 to 8 degrees
+- **Gray line at the bottom**: Zero slip angle
+
+The lines are averaged over 0.1 s (at 60 Hz), evenly before and after each point, so they aren't delayed. The newest 0.05 s can still change slightly.
+
 - **Top-left text**: Current numeric values (hidden by default; set `show_readout` to `true`)
   - `F: +3.2°` - Front slip angle
   - `R: +5.8°` - Rear slip angle
@@ -60,18 +67,18 @@ Note: Front slip angle subtracts the steering angle because the front wheels are
 
 ### Reading the Graph
 
-**Both lines near center:**
+**Both lines near the bottom:**
 - Car has good grip, minimal sliding
 
 **Both lines move together:**
 - Car is sliding but balanced (neutral)
 
-**Red line (front) moves more:**
+**Orange line (front) is higher:**
 - Front tires losing grip → **Understeer**
 - Car won't turn as much as you want
 - Need to slow down or reduce steering input
 
-**Cyan line (rear) moves more:**
+**Blue line (rear) is higher:**
 - Rear tires losing grip → **Oversteer**
 - Back end sliding out
 - Need to catch the slide with counter-steering
@@ -84,9 +91,9 @@ Note: Front slip angle subtracts the steering angle because the front wheels are
 - **Hotkey**: `Ctrl+Shift+S`
 - **Scroll speed**: `Ctrl+Shift+]` faster, `Ctrl+Shift+[` slower (`scroll_speed`, pixels per frame, default 0.35 to match iRacing's graphs, range 0.1–8; each press changes it by `scroll_speed_step`, default 0.05, and writes the new value to `%TEMP%\slide-guide-overlays.log`)
 - **Size**: 400x200 pixels
-- **Range**: ±15 degrees
-- **Front color**: Red (#FF4D4D)
-- **Rear color**: Cyan (#4DCCFF)
+- **Range**: 0 to 8 degrees
+- **Front color**: Orange (#FF8000)
+- **Rear color**: Blue (#3380FF)
 
 ## Configuration
 
@@ -108,19 +115,23 @@ Edit `config.json`:
 
     // Visual settings
     "line_thickness": 2.0,
-    "front_slip_col": [1.0, 0.3, 0.3, 0.9],    // Red
-    "rear_slip_col": [0.3, 0.8, 1.0, 0.9],     // Cyan
+    "front_slip_col": [1.0, 0.5, 0.0, 0.9],    // Orange, also the understeer area
+    "rear_slip_col": [0.2, 0.5, 1.0, 0.9],     // Blue, also the oversteer area
     "centerline_col": [0.5, 0.5, 0.5, 0.4],
-    "warning_zone_col": [0.8, 0.2, 0.1, 0.15],
+    "target_zone_col": [0.0, 1.0, 0.0, 0.1],   // Green band
 
     // Behavior
-    "max_angle_deg": 15.0,
-    "warning_threshold": 0.7,
-    "show_warning_zones": true,
+    "slip_scale_deg": 8.0,          // Top of the graph
+    "show_target_zones": true,      // Green band
+    "green_zone_min_deg": 3.0,
+    "green_zone_max_deg": 8.0,
+    "show_balance_fill": true,      // The areas between the lines
     "show_readout": false,          // Current numeric values, top left
     "show_balance_indicator": true  // Shows "Understeer/Oversteer/Neutral"
 }
 ```
+
+Earlier versions used `max_angle_deg`, `target_zone_min_deg`, `target_zone_max_deg`, `balance_fill_threshold_deg`, `understeer_fill_col`, `oversteer_fill_col` and the `warning_*` settings. They are ignored and can be deleted.
 
 ## Tuning for Your Car
 
@@ -208,12 +219,12 @@ The default values are reasonable approximations, but for **maximum accuracy**, 
 - Driving well within limits
 - Good for learning racing line, but not at the limit
 
-### Front > Rear (red higher than cyan)
+### Front > Rear (orange higher than blue)
 - **Understeer**
 - Front tires at their limit
 - Solution: Slow down entry, less steering, or setup changes
 
-### Rear > Front (cyan higher than red)
+### Rear > Front (blue higher than orange)
 - **Oversteer**
 - Rear tires at their limit
 - Solution: Less throttle (RWD), counter-steer, or setup changes

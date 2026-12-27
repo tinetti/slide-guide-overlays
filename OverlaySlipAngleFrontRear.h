@@ -36,7 +36,6 @@ SOFTWARE.
 #include <cmath>
 #include <algorithm>
 #include <array>
-#include <functional>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -226,14 +225,12 @@ protected:
     float4 COLOR_FRONT_SLIP = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
     float4 COLOR_REAR_SLIP = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
     float4 COLOR_CENTERLINE = float4(0.5f, 0.5f, 0.5f, 0.4f);    // Gray
-    float4 COLOR_WARNING_ZONE = float4(0.8f, 0.2f, 0.1f, 0.15f); // Red tint
     float4 COLOR_TARGET_ZONE = float4(0.0f, 1.0f, 0.0f, 0.1f);   // Faint green
     float4 COLOR_TEXT_BACKGROUND = float4(0.0f, 0.0f, 0.0f, 0.75f); // Semi-transparent black
     float4 COLOR_NEUTRAL = float4(0.3f, 0.3f, 1.0f, 0.9f);       // Blue
     float4 COLOR_UNDERSTEER = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
     float4 COLOR_OVERSTEER = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
-    float4 COLOR_UNDERSTEER_FILL = float4(1.0f, 0.5f, 0.0f, 0.4f); // Orange fill
-    float4 COLOR_OVERSTEER_FILL = float4(0.2f, 0.5f, 1.0f, 0.4f);  // Blue fill
+    static constexpr float BALANCE_FILL_OPACITY = 0.5f;
     float4 COLOR_THROTTLE = float4(0.38f, 0.91f, 0.31f, 0.9f);   // Green
     float4 COLOR_BRAKE = float4(0.93f, 0.03f, 0.13f, 0.9f);      // Red
     float4 COLOR_BRAKE_FILL = float4(0.93f, 0.03f, 0.13f, 0.3f); // Red fill
@@ -280,9 +277,8 @@ protected:
     // One row's sample history and latest values
     struct Trace
     {
-        std::vector<float2> frontSlipVtx;
-        std::vector<float2> rearSlipVtx;
-        std::vector<float> balanceHistory; // Positive = understeer, negative = oversteer
+        std::vector<float> frontSlip; // Absolute slip angle on the graph's scale, 0 = top, 1 = bottom (0 degrees)
+        std::vector<float> rearSlip;
         std::array<std::vector<float>, 3> values; // The lines of the other graphs, like y above; NAN = no value
         float lastFrontSlip = 0.0f;
         float lastRearSlip = 0.0f;
@@ -294,27 +290,24 @@ protected:
     // Resize the sample history, keeping the newest samples (right side) and padding older ones with neutral values
     void resizeHistory(Trace& t, int n)
     {
-        if (t.frontSlipVtx.size() == (size_t)n)
+        if (t.frontSlip.size() == (size_t)n)
             return;
 
-        std::vector<float2> front(n), rear(n);
-        std::vector<float> balance(n);
+        std::vector<float> front(n), rear(n);
         std::array<std::vector<float>, 3> values;
         values.fill(std::vector<float>(n, NAN));
-        const int oldN = (int)t.frontSlipVtx.size();
+        const int oldN = (int)t.frontSlip.size();
         for (int i = 0; i < n; ++i)
         {
             const int src = oldN - n + i;
             const bool have = src >= 0;
-            front[i] = float2(float(i), have ? t.frontSlipVtx[src].y : 1.0f); // 1.0 = bottom (0 degrees absolute)
-            rear[i] = float2(float(i), have ? t.rearSlipVtx[src].y : 1.0f);
-            balance[i] = have ? t.balanceHistory[src] : 0.0f;                // Neutral
+            front[i] = have ? t.frontSlip[src] : 1.0f;
+            rear[i] = have ? t.rearSlip[src] : 1.0f;
             for (size_t k = 0; have && k < values.size(); ++k)
                 values[k][i] = t.values[k][src];
         }
-        t.frontSlipVtx.swap(front);
-        t.rearSlipVtx.swap(rear);
-        t.balanceHistory.swap(balance);
+        t.frontSlip.swap(front);
+        t.rearSlip.swap(rear);
         t.values.swap(values);
     }
 
@@ -452,7 +445,7 @@ protected:
     // Empties the history, but keeps its length
     void restartHistory(Trace& t)
     {
-        const int n = std::max(1, (int)t.frontSlipVtx.size());
+        const int n = std::max(1, (int)t.frontSlip.size());
         t = Trace();
         resizeHistory(t, n);
     }
@@ -460,7 +453,7 @@ protected:
     // Never leave sample curves beside real data, and always leave room for a sample
     void separateSamples(Trace& t, bool showSample)
     {
-        if (showSample == t.showingSample && !t.frontSlipVtx.empty())
+        if (showSample == t.showingSample && !t.frontSlip.empty())
             return;
         restartHistory(t);
         t.showingSample = showSample;
@@ -615,11 +608,8 @@ protected:
         t.lastFrontSlip = frontSlipAngleDeg;
         t.lastRearSlip = rearSlipAngleDeg;
 
-        // Calculate balance (positive = understeer, negative = oversteer)
-        float balance = fabs(frontSlipAngleDeg) - fabs(rearSlipAngleDeg);
-
-        // Get configurable range
-        float maxAngle = g_cfg.getFloat(m_name, "max_angle_deg", 15.0f);
+        // The top of the graph. Not the old "max_angle_deg" key: existing config.json files have its former default (15) saved.
+        const float maxAngle = std::max(1.0f, g_cfg.getFloat(m_name, "slip_scale_deg", 8.0f));
 
         // Normalize to 0-1 range using absolute values
         // 1.0 = zero slip (bottom), 0.0 = max slip (top)
@@ -628,24 +618,12 @@ protected:
         normFront = std::min(1.0f, std::max(0.0f, normFront));
         normRear = std::min(1.0f, std::max(0.0f, normRear));
 
-        // Advance vertices (shift leftward, new values at right)
-        for (int i = 0; i < (int)t.frontSlipVtx.size() - 1; ++i)
-        {
-            t.frontSlipVtx[i].y = t.frontSlipVtx[i + 1].y;
-            t.rearSlipVtx[i].y = t.rearSlipVtx[i + 1].y;
-            t.balanceHistory[i] = t.balanceHistory[i + 1];
-        }
-        int lastIdx = (int)t.frontSlipVtx.size() - 1;
-        t.frontSlipVtx[lastIdx].y = normFront;
-        t.rearSlipVtx[lastIdx].y = normRear;
-        t.balanceHistory[lastIdx] = balance;
+        t.frontSlip.erase(t.frontSlip.begin());
+        t.frontSlip.push_back(normFront);
+        t.rearSlip.erase(t.rearSlip.begin());
+        t.rearSlip.push_back(normRear);
 
         const float thickness = g_cfg.getFloat(m_name, "line_thickness", 2.0f);
-        // Transform vertices: x = time (horizontal scroll, newest sample at the right edge), y = absolute slip angle (vertical position)
-        const float newestIdx = float(lastIdx);
-        auto vtx2coord = [&](const float2& v)->float2 {
-            return float2(w - 0.5f - (newestIdx - v.x) * m_scrollSpeed, 0.5f * thickness + v.y * (h - thickness));
-            };
 
         // Helper function to convert absolute slip angle in degrees to screen Y coordinate
         auto angleToScreenY = [&](float absAngleDeg) -> float {
@@ -654,52 +632,22 @@ protected:
             return 0.5f * thickness + normalized * (h - thickness);
             };
 
-        // Create paths
-        Microsoft::WRL::ComPtr<ID2D1PathGeometry1> frontPath;
-        Microsoft::WRL::ComPtr<ID2D1GeometrySink>  frontSink;
-        m_d2dFactory->CreatePathGeometry(&frontPath);
-        frontPath->Open(&frontSink);
-        frontSink->BeginFigure(vtx2coord(t.frontSlipVtx[0]), D2D1_FIGURE_BEGIN_HOLLOW);
-        for (int i = 1; i < (int)t.frontSlipVtx.size(); ++i)
-            frontSink->AddLine(vtx2coord(t.frontSlipVtx[i]));
-        frontSink->EndFigure(D2D1_FIGURE_END_OPEN);
-        frontSink->Close();
-
-        Microsoft::WRL::ComPtr<ID2D1PathGeometry1> rearPath;
-        Microsoft::WRL::ComPtr<ID2D1GeometrySink>  rearSink;
-        m_d2dFactory->CreatePathGeometry(&rearPath);
-        rearPath->Open(&rearSink);
-        rearSink->BeginFigure(vtx2coord(t.rearSlipVtx[0]), D2D1_FIGURE_BEGIN_HOLLOW);
-        for (int i = 1; i < (int)t.rearSlipVtx.size(); ++i)
-            rearSink->AddLine(vtx2coord(t.rearSlipVtx[i]));
-        rearSink->EndFigure(D2D1_FIGURE_END_OPEN);
-        rearSink->Close();
-
-        // Create filled path for understeer (red, above rear line when front > rear)
-        Microsoft::WRL::ComPtr<ID2D1PathGeometry1> understeerFillPath;
-        createBalanceFillPath(t, understeerFillPath, true, vtx2coord, h);
-
-        // Create filled path for oversteer (green, above front line when rear > front)
-        Microsoft::WRL::ComPtr<ID2D1PathGeometry1> oversteerFillPath;
-        createBalanceFillPath(t, oversteerFillPath, false, vtx2coord, h);
+        const std::vector<float> front = smoothed(t.frontSlip);
+        const std::vector<float> rear = smoothed(t.rearSlip);
 
         // Everything below draws in row coordinates and can't leave the row
         m_renderTarget->SetTransform(D2D1::Matrix3x2F::Translation(0, (float)top));
         m_renderTarget->PushAxisAlignedClip(D2D1::RectF(0, 0, w, h), D2D1_ANTIALIAS_MODE_ALIASED);
 
-        // Draw target zones (optimal slip angle ranges) - horizontal bands
-        bool showTargetZones = g_cfg.getBool(m_name, "show_target_zones", true);
-        if (showTargetZones)
+        // Draw the target zone (optimal slip angles) as a horizontal band. Not the old "target_zone_*_deg" keys,
+        // for the same reason as the scale.
+        if (g_cfg.getBool(m_name, "show_target_zones", true))
         {
-            // Configurable target zone range (default 5-10 degrees absolute)
-            float targetMin = g_cfg.getFloat(m_name, "target_zone_min_deg", 5.0f);
-            float targetMax = g_cfg.getFloat(m_name, "target_zone_max_deg", 10.0f);
-
-            float targetY1 = angleToScreenY(targetMin);  // Bottom edge of zone
-            float targetY2 = angleToScreenY(targetMax);  // Top edge of zone
+            const float bottom = angleToScreenY(g_cfg.getFloat(m_name, "green_zone_min_deg", 3.0f));
+            const float topEdge = angleToScreenY(g_cfg.getFloat(m_name, "green_zone_max_deg", 8.0f));
 
             m_brush->SetColor(g_cfg.getFloat4(m_name, "target_zone_col", COLOR_TARGET_ZONE));
-            m_renderTarget->FillRectangle(D2D1::RectF(0, targetY2, w, targetY1), m_brush.Get());
+            m_renderTarget->FillRectangle(D2D1::RectF(0, topEdge, w, bottom), m_brush.Get());
         }
 
         // Draw zero line (0 degrees) - at bottom
@@ -707,40 +655,22 @@ protected:
         m_brush->SetColor(g_cfg.getFloat4(m_name, "centerline_col", COLOR_CENTERLINE));
         m_renderTarget->DrawLine(float2(0, zeroY), float2(w, zeroY), m_brush.Get(), 1.5f);
 
-        // Draw warning zone (excessive slip angle at top)
-        bool showWarningZones = g_cfg.getBool(m_name, "show_warning_zones", true);
-        if (showWarningZones)
-        {
-            float warningThreshold = g_cfg.getFloat(m_name, "warning_threshold_deg", 12.0f);
-            float warningY = angleToScreenY(warningThreshold);
+        const float4 frontCol = g_cfg.getFloat4(m_name, "front_slip_col", COLOR_FRONT_SLIP);
+        const float4 rearCol = g_cfg.getFloat4(m_name, "rear_slip_col", COLOR_REAR_SLIP);
 
-            m_brush->SetColor(g_cfg.getFloat4(m_name, "warning_zone_col", COLOR_WARNING_ZONE));
-            m_renderTarget->FillRectangle(D2D1::RectF(0, 0, w, warningY), m_brush.Get());
+        // The gap between the lines in the color of the axle that slips more: understeer or oversteer
+        if (g_cfg.getBool(m_name, "show_balance_fill", true))
+        {
+            m_brush->SetColor(float4(frontCol.r, frontCol.g, frontCol.b, BALANCE_FILL_OPACITY));
+            m_renderTarget->FillGeometry(createGapPath(gapAreas(front, rear), front.size(), h, thickness).Get(), m_brush.Get());
+            m_brush->SetColor(float4(rearCol.r, rearCol.g, rearCol.b, BALANCE_FILL_OPACITY));
+            m_renderTarget->FillGeometry(createGapPath(gapAreas(rear, front), rear.size(), h, thickness).Get(), m_brush.Get());
         }
 
-        // Draw balance fills (before lines)
-        bool showBalanceFill = g_cfg.getBool(m_name, "show_balance_fill", true);
-        if (showBalanceFill)
-        {
-            if (understeerFillPath)
-            {
-                m_brush->SetColor(g_cfg.getFloat4(m_name, "understeer_fill_col", COLOR_UNDERSTEER_FILL));
-                m_renderTarget->FillGeometry(understeerFillPath.Get(), m_brush.Get());
-            }
-
-            if (oversteerFillPath)
-            {
-                m_brush->SetColor(g_cfg.getFloat4(m_name, "oversteer_fill_col", COLOR_OVERSTEER_FILL));
-                m_renderTarget->FillGeometry(oversteerFillPath.Get(), m_brush.Get());
-            }
-        }
-
-        // Draw slip angle lines
-        m_brush->SetColor(g_cfg.getFloat4(m_name, "front_slip_col", COLOR_FRONT_SLIP));
-        m_renderTarget->DrawGeometry(frontPath.Get(), m_brush.Get(), thickness);
-
-        m_brush->SetColor(g_cfg.getFloat4(m_name, "rear_slip_col", COLOR_REAR_SLIP));
-        m_renderTarget->DrawGeometry(rearPath.Get(), m_brush.Get(), thickness);
+        m_brush->SetColor(frontCol);
+        m_renderTarget->DrawGeometry(createValuePath(front, h, thickness, false).Get(), m_brush.Get(), thickness);
+        m_brush->SetColor(rearCol);
+        m_renderTarget->DrawGeometry(createValuePath(rear, h, thickness, false).Get(), m_brush.Get(), thickness);
 
         const float headerHeight = label.empty() ? 0.0f
             : drawRowHeader(m_textFormat.Get(), label, live ? 0.9f : 0.4f, network);
@@ -817,76 +747,26 @@ protected:
     float m_scrollSpeed = DEFAULT_SCROLL_SPEED; // Pixels per frame
     bool m_buttonPressed = false;
 
-    // Create filled geometry for understeer (red) or oversteer (green)
-    void createBalanceFillPath(const Trace& t,
-        Microsoft::WRL::ComPtr<ID2D1PathGeometry1>& path,
-        bool isUndersteer,
-        std::function<float2(const float2&)> vtx2coord,
-        float h)
+    // The areas of gapAreas(), in the same place as the lines of createValuePath() with `count` values
+    Microsoft::WRL::ComPtr<ID2D1PathGeometry1> createGapPath(const std::vector<std::vector<GapPoint>>& areas, size_t count, float h, float thickness)
     {
-        float balanceThreshold = g_cfg.getFloat(m_name, "balance_fill_threshold_deg", 1.0f);
+        const auto coord = [&](const GapPoint& p) {
+            return float2((float)m_width - 0.5f - ((float)count - 1 - p.x) * m_scrollSpeed, 0.5f * thickness + p.y * (h - thickness));
+        };
 
-        // Build filled segments
-        std::vector<std::pair<int, int>> segments; // start, end pairs
-
-        for (int i = 0; i < (int)t.balanceHistory.size(); ++i)
-        {
-            bool shouldFill = isUndersteer ? (t.balanceHistory[i] > balanceThreshold)
-                : (t.balanceHistory[i] < -balanceThreshold);
-
-            if (shouldFill)
-            {
-                // Find or extend segment
-                if (segments.empty() || segments.back().second != i - 1)
-                {
-                    // Start new segment
-                    segments.push_back(std::make_pair(i, i));
-                }
-                else
-                {
-                    // Extend current segment
-                    segments.back().second = i;
-                }
-            }
-        }
-
-        if (segments.empty())
-            return;
-
-        // Create path geometry with all segments
-        m_d2dFactory->CreatePathGeometry(&path);
+        Microsoft::WRL::ComPtr<ID2D1PathGeometry1> path;
         Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
-        path->Open(&sink);
-
-        for (const auto& seg : segments)
+        HRCHECK(m_d2dFactory->CreatePathGeometry(&path));
+        HRCHECK(path->Open(&sink));
+        for (const std::vector<GapPoint>& area : areas)
         {
-            int start = seg.first;
-            int end = seg.second;
-
-            // For understeer: fill between front line (higher) and rear line (lower)
-            // For oversteer: fill between rear line (higher) and front line (lower)
-            const std::vector<float2>& upperLineVtx = isUndersteer ? t.frontSlipVtx : t.rearSlipVtx;
-            const std::vector<float2>& lowerLineVtx = isUndersteer ? t.rearSlipVtx : t.frontSlipVtx;
-
-            // Start from lower line
-            sink->BeginFigure(vtx2coord(lowerLineVtx[start]), D2D1_FIGURE_BEGIN_FILLED);
-
-            // Trace along lower line to end
-            for (int i = start + 1; i <= end; ++i)
-            {
-                sink->AddLine(vtx2coord(lowerLineVtx[i]));
-            }
-
-            // Trace back along upper line
-            for (int i = end; i >= start; --i)
-            {
-                sink->AddLine(vtx2coord(upperLineVtx[i]));
-            }
-
+            sink->BeginFigure(coord(area[0]), D2D1_FIGURE_BEGIN_FILLED);
+            for (size_t i = 1; i < area.size(); ++i)
+                sink->AddLine(coord(area[i]));
             sink->EndFigure(D2D1_FIGURE_END_CLOSED);
         }
-
-        sink->Close();
+        HRCHECK(sink->Close());
+        return path;
     }
 
     void drawText(const char* str, IDWriteTextFormat* fmt, float2 pos, float2 size)
