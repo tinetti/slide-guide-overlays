@@ -1,0 +1,88 @@
+{
+  "projectName": "Panel Stacks",
+  "slug": "panel-stacks",
+  "date": "2026-12-27",
+  "branch": "feat/panel-stacks",
+  "baseBranch": "main",
+  "strict": true,
+  "summary": {
+    "completed": [
+      "Layout model",
+      "Stacks on the desktop",
+      "Panel menu and docs",
+      "All stacks in VR"
+    ],
+    "noops": [],
+    "failed": [],
+    "skipped": [],
+    "results": [
+      {
+        "title": "Layout model",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "74191f5fb2f61555391dde8c9496d106ba01ed0d",
+        "summary": "Added the pure layout model (Layout.h/.cpp: tolerant reading, writing, add/set/move/remove operations, free spot for new stacks), Config getValue/setValue, the panel commands with their JSON builders, and the stackVr() fix for negative sides; build, unit (including \"suite layout: ok\") and smoke places all pass on the Sim PC. Spec deviation: \"panels that stay never move\" cannot hold in the middle of a contiguous stack, so adding or removing there shifts the panels on one side by one row; the tests check exactly that, and it is logged with the other gap decisions in docs/ideation/panel-stacks/implementation-notes-phase-1.html. — The layout model, tolerant JSON reading, stackVr() fix, Config accessors and panel commands match the spec's interfaces and follow the patterns in Rows.h, StackLayout.h and PanelMessages.cpp, with thorough tests for damaged input, geometry and commands. There are no blocking findings; the main open point is that the spec and contract promise that remaining panels never move, which cannot hold in the middle of a stack and needs rewording. From reading the diff it is ready to commit, but I did not build or run anything, so the sim-pc.sh build, unit and smoke places results still need to be confirmed.",
+        "findings": [
+          "medium/spec-deviation tests/telemetry_tests.cpp:test_layout_geometry — The spec's key test case (\"for each operation and position: the screen rectangle of every panel that stays is unchanged\") and contract goal 4 are not met for the middle of a stack: adding above panel P moves the panels above P up a row, adding below P moves the panels below P down a row, and removing a middle panel moves those below it up a row. The code follows the spec's literal `top` rules, and with contiguous rows the stated guarantee is impossible, so this is a contradiction in the spec and not a code bug. It is logged in implementation-notes-phase-1.html, but spec-phase-1.md and contract.md:22,29 still promise the stronger rule → No code change. Have John confirm the behaviour, then reword contract.md goal 4 and its unit-test criterion, and the spec's test case, before the phase 2 smoke test `stacks` is written against them.",
+          "low/testing tests/telemetry_tests.cpp:2363 — The second `getValue( \"Values\", \"list\" ).is<null>()` check is commented \"reading didn't add it\" but cannot detect that: if getValue() inserted a null entry, it would still return null and pass. The \"Doesn't add anything\" part of the spec is therefore untested (the implementation at Config.cpp:198 is correct by reading) → Check it through a getter that distinguishes a missing key from a null one, e.g. after `getValue( \"Values\", \"flag\" )` assert `g_cfg.getBool( \"Values\", \"flag\", true )`, which returns the default only if the key is absent and throws on an inserted null.",
+          "low/logic main.cpp:536 — parsePanelCommand() now accepts addPanel, setPanel, movePanel and removePanel, but main.cpp has no case for them, so such a command falls into the final `else`, does nothing, and still saves and reloads the config instead of being logged as ignored. Nothing sends these commands in this phase, and main.cpp is not in the phase 1 file list → No change needed now; make sure phase 2 step 3 handles all four types and logs \"Ignored\" when the operation fails."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Stacks on the desktop",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "442928f4a892c43b649c5cc1b78693306f33a215",
+        "summary": "Each stack in the Layout section now has its own overlay window, created and deleted at run time. The Slide Guide page has stack and panel controls instead of the four places; the places, the carry-over and the old overlay menu are gone. Every spec validation command passes on the Sim PC (build, unit, all 12 listed smoke cases, installer, grep), and a Debug build compiles. Points for the reviewer: (1) `lineup` and `reference` already failed on the unmodified HEAD, because the Sim PC's desktop is in a Remote Desktop session at about 32 fps and the tests assumed 60; I made the check use the newest marked stretch. (2) The spec's sync-interval-0 fallback was not applied: the scroll rate was 32.0/31.9/31.9 columns/s with 1/2/4 windows, and packets were 20.2/s with four stacks. This was only measured at about 32 fps, so it should be repeated at 60 Hz or more, locally on the PC. (3) VR was not tested in a headset. (4) Until phase 3, the `menu` smoke case logs SKIPPED and passes. (5) `Config::getStringMap()` and `Config::remove()` now have no caller except their tests; I left them because Config is outside the spec's file list. Decisions the spec didn't cover are in docs/ideation/panel-stacks/implementation-notes-phase-2.html. — From reading the diff, the implementation matches the phase 2 spec: virtual placement, one overlay per stack synced only from the main loop, delete before create, traces kept by panel id, the new commands and state, and incremental page rendering. The place, carry-over and menu-button code is gone, and the Place_/StackedTeammates grep over *.cpp, *.h and ui/ is clean. The smoke cases cover the spec's table, and there are only three low findings, so it is ready to commit; I did not run the build, unit or smoke commands, so their results should be confirmed separately.",
+        "findings": [
+          "low/testing tests/smoke.ps1:Test-Stacks — The comment \"The first stack in the list goes first: the next one takes over VR\" describes the 'two publishers on one mapping' failure mode, but the loop only checks window rectangles. The handover (releaseVr() in handleConfigChange(), then a new VrPublisher on the next stack) has no assertion, so a missing or doubled publisher would still pass. → Assert that the shared mapping exists and its heartbeat advances after removing stack 1, or reword the comment so it doesn't claim VR coverage.",
+          "low/performance docs/ideation/panel-stacks/implementation-notes-phase-2.html:'Several windows — vsync fallback not used' — The spec's 'Main loop slower with several windows' mitigation was judged unnecessary from measurements in a Remote Desktop session limited to about 32 frames/s. Present( 1, 0 ) per window is therefore unmeasured at 60 Hz or more, as the notes themselves say. → Repeat the one, two and four stack scroll-rate measurement at the Sim PC's own display before release, and use sync interval 0 for all but the first enabled overlay if it drops.",
+          "low/logic Config.cpp:187 — Config::getStringMap() and Config::remove() have no production caller now that the places are gone; only tests/telemetry_tests.cpp uses them. The builder logged this because Config is outside the spec's file list. → Remove both, with their tests, in a later phase unless phase 3 or 4 needs them."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Panel menu and docs",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "8317025b8802b226d31b44844a8c72722758d654",
+        "summary": "Every panel now has a menu button with all panel actions plus the reference lap submenu. The menu, lineup and reference smoke cases use it with the real mouse, and README.md, installer/README.txt and CLAUDE.md describe panels and stacks. There are two deviations from the spec's file list, both in Overlay.cpp and logged in the implementation notes. First, onButton() now gets the click position (signature also changed in Overlay.h). Second, a settings reload no longer raises overlays above an open menu; that older bug made the menu case fail about one run in ten, and the case now reproduces it. All validation commands passed on the final code, with the menu case passing 16 times in a row. One other intermittent menu failure (\"which can be moved\", 2 of 9 runs) was treated as test timing and has not recurred since a 500 ms wait was added, but that cause is inferred, not proven. The 120 s limit was not raised. John's read-through of the two READMEs is still open. — The per-panel menu matches the spec: same entry tree and order, disabled entries at the limits, the pressed panel remembered by id, and the menu shown only through panel_showStackMenu(). The smoke cases cover every panel action, the limits, Move & resize on a middle panel, a panel removed while its menu is open, and running without WebView2; the READMEs and CLAUDE.md no longer describe the four places. There are three low findings and nothing blocking, so by reading it is ready to commit. I only read the diff and did not build or run anything, and the implementation notes don't record the results of the spec's validation commands, so confirm those passed on the Sim PC first.",
+        "findings": [
+          "low/logic OverlaySlipAngleFrontRear.h:80 (onButton) — m_pressedPanel is only cleared when a press or release lands on a button. windowProc (Overlay.cpp:41) doesn't pass on a release elsewhere. If the user presses panel A's button, releases off it, then presses on the plain graph and releases on A's button, A's menu opens although that press wasn't on the button. The version on main did the same, and no wrong panel is changed. → Clear m_pressedPanel on every WM_LBUTTONDOWN and WM_LBUTTONUP that isn't on a button, or accept it knowingly.",
+          "low/spec-deviation Overlay.cpp:377 (setWindowPosAndSize) — Overlay.cpp isn't in the spec's file list. The change to SWP_NOZORDER is justified, recorded in the implementation notes and covered by the new reload-while-a-menu-is-open step in smoke.ps1. Side effect: a settings reload no longer raises the overlays above another topmost window that has covered them; only recreating the window does. → No code change needed. Add that side effect to the implementation notes entry, so it can be found if someone reports a covered overlay.",
+          "low/spec-deviation README.md:126 — The text says the VR placement 'describes one panel's height of the stack', but the table below it still calls vr_width and vr_height 'Panel width' and 'Panel height' and says 0 follows 'the window's aspect ratio'. In StackLayout.h stackVr() the height is that of one row, and the automatic height follows that row's aspect ratio. 'Panel' now also means one graph in a stack, so this can be misread. → Reword the vr_height row, for example 'Height of one panel in the stack, in meters; 0 follows that panel's shape on the desktop'. Phase 4 rewrites this section, so it can be done there."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "All stacks in VR",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "1237de3adbf80ebbe47290fd7e7c0ba0e1f5ea55",
+        "summary": "Every stack now publishes to its own slot in the shared memory and gets its own quad in the VR layer. In Move & resize, ctrl-shift-n or a click selects the stack that the arrow keys move, and the selected stack has a thick orange outline. All the spec's validation commands pass on the Sim PC (build, unit, smoke vrstacks/vrlayer/stacks/move/settings, installer), as do smoke menu/graphs/toggles/lineup. The Debug and Release layer DLLs export the negotiate function and depend only on kernel32. The layer itself was not run in iRacing or a headset, so John's two manual checks remain. Three behaviours to know, all in the implementation notes: selection uses WM_NCLBUTTONDOWN because WM_ENTERSIZEMOVE did not select on a plain click; all slots share one 1 ms wait budget per frame, and a slot with a swapchain or image wait error is hidden for a second before it is retried; while a stack is dragged with the mouse, the other stacks go stale and should disappear in the headset until release. — The implementation follows the spec closely: slot layout and offset asserts, slot-specific texture names, per-slot layer state, a fixed quad array limited by vrQuadRoom(), a shared 1 ms wait budget, and stack selection by key or click. The two deviations, WM_NCLBUTTONDOWN instead of WM_ENTERSIZEMOVE and a budget that counts total wait time, are sound and documented, and the unit and vrstacks smoke tests cover the specified cases. There are no blocking findings, so it is ready to commit from a code-review standpoint. I reviewed by reading only and did not run the build or tests; John's two headset checks are still required before merging.",
+        "findings": [
+          "medium/spec-deviation xr_layer/layer.cpp:createSwapchain — The spec's error table says a slot's swapchain failure is logged once, with retries at most once a second. The xrCreateSwapchain failure is logged on every retry, so a persistent failure writes and flushes one line per second per slot (up to 4 per second) on iRacing's render thread. It also buries the stats lines that John's check uses. → Add a per-slot flag such as loggedSwapchainError to SlotState, like loggedWaitError. Log only the first failure and clear the flag after a success.",
+          "low/testing tests/smoke.ps1:1323 — The comment in the `stacks` case still says \"The first stack in the list goes first: the next one takes over VR\". That is no longer true: each stack keeps its own slot and nothing takes over. → Reword or remove the comment; the `vrstacks` case now covers removal order.",
+          "low/logic Overlay.cpp:496 — nudgeVr() logs \"VR panel: x ...\" without saying which stack moved. Now that the keys act on one of up to 4 stacks, these log lines are ambiguous. → Include getVrSlot() in both printf lines, as VrPublisher's messages now do.",
+          "low/logic Overlay.cpp:windowProc — While one stack is dragged or resized, Windows' modal loop updates only that overlay. The other stacks' heartbeats go stale after 1 s and they disappear from the headset until the mouse is released. The orange outline also moves to the dragged stack only on release. The builder recorded this as a known limit in implementation-notes-phase-4.html. It existed before, but now affects up to 3 stacks. → No change needed for this phase; mention it in the README's VR section or track it as a follow-up."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      }
+    ]
+  },
+  "verify": {
+    "line": "VERIFY panel-stacks: commits=4/4 pass=19 fail=0 judgment=3",
+    "exitCode": 0
+  },
+  "notesFiles": [
+    "implementation-notes-phase-1.html",
+    "implementation-notes-phase-2.html",
+    "implementation-notes-phase-3.html",
+    "implementation-notes-phase-4.html"
+  ]
+}

@@ -78,6 +78,7 @@
   <ItemGroup>
     <ClCompile Include="telemetry_tests.cpp" />
     <ClCompile Include="..\PanelMessages.cpp" />
+    <ClCompile Include="..\Layout.cpp" />
     <ClCompile Include="..\IbtFile.cpp" />
     <ClCompile Include="..\LapImport.cpp" />
     <ClCompile Include="..\ReferenceLap.cpp" />
@@ -93,6 +94,7 @@
   <ItemGroup>
     <ClInclude Include="..\PanelMessages.h" />
     <ClInclude Include="..\LapTrace.h" />
+    <ClInclude Include="..\Layout.h" />
     <ClInclude Include="..\IbtFile.h" />
     <ClInclude Include="..\LapImport.h" />
     <ClInclude Include="..\ReferenceLap.h" />

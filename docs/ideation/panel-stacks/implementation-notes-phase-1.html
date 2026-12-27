@@ -1,0 +1,122 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 1 (phase number, twice), Panel Stacks, 2026-12-27, Layout model —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 1</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 1</h1>
+      <p class="doc-meta">Panel Stacks · 2026-12-27 · Layout model</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Anchor rule — panels in the middle of a stack</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec (and contract goal 4) says adding or removing a panel never moves the panels that stay, for every position. Rows are contiguous, so that can't hold in the middle of a stack.</dd>
+          <dt>Decision</dt>
+          <dd>Followed the literal <code>top</code> rules. Add above P: P and everything below it stay, panels above P move up one row. Add below P: the reverse. Remove the first or last: nothing moves. Remove a middle one: those below move up one row. The tests check exactly this, on screen and in VR, before and after saving.</dd>
+          <dt>Alternative</dt>
+          <dd>Leaving gaps in a stack, or testing only the cases where nothing moves.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Commands — lineUp with both place and panel</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Not specified.</dd>
+          <dt>Decision</dt>
+          <dd>Rejected as ambiguous.</dd>
+          <dt>Alternative</dt>
+          <dd>Letting one of them win silently.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Layout reading — limits the spec doesn't give</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>No limits for <code>x</code>, <code>y</code>, VR positions, maximum sizes or maximum ids.</dd>
+          <dt>Decision</dt>
+          <dd>Positions ±100000 px and ±1000 m, sizes up to 16384 px and 1000 m, so calculations stay within an int. Ids above 100000 are skipped, because the command parser can't address them; if the largest id is 100000, the next one is the first free id.</dd>
+          <dt>Alternative</dt>
+          <dd>No limits: a hand-edited file could overflow, or hold panels that can't be changed.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Layout operations — more impossible cases</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec lists unknown ids, limits and first/last.</dd>
+          <dt>Decision</dt>
+          <dd>A panel that is off (empty graph) is refused, because it would disappear on the next read. <code>setLinedUp()</code> is refused for panels that don't show a teammate, because the setting isn't read back for them.</dd>
+          <dt>Alternative</dt>
+          <dd>Accepting both and losing them on the next load.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>addStack — when no spot is free</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>"40 px right of and below the newest stack's window, kept on screen".</dd>
+          <dt>Decision</dt>
+          <dd>Read as a cascade: offset from the window's top left corner. On a very small screen, several new stacks can end up at the same spot, and a screen smaller than 800x200 cuts the stack off at the right and bottom.</dd>
+          <dt>Alternative</dt>
+          <dd>Offset from the window's bottom right corner, which would nearly always be off screen.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

@@ -17,14 +17,14 @@ struct VrPlacement
     float heightM = 0.0f;  // <= 0: follow the overlay window's aspect ratio
 };
 
-// Publishes one overlay's rendered frames to the OpenXR API layer (xr_layer/) through a named
-// file mapping and two named shared D3D11 textures (double buffered, see VrShared.h).
-// Only one publisher can exist per process.
+// Publishes one overlay's rendered frames to the OpenXR API layer (xr_layer/) through its slot in a
+// named file mapping and two named shared D3D11 textures (double buffered, see VrShared.h).
+// Only one publisher can use a slot at a time.
 class VrPublisher
 {
 public:
 
-    VrPublisher();
+    explicit VrPublisher( int slot );
     ~VrPublisher();
 
     bool isValid() const { return m_header != nullptr; }
@@ -39,8 +39,10 @@ private:
     void releaseTextures();
     void printStats();
 
+    const int       m_slot;
     HANDLE          m_mapping = NULL;
-    VrSharedHeader* m_header = nullptr;
+    void*           m_base = nullptr;    // start of the mapping
+    VrSharedHeader* m_header = nullptr;  // our slot in it
     int             m_texWidth = 0;
     int             m_texHeight = 0;
 

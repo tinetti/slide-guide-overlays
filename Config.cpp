@@ -195,6 +195,16 @@ std::map<std::string,std::string> Config::getStringMap( const std::string& compo
     return ret;
 }
 
+picojson::value Config::getValue( const std::string& component, const std::string& key )
+{
+    const auto section = m_pj.find( component );
+    if( section == m_pj.end() || !section->second.is<picojson::object>() )
+        return picojson::value();
+    const picojson::object& values = section->second.get<picojson::object>();
+    const auto it = values.find( key );
+    return it == values.end() ? picojson::value() : it->second;
+}
+
 void Config::setInt( const std::string& component, const std::string& key, int v )
 {
     picojson::object& pjcomp = m_pj[component].get<picojson::object>();
@@ -217,6 +227,11 @@ void Config::setBool( const std::string& component, const std::string& key, bool
 void Config::setString( const std::string& component, const std::string& key, const std::string& v )
 {
     getOrInsertValue( component, key ).set<std::string>( v );
+}
+
+void Config::setValue( const std::string& component, const std::string& key, const picojson::value& v )
+{
+    getOrInsertValue( component, key ) = v;
 }
 
 void Config::remove( const std::string& component, const std::string& key )

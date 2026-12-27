@@ -52,10 +52,14 @@ class Config
         // String entries of a whole section; anything else in it is skipped. Doesn't add the section when it's missing.
         std::map<std::string,std::string> getStringMap( const std::string& component );
 
+        // Any value, null when it's missing. Doesn't add anything.
+        picojson::value             getValue( const std::string& component, const std::string& key );
+
         void                        setInt( const std::string& component, const std::string& key, int v );
         void                        setFloat( const std::string& component, const std::string& key, float v );
         void                        setBool( const std::string& component, const std::string& key, bool v );
         void                        setString( const std::string& component, const std::string& key, const std::string& v );
+        void                        setValue( const std::string& component, const std::string& key, const picojson::value& v );
         void                        remove( const std::string& component, const std::string& key );
 
     private:

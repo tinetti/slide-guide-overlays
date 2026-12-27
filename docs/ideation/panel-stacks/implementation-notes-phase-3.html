@@ -1,0 +1,133 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 3 (phase number, twice), Panel Stacks, 2026-12-27, Panel menu and docs —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 3</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 3</h1>
+      <p class="doc-meta">Panel Stacks · 2026-12-27 · Panel menu and docs</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Menu button &mdash; onButton() gets the position</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec only allows a comment in <code>Overlay.h</code> and does not list <code>Overlay.cpp</code>, but <code>onButton( bool )</code> can't tell which of several buttons was pressed.</dd>
+          <dt>Decision</dt>
+          <dd>Changed to <code>onButton( int x, int y, bool down )</code>, with the one call in <code>windowProc</code> passing the message's position. A deviation from the file list.</dd>
+          <dt>Alternative</dt>
+          <dd><code>GetMessagePos()</code> or the current cursor position, inside the listed file. The first may be in other units in this process, which isn't DPI aware, and the second can differ from where the click was.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Menu button &mdash; very low rows</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The button is 28 px high and ends 5 px above the bottom of its row, so in a 30 px row it would reach 3 px into the panel above.</dd>
+          <dt>Decision</dt>
+          <dd>Its top is limited to its own row. The three lines still fit.</dd>
+          <dt>Alternative</dt>
+          <dd>Overlapping buttons, where the first match wins.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke tests &mdash; press on one button, release on another</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec names this failure mode but no check.</dd>
+          <dt>Decision</dt>
+          <dd>Added a mouse helper (<code>DragIn</code>) and a step in <code>menu</code>. The 120 s limit was not raised: the case fits.</dd>
+          <dt>Alternative</dt>
+          <dd>Leaving it to a manual check.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Docs &mdash; panels from earlier versions</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The READMEs promised to carry over teammates from earlier versions, which phase 2 removed.</dd>
+          <dt>Decision</dt>
+          <dd>They now say that earlier panels are not carried over and have to be added again.</dd>
+          <dt>Alternative</dt>
+          <dd>Only deleting the old sentence, which would surprise users who update.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Docs &mdash; VR table</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec doesn't mention it, but the placement keys moved to <code>Layout.stacks</code>.</dd>
+          <dt>Decision</dt>
+          <dd>The README says they are in the first entry of <code>stacks</code>, and that <code>vr_enabled</code> stayed where it was.</dd>
+          <dt>Alternative</dt>
+          <dd>Leaving wrong instructions until phase 4.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Codebase surprise &mdash; a settings reload covered an open menu</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The <code>menu</code> case failed about one run in ten. Every settings reload, also the one after the app's own save, raised the overlays with <code>HWND_TOPMOST</code>. An open menu then lay behind its overlay, and the next click on it closed the menu without a choice. That was so before this project too.</dd>
+          <dt>Decision</dt>
+          <dd><code>Overlay::setWindowPosAndSize()</code> keeps the z-order; the windows are created topmost and stay so. <code>menu</code> now reloads the settings while a menu is open. <code>Overlay.cpp</code> is not in the spec's file list.</dd>
+          <dt>Alternative</dt>
+          <dd>Waiting in the test, which would hide a bug that users can hit.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

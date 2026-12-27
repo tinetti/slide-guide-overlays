@@ -19,18 +19,18 @@ body {
     font: 15px/1.4 "Segoe UI Variable Text", "Segoe UI", sans-serif;
     user-select: none; cursor: default;
 }
-main { flex: 1 0 auto; padding: 22px 24px 20px; }
+main { flex: 1 0 auto; padding: 18px 24px 12px; }
 h1 { margin: 0; font-size: 21px; line-height: 1.3; font-weight: 600; }
 p { margin: 0; }
 .secondary { color: var(--text2); font-size: 14px; }
 
 .top { display: flex; align-items: center; gap: 20px; }
 .top > div { flex: 1; min-width: 0; }
-#moveHint { margin-top: 8px; }
+#moveHint { margin-top: 4px; }
 
-.overlay { display: block; margin-top: 20px; }
+.overlay { display: block; margin-top: 14px; }
 .plot {
-    display: block; width: 100%; height: 118px;
+    display: block; width: 100%; height: 52px;
     background: var(--plot); border-radius: 8px;
     transition: opacity .15s, filter .15s;
 }
@@ -44,18 +44,23 @@ p { margin: 0; }
 .caption .secondary { display: block; }
 .name { display: block; margin: 0; font-weight: 600; font-size: 16px; }
 
-.graphs { margin-top: 20px; }
-.place { display: flex; align-items: center; gap: 10px; height: 34px; margin-top: 6px; }
-.place > :first-child { flex: 1; }
-.place.mine { height: 28px; padding: 0 10px; background: var(--recessed); border-radius: 6px; }
+.graphs { margin-top: 14px; }
+.stack { margin-top: 8px; padding: 4px 8px; background: var(--recessed); border-radius: 6px; }
+.panel { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0; }
+.panel > :first-child { flex: 1 1 130px; min-width: 0; }
+.stack select { background: var(--ground); }
+.stack .small { padding: 1px 10px; font-size: 14px; }
+.stack button:hover:enabled { background: var(--plot); }
+.icons { flex: none; display: flex; gap: 4px; margin-left: auto; }
+.icons button { width: 28px; height: 28px; padding: 0; line-height: 1; }
+#addStack { display: block; margin: 8px 0 6px; }
 .lineup { flex: none; display: flex; align-items: center; gap: 6px; }
 .lineup input { margin: 0; accent-color: #fff; }
 select {
-    width: 144px; padding: 4px 8px; font: inherit; color: var(--text); color-scheme: dark;
+    width: 124px; padding: 4px 8px; font: inherit; color: var(--text); color-scheme: dark;
     background: var(--recessed); border: 1px solid var(--border); border-radius: 6px;
 }
-select[hidden] { display: block; }
-.place [hidden] { visibility: hidden; }  /* keeps the columns in place */
+.lineup[hidden] { visibility: hidden; }  /* keeps the columns in place */
 .reference { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-top: 8px; }
 .reference > p { min-width: 0; overflow-wrap: anywhere; }
 .reference > button { flex: none; }
@@ -131,7 +136,7 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
         </svg>
         <span class="caption">
             <span>
-                <span class="name" id="mineName">My slip angle</span>
+                <span class="name" id="mineName">Show panels</span>
                 <span class="secondary" id="mineDetail">Orange is the front, blue is the rear</span>
             </span>
             <input type="checkbox" role="switch" id="mine" data-overlay="OverlaySlipAngleFrontRear" aria-labelledby="mineName" aria-describedby="mineDetail">
@@ -139,9 +144,11 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
     </label>
 
     <section class="graphs" aria-labelledby="graphsName">
-        <h2 class="name" id="graphsName">Graphs</h2>
+        <h2 class="name" id="graphsName">Panels</h2>
         <p class="secondary" id="teammate">&nbsp;</p>
-        <div id="places"></div>
+        <p id="noPanels"></p>
+        <div id="stacks"></div>
+        <button type="button" id="addStack" class="small" disabled>Add a panel</button>
         <p class="secondary" id="noMates"></p>
         <p class="secondary" id="lineUpHelp"></p>
         <div class="reference">
@@ -181,7 +188,6 @@ const STATUS = {
     driving: ["On track", "Your overlay is showing"]
 };
 
-const PLACES = [["above2", "Top row"], ["above1", "Above my graph"], ["below1", "Below my graph"], ["below2", "Bottom row"]];
 const GRAPHS = [["slip", "Slip angle"], ["inputs", "Inputs"], ["throttle", "Throttle"], ["brake", "Brake"], ["steering", "Steering"],
     ["speed", "Speed"], ["g", "G-forces"], ["delta", "Lap delta"], ["yaw", "Yaw rate"]];
 
@@ -196,10 +202,15 @@ function teammateLine(s) {
     return "No teammate is driving";
 }
 
+function panelsOf(s) {
+    return s.stacks.flatMap(stack => stack.panels);
+}
+
 function statusDetail(s) {
     const on = s.overlays.OverlaySlipAngleFrontRear;
     if (s.iracing === "driving" && !on) return "Your overlay is switched off";
-    if (s.iracing === "connected" && on && s.places.some(p => p.who === "mate")) return "Your overlay is showing so you can watch your teammates";
+    if (s.iracing !== "disconnected" && !s.stacks.length) return "You have no panels yet";
+    if (s.iracing === "connected" && on && panelsOf(s).some(p => p.who === "mate")) return "Your overlay is showing so you can watch your teammates";
     return STATUS[s.iracing][1];
 }
 
@@ -209,9 +220,9 @@ function vrLayerLine({ installed, status }) {
     return "VR support: " + (installed ? "installed" : "not installed") + (status === "restart" ? ", restart iRacing" : "");
 }
 
-// A driver's option value; "" is off
+// A driver's option value
 function driverValue(d) {
-    return d.who && d.who + ":" + d.name;
+    return d.who + ":" + d.name;
 }
 
 function setOptions(select, options) {
@@ -223,25 +234,50 @@ function setOptions(select, options) {
     }));
 }
 
-function addPlace(id, text) {
-    const row = $("places").appendChild(document.createElement("div"));
-    row.className = "place";
-    const add = (kind, labelText) => {
-        const label = row.appendChild(document.createElement("label"));
-        label.htmlFor = kind + "-" + id;
-        label.textContent = labelText;
+function addButton(parent, id, text, command) {
+    const button = parent.appendChild(document.createElement("button"));
+    button.type = "button";
+    button.id = id;
+    button.textContent = text;
+    button.addEventListener("click", () => {
+        const c = command();
+        if (c) send(c);
+    });
+    return button;
+}
+
+function createStack(id) {
+    const el = document.createElement("div");
+    el.id = "stack-" + id;
+    el.className = "stack";
+    el.setAttribute("role", "group");
+    // The first or last panel as of the click
+    const add = (name, text, at, index) => addButton(el, name + "-" + id, text, () => {
+        const stack = state.stacks.find(s => s.id === id);
+        return stack && { cmd: "addPanel", at, panel: stack.panels.at(index).id };
+    }).className = "small";
+    add("addAbove", "Add above", "above", 0);
+    el.appendChild(document.createElement("div")).className = "panels";
+    add("addBelow", "Add below", "below", -1);
+    return el;
+}
+
+function createPanel(id) {
+    const row = document.createElement("div");
+    row.id = "panel-" + id;
+    row.className = "panel";
+    const addSelect = kind => {
         const select = row.appendChild(document.createElement("select"));
-        select.id = label.htmlFor;
+        select.id = kind + "-" + id;
+        renderOnBlur(select);
         return select;
     };
-    const driver = add("driver", text);
-    const graph = add("graph", text + ", graph");
-    graph.previousSibling.className = "unseen";
+    const driver = addSelect("driver");
+    const graph = addSelect("graph");
     setOptions(graph, GRAPHS);
     const command = () => {
-        if (!driver.value) return { cmd: "place", place: id, graph: "off" };
         const at = driver.value.indexOf(":");
-        return { cmd: "place", place: id, graph: graph.value, who: driver.value.slice(0, at), name: driver.value.slice(at + 1) };
+        return { cmd: "setPanel", panel: id, graph: graph.value, who: driver.value.slice(0, at), name: driver.value.slice(at + 1) };
     };
     sendOnChange(driver, command);
     sendOnChange(graph, command);
@@ -251,29 +287,70 @@ function addPlace(id, text) {
     const box = lineUp.appendChild(document.createElement("input"));
     box.type = "checkbox";
     box.id = "linedUp-" + id;
-    box.setAttribute("aria-label", "Lined up, " + text);
     box.setAttribute("aria-describedby", "lineUpHelp");
     lineUp.append("Lined up");
-    sendOnChange(box, () => ({ cmd: "lineUp", place: id, on: box.checked }));
+    sendOnChange(box, () => ({ cmd: "lineUp", panel: id, on: box.checked }));
+
+    const icons = row.appendChild(document.createElement("span"));
+    icons.className = "icons";
+    addButton(icons, "up-" + id, "\u2191", () => ({ cmd: "movePanel", panel: id, up: true }));
+    addButton(icons, "down-" + id, "\u2193", () => ({ cmd: "movePanel", panel: id, up: false }));
+    addButton(icons, "remove-" + id, "\u00d7", () => ({ cmd: "removePanel", panel: id }));
+    return row;
 }
 
-function renderPlaces(s) {
-    const options = [["", "Off"], ...s.drivers.map(d => [driverValue(d), d.label])];
-    const key = JSON.stringify(options);
-    for (const p of s.places) {
-        const driver = $("driver-" + p.id), graph = $("graph-" + p.id);
-        if (driver.dataset.options !== key && !inUse(driver)) {
-            driver.dataset.options = key;
-            setOptions(driver, options);
-        }
-        setValue(driver, driverValue(p));
-        setValue(graph, p.graph || "slip");
-        graph.hidden = !p.graph;
-        const box = $("linedUp-" + p.id);
-        box.checked = p.linedUp === true;
-        box.parentNode.hidden = p.linedUp === undefined;  // only for teammates
+// Makes these the children, in this order. Moving an element would close a list that is open in it and
+// lose the focus, so the others move around the one with the focus.
+function arrange(parent, wanted) {
+    for (const el of [...parent.children]) if (!wanted.includes(el)) el.remove();
+    if (wanted.every((el, i) => parent.children[i] === el)) return;
+    const keep = wanted.findIndex(el => el.parentNode === parent && el.contains(document.activeElement));
+    wanted.forEach((el, i) => {
+        if (i < keep) parent.insertBefore(el, wanted[keep]);
+        else if (i > keep) parent.append(el);
+    });
+}
+
+function setLabel(id, text) {
+    if ($(id).getAttribute("aria-label") !== text) $(id).setAttribute("aria-label", text);
+}
+
+function renderPanel(p, at, first, last, options, key) {
+    const driver = $("driver-" + p.id);
+    if (driver.dataset.options !== key && !inUse(driver)) {
+        driver.dataset.options = key;
+        setOptions(driver, options);
     }
-    setText("lineUpHelp", s.places.some(p => p.linedUp !== undefined) ? "Lined up shows the same spot on track as your own graph" : "");
+    setValue(driver, driverValue(p));
+    setValue($("graph-" + p.id), p.graph);
+    const box = $("linedUp-" + p.id);
+    box.checked = p.linedUp === true;
+    box.parentNode.hidden = p.linedUp === undefined;  // only for teammates
+    $("up-" + p.id).disabled = first;
+    $("down-" + p.id).disabled = last;
+    setLabel("driver-" + p.id, at + ", driver");
+    setLabel("graph-" + p.id, at + ", graph");
+    setLabel("linedUp-" + p.id, "Lined up, " + at);
+    setLabel("up-" + p.id, "Move up, " + at);
+    setLabel("down-" + p.id, "Move down, " + at);
+    setLabel("remove-" + p.id, "Remove, " + at);
+}
+
+function renderStacks(s) {
+    const options = s.drivers.map(d => [driverValue(d), d.label]);
+    const key = JSON.stringify(options);
+    arrange($("stacks"), s.stacks.map(stack => $("stack-" + stack.id) || createStack(stack.id)));
+    s.stacks.forEach((stack, n) => {
+        const el = $("stack-" + stack.id);
+        setLabel(el.id, "Stack " + (n + 1));
+        arrange(el.querySelector(".panels"), stack.panels.map(p => $("panel-" + p.id) || createPanel(p.id)));
+        stack.panels.forEach((p, i) => renderPanel(p, "stack " + (n + 1) + ", panel " + (i + 1), i === 0, i === stack.panels.length - 1, options, key));
+        $("addAbove-" + stack.id).disabled = $("addBelow-" + stack.id).disabled = !stack.canAdd;
+    });
+    setText("noPanels", s.stacks.length ? "" : "Nothing is on screen yet. Add your first panel.");
+    setText("addStack", s.stacks.length ? "New panel somewhere else" : "Add a panel");
+    $("addStack").disabled = !s.canAddStack;
+    setText("lineUpHelp", panelsOf(s).some(p => p.linedUp !== undefined) ? "Lined up shows what they did at the spot on track where you are now" : "");
     setText("reference", s.reference ? "Reference lap: " + s.reference : "Finish a lap and your best one appears here");
     setText("noMates", s.teamSetUp && !s.heardFromMate ? "No teammates heard from yet" : "");  // the line above says when it isn't set up
 }
@@ -316,7 +393,7 @@ function renderImport(i) {
 }
 
 // Not while the user is dragging or typing in it. A control stays the active element when another
-// window gets focus: the slider and lists must follow the hotkeys and the overlay's menu then, but a
+// window gets focus: the slider and lists must follow the hotkeys and config.json then, but a
 // half-typed name is kept.
 function inUse(el) {
     return el === document.activeElement && (el.type === "text" || document.hasFocus());
@@ -334,7 +411,7 @@ function render() {
     setText("teammate", teammateLine(state));
     setText("move", state.moveResize ? "Done moving" : "Move & resize");
     setText("moveHint", state.moveResize ? "Drag an overlay to move it. Drag its bottom-right corner to resize it." : "");
-    renderPlaces(state);
+    renderStacks(state);
     renderImport(state.import);
     $("mine").checked = state.overlays.OverlaySlipAngleFrontRear;
     $("vr").checked = state.vr;
@@ -360,6 +437,11 @@ function sendOnChange(el, command) {
     });
 }
 
+// Leaving a control catches up on what render skipped
+function renderOnBlur(el) {
+    el.addEventListener("blur", () => { if (app) setTimeout(render, 1000); });
+}
+
 sendOnChange($("mine"), () => ({ cmd: "toggle", overlay: "OverlaySlipAngleFrontRear", on: $("mine").checked }));
 sendOnChange($("vr"), () => ({ cmd: "vr", on: $("vr").checked }));
 sendOnChange($("speed"), () => ({ cmd: "scrollSpeed", value: Number($("speed").value) }));
@@ -379,17 +461,8 @@ $("speedValue").addEventListener("change", () => {
 // Leaving the field saves the value and lets it follow the hotkeys again
 $("speedValue").addEventListener("keydown", e => { if (e.key === "Enter") $("speedValue").blur(); });
 sendOnChange($("name"), () => ({ cmd: "teamName", value: $("name").value }));
-for (const [id, text] of PLACES) {
-    if (id === "below1") {
-        const mine = $("places").appendChild(document.createElement("div"));
-        mine.className = "place mine secondary";
-        mine.appendChild(document.createElement("span")).textContent = "My slip angle";
-    }
-    addPlace(id, text);
-}
-for (const el of [$("speed"), $("speedValue"), $("name"), ...document.querySelectorAll("select")]) {
-    el.addEventListener("blur", () => { if (app) setTimeout(render, 1000); });  // catch up on what render skipped
-}
+for (const id of ["speed", "speedValue", "name"]) renderOnBlur($(id));
+$("addStack").addEventListener("click", () => send({ cmd: "addPanel", at: "new" }));
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });
 $("vrLayerSet").addEventListener("click", () => { if (state) send({ cmd: "vrLayer", install: !state.vrLayer.installed }); });
 $("importLap").addEventListener("click", () => send({ cmd: "importLap" }));
@@ -404,12 +477,15 @@ if (app) {
         iracing: "driving", teamSetUp: true, teammate: "Jörg Müller",
         overlays: { OverlaySlipAngleFrontRear: true },
         moveResize: false, vr: true, vrLayer: { installed: true, status: "idle" }, scrollSpeed: 0.35, teamName: "",
-        places: [
-            { id: "above2", graph: "speed", who: "reference", name: "" },
-            { id: "above1", graph: "slip", who: "mate", name: "Austin", linedUp: true },
-            { id: "below1", graph: "brake", who: "mate", name: "Jörg Müller", linedUp: false },
-            { id: "below2", graph: "inputs", who: "me", name: "" }
+        stacks: [
+            { id: 1, canAdd: true, panels: [
+                { id: 1, graph: "slip", who: "me", name: "" },
+                { id: 2, graph: "slip", who: "mate", name: "Austin", linedUp: true },
+                { id: 3, graph: "brake", who: "mate", name: "Jörg Müller", linedUp: false }
+            ] },
+            { id: 2, canAdd: true, panels: [{ id: 4, graph: "speed", who: "reference", name: "" }] }
         ],
+        canAddStack: true,
         drivers: [
             { who: "me", name: "", label: "Me" },
             { who: "mate", name: "Austin", label: "Austin" },

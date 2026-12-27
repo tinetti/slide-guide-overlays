@@ -33,7 +33,11 @@ SOFTWARE.
 #include <dwrite.h>
 #include <wrl.h>
 #include "util.h"
+#include "StackLayout.h"
 #include "VrPublisher.h"
+
+// What is saved about where an overlay is: its row on screen (StackLayout.h) and in VR
+struct OverlayPlacement { RowRect row; VrPlacement vr; };
 
 class Overlay
 {
@@ -57,12 +61,16 @@ class Overlay
 
         void            update();
 
-        // A button drawn by the overlay, in client coordinates. It works in and outside of Move & resize.
+        // Buttons drawn by the overlay, in client coordinates. They work in and outside of Move & resize.
         virtual bool    isButton( int x, int y ) const { return false; }
-        virtual void    onButton( bool down ) {}  // pressed or released on it
+        virtual void    onButton( int x, int y, bool down ) {}  // pressed or released on one
 
         void            setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindowPos=true );
-        void            saveWindowPosAndSize();  // saves the main row, not the rows stacked around it
+        void            saveWindowPosAndSize();  // saves the anchor row, not the whole window
+
+        // The mouse was pressed on it in Move & resize. Called from its window procedure, so only take note of it.
+        virtual void    onSelect() {}
+        void            setSelected( bool on );  // marked in Move & resize as the one that the arrow keys move in VR
 
         // Move the VR panel by (dx,dy,dz) meters, grow it by dw (width) / dh (height) meters, tilt it by
         // dpitch degrees and turn it by dyaw degrees (positive = face turns right). Updates the in-memory config only (caller saves). Returns false if this overlay isn't shown in VR.
@@ -77,8 +85,11 @@ class Overlay
         virtual void    onSessionChanged();
         virtual float2  getDefaultSize();
         virtual bool    hasCustomBackground();
-        virtual void    getStack( int& above, int& below ) const;  // rows drawn above and below the main one, from g_cfg
-        virtual bool    canShowInVr() const;  // true => mirrored into VR via the OpenXR layer (only one overlay may return true)
+        virtual void    getStack( int& above, int& below ) const;  // rows on each side of the anchor row, from g_cfg
+        virtual OverlayPlacement readPlacement();                        // from g_cfg, here from the section m_name
+        virtual void    writePlacement( const OverlayPlacement& p );     // to g_cfg, in memory only: callers save
+        virtual int     getVrSlot() const;    // its own slot in VrShared.h, mirrored into VR via the OpenXR layer. -1 = not shown in VR.
+        bool            canShowInVr() const;
 
         std::string     m_name;
         VrPublisher*    m_vr = nullptr;
@@ -86,6 +97,7 @@ class Overlay
         HWND            m_hwnd = 0;
         bool            m_enabled = false;
         bool            m_uiEditEnabled = false;
+        bool            m_selected = false;
         int             m_xpos = 0;
         int             m_ypos = 0;
         int             m_width = 0;

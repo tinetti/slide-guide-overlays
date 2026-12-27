@@ -1,0 +1,177 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 2 (phase number, twice), Panel Stacks, 2026-12-27, Stacks on the desktop —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 2</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 2</h1>
+      <p class="doc-meta">Panel Stacks · 2026-12-27 · Stacks on the desktop</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Several windows — vsync fallback not used</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec says to use sync interval 0 for all but the first enabled overlay if the main loop slows down.</dd>
+          <dt>Decision</dt>
+          <dd>Not needed as measured, so <code>Present( 1, 0 )</code> is unchanged. With every window waiting, the scroll rate was 32.0, 31.9 and 31.9 columns/s with one, two and four windows, and four stacks sent 20.2 packets/s. The Sim PC's desktop was in a Remote Desktop session, which limits everything to about 32 frames/s, so this is not a measurement at 60 Hz or more. Repeat it at the PC itself.</dd>
+          <dt>Alternative</dt>
+          <dd>Applying the fallback anyway. It was tried and made no difference here.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke tests — lineup and reference failed before this phase</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The checks assumed about 60 frames/s, where a row shows less than one lap.</dd>
+          <dt>Decision</dt>
+          <dd>At 32 frames/s a row shows 1.5 laps, and the center was taken across two marked stretches. The unmodified commit 74191f5 fails both cases the same way. <code>TopCenter()</code> now uses the newest stretch.</dd>
+          <dt>Alternative</dt>
+          <dd>Faster scrolling, which breaks the live comparison at 60 frames/s.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke tests — reference still covers saved laps</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec removes the menu steps until phase 3 and says the reference lap comes from completed laps.</dd>
+          <dt>Decision</dt>
+          <dd>The menu steps are gone, but saving my last lap, a teammate's lap and going back to the best lap are still tested by posting the existing <code>useLap</code> command from the page.</dd>
+          <dt>Alternative</dt>
+          <dd>Losing the coverage of saved laps for one phase.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke tests — menu</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Skip with a clear message.</dd>
+          <dt>Decision</dt>
+          <dd>The case logs SKIPPED and passes. The old steps and their PowerShell helpers were removed, because phase 3 rewrites them; the C# menu helpers stay.</dd>
+          <dt>Alternative</dt>
+          <dd>Keeping steps that can't run.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Page — height</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Two stacks have to fit the 560 x 884 window without scrolling (checked by <code>move</code>); <code>ControlPanel.cpp</code> is not in the spec's file list.</dd>
+          <dt>Decision</dt>
+          <dd>The picture at the top is 52 px high instead of 118, and some margins are smaller. Two stacks with three panels fit; more scrolls.</dd>
+          <dt>Alternative</dt>
+          <dd>A higher window, or limiting the check to one stack.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Page — texts the spec doesn't give</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>With an empty layout the status line still said the overlay is showing, and the Lined up help mentioned "your own graph", which may not exist now.</dd>
+          <dt>Decision</dt>
+          <dd>"You have no panels yet" while iRacing is connected, and "Lined up shows what they did at the spot on track where you are now".</dd>
+          <dt>Alternative</dt>
+          <dd>Leaving texts that can be wrong.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Page — adding while Show panels is off</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Not specified.</dd>
+          <dt>Decision</dt>
+          <dd>The panel is added and saved, but stays invisible until the switch is on, as for every other change.</dd>
+          <dt>Alternative</dt>
+          <dd>Switching the panels on by adding one.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>VR — releasing the publisher</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec relies on delete before create when the first stack is removed.</dd>
+          <dt>Decision</dt>
+          <dd>Also, before any overlay is updated, one that is no longer the first stack stops publishing. A file edited by hand can change the order without removing a stack.</dd>
+          <dt>Alternative</dt>
+          <dd>Two publishers on one mapping in that case.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Commands — lineUp with both panel and place</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Phase 1 rejected it as ambiguous.</dd>
+          <dt>Decision</dt>
+          <dd><code>place</code> no longer exists, so it is ignored like any other unknown key. With only <code>place</code> the command is rejected.</dd>
+          <dt>Alternative</dt>
+          <dd>A special check for a key of older versions.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Config — two methods without a caller</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd><code>Config::getStringMap()</code> and <code>Config::remove()</code> were used only by the places.</dd>
+          <dt>Decision</dt>
+          <dd>Left in place with their tests: <code>Config</code> is not in the spec's file list.</dd>
+          <dt>Alternative</dt>
+          <dd>Removing them here.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

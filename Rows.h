@@ -1,16 +1,13 @@
 #pragma once
 
-// The rows around the user's own slip graph: four fixed places, each off or showing one graph for one
-// driver. Here is everything about them that is pure: samples, graphs, places. No iRacing, overlay or
-// config dependency, so tests/telemetry_tests.cpp can exercise it.
+// What a panel shows: one graph for one driver. Here is everything about that which is pure: samples,
+// graphs, drivers. No iRacing, overlay or config dependency, so tests/telemetry_tests.cpp can exercise it.
 
 #include <algorithm>
-#include <array>
 #include <map>
 #include <math.h>
 #include <stdlib.h>
 #include <string>
-#include <vector>
 
 struct SlipInputs { float vx = 0, vy = 0, yawRate = 0, steer = 0; };                    // VelocityX, VelocityY, YawRate, SteeringWheelAngle
 struct SlipGeom { float cgToFront = 1.3f, cgToRear = 1.4f, steeringRatio = 14.0f; };   // JSON keys = the overlay's config keys
@@ -179,19 +176,18 @@ inline std::vector<std::vector<GapPoint>> gapAreas( const std::vector<float>& up
     return areas;
 }
 
-// ---- Places ----
+// ---- What a panel shows ----
 
-static const char* const PLACE_IDS[4] = { "above2", "above1", "below1", "below2" };     // top to bottom; the user's own row is in the middle
 static const size_t MAX_DRIVER_NAME = 128;  // bytes: 32 characters, the limit for names on the wire
 
 struct Place
 {
-    std::string graph;          // graph id; empty = off
+    std::string graph;          // graph id; empty = nothing valid
     std::string who;            // "me", "mate" or "reference" (ReferenceLap.h)
     std::string name;           // mate: UTF-8, 1 to 128 bytes. The user's own name = their data as echoed by the relay
     bool        linedUp = true; // mate: show what they did where the user is now, not what they do now
 };
-// The same graph of the same driver: a setting of the row doesn't make it another one
+// The same graph of the same driver: a setting of the panel doesn't make it another one
 inline bool operator==( const Place& a, const Place& b ) { return a.graph == b.graph && a.who == b.who && a.name == b.name; }
 
 inline bool validDriverName( const std::string& name )
@@ -199,19 +195,19 @@ inline bool validDriverName( const std::string& name )
     return !name.empty() && name.size() <= MAX_DRIVER_NAME;
 }
 
-// Whether the place shows someone who can be lined up with the user, and not the user's own data
+// Whether it shows someone who can be lined up with the user, and not the user's own data
 inline bool canLineUp( const Place& p, const std::string& myName )
 {
     return p.who == "mate" && p.name != myName;
 }
 
-// Whether a place that changes keeps its "lined_up" setting: with another graph, but not with another driver
+// Whether a panel that changes keeps its "lined_up" setting: with another graph, but not with another driver
 inline bool keepsLinedUp( const Place& before, const Place& after )
 {
     return before.who == after.who && before.name == after.name;
 }
 
-// From a "Place_<id>" config section. Off for anything invalid.
+// From the texts of a panel in the settings or in a command. An empty graph for anything invalid.
 inline Place placeFromConfig( const std::map<std::string,std::string>& section )
 {
     const auto get = [&]( const char* key )
@@ -226,46 +222,4 @@ inline Place placeFromConfig( const std::map<std::string,std::string>& section )
         return { p.graph, p.who, "" };
     p.linedUp = get( "lined_up" ) != "off";
     return p.who == "mate" && validDriverName( p.name ) ? p : Place();
-}
-
-// Rows on each side of the user's own: the places that are on
-inline void countRows( const std::array<Place,4>& places, int& above, int& below )
-{
-    above = !places[0].graph.empty() + !places[1].graph.empty();
-    below = !places[2].graph.empty() + !places[3].graph.empty();
-}
-
-// The places for the stack of earlier versions (name -> "above" or "below", drawn in name order). A side
-// has two places: the others of a longer stack go to the other side, or to `dropped` if that is full too.
-inline std::array<Place,4> carryOver( const std::map<std::string,std::string>& stacked, std::vector<std::string>& dropped )
-{
-    std::vector<std::string> above, below;
-    for( const auto& kv : stacked )
-        if( validDriverName( kv.first ) && ( kv.second == "above" || kv.second == "below" ) )
-            ( kv.second == "above" ? above : below ).push_back( kv.first );
-
-    std::array<Place,4> places;
-    const auto put = [&]( int i, const std::string& name ) { places[i] = { "slip", "mate", name }; };
-    if( above.size() == 1 )
-        put( 1, above[0] );
-    for( size_t i = 0; above.size() > 1 && i < 2; ++i )
-        put( (int)i, above[i] );
-    for( size_t i = 0; i < below.size() && i < 2; ++i )
-        put( 2 + (int)i, below[i] );
-
-    const auto overflow = [&]( const std::vector<std::string>& names, int nearest, int farthest )
-    {
-        for( size_t i = 2; i < names.size(); ++i )
-        {
-            if( places[nearest].graph.empty() )
-                put( nearest, names[i] );
-            else if( places[farthest].graph.empty() )
-                put( farthest, names[i] );
-            else
-                dropped.push_back( names[i] );
-        }
-    };
-    overflow( above, 2, 3 );
-    overflow( below, 1, 0 );
-    return places;
 }

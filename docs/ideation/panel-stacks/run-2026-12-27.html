@@ -1,0 +1,1298 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Panel Stacks — Run Report 2026-12-27</title>
+    <script>
+      // Apply a saved forced theme before first paint to avoid a flash
+      try {
+        const saved = localStorage.getItem('ideation-run-report-theme');
+        if (saved === 'light' || saved === 'dark')
+          document.documentElement.dataset.theme = saved;
+      } catch {}
+    </script>
+    <style>
+/* ═══════════════════════════════════════════════════════════════════
+   Run report — the post-flight document.
+
+   THESIS   A run report is read after the machine has stopped, by
+            someone who was not watching. Its job is to make the run
+            impossible to misread: what landed, what nobody reviewed,
+            and every finding that would otherwise have died in a
+            transcript. So warnings lead, and nothing is decorative.
+   WORLD    The ideation field guide — DESIGN.md is the token
+            authority, scripts/contract-gen.css is the canonical
+            declaration. Paper ground, ink, ONE cobalt accent, serif
+            display, letterpress offset, hairline rules, 3px radii.
+            Graphite dark deck, never navy.
+   REGISTER Serif carries headings and prose. Mono is evidence only:
+            commit hashes, the VERIFY line, counts. A heading in mono
+            would be a lapse.
+   MOTION   None authored. This document reports on something already
+            finished; animating it would imply it is still moving.
+            State changes only, under 160ms.
+
+   Inlined into every generated report by run-report-gen.ts at
+   generation time. Self-contained: no fonts, no CDNs, no images —
+   reports are opened over file:// with no network.
+   ═══════════════════════════════════════════════════════════════════ */
+
+:root {
+  /* Auto: follow the system. The masthead toggle forces a deck by
+     setting data-theme, which pins color-scheme and resolves every
+     light-dark() below. */
+  color-scheme: light dark;
+
+  /* ── Palette ─────────────────────────────────────────────────
+     light-dark(paper deck, graphite deck). Values are DESIGN.md's
+     table, so a run report looks like the contract it reports on. */
+  --bg: light-dark(#f7f7f3, #131417);
+  --surface-1: light-dark(#fcfcfa, #1a1c20);
+  --surface-2: light-dark(#ffffff, #202329);
+  --wash: light-dark(#ebebe4, #0c0d0f);
+  --line: light-dark(#dededf, #2d3036);
+  --line-strong: light-dark(#a6a6a0, #4c505a);
+  --ink: light-dark(#191b1d, #e9e9e4);
+  --muted: light-dark(#50555a, #a8aaa6);
+  --faint: light-dark(#75797d, #82858a);
+
+  --accent: light-dark(#2b46c7, #93a7ff);
+  --accent-tint: light-dark(#e6eafb, #1e2542);
+  --go: light-dark(#187a48, #63bf8d);
+  --go-tint: light-dark(#e0f0e7, #15291e);
+  --caution: light-dark(#94660a, #d2ad55);
+  --caution-tint: light-dark(#f5ecd2, #2b2513);
+  --danger: light-dark(#bb3a2c, #e0796e);
+  --danger-tint: light-dark(#f8e2de, #331714);
+
+  /* Letterpress: an offset, no blur. The world's depth device. */
+  --press: 3px 3px 0 0 var(--line);
+
+  /* ── Type ────────────────────────────────────────────────────
+     Serif = voice. Sans = interface furniture. Mono = evidence. */
+  --font-serif:
+    'Iowan Old Style', 'Palatino Nova', Palatino, 'Book Antiqua', Georgia,
+    'Times New Roman', serif;
+  --font-mono:
+    'Berkeley Mono', 'SF Mono', 'Fira Code', 'Cascadia Code', Menlo, Consolas,
+    monospace;
+  --font-sans:
+    system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial,
+    sans-serif;
+
+  --t-kicker: 0.6875rem;
+  --t-meta: 0.75rem;
+  --t-data: 0.8125rem;
+  --t-small: 0.875rem;
+  --t-body: 1rem;
+  --t-lead: 1.125rem;
+  --t-h3: 1.25rem;
+  --t-h2: 1.75rem;
+  --t-display: clamp(2.25rem, 5.5vw, 3.5rem);
+  --t-figure: clamp(1.75rem, 4vw, 2.5rem);
+
+  /* ── Space (4pt) ─────────────────────────────────────────── */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+  --s8: 72px;
+
+  --radius: 3px;
+  --radius-lg: 4px;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --measure: 68ch;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+/* ── Reset ─────────────────────────────────────────────────── */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+body {
+  font-family: var(--font-serif);
+  font-size: var(--t-body);
+  line-height: 1.6;
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  font-kerning: normal;
+}
+:where(button, summary):focus-visible,
+:where(a, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius);
+}
+.wrap {
+  max-width: 1140px;
+  margin: 0 auto;
+  padding-inline: var(--s6);
+}
+/* ── Voices ────────────────────────────────────────────────── */
+
+/* Reserved for labels on measurements and for the stamps. Not an
+   eyebrow over every section — sections get real serif heads. */
+.kicker {
+  font-family: var(--font-mono);
+  font-size: var(--t-kicker);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.meta {
+  font-family: var(--font-mono);
+  font-size: var(--t-meta);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+/* Letterpress stamp — the run's verdict, worn like a rubber stamp. */
+.stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  font-family: var(--font-mono);
+  font-size: var(--t-meta);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: var(--s1) var(--s3);
+  border: 1.5px solid currentColor;
+  border-radius: var(--radius);
+  white-space: nowrap;
+}
+.stamp::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: 0 0 auto;
+}
+.is-go {
+  color: var(--go);
+}
+.is-caution {
+  color: var(--caution);
+}
+.is-danger {
+  color: var(--danger);
+}
+
+/* Inline chips — small facts that ride next to text. Flat, hairline.
+   Every tinted chip also carries its word, never colour alone. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: var(--t-kicker);
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.chip-go {
+  color: var(--go);
+  border-color: currentColor;
+  background: var(--go-tint);
+}
+.chip-caution {
+  color: var(--caution);
+  border-color: currentColor;
+  background: var(--caution-tint);
+}
+.chip-danger {
+  color: var(--danger);
+  border-color: currentColor;
+  background: var(--danger-tint);
+}
+
+/* ── Masthead ──────────────────────────────────────────────── */
+
+.masthead {
+  padding-block: var(--s7);
+  border-top: 0;
+}
+.masthead-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s5);
+  flex-wrap: wrap;
+}
+.masthead-slug {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s3);
+}
+/* The mark: a rotated square, the same glyph as the plugin's favicon. */
+.masthead-mark {
+  width: 10px;
+  height: 10px;
+  background: var(--accent);
+  transform: rotate(45deg);
+  flex: 0 0 auto;
+}
+.masthead h1 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--t-display);
+  font-weight: 600;
+  line-height: 1.02;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+  max-width: 18ch;
+}
+.masthead-aside {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--s2);
+  text-align: right;
+  flex: 0 0 auto;
+}
+.masthead-dates {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-end;
+}
+.theme-toggle {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-top: var(--s1);
+  padding: 0;
+  color: var(--faint);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.theme-toggle::after {
+  content: '';
+  position: absolute;
+  inset: -7px;
+}
+.theme-toggle,
+.copy,
+.links a {
+  /* The only motion in the document: a state change, under 160ms. */
+  transition:
+    color 0.14s var(--ease),
+    background-color 0.14s var(--ease),
+    border-color 0.14s var(--ease);
+}
+.theme-toggle:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.theme-toggle svg {
+  width: 15px;
+  height: 15px;
+  display: none;
+}
+.theme-toggle[data-mode='auto'] .i-auto,
+.theme-toggle[data-mode='light'] .i-light,
+.theme-toggle[data-mode='dark'] .i-dark {
+  display: block;
+}
+
+/* The lede — one sentence stating how the run ended. */
+.masthead-lede {
+  margin: var(--s5) 0 0;
+  font-size: var(--t-lead);
+  line-height: 1.55;
+  color: var(--muted);
+  max-width: 62ch;
+  text-wrap: pretty;
+}
+.masthead-lede strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* ── Flight strip ──────────────────────────────────────────
+   The measured outcome of the run. One bordered strip of cells,
+   not a row of floating cards. */
+
+/* The cell separators are the grid's own 1px gaps with the rule
+   colour showing through — not per-cell borders. The strip wraps at
+   narrow widths, and a wrapped row's borders cannot be addressed by
+   :first-child, so the gap does the job at every column count. */
+.flightstrip {
+  margin-top: var(--s6);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(184px, 1fr));
+  gap: 1px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--line);
+  box-shadow: var(--press);
+  overflow: hidden;
+}
+.fs-cell {
+  padding: var(--s4) var(--s4) var(--s3);
+  background: var(--surface-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+.fs-figure {
+  font-family: var(--font-mono);
+  font-size: var(--t-figure);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.fs-figure .fs-of {
+  font-size: 0.5em;
+  color: var(--faint);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.fs-note {
+  font-family: var(--font-sans);
+  font-size: var(--t-meta);
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* Outcome meter — one segment per phase, in run order, drawn to
+   scale. Colour is never the only signal: the note spells the
+   counts out in words next to it. */
+.meter {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  margin-top: var(--s1);
+}
+.meter span {
+  flex: 1;
+  border-radius: 1px;
+  background: var(--line-strong);
+}
+.meter .m-pass {
+  background: var(--go);
+}
+.meter .m-warn {
+  background: var(--caution);
+}
+.meter .m-fail {
+  background: var(--danger);
+}
+
+/* ── Section furniture ─────────────────────────────────────── */
+
+.band {
+  padding-block: var(--s8);
+  border-top: 1px solid var(--line);
+}
+.band-wash {
+  background: var(--surface-1);
+}
+.sec-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s5);
+  margin-bottom: var(--s6);
+  flex-wrap: wrap;
+}
+.sec-head h2 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--t-h2);
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  line-height: 1.15;
+}
+.sec-sub {
+  margin: var(--s2) 0 0;
+  font-size: var(--t-small);
+  line-height: 1.55;
+  color: var(--muted);
+  max-width: var(--measure);
+  text-wrap: pretty;
+}
+.sec-count {
+  font-family: var(--font-mono);
+  font-size: var(--t-meta);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.placeholder {
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* ── Warnings ──────────────────────────────────────────────
+   The band that leads the document, because the failure this whole
+   artifact exists to prevent is a run that reads clean when it was
+   not. Tinted ground plus a glyph plus the phase name — three
+   signals, so none of them is load-bearing alone. */
+
+.warnband {
+  border-top: 3px solid var(--caution);
+  background: var(--caution-tint);
+}
+.warnband.is-severe {
+  border-top-color: var(--danger);
+  background: var(--danger-tint);
+}
+.warnstrip {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  box-shadow: var(--press);
+  overflow: hidden;
+}
+.warn-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+  background: var(--wash);
+  border-block-end: 1px solid var(--line);
+}
+/* A second group opening under the rows of the first needs its own rule;
+   the first one sits against the strip's border and must not double it. */
+.warn-row + .warn-group-head {
+  border-block-start: 1px solid var(--line);
+}
+.warn-group-head h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--t-h3);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.warn-group-head p {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--t-meta);
+  color: var(--muted);
+}
+.warn-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--s3);
+  padding: var(--s4);
+  border-block-start: 1px solid var(--line);
+}
+/* A group head already draws the rule under itself. */
+.warn-group-head + .warn-row {
+  border-block-start: 0;
+}
+.warn-glyph {
+  font-family: var(--font-mono);
+  font-size: var(--t-small);
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--caution);
+}
+.warn-row.is-severe .warn-glyph {
+  color: var(--danger);
+}
+.warn-phase {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  font-family: var(--font-serif);
+  font-size: var(--t-body);
+  font-weight: 600;
+}
+.warn-text {
+  margin: var(--s2) 0 0;
+  font-family: var(--font-sans);
+  font-size: var(--t-data);
+  line-height: 1.6;
+  color: var(--ink);
+  max-width: var(--measure);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+/* ── Phases ────────────────────────────────────────────────
+   One bordered strip of cells per phase, then its prose beneath.
+   Cards would float; a run is a sequence. */
+
+.phase {
+  margin-top: var(--s6);
+}
+.phase:first-of-type {
+  margin-top: 0;
+}
+.phase-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--line);
+  overflow: hidden;
+}
+.ph-cell {
+  padding: var(--s3) var(--s4);
+  background: var(--surface-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+.ph-title h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--t-h3);
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  line-height: 1.25;
+  text-wrap: pretty;
+}
+.ph-index {
+  font-family: var(--font-mono);
+  font-size: var(--t-kicker);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--faint);
+}
+.ph-val {
+  font-family: var(--font-mono);
+  font-size: var(--t-data);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.phase-body {
+  border: 1px solid var(--line-strong);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  background: var(--surface-2);
+  box-shadow: var(--press);
+  padding: var(--s4);
+}
+.phase-summary {
+  margin: 0;
+  font-size: var(--t-small);
+  line-height: 1.6;
+  color: var(--ink);
+  max-width: var(--measure);
+  text-wrap: pretty;
+}
+/* Findings are the reason this document exists — they are the data
+   that evaporated in the transcript before it. Every one renders. */
+.findings {
+  margin-top: var(--s4);
+  padding-top: var(--s3);
+  border-top: 1px dashed var(--line);
+}
+.findings-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+}
+.findings ul {
+  margin: var(--s2) 0 0;
+  padding-inline-start: 0;
+  list-style: none;
+}
+.findings li {
+  position: relative;
+  padding-inline-start: var(--s5);
+  margin-top: var(--s2);
+  font-family: var(--font-sans);
+  font-size: var(--t-data);
+  line-height: 1.6;
+  color: var(--ink);
+  max-width: var(--measure);
+  overflow-wrap: anywhere;
+}
+.findings li::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: var(--s3);
+  inset-block-start: 0.62em;
+  width: 5px;
+  height: 5px;
+  background: var(--accent);
+}
+.phase-warn {
+  margin-top: var(--s4);
+  padding: var(--s3);
+  border: 1px solid var(--caution);
+  border-radius: var(--radius);
+  background: var(--caution-tint);
+  font-family: var(--font-sans);
+  font-size: var(--t-data);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.phase-warn + .phase-warn {
+  margin-top: var(--s2);
+}
+
+/* ── Verification ──────────────────────────────────────────── */
+
+.verify {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--s4);
+  align-items: start;
+  padding: var(--s5);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  box-shadow: var(--press);
+}
+.verify-line {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--t-data);
+  line-height: 1.6;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.verify-note {
+  margin: var(--s3) 0 0;
+  font-family: var(--font-sans);
+  font-size: var(--t-meta);
+  line-height: 1.6;
+  color: var(--muted);
+  max-width: 62ch;
+  text-wrap: pretty;
+}
+
+/* ── Commands ──────────────────────────────────────────────── */
+
+.cmd {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s3);
+  background: var(--wash);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: var(--t-data);
+  line-height: 1.5;
+  min-width: 0;
+}
+.cmd-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: all;
+}
+.copy {
+  position: relative;
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: var(--t-kicker);
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 3px var(--s2);
+  cursor: pointer;
+  min-width: 5.4em;
+  text-align: center;
+}
+.copy::after {
+  content: '';
+  position: absolute;
+  inset: -9px;
+}
+.copy:hover {
+  background: var(--accent-tint);
+  border-color: var(--accent);
+}
+.copy[data-state='done'] {
+  color: var(--go);
+  border-color: var(--go);
+  background: var(--go-tint);
+}
+
+/* ── Close ─────────────────────────────────────────────────── */
+
+.close {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--s5);
+  align-items: center;
+  padding: var(--s6) var(--s5);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  box-shadow: var(--press);
+}
+.close h2 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--t-h2);
+  font-weight: 600;
+  letter-spacing: -0.018em;
+}
+.close p {
+  margin: var(--s3) 0 0;
+  font-family: var(--font-sans);
+  font-size: var(--t-data);
+  line-height: 1.6;
+  color: var(--muted);
+  max-width: 62ch;
+  text-wrap: pretty;
+}
+.close-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--s2);
+  text-align: right;
+}
+.links {
+  margin: var(--s5) 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.links a {
+  font-family: var(--font-mono);
+  font-size: var(--t-data);
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in oklab, var(--accent) 40%, transparent);
+  overflow-wrap: anywhere;
+}
+.links a:hover {
+  border-bottom-color: var(--accent);
+}
+.links .meta {
+  margin-inline-start: var(--s2);
+}
+.review-cmd {
+  margin-top: var(--s5);
+  max-width: 62ch;
+}
+.colophon {
+  padding-block: var(--s6) var(--s8);
+  font-family: var(--font-sans);
+  font-size: var(--t-meta);
+  color: var(--faint);
+  line-height: 1.6;
+}
+.colophon code {
+  font-family: var(--font-mono);
+}
+
+/* ── Responsive ────────────────────────────────────────────
+   No horizontal page scroll at any width: the phase strip becomes a
+   stack, and every measured cell keeps its label. */
+
+@media (max-width: 900px) {
+  .phase-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ph-title {
+    grid-column: 1 / -1;
+  }
+  .verify,
+  .close {
+    grid-template-columns: 1fr;
+  }
+  .close-meta {
+    align-items: flex-start;
+    text-align: start;
+  }
+}
+
+@media (max-width: 640px) {
+  .wrap {
+    padding-inline: var(--s4);
+  }
+  .band {
+    padding-block: var(--s7);
+  }
+  .phase-strip {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ── Print — the run report as a paper document ────────────
+   Forced light tokens whatever the deck, controls gone, and a phase
+   never split across a page break: a report read on paper is read
+   by someone auditing what landed. */
+
+@media print {
+  :root,
+  :root[data-theme] {
+    color-scheme: light;
+    --bg: #ffffff;
+    --surface-1: #ffffff;
+    --surface-2: #ffffff;
+    --wash: #f2f2ee;
+    --line: #c9c9c4;
+    --line-strong: #8a8a84;
+    --ink: #000000;
+    --muted: #303336;
+    --faint: #4a4d51;
+    --accent: #1c2f96;
+    --accent-tint: #eceffc;
+    --go: #105934;
+    --go-tint: #eaf2ed;
+    --caution: #6b4a07;
+    --caution-tint: #f6efdb;
+    --danger: #8e2b20;
+    --danger-tint: #f9e6e3;
+    --press: none;
+  }
+  body {
+    font-size: 10.5pt;
+  }
+  .wrap {
+    max-width: none;
+    padding-inline: 0;
+  }
+  .copy,
+  .theme-toggle {
+    display: none !important;
+  }
+  .band {
+    padding-block: 18pt;
+    break-inside: auto;
+  }
+  .flightstrip {
+    overflow: visible;
+  }
+  .warnband {
+    /* The tint is the signal on screen; on paper the rule and the
+       glyphs carry it, because tinted grounds print as grey mush. */
+    background: transparent;
+  }
+  .flightstrip,
+  .fs-cell,
+  .warnstrip,
+  .warn-row,
+  .phase,
+  .phase-strip,
+  .findings li,
+  .phase-warn,
+  .verify,
+  .close {
+    break-inside: avoid;
+  }
+  .links a {
+    color: var(--ink);
+  }
+}
+
+    </style>
+  </head>
+  <body data-run-outcome="clean">
+
+    <header class="band masthead" id="top">
+      <div class="wrap">
+        <div class="masthead-top">
+          <div>
+            <div class="masthead-slug">
+              <span class="masthead-mark" aria-hidden="true"></span>
+              <span class="kicker">run report · panel-stacks</span>
+            </div>
+            <h1>Panel Stacks</h1>
+          </div>
+          <div class="masthead-aside">
+            <span class="stamp is-go">clean</span>
+            <div class="masthead-dates">
+              <span class="meta">run 2026-12-27</span>
+              <span class="meta">branch feat/panel-stacks</span>
+              <span class="meta">strict · unreviewed code does not land</span>
+            </div>
+            <button type="button" class="theme-toggle" id="theme-toggle" data-mode="auto" aria-label="Colour theme: follow system">
+      <svg class="i-auto" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="M8 3v10" /><path d="M8 3a5 5 0 010 10z" fill="currentColor" stroke="none"/></svg>
+      <svg class="i-light" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="3.1"/><path d="M8 1v1.6M8 13.4V15M15 8h-1.6M2.6 8H1M12.9 3.1l-1.1 1.1M4.2 11.8l-1.1 1.1M12.9 12.9l-1.1-1.1M4.2 4.2L3.1 3.1"/></svg>
+      <svg class="i-dark" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M13.4 9.8A5.8 5.8 0 016.2 2.6a5.8 5.8 0 107.2 7.2z"/></svg>
+            </button>
+          </div>
+        </div>
+        <p class="masthead-lede">Execution record of the <a href="contract.html">Panel Stacks contract</a>: <strong>4 of 4 phases completed</strong>. 13 reviewer findings are recorded below.</p>
+        <div class="flightstrip">
+          <div class="fs-cell">
+            <span class="kicker">completed</span>
+            <span class="fs-figure"><span class="num">04</span><span class="fs-of">/4</span></span>
+            <span class="fs-note">every phase in the plan finished</span>
+            <div class="meter" aria-hidden="true"><span class="m-pass"></span><span class="m-pass"></span><span class="m-pass"></span><span class="m-pass"></span></div>
+          </div>
+          <div class="fs-cell">
+            <span class="kicker">failed</span>
+            <span class="fs-figure"><span class="num">00</span></span>
+            <span class="fs-note">no phase failed</span>
+          </div>
+          <div class="fs-cell">
+            <span class="kicker">no-op</span>
+            <span class="fs-figure"><span class="num">00</span></span>
+            <span class="fs-note">every phase changed something</span>
+          </div>
+          <div class="fs-cell">
+            <span class="kicker">skipped</span>
+            <span class="fs-figure"><span class="num">00</span></span>
+            <span class="fs-note">nothing was skipped</span>
+          </div>
+          <div class="fs-cell">
+            <span class="kicker">review cycles</span>
+            <span class="fs-figure"><span class="num">04</span></span>
+            <span class="fs-note">across 4 phases · 3 is the cap</span>
+          </div>
+          <div class="fs-cell">
+            <span class="kicker">verify</span>
+            <span class="fs-figure"><span class="num">0</span><span class="fs-of">fail</span></span>
+            <span class="fs-note">commits 4/4 · 19 pass · 3 for a human</span>
+          </div>
+        </div>
+      </div>
+    </header>
+    <main>
+
+
+    <section class="band" id="phases" aria-labelledby="phases-h">
+      <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <h2 id="phases-h">Phases</h2>
+          <p class="sec-sub">In run order, with every reviewer finding the run produced. Findings are the data that dies in a transcript — this is the only place they survive.</p>
+        </div>
+        <span class="sec-count">4 phases</span>
+      </div>
+      <article class="phase">
+        <div class="phase-strip">
+          <div class="ph-cell ph-title">
+            <span class="ph-index">phase 01</span>
+            <h3>Layout model</h3>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">result</span>
+            <span><span class="chip chip-go">PASS</span></span>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">review</span>
+            <span class="ph-val">passed</span>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">commit</span>
+            <span class="ph-val">74191f5fb2f61555391dde8c9496d106ba01ed0d</span>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">cycles</span>
+            <span class="ph-val num">1</span>
+          </div>
+        </div>
+        <div class="phase-body">
+          <p class="phase-summary">Added the pure layout model (Layout.h/.cpp: tolerant reading, writing, add/set/move/remove operations, free spot for new stacks), Config getValue/setValue, the panel commands with their JSON builders, and the stackVr() fix for negative sides; build, unit (including &quot;suite layout: ok&quot;) and smoke places all pass on the Sim PC. Spec deviation: &quot;panels that stay never move&quot; cannot hold in the middle of a contiguous stack, so adding or removing there shifts the panels on one side by one row; the tests check exactly that, and it is logged with the other gap decisions in docs/ideation/panel-stacks/implementation-notes-phase-1.html. — The layout model, tolerant JSON reading, stackVr() fix, Config accessors and panel commands match the spec's interfaces and follow the patterns in Rows.h, StackLayout.h and PanelMessages.cpp, with thorough tests for damaged input, geometry and commands. There are no blocking findings; the main open point is that the spec and contract promise that remaining panels never move, which cannot hold in the middle of a stack and needs rewording. From reading the diff it is ready to commit, but I did not build or run anything, so the sim-pc.sh build, unit and smoke places results still need to be confirmed.</p>
+          <div class="findings">
+            <div class="findings-head">
+              <span class="kicker">findings</span>
+              <span class="meta">3</span>
+            </div>
+            <ul>
+              <li>medium/spec-deviation tests/telemetry_tests.cpp:test_layout_geometry — The spec's key test case (&quot;for each operation and position: the screen rectangle of every panel that stays is unchanged&quot;) and contract goal 4 are not met for the middle of a stack: adding above panel P moves the panels above P up a row, adding below P moves the panels below P down a row, and removing a middle panel moves those below it up a row. The code follows the spec's literal `top` rules, and with contiguous rows the stated guarantee is impossible, so this is a contradiction in the spec and not a code bug. It is logged in implementation-notes-phase-1.html, but spec-phase-1.md and contract.md:22,29 still promise the stronger rule → No code change. Have John confirm the behaviour, then reword contract.md goal 4 and its unit-test criterion, and the spec's test case, before the phase 2 smoke test `stacks` is written against them.</li>
+              <li>low/testing tests/telemetry_tests.cpp:2363 — The second `getValue( &quot;Values&quot;, &quot;list&quot; ).is&lt;null&gt;()` check is commented &quot;reading didn't add it&quot; but cannot detect that: if getValue() inserted a null entry, it would still return null and pass. The &quot;Doesn't add anything&quot; part of the spec is therefore untested (the implementation at Config.cpp:198 is correct by reading) → Check it through a getter that distinguishes a missing key from a null one, e.g. after `getValue( &quot;Values&quot;, &quot;flag&quot; )` assert `g_cfg.getBool( &quot;Values&quot;, &quot;flag&quot;, true )`, which returns the default only if the key is absent and throws on an inserted null.</li>
+              <li>low/logic main.cpp:536 — parsePanelCommand() now accepts addPanel, setPanel, movePanel and removePanel, but main.cpp has no case for them, so such a command falls into the final `else`, does nothing, and still saves and reloads the config instead of being logged as ignored. Nothing sends these commands in this phase, and main.cpp is not in the phase 1 file list → No change needed now; make sure phase 2 step 3 handles all four types and logs &quot;Ignored&quot; when the operation fails.</li>
+            </ul>
+          </div>
+        </div>
+      </article>
+      <article class="phase">
+        <div class="phase-strip">
+          <div class="ph-cell ph-title">
+            <span class="ph-index">phase 02</span>
+            <h3>Stacks on the desktop</h3>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">result</span>
+            <span><span class="chip chip-go">PASS</span></span>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">review</span>
+            <span class="ph-val">passed</span>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">commit</span>
+            <span class="ph-val">442928f4a892c43b649c5cc1b78693306f33a215</span>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">cycles</span>
+            <span class="ph-val num">1</span>
+          </div>
+        </div>
+        <div class="phase-body">
+          <p class="phase-summary">Each stack in the Layout section now has its own overlay window, created and deleted at run time. The Slide Guide page has stack and panel controls instead of the four places; the places, the carry-over and the old overlay menu are gone. Every spec validation command passes on the Sim PC (build, unit, all 12 listed smoke cases, installer, grep), and a Debug build compiles. Points for the reviewer: (1) `lineup` and `reference` already failed on the unmodified HEAD, because the Sim PC's desktop is in a Remote Desktop session at about 32 fps and the tests assumed 60; I made the check use the newest marked stretch. (2) The spec's sync-interval-0 fallback was not applied: the scroll rate was 32.0/31.9/31.9 columns/s with 1/2/4 windows, and packets were 20.2/s with four stacks. This was only measured at about 32 fps, so it should be repeated at 60 Hz or more, locally on the PC. (3) VR was not tested in a headset. (4) Until phase 3, the `menu` smoke case logs SKIPPED and passes. (5) `Config::getStringMap()` and `Config::remove()` now have no caller except their tests; I left them because Config is outside the spec's file list. Decisions the spec didn't cover are in docs/ideation/panel-stacks/implementation-notes-phase-2.html. — From reading the diff, the implementation matches the phase 2 spec: virtual placement, one overlay per stack synced only from the main loop, delete before create, traces kept by panel id, the new commands and state, and incremental page rendering. The place, carry-over and menu-button code is gone, and the Place_/StackedTeammates grep over *.cpp, *.h and ui/ is clean. The smoke cases cover the spec's table, and there are only three low findings, so it is ready to commit; I did not run the build, unit or smoke commands, so their results should be confirmed separately.</p>
+          <div class="findings">
+            <div class="findings-head">
+              <span class="kicker">findings</span>
+              <span class="meta">3</span>
+            </div>
+            <ul>
+              <li>low/testing tests/smoke.ps1:Test-Stacks — The comment &quot;The first stack in the list goes first: the next one takes over VR&quot; describes the 'two publishers on one mapping' failure mode, but the loop only checks window rectangles. The handover (releaseVr() in handleConfigChange(), then a new VrPublisher on the next stack) has no assertion, so a missing or doubled publisher would still pass. → Assert that the shared mapping exists and its heartbeat advances after removing stack 1, or reword the comment so it doesn't claim VR coverage.</li>
+              <li>low/performance docs/ideation/panel-stacks/implementation-notes-phase-2.html:'Several windows — vsync fallback not used' — The spec's 'Main loop slower with several windows' mitigation was judged unnecessary from measurements in a Remote Desktop session limited to about 32 frames/s. Present( 1, 0 ) per window is therefore unmeasured at 60 Hz or more, as the notes themselves say. → Repeat the one, two and four stack scroll-rate measurement at the Sim PC's own display before release, and use sync interval 0 for all but the first enabled overlay if it drops.</li>
+              <li>low/logic Config.cpp:187 — Config::getStringMap() and Config::remove() have no production caller now that the places are gone; only tests/telemetry_tests.cpp uses them. The builder logged this because Config is outside the spec's file list. → Remove both, with their tests, in a later phase unless phase 3 or 4 needs them.</li>
+            </ul>
+          </div>
+        </div>
+      </article>
+      <article class="phase">
+        <div class="phase-strip">
+          <div class="ph-cell ph-title">
+            <span class="ph-index">phase 03</span>
+            <h3>Panel menu and docs</h3>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">result</span>
+            <span><span class="chip chip-go">PASS</span></span>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">review</span>
+            <span class="ph-val">passed</span>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">commit</span>
+            <span class="ph-val">8317025b8802b226d31b44844a8c72722758d654</span>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">cycles</span>
+            <span class="ph-val num">1</span>
+          </div>
+        </div>
+        <div class="phase-body">
+          <p class="phase-summary">Every panel now has a menu button with all panel actions plus the reference lap submenu. The menu, lineup and reference smoke cases use it with the real mouse, and README.md, installer/README.txt and CLAUDE.md describe panels and stacks. There are two deviations from the spec's file list, both in Overlay.cpp and logged in the implementation notes. First, onButton() now gets the click position (signature also changed in Overlay.h). Second, a settings reload no longer raises overlays above an open menu; that older bug made the menu case fail about one run in ten, and the case now reproduces it. All validation commands passed on the final code, with the menu case passing 16 times in a row. One other intermittent menu failure (&quot;which can be moved&quot;, 2 of 9 runs) was treated as test timing and has not recurred since a 500 ms wait was added, but that cause is inferred, not proven. The 120 s limit was not raised. John's read-through of the two READMEs is still open. — The per-panel menu matches the spec: same entry tree and order, disabled entries at the limits, the pressed panel remembered by id, and the menu shown only through panel_showStackMenu(). The smoke cases cover every panel action, the limits, Move &amp; resize on a middle panel, a panel removed while its menu is open, and running without WebView2; the READMEs and CLAUDE.md no longer describe the four places. There are three low findings and nothing blocking, so by reading it is ready to commit. I only read the diff and did not build or run anything, and the implementation notes don't record the results of the spec's validation commands, so confirm those passed on the Sim PC first.</p>
+          <div class="findings">
+            <div class="findings-head">
+              <span class="kicker">findings</span>
+              <span class="meta">3</span>
+            </div>
+            <ul>
+              <li>low/logic OverlaySlipAngleFrontRear.h:80 (onButton) — m_pressedPanel is only cleared when a press or release lands on a button. windowProc (Overlay.cpp:41) doesn't pass on a release elsewhere. If the user presses panel A's button, releases off it, then presses on the plain graph and releases on A's button, A's menu opens although that press wasn't on the button. The version on main did the same, and no wrong panel is changed. → Clear m_pressedPanel on every WM_LBUTTONDOWN and WM_LBUTTONUP that isn't on a button, or accept it knowingly.</li>
+              <li>low/spec-deviation Overlay.cpp:377 (setWindowPosAndSize) — Overlay.cpp isn't in the spec's file list. The change to SWP_NOZORDER is justified, recorded in the implementation notes and covered by the new reload-while-a-menu-is-open step in smoke.ps1. Side effect: a settings reload no longer raises the overlays above another topmost window that has covered them; only recreating the window does. → No code change needed. Add that side effect to the implementation notes entry, so it can be found if someone reports a covered overlay.</li>
+              <li>low/spec-deviation README.md:126 — The text says the VR placement 'describes one panel's height of the stack', but the table below it still calls vr_width and vr_height 'Panel width' and 'Panel height' and says 0 follows 'the window's aspect ratio'. In StackLayout.h stackVr() the height is that of one row, and the automatic height follows that row's aspect ratio. 'Panel' now also means one graph in a stack, so this can be misread. → Reword the vr_height row, for example 'Height of one panel in the stack, in meters; 0 follows that panel's shape on the desktop'. Phase 4 rewrites this section, so it can be done there.</li>
+            </ul>
+          </div>
+        </div>
+      </article>
+      <article class="phase">
+        <div class="phase-strip">
+          <div class="ph-cell ph-title">
+            <span class="ph-index">phase 04</span>
+            <h3>All stacks in VR</h3>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">result</span>
+            <span><span class="chip chip-go">PASS</span></span>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">review</span>
+            <span class="ph-val">passed</span>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">commit</span>
+            <span class="ph-val">1237de3adbf80ebbe47290fd7e7c0ba0e1f5ea55</span>
+          </div>
+          <div class="ph-cell">
+            <span class="kicker">cycles</span>
+            <span class="ph-val num">1</span>
+          </div>
+        </div>
+        <div class="phase-body">
+          <p class="phase-summary">Every stack now publishes to its own slot in the shared memory and gets its own quad in the VR layer. In Move &amp; resize, ctrl-shift-n or a click selects the stack that the arrow keys move, and the selected stack has a thick orange outline. All the spec's validation commands pass on the Sim PC (build, unit, smoke vrstacks/vrlayer/stacks/move/settings, installer), as do smoke menu/graphs/toggles/lineup. The Debug and Release layer DLLs export the negotiate function and depend only on kernel32. The layer itself was not run in iRacing or a headset, so John's two manual checks remain. Three behaviours to know, all in the implementation notes: selection uses WM_NCLBUTTONDOWN because WM_ENTERSIZEMOVE did not select on a plain click; all slots share one 1 ms wait budget per frame, and a slot with a swapchain or image wait error is hidden for a second before it is retried; while a stack is dragged with the mouse, the other stacks go stale and should disappear in the headset until release. — The implementation follows the spec closely: slot layout and offset asserts, slot-specific texture names, per-slot layer state, a fixed quad array limited by vrQuadRoom(), a shared 1 ms wait budget, and stack selection by key or click. The two deviations, WM_NCLBUTTONDOWN instead of WM_ENTERSIZEMOVE and a budget that counts total wait time, are sound and documented, and the unit and vrstacks smoke tests cover the specified cases. There are no blocking findings, so it is ready to commit from a code-review standpoint. I reviewed by reading only and did not run the build or tests; John's two headset checks are still required before merging.</p>
+          <div class="findings">
+            <div class="findings-head">
+              <span class="kicker">findings</span>
+              <span class="meta">4</span>
+            </div>
+            <ul>
+              <li>medium/spec-deviation xr_layer/layer.cpp:createSwapchain — The spec's error table says a slot's swapchain failure is logged once, with retries at most once a second. The xrCreateSwapchain failure is logged on every retry, so a persistent failure writes and flushes one line per second per slot (up to 4 per second) on iRacing's render thread. It also buries the stats lines that John's check uses. → Add a per-slot flag such as loggedSwapchainError to SlotState, like loggedWaitError. Log only the first failure and clear the flag after a success.</li>
+              <li>low/testing tests/smoke.ps1:1323 — The comment in the `stacks` case still says &quot;The first stack in the list goes first: the next one takes over VR&quot;. That is no longer true: each stack keeps its own slot and nothing takes over. → Reword or remove the comment; the `vrstacks` case now covers removal order.</li>
+              <li>low/logic Overlay.cpp:496 — nudgeVr() logs &quot;VR panel: x ...&quot; without saying which stack moved. Now that the keys act on one of up to 4 stacks, these log lines are ambiguous. → Include getVrSlot() in both printf lines, as VrPublisher's messages now do.</li>
+              <li>low/logic Overlay.cpp:windowProc — While one stack is dragged or resized, Windows' modal loop updates only that overlay. The other stacks' heartbeats go stale after 1 s and they disappear from the headset until the mouse is released. The orange outline also moves to the dragged stack only on release. The builder recorded this as a known limit in implementation-notes-phase-4.html. It existed before, but now affects up to 3 stacks. → No change needed for this phase; mention it in the README's VR section or track it as a follow-up.</li>
+            </ul>
+          </div>
+        </div>
+      </article>
+      </div>
+    </section>
+
+    <section class="band" id="verify" aria-labelledby="verify-h">
+      <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <h2 id="verify-h">Verification</h2>
+          <p class="sec-sub">The contract’s completion predicate, run against the repository after the phases finished. The line below is verbatim.</p>
+        </div>
+      </div>
+      <div class="verify">
+        <div>
+          <p class="verify-line">VERIFY panel-stacks: commits=4/4 pass=19 fail=0 judgment=3</p>
+          <p class="verify-note">Exit 0 — every command criterion passed and every phase expected to commit did. Criteria marked for judgment still need a human to look.</p>
+        </div>
+        <span class="stamp is-go">verified</span>
+      </div>
+      </div>
+    </section>
+
+    <section class="band" id="close" aria-labelledby="close-h">
+      <div class="wrap">
+        <div class="close">
+          <div>
+            <span class="kicker">what to do next</span>
+            <h2 id="close-h">This run is done.</h2>
+            <p>Every phase completed with a passing review, and verification passed.</p>
+          </div>
+          <div class="close-meta">
+            <span class="stamp is-go">clean</span>
+            <span class="meta">2026-12-27</span>
+          </div>
+        </div>
+        <ul class="links">
+        <li><a href="contract.html">contract.html</a><span class="meta">the plan this run executed</span></li>
+        <li><a href="implementation-notes-phase-1.html">implementation-notes-phase-1.html</a><span class="meta">implementation notes</span></li>
+        <li><a href="implementation-notes-phase-2.html">implementation-notes-phase-2.html</a><span class="meta">implementation notes</span></li>
+        <li><a href="implementation-notes-phase-3.html">implementation-notes-phase-3.html</a><span class="meta">implementation notes</span></li>
+        <li><a href="implementation-notes-phase-4.html">implementation-notes-phase-4.html</a><span class="meta">implementation notes</span></li>
+        </ul>
+        <div class="review-cmd">
+          <div class="cmd">
+            <span class="cmd-text" id="cmd-diff">git diff main...feat/panel-stacks</span>
+            <button type="button" class="copy" data-copy="cmd-diff">copy</button>
+          </div>
+        </div>
+        <p class="colophon">Generated by <code>ideation:run-report-gen</code> from <code>docs/ideation/panel-stacks/run-2026-12-27.json</code>. That JSON is the source of truth for this page — edit the record and re-render rather than editing this file, which is overwritten in place.</p>
+      </div>
+    </section>
+    </main>
+    <script>
+(function () {
+  'use strict';
+
+  /* ---- copy ------------------------------------------------------------ */
+  function flash(btn, label) {
+    var prior = btn.dataset.label || btn.textContent;
+    btn.dataset.label = prior;
+    btn.textContent = label;
+    btn.dataset.state = 'done';
+    setTimeout(function () {
+      btn.textContent = prior;
+      btn.removeAttribute('data-state');
+    }, 1800);
+  }
+  document.querySelectorAll('.copy[data-copy]').forEach(function (btn) {
+    btn.setAttribute('aria-live', 'polite');
+    btn.addEventListener('click', function () {
+      var target = document.getElementById(btn.dataset.copy);
+      if (!target) return;
+      var text = target.textContent.trim();
+      /* Reports are opened over file://, where navigator.clipboard is absent
+         entirely — reading it throws before any rejection handler could run,
+         so the guard comes before the call. Select the text first so the
+         "press ⌘C" fallback is a true instruction and not an excuse. */
+      var manual = function () {
+        if (window.getSelection && document.createRange) {
+          var range = document.createRange();
+          range.selectNodeContents(target);
+          var sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+        flash(btn, 'press ' + (navigator.platform.indexOf('Mac') === 0 ? '⌘C' : 'Ctrl+C'));
+      };
+      if (!navigator.clipboard || !navigator.clipboard.writeText) { manual(); return; }
+      navigator.clipboard.writeText(text).then(
+        function () { flash(btn, 'copied'); },
+        manual
+      );
+    });
+  });
+
+  /* ---- theme (auto -> light -> dark) ----------------------------------- */
+  var themeBtn = document.getElementById('theme-toggle');
+  if (themeBtn) {
+    var KEY = 'ideation-run-report-theme';
+    var root = document.documentElement;
+    var LABEL = {
+      auto: 'Colour theme: follow system',
+      light: 'Colour theme: light',
+      dark: 'Colour theme: dark'
+    };
+    var apply = function (mode) {
+      if (mode === 'auto') delete root.dataset.theme;
+      else root.dataset.theme = mode;
+      themeBtn.dataset.mode = mode;
+      themeBtn.setAttribute('aria-label', LABEL[mode]);
+      themeBtn.title = LABEL[mode];
+      try {
+        if (mode === 'auto') localStorage.removeItem(KEY);
+        else localStorage.setItem(KEY, mode);
+      } catch (e) {}
+    };
+    apply(root.dataset.theme || 'auto');
+    themeBtn.addEventListener('click', function () {
+      var order = ['auto', 'light', 'dark'];
+      apply(order[(order.indexOf(root.dataset.theme || 'auto') + 1) % 3]);
+    });
+  }
+})();
+</script>
+  </body>
+</html>
