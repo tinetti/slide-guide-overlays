@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import', 'update')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -634,17 +634,84 @@ public sealed class FakeRelay : IDisposable
         timer.Dispose();
     }
 }
+
+// The releases page: answers one address with a signed manifest, everything else with 404
+public sealed class FakeUpdateServer : IDisposable
+{
+    public readonly int Port;
+    public readonly string PublicKey;  // of a key for this run only
+    readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+    readonly ECDsaCng key = new ECDsaCng(256);
+    readonly object gate = new object();
+    string body = "";
+    int requests = 0;
+    string userAgent = "";
+
+    public FakeUpdateServer()
+    {
+        key.HashAlgorithm = CngAlgorithm.Sha256;
+        PublicKey = Hex(key.Key.Export(CngKeyBlobFormat.EccPublicBlob), 8);  // after the magic and the length: X, Y
+        listener.Start();
+        Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var thread = new Thread(Serve);
+        thread.IsBackground = true;
+        thread.Start();
+    }
+
+    public int Requests { get { lock (gate) return requests; } }
+    public string UserAgent { get { lock (gate) return userAgent; } }
+
+    public void Offer(string version, bool goodSignature)
+    {
+        string json = "{\"version\":\"" + version + "\",\"size\":1234567,\"sha256\":\"" + new string('a', 64) + "\"}";
+        string signature = Hex(key.SignData(Encoding.ASCII.GetBytes(json)), 0);  // r, s
+        if (!goodSignature) json = json.Replace("1234567", "1234568");
+        lock (gate) body = signature + "\n" + json;
+    }
+
+    static string Hex(byte[] b, int from) { return BitConverter.ToString(b, from).Replace("-", "").ToLowerInvariant(); }
+
+    void Serve()
+    {
+        while (true)
+        {
+            try
+            {
+                using (var client = listener.AcceptTcpClient())
+                {
+                    client.ReceiveTimeout = client.SendTimeout = 5000;
+                    var stream = client.GetStream();
+                    var reader = new StreamReader(stream, Encoding.ASCII);
+                    string request = reader.ReadLine(), line, agent = "", answer;
+                    while (!string.IsNullOrEmpty(line = reader.ReadLine()))
+                        if (line.StartsWith("User-Agent: ", StringComparison.OrdinalIgnoreCase)) agent = line.Substring(12);
+                    bool found = request == "GET /releases/latest/download/update.signed HTTP/1.1";
+                    lock (gate) { requests++; userAgent = agent; answer = found ? body : ""; }
+                    byte[] reply = Encoding.ASCII.GetBytes("HTTP/1.1 " + (found ? "200 OK" : "404 Not Found") + "\r\nContent-Length: " + answer.Length + "\r\nConnection: close\r\n\r\n" + answer);
+                    stream.Write(reply, 0, reply.Length);
+                }
+            }
+            catch (IOException) { }  // that client is gone
+            catch (SocketException) { return; }  // stopped
+            catch (ObjectDisposedException) { return; }
+        }
+    }
+
+    public void Dispose() { listener.Stop(); key.Dispose(); }
+}
 '@
 
 # ---- The app -----------------------------------------------------------------------------------
 
 function Write-Config([string]$json) { [IO.File]::WriteAllText($Config, $json, (New-Object Text.UTF8Encoding($false))) }
 
-function Start-App {
+# vars: environment variables for the app only
+function Start-App([hashtable]$vars = @{}) {
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo.FileName = $Exe
     $p.StartInfo.WorkingDirectory = $Work
     $p.StartInfo.UseShellExecute = $false  # inherits the environment set below
+    foreach ($name in $vars.Keys) { $p.StartInfo.EnvironmentVariables[$name] = $vars[$name] }
     [void]$p.Start()
     $script:started += $p
     Add-Content -Path (Join-Path $RunDir 'pids.txt') -Value $p.Id
@@ -2094,6 +2161,98 @@ function Test-VrStacks {
     Exit-App $p
 }
 
+# The tray icon's menu, opened as Windows does on a right-click
+function Open-TrayMenu($p) {
+    [void][Win]::PostMessage((Get-Panel $p), 0x8003, [IntPtr](300 * 65536 + 300), [IntPtr]0x7B)  # WM_PANEL_TRAY, at x and y, WM_CONTEXTMENU
+    Wait-Until { (Get-Menus $p).Count -eq 1 } 3 'the tray menu opens'
+    return (Get-Menus $p)[0]
+}
+
+function Assert-TrayMenu($p, [string]$want) {
+    $text = [Win]::MenuItems((Open-TrayMenu $p)) -join '|'
+    [Win]::Escape()
+    Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'Esc closes it'
+    Assert ($text -ceq $want) "it has $want ($text)"
+}
+
+# The one line in the log about the check. Only after Wait-Page: until then the log can be the previous start's.
+function Wait-UpdateLog([string]$pattern) {
+    Wait-Until { Select-String -Path $AppLog -Pattern '^update: ' -Quiet } 15 'the check ends'
+    $lines = @(Get-Content $AppLog | Where-Object { $_ -like 'update: *' })
+    Assert ($lines.Count -eq 1 -and $lines[0] -cmatch $pattern) "the log says $pattern ($($lines -join '; '))"
+}
+
+function Test-Update {
+    $server = New-Object FakeUpdateServer
+    try {
+        $vars = @{
+            SLIDE_GUIDE_TEST_VERSION = '2026.12.27'
+            SLIDE_GUIDE_TEST_UPDATE_URL = "http://127.0.0.1:$($server.Port)/releases"
+            SLIDE_GUIDE_TEST_UPDATE_KEY = $server.PublicKey
+        }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+
+        Write-Config '{}'
+        $server.Offer('2026.12.27.1', $true)
+        $p = Start-App $vars
+        Wait-Page
+        Wait-UpdateLog '^update: 2026\.12\.27\.1 is available$'
+        $script:flip = [bool]$ForceFail
+        Wait-Text 'version' 'Version 2026.12.27 - 2026.12.27.1 is available' 3
+        Assert ($server.Requests -eq 1) "the app asked once ($($server.Requests))"
+        Assert ($server.UserAgent -ceq 'slide-guide-overlays') "and says only its name ($($server.UserAgent))"
+        $menu = 'Open Slide Guide|Update to 2026.12.27.1...|Exit'
+        Assert-TrayMenu $p $menu
+        [void][Win]::PostMessage((Get-Panel $p), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)  # WM_CLOSE
+        Wait-Until { -not (Test-PanelVisible $p) } 3 'the window is closed'
+        Assert-TrayMenu $p $menu
+        [Win]::ClickMenuItem((Open-TrayMenu $p), 1)
+        Wait-Until { Test-PanelVisible $p } 5 'choosing the update opens the window'
+        Wait-Page
+        Wait-Text 'version' 'Version 2026.12.27 - 2026.12.27.1 is available' 3
+        Exit-App $p
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+
+        $nothing = {
+            Start-Sleep -Milliseconds 500  # the window gets its state 4 times a second
+            Wait-Text 'version' 'Version 2026.12.27' 3
+            Assert-TrayMenu $p 'Open Slide Guide|Exit'
+            Exit-App $p
+            Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+        }
+
+        $server.Offer('2026.12.27', $true)
+        $p = Start-App $vars
+        Wait-Page
+        Wait-UpdateLog '^update: up to date$'
+        . $nothing
+
+        $server.Offer('2026.12.28', $false)
+        $p = Start-App $vars
+        Wait-Page
+        Wait-UpdateLog '^update: check failed: the signature doesn''t match$'
+        . $nothing
+        Assert ($server.Requests -eq 3) "one request for each start ($($server.Requests))"
+
+        # Switched off, with an update that would be offered
+        $server.Offer('2026.12.28', $true)
+        Write-Config '{"General":{"check_updates":false}}'
+        $p = Start-App $vars
+        Wait-Page
+        Wait-UpdateLog '^update: not checking: check_updates is off in config\.json$'
+        . $nothing
+        Assert ($server.Requests -eq 3) 'the server got no request'
+
+        $server.Dispose()
+        Write-Config '{}'
+        $p = Start-App $vars
+        Wait-Page
+        Wait-UpdateLog '^update: check failed: can''t reach the server \(error \d+\)$'
+        . $nothing
+    }
+    finally { $server.Dispose() }
+}
+
 # ---- Run ---------------------------------------------------------------------------------------
 
 $result = 'FAIL'
@@ -2118,6 +2277,7 @@ try {
         'vrlayer' { Test-VrLayer }
         'vrstacks' { Test-VrStacks }
         'import' { Test-Import }
+        'update' { Test-Update }
     }
     $result = 'PASS'
 }

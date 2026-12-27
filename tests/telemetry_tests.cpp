@@ -1,10 +1,11 @@
 // Assert-based tests for the team telemetry codec, the management window messages, the rows and their
-// layout, the stacks of panels, reference laps, the VR slots and layer setup, and the config lists. Exit code 0 = all passed.
+// layout, the stacks of panels, reference laps, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
 #include <windows.h>
+#include <bcrypt.h>
 #include <array>
 #include <deque>
 #include <fstream>
@@ -23,6 +24,7 @@
 #include "../Rows.h"
 #include "../StackLayout.h"
 #include "../TeamTelemetry.h"
+#include "../Update.h"
 #include "../VrLayerSetup.h"
 #include "../VrShared.h"
 #include "../irsdk/irsdk_defines.h"
@@ -468,7 +470,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 15 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 17 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -2503,6 +2505,227 @@ static void test_gap_areas()
     CHECK( r.size() == 1 && same( r[0], { { 0.5f, 0.4f }, { 1, 0.4f }, { 1.5f, 0.4f }, { 1, 0.6f } } ) );
 }
 
+// ---- Updates ----
+
+static void test_versions()
+{
+    int v[4] = {};
+    CHECK( parseVersion( "2026.12.27", v ) && v[0] == 2026 && v[1] == 12 && v[2] == 27 && v[3] == 0 );
+    CHECK( parseVersion( "2027.1.5.999", v ) && v[0] == 2027 && v[1] == 1 && v[2] == 5 && v[3] == 999 );
+    for( const char* bad : { "", "dev", "2026", "2026.1", "2026.01.05", "2026.1.05", "2026.1.5.0", "2026.1.5.01", "2026.1.5.1000", "2026.1.5.1.1",
+                             "2026.0.5", "2026.13.5", "2026.1.0", "2026.1.32", "26.1.5", "02026.1.5", "99999999999999999999.1.5", "2026.1.99999999999999999999",
+                             " 2026.1.5", "2026.1.5 ", "2026.1.5\n", "2026. 1.5", "+2026.1.5", "2026.-1.5", "2026.1.5.", ".2026.1.5", "2026..5", "2026.1.5a", "v2026.1.5", "2026,1,5" } )
+    {
+        if( parseVersion( bad, v ) )
+            printf( "accepted as a version: '%s'\n", bad );
+        CHECK( !parseVersion( bad, v ) );
+    }
+    CHECK( !parseVersion( std::string( "2026.1.5\0", 9 ), v ) );
+
+    const char* sorted[] = { "2025.12.31.999", "2026.1.9", "2026.1.10", "2026.2.1", "2026.10.1", "2026.12.27", "2026.12.27.1", "2026.12.27.2", "2026.12.27.10", "2026.12.28", "2027.1.1" };
+    for( size_t a = 0; a < std::size( sorted ); ++a )
+        for( size_t b = 0; b < std::size( sorted ); ++b )
+        {
+            const int c = compareVersions( sorted[a], sorted[b] );
+            CHECK( a < b ? c < 0 : a > b ? c > 0 : c == 0 );
+        }
+}
+
+// A key of this run, for bodies that sign-update.sh would never sign
+class TestSigner
+{
+public:
+    TestSigner()
+    {
+        uint8_t blob[72] = {};
+        ULONG n = 0;
+        CHECK( BCRYPT_SUCCESS( BCryptGenerateKeyPair( BCRYPT_ECDSA_P256_ALG_HANDLE, &m_key, 256, 0 ) ) && BCRYPT_SUCCESS( BCryptFinalizeKeyPair( m_key, 0 ) ) );
+        CHECK( BCRYPT_SUCCESS( BCryptExportKey( m_key, NULL, BCRYPT_ECCPUBLIC_BLOB, blob, sizeof(blob), &n, 0 ) ) && n == sizeof(blob) );
+        publicKey = hex( blob + 8, 64 );
+    }
+    ~TestSigner() { BCryptDestroyKey( m_key ); }
+
+    std::string sign( const std::string& body ) const
+    {
+        uint8_t hash[32], sig[64] = {};
+        ULONG n = 0;
+        CHECK( BCRYPT_SUCCESS( BCryptHash( BCRYPT_SHA256_ALG_HANDLE, NULL, 0, (PUCHAR)body.data(), (ULONG)body.size(), hash, sizeof(hash) ) ) );
+        CHECK( BCRYPT_SUCCESS( BCryptSignHash( m_key, NULL, hash, sizeof(hash), sig, sizeof(sig), &n, 0 ) ) && n == sizeof(sig) );
+        return hex( sig, 64 ) + "\n" + body;
+    }
+
+    std::string publicKey;
+
+private:
+    static std::string hex( const uint8_t* p, size_t n )
+    {
+        std::string s;
+        for( size_t i = 0; i < n; ++i )
+        {
+            char b[3];
+            sprintf( b, "%02x", p[i] );
+            s += b;
+        }
+        return s;
+    }
+    BCRYPT_KEY_HANDLE m_key = NULL;
+};
+
+// Signed by installer/sign-update.sh with openssl
+static void test_signed_update()
+{
+    std::ifstream f( TESTDATA_DIR "/update_vector.txt" );
+    CHECK( f.good() );
+    std::string line, key, signature, body;
+    while( std::getline( f, line ) )
+    {
+        if( !line.empty() && line.back() == '\r' ) line.pop_back();
+        if( line.rfind( "key=", 0 ) == 0 ) key = line.substr( 4 );
+        if( line.rfind( "signature=", 0 ) == 0 ) signature = line.substr( 10 );
+        if( line.rfind( "body=", 0 ) == 0 ) body = line.substr( 5 );
+    }
+    const std::vector<uint8_t> bytes = unhex( body );
+    body.assign( bytes.begin(), bytes.end() );
+    CHECK( key.size() == 128 && signature.size() == 128 && body.size() > 100 );
+    if( key.size() != 128 || signature.size() != 128 || body.size() <= 100 )
+        return;
+    const std::string text = signature + "\n" + body;
+
+    UpdateInfo info;
+    std::string error;
+    CHECK( parseSignedUpdate( text, key, info, error ) && error.empty() );
+    CHECK( info.version == "2026.12.28" && info.size == 26 && info.sha256 == "6823270ea4494cb95942430c7764d263c2096c0fbcb48a1d7d5acda5ac4454e6" );
+
+    const auto rejects = [&]( const std::string& t, const std::string& k, const char* why )
+    {
+        UpdateInfo i;
+        std::string e;
+        const bool rejected = !parseSignedUpdate( t, k, i, e ) && e.find( why ) != std::string::npos && i.version.empty();
+        if( !rejected )
+            printf( "expected '%s', got '%s'\n", why, e.c_str() );
+        return rejected;
+    };
+    const auto flip = [&]( size_t at ) { std::string t = text; t[at] = t[at] == '1' ? '2' : '1'; return t; };
+    for( const size_t at : { (size_t)0, (size_t)63, (size_t)64, (size_t)127, text.find( "2026" ), text.size() - 1 } )
+        CHECK( rejects( flip( at ), key, "signature doesn't match" ) );
+    CHECK( rejects( text + "\n", key, "signature doesn't match" ) );
+    CHECK( rejects( signature + "\r\n" + body, key, "signature" ) );
+    CHECK( rejects( signature + body, key, "signature" ) );
+    CHECK( rejects( signature, key, "signature" ) );
+    CHECK( rejects( "", key, "signature" ) );
+    CHECK( rejects( "\n" + body, key, "signature" ) );
+    CHECK( rejects( signature.substr( 1 ) + "\n" + body, key, "signature" ) );
+    CHECK( rejects( signature + "0\n" + body, key, "signature" ) );
+    CHECK( rejects( "g" + signature.substr( 1 ) + "\n" + body, key, "signature" ) );
+    CHECK( rejects( std::string( 128, '0' ) + "\n" + body, key, "signature doesn't match" ) );
+    CHECK( rejects( "<html>Not found</html>\n", key, "signature" ) );
+
+    // Other keys, and ones that are none
+    const TestSigner signer;
+    CHECK( rejects( text, signer.publicKey, "signature doesn't match" ) );
+    std::string offCurve = key;
+    offCurve[127] = offCurve[127] == '1' ? '2' : '1';
+    for( const std::string& bad : { offCurve, std::string( 128, '0' ), std::string(), key.substr( 2 ), key + "00", "x" + key.substr( 1 ) } )
+        CHECK( rejects( text, bad, "" ) );
+
+    // Signed, but not what it should be
+    const std::string sha( 64, 'a' );
+    const auto json = [&]( const std::string& version, const std::string& size, const std::string& hash )
+    {
+        return "{\"version\":" + version + ",\"size\":" + size + ",\"sha256\":" + hash + "}";
+    };
+    const std::string good = json( "\"2026.12.28\"", "104857600", "\"" + std::string( 64, 'A' ) + "\"" );
+    info = UpdateInfo();
+    CHECK( parseSignedUpdate( signer.sign( good ), signer.publicKey, info, error ) && info.size == 104857600 && info.sha256 == sha );
+    CHECK( parseSignedUpdate( signer.sign( json( "\"2026.12.28\"", "1", "\"" + sha + "\"" ) ), signer.publicKey, info, error ) && info.size == 1 );
+    const auto rejectsBody = [&]( const std::string& b, const char* why ) { return rejects( signer.sign( b ), signer.publicKey, why ); };
+    for( const char* version : { "\"2026.01.05\"", "\"2026.1\"", "\"2026.1.5.0\"", "\"dev\"", "\"\"", "2026", "null" } )
+        CHECK( rejectsBody( json( version, "5", "\"" + sha + "\"" ), "version" ) );
+    for( const char* size : { "0", "-1", "1.5", "104857601", "1e300", "\"5\"", "null" } )
+        CHECK( rejectsBody( json( "\"2026.12.28\"", size, "\"" + sha + "\"" ), "size" ) );
+    for( const std::string& hash : { "\"" + sha + "a\"", "\"" + sha.substr( 1 ) + "\"", "\"" + sha.substr( 1 ) + "g\"", std::string( "5" ) } )
+        CHECK( rejectsBody( json( "\"2026.12.28\"", "5", hash ), "checksum" ) );
+    CHECK( rejectsBody( "{\"size\":5,\"sha256\":\"" + sha + "\"}", "version" ) );
+    CHECK( rejectsBody( "{\"version\":\"2026.12.28\",\"sha256\":\"" + sha + "\"}", "size" ) );
+    CHECK( rejectsBody( "{\"version\":\"2026.12.28\",\"size\":5}", "checksum" ) );
+    for( const std::string& b : { std::string(), std::string( "[]" ), std::string( "{" ), good + "x", good + "\n", json( "\"2026.12.28\"", "1e999", "\"" + sha + "\"" ) } )
+        CHECK( rejectsBody( b, "JSON" ) );
+
+    // As long as it may be, and one byte more
+    std::string padded = signer.sign( std::string( 4096 - 129 - good.size(), ' ' ) + good );
+    CHECK( padded.size() == 4096 && parseSignedUpdate( padded, signer.publicKey, info, error ) );
+    padded = signer.sign( std::string( 4097 - 129 - good.size(), ' ' ) + good );
+    CHECK( padded.size() == 4097 && rejects( padded, signer.publicKey, "too long" ) );
+}
+
+static void test_update_source()
+{
+    const std::string builtIn( 128, 'b' ), testKey( 128, 'c' ), placeholder( 128, '0' );
+    std::map<std::string, std::string> vars;
+    const auto source = [&]( const std::string& version, const std::string& key )
+    {
+        return updateSource( version, key, [&]( const char* name ) { return vars.count( name ) ? vars[name] : std::string(); } );
+    };
+    const std::map<std::string, std::string> all = {
+        { "SLIDE_GUIDE_TEST_VERSION", "2026.1.2" }, { "SLIDE_GUIDE_TEST_UPDATE_URL", "http://127.0.0.1:1" }, { "SLIDE_GUIDE_TEST_UPDATE_KEY", testKey } };
+
+    const auto released = [&]( const UpdateSource& s )
+    {
+        return s.enabled && s.why.empty() && s.version == "2026.12.27" && s.publicKey == builtIn && s.baseUrl == "https://github.com/tinetti/slide-guide-overlays/releases";
+    };
+    CHECK( released( source( "2026.12.27", builtIn ) ) );
+    vars = all;
+    CHECK( released( source( "2026.12.27", builtIn ) ) );  // a released app takes no other key, address or version
+    UpdateSource s = source( "2026.12.27", placeholder );
+    CHECK( !s.enabled && !s.why.empty() && s.version == "2026.12.27" && s.publicKey != testKey );
+
+    s = source( "dev", builtIn );
+    CHECK( s.enabled && s.version == "2026.1.2" && s.baseUrl == "http://127.0.0.1:1" && s.publicKey == testKey );
+    CHECK( source( "dev", placeholder ).enabled );  // the built-in key doesn't matter then
+    for( const auto& kv : all )
+    {
+        vars = all;
+        vars.erase( kv.first );
+        s = source( "dev", builtIn );
+        CHECK( !s.enabled && !s.why.empty() && s.version == "dev" );
+        vars = { kv };
+        s = source( "dev", builtIn );
+        CHECK( !s.enabled && !s.why.empty() && s.version == "dev" );
+    }
+    vars = all;
+    vars["SLIDE_GUIDE_TEST_UPDATE_KEY"] = placeholder;
+    CHECK( !source( "dev", builtIn ).enabled );
+    vars = all;
+    vars["SLIDE_GUIDE_TEST_VERSION"] = "2026.01.02";
+    CHECK( !source( "dev", builtIn ).enabled );
+    vars.clear();
+    CHECK( !source( "dev", builtIn ).enabled );
+    CHECK( !source( "2026.01.02", builtIn ).enabled && !source( "", builtIn ).enabled );
+
+    CHECK( std::string( UPDATE_PUBLIC_KEY ).size() == 128 );
+}
+
+static void test_update_state()
+{
+    Updater off;
+    off.start( UpdateSource() );
+    off.tick();
+    CHECK( off.state().status == "none" && off.state().version.empty() );
+
+    PanelState s;
+    s.version = "2026.12.27";
+    picojson::value v;
+    CHECK( picojson::parse( v, panelStateJson( s ) ).empty() && v.contains( "version" ) && v.contains( "update" ) );
+    if( !v.contains( "version" ) || !v.contains( "update" ) )
+        return;
+    CHECK( v.get( "version" ).get<std::string>() == "2026.12.27" );
+    CHECK( v.get( "update" ).get( "status" ).get<std::string>() == "none" && v.get( "update" ).get( "version" ).get<std::string>().empty() );
+    s.update.status = "available";
+    s.update.version = "2026.12.28";
+    CHECK( picojson::parse( v, panelStateJson( s ) ).empty() );
+    CHECK( v.get( "update" ).get( "status" ).get<std::string>() == "available" && v.get( "update" ).get( "version" ).get<std::string>() == "2026.12.28" );
+}
+
 int wmain( int argc, wchar_t** argv )
 {
     setvbuf( stdout, NULL, _IONBF, 0 );  // a crash must not hide the failures before it
@@ -2575,6 +2798,14 @@ int wmain( int argc, wchar_t** argv )
     test_vr_quad_room();
     if( g_failures == beforeVrSlots )
         printf( "suite vrslots: ok\n" );
+
+    const int beforeUpdate = g_failures;
+    test_versions();
+    test_signed_update();
+    test_update_source();
+    test_update_state();
+    if( g_failures == beforeUpdate )
+        printf( "suite update: ok\n" );
 
     if( g_failures )
         printf( "%d check(s) failed\n", g_failures );

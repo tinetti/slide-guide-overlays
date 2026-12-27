@@ -28,6 +28,14 @@ THE WINDOW
   overlays and hotkeys still work.
   Troubleshooting log: %TEMP%\slide-guide-overlays.log
 
+NEW VERSIONS
+  The bottom of the window shows which version you have. Each time the app
+  starts, it looks on GitHub for a newer one. If there is one, that line and the
+  menu of the icon near the clock say so. Nothing is installed by itself, and
+  nothing about you or your PC is sent along.
+  To switch this off, exit the app and set "check_updates" to false in the
+  "General" part of config.json (see FILES).
+
 PANELS
   A panel shows one graph for one driver: slip angle, inputs, throttle, brake,
   steering, speed, G-forces, lap delta or yaw rate. Panels directly above each

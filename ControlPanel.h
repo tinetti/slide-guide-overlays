@@ -33,4 +33,7 @@ bool panel_pickedFile( std::wstring& path );     // main thread: the file they c
 
 void giveFocusToIracing();                       // any thread
 
+// Main thread: the line about a newer version in the tray menu, which opens the window. UTF-8, empty = none.
+void panel_setTrayUpdate( const std::string& label );
+
 void panel_stop();                               // close the window, remove the tray icon, join

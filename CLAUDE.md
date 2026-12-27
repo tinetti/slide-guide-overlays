@@ -20,7 +20,7 @@ This project uses Visual Studio 2022 and MSBuild.
 msbuild slide-guide-overlays.sln /p:Configuration=Release /p:Platform=x64
 ```
 
-There are no linters or CI. The unit tests cover the team telemetry codec, the layout and rows (`Layout.h`, `Rows.h`, `LapTrace.h`, `StackLayout.h`), reference laps (`ReferenceLap.h`), laps from `.ibt` files (`IbtFile.h`, `LapImport.h`), the VR slots (`VrShared.h`), the VR layer setup (`VrLayerSetup.h`, with scripts of its own) and the management window's messages (`tests/telemetry-tests.vcxproj`, also in the solution; it checks the HMAC against `testdata/hmac_vector.txt`, shared with the relay's Rust tests):
+There are no linters or CI. The unit tests cover the team telemetry codec, the layout and rows (`Layout.h`, `Rows.h`, `LapTrace.h`, `StackLayout.h`), reference laps (`ReferenceLap.h`), laps from `.ibt` files (`IbtFile.h`, `LapImport.h`), the VR slots (`VrShared.h`), the VR layer setup (`VrLayerSetup.h`, with scripts of its own), updates (`Update.h`) and the management window's messages (`tests/telemetry-tests.vcxproj`, also in the solution; it checks the HMAC against `testdata/hmac_vector.txt`, shared with the relay's Rust tests, and the update signature against `testdata/update_vector.txt`, made with `sign-update.sh` and a throwaway key):
 ```powershell
 msbuild tests\telemetry-tests.vcxproj /p:Configuration=Release /p:Platform=x64 && x64\Release\telemetry-tests.exe
 ```
@@ -29,10 +29,10 @@ From the Mac, `tests/sim-pc.sh` syncs the working tree (not HEAD, never ignored 
 ```bash
 tests/sim-pc.sh build
 tests/sim-pc.sh unit
-tests/sim-pc.sh smoke toggles   # or status, window, settings, move, stacks, graphs, lineup, menu, choices, reference, vrlayer, vrstacks, import: drives the real window; SMOKE_FORCE_FAIL=1 proves failures are reported
-tests/sim-pc.sh installer       # builds the package and checks both installer file lists agree and the override rule
+tests/sim-pc.sh smoke toggles   # or status, window, settings, move, stacks, graphs, lineup, menu, choices, reference, vrlayer, vrstacks, import, update: drives the real window; SMOKE_FORCE_FAIL=1 proves failures are reported
+tests/sim-pc.sh installer       # builds the package and checks both installer file lists agree, the override rule and the version
 ```
-The smoke cases (`tests/smoke.ps1`) run as a temporary scheduled task in John's logged-in desktop session with a scratch `config.json`. `stacks`, `graphs`, `lineup`, `menu` and `reference` simulate an iRacing session through its shared memory (`FakeSim`; its config needs `$LapsSetting`, or its laps end up in John's real laps folder), and `lineup`, `menu`, `reference` and `vrstacks` use the real mouse. `vrlayer` compares the VR support row with the PC's real registration and never clicks its button, because that shows a UAC prompt. `vrstacks` reads the shared memory that the VR layer reads; nothing tests the layer itself. They refuse to start while iRacing or the app is running, and never stop a process they didn't start.
+The smoke cases (`tests/smoke.ps1`) run as a temporary scheduled task in John's logged-in desktop session with a scratch `config.json`. `stacks`, `graphs`, `lineup`, `menu` and `reference` simulate an iRacing session through its shared memory (`FakeSim`; its config needs `$LapsSetting`, or its laps end up in John's real laps folder), and `lineup`, `menu`, `reference` and `vrstacks` use the real mouse. `vrlayer` compares the VR support row with the PC's real registration and never clicks its button, because that shows a UAC prompt. `vrstacks` reads the shared memory that the VR layer reads; nothing tests the layer itself. `update` runs a fake releases page on loopback. They refuse to start while iRacing or the app is running, and never stop a process they didn't start.
 
 Anything else is verified by building and running the exe against a live iRacing session (most overlays only render while DRIVING).
 
@@ -42,6 +42,8 @@ Anything else is verified by building and running the exe against a live iRacing
 - Win32 configurations exist in the project but lack `PICOJSON_USE_RVALUE_REFERENCE=0`; use x64
 
 **Installer:** after building Release|x64, run `installer\build-installer.ps1`. It writes `x64\SlideGuideOverlaysSetup.exe` and builds nothing itself. The package is made with IExpress (ships with Windows; no WiX or Inno Setup on purpose). It extracts to temp and runs `setup.cmd` → `setup.ps1`, which asks (as the user) whether to add a desktop shortcut, then re-runs itself elevated (`-Elevated`, one UAC prompt) to install for all users to `%ProgramFiles%\Slide Guide Overlays`: an all-users Start menu shortcut, the optional Public desktop shortcut, an HKLM Add/Remove Programs entry that runs `uninstall.ps1` (same user-then-elevated pattern), and the VR layer registration via the installed `install-vr-layer.ps1`. Back as the user it migrates `config.json` from the old per-user install (`%LOCALAPPDATA%\Programs\SlideGuideOverlays`) and removes that install. Since Program Files isn't writable, the app's `chooseConfigFolder()` (`main.cpp`) switches the working directory to `%APPDATA%\SlideGuideOverlays` whenever the starting working directory isn't writable. `build-installer.ps1 -TeamKeyFile <path>` bakes a 64-hex team relay key into the package as `team_key.txt` (deleted from staging after the build; `team_key*.txt` is gitignored), and `setup.ps1` writes it to `General.team_key` in the user's `config.json`, replacing an existing key. `-ConfigFile <path>` (e.g. `installer\users\austin.json`) packages per-person settings, which `setup.ps1` (`Merge-Overrides`) writes over the user's config on every install, except that an existing non-empty `General.team_name`, which the window controls, is kept. Anyone with that installer can extract the key and join the relay, so only hand it to people you'd give the key to. Keep these scripts ASCII-only (Windows PowerShell 5.1 misreads UTF-8 without a BOM), and keep `setup.cmd` going through `Sysnative` so the layer registration isn't written by a 32-bit PowerShell into WOW6432Node. The exe is unsigned: Defender's machine-learning detection has flagged it (`Sabsik.FL.A!ml`), and SmartScreen warns about it.
+
+**Version:** `/p:AppVersion=2026.12.27` (or `2026.12.27.1` for another one on that day; no leading zeros) builds a version into the exe: `appVersion()` (`Version.cpp`) and the `VERSIONINFO` in `app.rc`. Without it the build is `dev`. `build-installer.ps1` takes the version for `version.txt` from the exe, so a package of a dev build says `dev` in Add/Remove Programs.
 
 **New source files must be added to `iron.vcxproj`** (and `iron.vcxproj.filters`) by hand — the project does not glob.
 
@@ -146,6 +148,15 @@ The solution has a second project, `xr_layer/xr_layer.vcxproj` (output `slide-gu
 - `General.laps_folder` (default empty = `%LOCALAPPDATA%\SlideGuideOverlays\laps`): full path, read when the track or car changes. Never in the settings folder, because the config watcher is recursive. `uninstall.ps1` asks before deleting the laps
 
 **Import from `.ibt` files:** `ibtReadLaps()` (`IbtFile.h/.cpp`) turns a file into `Lap`s with `LapRecorder`, so the rules are those of live laps. It reads by file size, because iRacing fills in the row count only when it closes the file. It uses no config, window or session, so any thread can call it. `LapImport` runs it on a detached thread (a read can hang, which must not block exit) and holds the `PanelImport` state the page shows. The picker runs on the management window's thread (`panel_pickFile()` / `panel_pickedFile()`); it must keep `FOS_NOCHANGEDIR`, because `config.json` is read from the working directory. `laps_saveImported()` saves for the file's own track and car, also when others are loaded. `telemetry-tests.exe --ibt <file>...` lists the laps in real files.
+
+### Update check (`Update.h/.cpp`)
+
+Once per start, `Updater` downloads `update.signed` from the latest GitHub release on a detached thread (WinHTTP; the thread only fetches bytes) and checks it in `tick()` on the main thread. A newer version shows in the window (`PanelUpdate`) and the tray menu (`panel_setTrayUpdate()`). There is no way to install it from the app yet. Every start logs exactly one line, which the smoke test waits for: `update: <version> is available`, `update: up to date`, `update: check failed: <why>` or `update: not checking: <why>`.
+
+- `update.signed`: the signature (r and s as 128 hex characters), a newline, then the JSON with the package's version, size and SHA-256. ECDSA P-256 over the exact bytes of that JSON. `parseSignedUpdate()` checks the signature before it parses anything
+- `installer/sign-update.sh <key.pem> <package> <version>` writes it, and `--public-key <key.pem>` prints the public half for `UPDATE_PUBLIC_KEY` in `Update.cpp`. That constant is all zeros until there is a real key, and such a build never checks. Never print, copy or commit a private key
+- `updateSource()` decides where to look. Only a `dev` build takes `SLIDE_GUIDE_TEST_VERSION`, `SLIDE_GUIDE_TEST_UPDATE_URL` (may be http) and `SLIDE_GUIDE_TEST_UPDATE_KEY`, and only all three together. A versioned build must never accept them: the update will run with administrator rights. A dev build without them doesn't check
+- `General.check_updates` (default true, read once at startup) switches it off. There is no switch in the window on purpose
 
 ### Team telemetry (`TeamTelemetry.h/.cpp`)
 

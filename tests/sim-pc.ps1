@@ -2,7 +2,7 @@
 # tree) to the user's home folder. Every command syncs and builds first, so a stale exe can't pass.
 param(
     [Parameter(Mandatory = $true)][ValidateSet('build', 'unit', 'installer', 'smoke')][string]$Command,
-    [ValidateSet('', 'toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import')][string]$Case = '',
+    [ValidateSet('', 'toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import', 'update')][string]$Case = '',
     [switch]$ForceFail
 )
 
@@ -55,8 +55,10 @@ function Sync-Tree {
     Remove-Item $new -Recurse -Force
 }
 
-function Invoke-Build {
-    & $MsBuild (Join-Path $Root 'slide-guide-overlays.sln') /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal
+# Without a version it is a dev build
+function Invoke-Build([string]$version) {
+    $extra = @(if ($version) { "/p:AppVersion=$version" })
+    & $MsBuild (Join-Path $Root 'slide-guide-overlays.sln') /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal @extra
     if ($LASTEXITCODE -ne 0) { throw "Build failed (exit code $LASTEXITCODE)." }
 }
 
@@ -95,10 +97,26 @@ function Test-Overrides {
     Write-Host "Overrides OK: $($cases.Count) cases"
 }
 
+# The version is in the exe's code and in its resources
+function Assert-ExeVersion([string]$want, [string]$numbers) {
+    $exe = Join-Path $Bin 'slide-guide-overlays.exe'
+    $info = (Get-Item $exe).VersionInfo
+    $found = "$($info.ProductVersion) $($info.ProductMajorPart).$($info.ProductMinorPart).$($info.ProductBuildPart).$($info.ProductPrivatePart)"
+    if ($found -cne "$want $numbers") { throw "The exe's version is '$found', not '$want $numbers'." }
+    # As appVersion() returns it: resources are UTF-16
+    $code = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($exe)).Contains("`0$TestVersion`0")
+    if ($code -ne ($want -ceq $TestVersion)) { throw "The exe's code has another version than '$want'." }
+}
+
 function Test-Installer {
+    $TestVersion = '2020.1.2'
+    Invoke-Build $TestVersion
+    Assert-ExeVersion $TestVersion '2020.1.2.0'
     Test-Overrides
     Get-AssignedStrings (Join-Path $Root 'installer\uninstall.ps1') 'AppName' | Out-Null  # parses
     & (Join-Path $Root 'installer\build-installer.ps1')
+    $packaged = (Get-Content -Raw (Join-Path $Root 'x64\installer\stage\version.txt')).Trim()
+    if ($packaged -cne $TestVersion) { throw "version.txt says '$packaged', not '$TestVersion'." }
     $installed = @(Get-AssignedStrings (Join-Path $Root 'installer\setup.ps1') 'Files')
     $staged = @(Get-ChildItem (Join-Path $Root 'x64\installer\stage') -File | ForEach-Object { $_.Name })
     if ($staged -notcontains 'WebView2Loader.dll') { throw 'The package does not contain WebView2Loader.dll.' }
@@ -109,6 +127,11 @@ function Test-Installer {
         if ($staged -notcontains $f) { throw "setup.ps1 installs $f, but it is not packaged." }
     }
     Write-Host "Installer OK: $($installed -join ', ')"
+
+    # An incremental build must notice that the version is gone
+    Invoke-Build
+    Assert-ExeVersion 'dev' '0.0.0.0'
+    Write-Host "Version OK: $TestVersion, then dev"
 }
 
 # SSH processes run outside the desktop session, so the UI test runs there as a scheduled task

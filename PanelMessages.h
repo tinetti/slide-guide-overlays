@@ -44,6 +44,13 @@ struct PanelImport
     bool        saveFailed = false;
 };
 
+// Whether there is a newer version (Update.h)
+struct PanelUpdate
+{
+    std::string status = "none";    // or "available"
+    std::string version;            // the newer one
+};
+
 struct PanelState
 {
     std::string iracing;            // "disconnected", "connected" or "driving"
@@ -61,6 +68,8 @@ struct PanelState
     bool        heardFromMate = false;
     std::string reference;          // label of the reference lap, UTF-8; empty without one
     PanelImport import;
+    std::string version;            // of this app
+    PanelUpdate update;
     std::string myName;             // not sent: only panels with someone else get a "linedUp"
 };
 

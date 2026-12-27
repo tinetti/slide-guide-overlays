@@ -43,6 +43,8 @@ SOFTWARE.
 #include "ControlPanel.h"
 #include "LapImport.h"
 #include "PanelMessages.h"
+#include "Update.h"
+#include "Version.h"
 #include "VrLayerSetup.h"
 
 enum class Hotkey
@@ -349,7 +351,8 @@ static std::wstring exeFolder()
     return exe.substr( 0, exe.find_last_of( L'\\' ) );
 }
 
-static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const VrLayerSetup& vrLayer, const LapImport& lapImport )
+static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const VrLayerSetup& vrLayer, const LapImport& lapImport,
+                                    const std::string& version, const Updater& updater )
 {
     PanelState s;
     s.iracing = status == ConnectionStatus::DRIVING ? "driving" : status == ConnectionStatus::CONNECTED ? "connected" : "disconnected";
@@ -371,7 +374,25 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.heardFromMate = heardFromMate( names, s.myName );
     s.reference = laps_referenceLabel();
     s.import = lapImport.state();
+    s.version = version;
+    s.update = updater.state();
     return panelStateJson( s );
+}
+
+// Where to look for a newer version, if at all
+static UpdateSource chooseUpdateSource()
+{
+    UpdateSource s = updateSource( appVersion(), UPDATE_PUBLIC_KEY, []( const char* name )
+    {
+        const char* value = getenv( name );
+        return std::string( value ? value : "" );
+    } );
+    if( !g_cfg.getBool( "General", "check_updates", true ) )
+    {
+        s.enabled = false;
+        s.why = "check_updates is off in config.json";
+    }
+    return s;
 }
 
 int main()
@@ -385,6 +406,12 @@ int main()
     g_cfg.load();
     g_cfg.watchForChanges();
     team_init();
+
+    // Once per start: a changed setting counts from the next one
+    printf( "Version %s\n", appVersion() );
+    const UpdateSource updates = chooseUpdateSource();
+    Updater updater;
+    updater.start( updates );
 
     // High priority used to be the default (inherited from iRon, to get time from the sim), but
     // in VR iRacing is often CPU bound and we shouldn't compete with it. Opt-in, read at startup.
@@ -576,6 +603,11 @@ int main()
             lapImport.start( ibt, readSlipGeom( "OverlaySlipAngleFrontRear" ) );
         lapImport.tick();
 
+        const bool updateKnown = updater.state().status == "available";
+        updater.tick();
+        if( !updateKnown && updater.state().status == "available" )
+            panel_setTrayUpdate( "Update to " + updater.state().version + "..." );
+
         // Commands from the management window
         std::string json;
         while( panel_poll( json ) )
@@ -658,7 +690,7 @@ int main()
         if( GetTickCount64() >= nextPanelState )
         {
             nextPanelState = GetTickCount64() + 250;
-            const std::string s = buildPanelState( status, uiEdit, vrLayer, lapImport );
+            const std::string s = buildPanelState( status, uiEdit, vrLayer, lapImport, updates.version, updater );
             if( s != panelState )
             {
                 panelState = s;

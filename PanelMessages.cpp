@@ -342,6 +342,10 @@ std::string panelStateJson( const PanelState& s )
     vrLayer["installed"] = picojson::value( s.vrLayerInstalled );
     vrLayer["status"] = picojson::value( s.vrLayerStatus );
 
+    picojson::object update;
+    update["status"] = picojson::value( s.update.status );
+    update["version"] = picojson::value( s.update.version );
+
     picojson::object o;
     o["iracing"] = picojson::value( s.iracing );
     o["teamSetUp"] = picojson::value( s.teamSetUp );
@@ -358,5 +362,7 @@ std::string panelStateJson( const PanelState& s )
     o["heardFromMate"] = picojson::value( s.heardFromMate );
     o["reference"] = picojson::value( s.reference );
     o["import"] = picojson::value( import );
+    o["version"] = picojson::value( s.version );
+    o["update"] = picojson::value( update );
     return picojson::value( o ).serialize();
 }
