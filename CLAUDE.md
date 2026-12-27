@@ -25,7 +25,7 @@ There are no linters or CI. The unit tests cover the team telemetry codec, the l
 msbuild tests\telemetry-tests.vcxproj /p:Configuration=Release /p:Platform=x64 && x64\Release\telemetry-tests.exe
 ```
 
-From the Mac, `tests/sim-pc.sh` syncs the working tree (not HEAD, never ignored files) to `C:\Users\john\slide-guide-ci` on the Sim PC over SSH, builds it there and returns the result (`SIM_PC` overrides the host):
+From the Mac, `tests/sim-pc.sh` syncs the working tree (not HEAD, never ignored files) to `C:\Users\john\slide-guide-ci` on the Sim PC over SSH, builds it there and returns the result. Runs on the Mac wait for each other, also from other worktrees, so don't check for others first (`SIM_PC` overrides the host):
 ```bash
 tests/sim-pc.sh build
 tests/sim-pc.sh unit

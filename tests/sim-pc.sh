@@ -2,6 +2,7 @@
 # Builds and tests this working tree on the Sim PC (Windows) over SSH.
 #   tests/sim-pc.sh build | unit | installer | package <version> | smoke <toggles|status|window|settings|move|stacks|graphs|lineup|menu|choices|reference|vrlayer|vrstacks|import|update|updateinstall>
 # package builds and tests that version's installer and copies it to x64/ here.
+# Runs from any worktree on this Mac take turns, because they share one folder and one desktop there.
 # SIM_PC overrides the host. SMOKE_FORCE_FAIL=1 flips one smoke assertion, to prove a failure is reported.
 set -euo pipefail
 
@@ -23,6 +24,13 @@ case "$cmd" in
         if [ "${SMOKE_FORCE_FAIL:-}" = 1 ]; then args+=(-ForceFail); fi ;;
     *) usage ;;
 esac
+
+# lockf holds the lock until this script ends, however it ends
+if [ -z "${SIM_PC_LOCKED:-}" ]; then
+    lock="${SIM_PC_LOCK:-$HOME/Library/Caches/slide-guide-sim-pc.lock}"
+    lockf -s -k -t 0 "$lock" true || echo "sim-pc: waiting for another run to finish" >&2
+    SIM_PC_LOCKED=1 exec lockf -k "$lock" "$0" "$@"
+fi
 
 cd "$(dirname "$0")/.."
 host="${SIM_PC:-john@skytech.local}"
