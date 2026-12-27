@@ -54,4 +54,6 @@ bool addPanel( Layout& l, int panelId, bool above, const Place& show );         
 bool setPanel( Layout& l, int panelId, const Place& show );
 bool setLinedUp( Layout& l, int panelId, bool on );                                 // only for a teammate's panel
 bool movePanel( Layout& l, int panelId, bool up );                                  // swaps two neighbours
+bool placePanel( Layout& l, int panelId, bool above, int nextId );                  // to directly above or below that panel, in any stack; false if it's there already
+bool splitPanel( Layout& l, int panelId, int screenW, int screenH );                // to a new stack in a free spot; not a stack's only panel
 bool removePanel( Layout& l, int panelId );                                         // a stack's last one removes the stack; the only one of all stays

@@ -15,15 +15,16 @@ static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, LineUp, UseLap, ImportLap, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, RemovePanel, InstallUpdate, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, LineUp, UseLap, ImportLap, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, InstallUpdate, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Vr, LineUp. VrLayer: install, else remove. MovePanel: up, else down
     float       speed = 0;  // ScrollSpeed: within the limits above
     std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others
     std::string from;       // UseLap: "best", "mine" or "teammate"
     Place       row;        // SetPanel: what it shows
-    int         panel = 0;  // SetPanel, LineUp, MovePanel, RemovePanel, AddPanel next to one: Panel::id. Whether it exists isn't checked
-    std::string at;         // AddPanel: "new" (a new stack), or "above" or "below" `panel`
+    int         panel = 0;  // SetPanel, LineUp, MovePanel, PlacePanel, RemovePanel, AddPanel next to one: Panel::id. Whether it exists isn't checked
+    int         next = 0;   // PlacePanel, unless `at` is "new": the Panel::id it goes above or below
+    std::string at;         // AddPanel: "new" (a new stack), or "above" or "below" `panel`. PlacePanel: the same, but `next`
     int         import = 0, lap = 0;    // UseImported: PanelImport::id and position in its laps
 };
 
@@ -87,6 +88,8 @@ struct PanelState
 //   {"cmd":"setPanel","panel":3,"graph":"brake","who":"mate","name":"Pauly"}        name: 1 to 128 bytes, ignored for "me" and "reference"
 //   {"cmd":"lineUp","panel":3,"on":false}
 //   {"cmd":"movePanel","panel":3,"up":true}
+//   {"cmd":"placePanel","panel":3,"at":"above","next":4}      or "below"; next: any other panel, also in another stack
+//   {"cmd":"placePanel","panel":3,"at":"new"}       to a stack of its own
 //   {"cmd":"removePanel","panel":3}
 //   {"cmd":"useLap","from":"best"}      or "mine": the user's last lap
 //   {"cmd":"useLap","from":"teammate","name":"Pauly"}     their last lap; name: 1 to 128 bytes

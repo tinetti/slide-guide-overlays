@@ -948,6 +948,16 @@ function Set-Choice([string]$id, [string]$text) {
     [void](Invoke-Page $js)
 }
 
+# Drags a panel in the window with the real mouse, to the upper or lower edge of an element
+function Move-PanelTo($p, [int]$panel, [string]$id, [bool]$lower) {
+    $spot = (Invoke-Page "(() => { const a = document.getElementById('panel-$panel').getBoundingClientRect(), b = document.getElementById('$id').getBoundingClientRect(); return [a.left + a.width / 2, a.bottom - 20, $(if ($lower) { 'b.bottom - 4' } else { 'b.top + 4' }), innerWidth, innerHeight].map(Math.round).join(' '); })()") -split ' ' | ForEach-Object { [int]$_ }
+    $hwnd = Get-Panel $p
+    $r = [Win]::Rect($hwnd)
+    $border = [int](($r[2] - $spot[3]) / 2)
+    $top = $r[3] - $spot[4] - $border  # the title bar
+    [Win]::DragIn($hwnd, $spot[0] + $border, $spot[1] + $top, $spot[0] + $border, $spot[2] + $top)
+}
+
 # ---- The panel menu ----------------------------------------------------------------------------
 
 # Open menu windows: the menu, then its open submenu
@@ -1278,6 +1288,8 @@ function Test-Move {
     Wait-Rects $p '200 300 800 400', '1100 300 300 150' 'both stacks appear'
     $fit = Invoke-Page 'document.documentElement.scrollHeight + " of " + innerHeight'
     Assert ((Invoke-Page 'document.documentElement.scrollHeight <= innerHeight') -eq $true) "the page fits the window ($fit)"
+    $fit = Invoke-Page "document.getElementById('editor').scrollHeight + ' of ' + document.getElementById('editor').clientHeight"
+    Assert ((Invoke-Page "document.getElementById('editor').scrollHeight <= document.getElementById('editor').clientHeight") -eq $true) "three panels need no scrolling ($fit)"
 
     Start-Sleep -Seconds 4  # let the traces grow
     $hwnd = Get-Overlay $p '200 300 800 400'
@@ -1879,6 +1891,25 @@ function Test-Choices {
         Wait-Until { (Get-Choices) -ceq 'Me=Brake|Me=Slip angle' -and (Invoke-Page $state) -ceq 'false|true|true|false' } 3 'in the page too'
         Click-Control 'up-11'
         Wait-Until { (Get-Layout) -ceq 'slip me|brake me' -and (Get-Choices) -ceq 'Me=Slip angle|Me=Brake' } 3 'and up'
+
+        # Dragging, also to another stack and to a new one
+        Set-Layout (New-Stack 1 '600 300 200 120' 'slip me', 'brake me', 'g me'), (New-Stack 2 '900 300 200 120' 'speed me')
+        Wait-Until { (Get-Choices) -ceq 'Me=Slip angle|Me=Brake|Me=G-forces/Me=Speed' } 5 'two stacks are shown'
+        Move-PanelTo $p 11 'panel-13' $true
+        Wait-Until { (Get-Layout) -ceq 'brake me|g me|slip me/speed me' } 3 'a panel is dragged to the end of its stack'
+        Move-PanelTo $p 12 'panel-21' $false
+        Wait-Until { (Get-Layout) -ceq 'g me|slip me/brake me|speed me' } 3 'and to another stack'
+        Assert ((Get-Stack 2).panels[0].id -eq 12) 'as the same panel'
+        Wait-Until { (Get-Choices) -ceq 'Me=G-forces|Me=Slip angle/Me=Brake|Me=Speed' } 2 'in the page too'
+        Move-PanelTo $p 11 'addStack' $true
+        Wait-Until { (Get-Layout) -ceq 'g me/brake me|speed me/slip me' } 3 'and to a new stack'
+        Wait-Text 'move' 'Done moving' 2
+        Switch-Move 'Move & resize'
+        Send-Ignored "{ cmd: 'placePanel', panel: 11, at: 'new' }" 'splitting the only panel of a stack'
+        Send-Ignored "{ cmd: 'placePanel', panel: 11, at: 'above', next: 99 }" 'placing next to a panel that is gone'
+        Set-Layout (New-Stack 1 '600 300 200 120' 'slip me', 'brake me')
+        Wait-Until { (Get-Choices) -ceq 'Me=Slip angle|Me=Brake' } 5 'one stack is left again'
+
         Click-Control 'addAbove-1'
         Wait-Until { (Get-Layout) -ceq 'slip me|slip me|brake me' -and (Get-Stack 1).panels[0].id -eq 13 } 3 'Add above adds at the top'
         Wait-Until { (Get-Choices) -ceq 'Me=Slip angle|Me=Slip angle|Me=Brake' } 2 'in the page too'
