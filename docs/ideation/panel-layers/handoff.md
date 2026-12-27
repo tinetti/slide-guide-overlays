@@ -1,6 +1,6 @@
 # Panel layers: handoff
 
-Status on 2026-12-27: the ideation interview is paused. There is no contract, no spec and no code.
+Status on 2026-12-27: the interview is done. `contract-data.json` and `contract.html` are the draft contract, waiting for John's approval; where they differ from this file, they win. There is no spec and no code.
 The new look of the slip angle graph is merged (#17), and the layout project is approved and being built first.
 
 ## The request
@@ -24,21 +24,18 @@ The new look of the slip angle graph is merged (#17), and the layout project is 
 - The layout project is built and merged before this one.
 - Layout is a separate project. This one assumes a generic panel that can be placed anywhere, and configures only what the panel shows.
 
-## Assumed, not confirmed
+## Assumed, then confirmed by John
 
 - The back layer can be off; the front layer can't.
 - The reference lap stays the one that exists today: the saved lap, or else the best lap.
 - Back layers of teammates and the reference lap are lined up by track position, as today's rows are.
 - Both layers use the full height of the panel, each on its own scale.
 - Layers can be set in the Slide Guide window and in the overlay's menu.
-
-- Other graphs in the back are lines at 45%, 1.5 pixels, washed out the same way (throttle `#85df78`, brake `#e34a5b`, steering `#eaecee`), with the brake area at 15%. Shown to John in the mockup, not confirmed.
+- Other graphs in the back are lines at 45%, 1.5 pixels, washed out the same way (throttle `#85df78`, brake `#e34a5b`, steering `#eaecee`), with the brake area at 15%.
 
 ## Open
 
-1. Whether the 75% front fill also applies to slip panels without a back layer.
-2. The points under "Assumed, not confirmed".
-3. Measurable goals, success criteria and scope tiers haven't been discussed.
+Nothing. John confirmed the points above and the 75% fill on every slip panel; goals, criteria and scope are in the contract.
 
 ## The slip angle graph, measured
 
@@ -88,7 +85,7 @@ Slug `panel-stacks`, branch `feat/panel-stacks`. Its session reported on 2026-12
 
 ## To continue
 
-Read this file, settle the open points with John, and check whether `feat/panel-stacks` is merged before writing the spec. To redraw the mockup (no packages needed):
+Read the contract and this file, get John's approval if the contract is still a draft, and check whether `feat/panel-stacks` is merged before writing the spec. To redraw the mockup (no packages needed):
 
 ```bash
 python3 mockup/back-layer-new-look.py <file.ibt> mockup/back-layer-new-look.html
