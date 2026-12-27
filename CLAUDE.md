@@ -91,7 +91,7 @@ magick $t/{16,20,24,32,40,48,64,128,256}.png icon/app.ico
 
 **Configuration System (`Config.cpp/h`)**
 - JSON-based configuration stored in `config.json` (created on first use)
-- File watcher thread detects changes and triggers reload
+- File watcher thread detects changes and triggers reload. It reports every file in the settings folder (`telemetry-latency.log` is written there every 30 s) and the app's own saves, so `load()` keeps the settings in memory, with unsaved VR nudges, when `config.json` still has the text last loaded or saved. `configChanged()` runs either way: a resized overlay's history gets its new length from it
 - Hierarchical structure: component name → key → value
 - Supports bool, int, float, float4 (RGBA colors), string, and string arrays
 - Global instance: `g_cfg`

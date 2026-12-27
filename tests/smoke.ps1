@@ -2038,6 +2038,10 @@ function Test-VrStacks {
     Send-Key $up
     Wait-VrPlaces '0:-0.39 -0.09 -0.50; 1:0.01 -0.20 -0.60; 2:0.41 -0.29 -0.70' 'and the arrow keys move it'
     Assert ((Get-Content -Raw -Encoding UTF8 -Path $Config) -ceq $saved) 'nothing is saved yet'
+    # As the latency log is, every 30 s on track. The nudges aren't in config.json yet.
+    Add-Content -Path (Join-Path $Work 'telemetry-latency.log') -Value 'team: smoke'
+    Start-Sleep -Milliseconds 1000
+    Wait-VrPlaces '0:-0.39 -0.09 -0.50; 1:0.01 -0.20 -0.60; 2:0.41 -0.29 -0.70' 'another file written in the settings folder moves nothing back'
 
     # Without iRacing the overlays hide outside of this mode
     Switch-Move 'Move & resize'
