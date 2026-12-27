@@ -41,11 +41,6 @@ static bool getIndex( const picojson::object& o, const char* k, int& out )
     return true;
 }
 
-static bool getPlaceId( const picojson::object& o, std::string& out )
-{
-    return getStr( o, "place", out ) && std::find( std::begin( PLACE_IDS ), std::end( PLACE_IDS ), out ) != std::end( PLACE_IDS );
-}
-
 static bool getPanelId( const picojson::object& o, int& out )
 {
     return getIndex( o, "panel", out ) && out > 0;
@@ -129,22 +124,10 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
             return false;
         c.text = trim( c.text );
     }
-    else if( cmd == "place" )
-    {
-        c.type = PanelCommand::SetPlace;
-        std::string graph;
-        if( !getPlaceId( o, c.place ) || !getStr( o, "graph", graph ) )
-            return false;
-        if( graph != "off" && !getShow( o, c.row ) )
-            return false;
-    }
     else if( cmd == "lineUp" )
     {
         c.type = PanelCommand::LineUp;
-        const bool hasPanel = o.count( "panel" ) > 0;
-        if( hasPanel && o.count( "place" ) > 0 )
-            return false;
-        if( !( hasPanel ? getPanelId( o, c.panel ) : getPlaceId( o, c.place ) ) || !getBool( o, "on", c.on ) )
+        if( !getPanelId( o, c.panel ) || !getBool( o, "on", c.on ) )
             return false;
     }
     else if( cmd == "addPanel" )
@@ -210,28 +193,6 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
     return true;
 }
 
-std::string placeCommandJson( const std::string& id, const Place& p )
-{
-    picojson::object o;
-    o["cmd"] = picojson::value( "place" );
-    o["place"] = picojson::value( id );
-    o["graph"] = picojson::value( p.graph.empty() ? "off" : p.graph );
-    if( !p.graph.empty() )
-        o["who"] = picojson::value( p.who );
-    if( !p.name.empty() )
-        o["name"] = picojson::value( p.name );
-    return picojson::value( o ).serialize();
-}
-
-std::string lineUpCommandJson( const std::string& id, bool on )
-{
-    picojson::object o;
-    o["cmd"] = picojson::value( "lineUp" );
-    o["place"] = picojson::value( id );
-    o["on"] = picojson::value( on );
-    return picojson::value( o ).serialize();
-}
-
 static picojson::object panelCommand( const char* cmd, int panel )
 {
     picojson::object o;
@@ -288,13 +249,22 @@ std::string useLapCommandJson( const std::string& from, const std::string& name 
     return picojson::value( o ).serialize();
 }
 
-std::vector<DriverEntry> driverEntries( const std::vector<std::string>& names, const std::array<Place,4>& places, const std::string& myName )
+std::vector<Place> shownPlaces( const Layout& l )
+{
+    std::vector<Place> shown;
+    for( const Stack& s : l.stacks )
+        for( const Panel& p : s.panels )
+            shown.push_back( p.show );
+    return shown;
+}
+
+std::vector<DriverEntry> driverEntries( const std::vector<std::string>& names, const std::vector<Place>& shown, const std::string& myName )
 {
     std::set<std::string> mates;
     for( const std::string& name : names )
         if( validDriverName( name ) )
             mates.insert( name );
-    for( const Place& p : places )
+    for( const Place& p : shown )
         if( validDriverName( p.name ) )
             mates.insert( p.name );
     mates.erase( myName );
@@ -319,17 +289,26 @@ std::string panelStateJson( const PanelState& s )
     for( const auto& kv : s.overlays )
         overlays[kv.first] = picojson::value( kv.second );
 
-    picojson::array places;
-    for( size_t i = 0; i < s.places.size(); ++i )
+    picojson::array stacks;
+    for( const Stack& stack : s.layout.stacks )
     {
-        picojson::object place;
-        place["id"] = picojson::value( PLACE_IDS[i] );
-        place["graph"] = picojson::value( s.places[i].graph );
-        place["who"] = picojson::value( s.places[i].who );
-        place["name"] = picojson::value( s.places[i].name );
-        if( canLineUp( s.places[i], s.myName ) )
-            place["linedUp"] = picojson::value( s.places[i].linedUp );
-        places.push_back( picojson::value( place ) );
+        picojson::array panels;
+        for( const Panel& p : stack.panels )
+        {
+            picojson::object panel;
+            panel["id"] = picojson::value( (double)p.id );
+            panel["graph"] = picojson::value( p.show.graph );
+            panel["who"] = picojson::value( p.show.who );
+            panel["name"] = picojson::value( p.show.name );
+            if( canLineUp( p.show, s.myName ) )
+                panel["linedUp"] = picojson::value( p.show.linedUp );
+            panels.push_back( picojson::value( panel ) );
+        }
+        picojson::object o;
+        o["id"] = picojson::value( (double)stack.id );
+        o["canAdd"] = picojson::value( stack.panels.size() < MAX_PANELS );
+        o["panels"] = picojson::value( panels );
+        stacks.push_back( picojson::value( o ) );
     }
 
     picojson::array drivers;
@@ -373,7 +352,8 @@ std::string panelStateJson( const PanelState& s )
     o["vrLayer"] = picojson::value( vrLayer );
     o["scrollSpeed"] = picojson::value( (double)s.scrollSpeed );
     o["teamName"] = picojson::value( s.teamName );
-    o["places"] = picojson::value( places );
+    o["stacks"] = picojson::value( stacks );
+    o["canAddStack"] = picojson::value( s.layout.stacks.size() < MAX_STACKS );
     o["drivers"] = picojson::value( drivers );
     o["heardFromMate"] = picojson::value( s.heardFromMate );
     o["reference"] = picojson::value( s.reference );

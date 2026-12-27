@@ -28,8 +28,7 @@ SOFTWARE.
 #include "Config.h"
 #include "iracing.h"
 #include "ReferenceLap.h"
-#include "Rows.h"
-#include "StackLayout.h"
+#include "Layout.h"
 #include "TeamTelemetry.h"
 #include "PanelMessages.h"
 #include "ControlPanel.h"
@@ -37,119 +36,45 @@ SOFTWARE.
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <map>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
 
-// The user's own graph (the main row), with an equally large row for each place above and below it that is
-// on (Rows.h). The saved position and size are the main row's (StackLayout.h).
+// One stack of the layout (Layout.h): its panels as equally large rows. main.cpp creates and deletes one
+// instance for each stack. They share the config section for everything but position, size and VR placement.
 class OverlaySlipAngleFrontRear : public Overlay
 {
 public:
 
-    OverlaySlipAngleFrontRear()
-        : Overlay("OverlaySlipAngleFrontRear")
+    OverlaySlipAngleFrontRear( int stackId )
+        : Overlay("OverlaySlipAngleFrontRear"), m_stackId( stackId )
     {
+    }
+
+    int stackId() const { return m_stackId; }
+
+    static Layout readLayout()
+    {
+        return layoutFromJson( g_cfg.getValue( "Layout", "stacks" ) );
+    }
+
+    // In memory only: callers save
+    static void writeLayout( const Layout& l )
+    {
+        g_cfg.setValue( "Layout", "stacks", layoutToJson( l ) );
     }
 
     // To watch teammates. Reads the config, because this is asked before onConfigChanged() and while the overlay is disabled.
     virtual bool canEnableWhileNotDriving() const
     {
-        for( const Place& p : readPlaces() )
-            if( p.who == "mate" )
-                return true;
-        return false;
-    }
-
-    virtual bool isButton( int x, int y ) const
-    {
-        const POINT p = { x, y };
-        const RECT r = buttonRect();
-        return PtInRect( &r, p ) != FALSE;
-    }
-
-    // The menu to choose what each place shows, and the reference lap
-    virtual void onButton( bool down )
-    {
-        if( down )
-            m_buttonPressed = !panel_closedMenuWithClick();  // a click on the button also closes its menu
-        if( down || !m_buttonPressed )
-            return;
-        m_buttonPressed = false;
-
-        const std::array<Place,4> places = readPlaces();
-        const std::vector<std::string> names = team_names();
-        const std::string myName = team_myName();
-        const std::vector<DriverEntry> drivers = driverEntries( names, places, myName );
-        const bool heard = heardFromMate( names, myName );
-
-        static const char* const LABELS[4] = { "Top row", "Above my graph", "Below my graph", "Bottom row" };
-        std::vector<MenuEntry> menu;
-        for( size_t i = 0; i < places.size(); ++i )
-        {
-            MenuEntry place;
-            place.label = LABELS[i];
-            place.children.push_back( choice( "Off", PLACE_IDS[i], Place(), places[i] ) );
-            for( const DriverEntry& d : drivers )
-            {
-                MenuEntry driver;
-                driver.label = d.label;
-                for( const Graph& g : GRAPHS )
-                    driver.children.push_back( choice( g.label, PLACE_IDS[i], { g.id, d.who, d.name }, places[i] ) );
-                place.children.push_back( driver );
-            }
-            if( !team_isSetUp() || !heard )
-            {
-                MenuEntry note;
-                note.label = team_isSetUp() ? "No teammates heard from yet" : "Team sharing isn't set up on this PC";
-                place.children.push_back( note );
-            }
-            if( canLineUp( places[i], myName ) )
-            {
-                MenuEntry linedUp;
-                linedUp.label = "Lined up";
-                linedUp.command = lineUpCommandJson( PLACE_IDS[i], !places[i].linedUp );
-                linedUp.checked = places[i].linedUp;
-                linedUp.separatorBefore = true;
-                place.children.push_back( linedUp );
-            }
-            menu.push_back( place );
-        }
-        menu.push_back( referenceMenu() );
-        panel_showStackMenu( menu );
-    }
-
-    // What the config says. Invalid places are off.
-    static std::array<Place,4> readPlaces()
-    {
-        std::array<Place,4> places;
-        for( size_t i = 0; i < places.size(); ++i )
-            places[i] = placeFromConfig( g_cfg.getStringMap( std::string( "Place_" ) + PLACE_IDS[i] ) );
-        return places;
+        const Layout layout = readLayout();
+        const Stack* stack = findStack( layout, m_stackId );
+        return stack && std::any_of( stack->panels.begin(), stack->panels.end(), []( const Panel& p ) { return p.show.who == "mate"; } );
     }
 
 protected:
-
-    // Lower left corner of the main row. From the same places as onUpdate().
-    RECT buttonRect() const
-    {
-        int above, below;
-        countRows( m_places, above, below );
-        const RowRect row = stackRow( { 0, 0, m_width, m_height }, above, below );
-        const LONG bottom = row.y + row.h - 5;
-        return { 5, bottom - 28, 33, bottom };
-    }
-
-    static MenuEntry choice( const std::string& label, const char* id, const Place& p, const Place& current )
-    {
-        MenuEntry e;
-        e.label = label;
-        e.command = placeCommandJson( id, p );
-        e.checked = p == current;
-        e.radio = true;
-        return e;
-    }
 
     // Which lap is the reference
     static MenuEntry referenceMenu()
@@ -185,7 +110,34 @@ protected:
 
     virtual void getStack( int& above, int& below ) const
     {
-        countRows( readPlaces(), above, below );
+        const Layout layout = readLayout();
+        if( const Stack* stack = findStack( layout, m_stackId ) )
+        {
+            above = stack->above();
+            below = stack->below();
+        }
+        // else the stack is gone and this overlay will be too: it stays as it was
+    }
+
+    virtual OverlayPlacement readPlacement()
+    {
+        const Layout layout = readLayout();
+        if( const Stack* stack = findStack( layout, m_stackId ) )
+            m_placement = { stack->row, stack->vr };
+        return m_placement;
+    }
+
+    virtual void writePlacement( const OverlayPlacement& p )
+    {
+        Layout layout = readLayout();
+        for( Stack& stack : layout.stacks )
+        {
+            if( stack.id != m_stackId )
+                continue;
+            stack.row = p.row;
+            stack.vr = p.vr;
+            writeLayout( layout );
+        }
     }
 
     // What this row shows, for teammates after a network icon (three linked nodes), so it can't be mistaken
@@ -239,14 +191,11 @@ protected:
     float4 COLOR_BRAKE_FILL = float4(0.93f, 0.03f, 0.13f, 0.3f); // Red fill
     float4 COLOR_STEERING = float4(1.0f, 1.0f, 1.0f, 0.6f);      // White
 
-    virtual float2 getDefaultSize()
-    {
-        return float2(800, 400);  // Wide and tall for clear visibility
-    }
-
+    // Only the first stack: there is one VR panel
     virtual bool canShowInVr() const
     {
-        return true;
+        const Layout layout = readLayout();
+        return !layout.stacks.empty() && layout.stacks[0].id == m_stackId;
     }
 
     virtual void onConfigChanged()
@@ -256,17 +205,22 @@ protected:
 
         // Enough samples to span the window width at the current spacing
         const int n = std::max(2, (int)ceilf(float(m_width - 1) / m_scrollSpeed) + 1);
-        resizeHistory(m_trace, n);
 
-        const std::array<Place, 4> places = readPlaces();
-        for (size_t i = 0; i < places.size(); ++i)
+        // Panels that stay keep their curves, wherever they are in the stack now
+        const Layout layout = readLayout();
+        const Stack* stack = findStack(layout, m_stackId);
+        const std::vector<Panel> panels = stack ? stack->panels : std::vector<Panel>();
+        std::map<int, Trace> traces;
+        for (const Panel& p : panels)
         {
-            if (!(places[i] == m_places[i]))
-                m_placeTraces[i] = Trace();  // never an old curve under a new label
-            if (!places[i].graph.empty())
-                resizeHistory(m_placeTraces[i], n);
+            const bool same = std::any_of(m_panels.begin(), m_panels.end(), [&](const Panel& old) { return old.id == p.id && old.show == p.show; });
+            Trace& t = traces[p.id];
+            if (same)  // never an old curve under a new label
+                t = std::move(m_traces[p.id]);
+            resizeHistory(t, n);
         }
-        m_places = places;
+        m_traces.swap(traces);
+        m_panels = panels;
     }
 
 public:
@@ -320,11 +274,12 @@ protected:
 
     virtual void onUpdate()
     {
-        // From the places read in onConfigChanged(): a frame drawn while the window is being resized for a
+        // From the panels read in onConfigChanged(): a frame drawn while the window is being resized for a
         // new number of rows still shows the old ones, squeezed or stretched
-        int above, below;
-        countRows(m_places, above, below);
-        const int rowH = stackRow({ 0, 0, m_width, m_height }, above, below).h;
+        if (m_panels.empty())
+            return;
+        const int rows = (int)m_panels.size();
+        const int rowH = stackRow({ 0, 0, m_width, m_height }, 0, rows - 1).h;
 
         if (!m_textFormat)
             HRCHECK(m_dwriteFactory->CreateTextFormat(L"Consolas", NULL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL,
@@ -336,38 +291,14 @@ protected:
         const bool onTrack = localRowData(mine);
         const LapPos spot = onTrack ? team_myLapPos() : LapPos();
         const SlipGeom geom = readSlipGeom(m_name);  // can be tuned per car for accuracy
-        drawRow(m_trace, onTrack, mine.slip, geom, above * rowH, rowH, "", false);
-
-        int row = 0;
-        for (size_t i = 0; i < m_places.size(); ++i)
-        {
-            if (i == 2)
-                row++;  // the main row
-            if (!m_places[i].graph.empty())
-                drawPlace(m_places[i], m_placeTraces[i], onTrack, mine, geom, spot, rowH * row++, rowH);
-        }
+        for (int i = 0; i < rows; ++i)
+            drawPanel(m_panels[i].show, m_traces[m_panels[i].id], onTrack, mine, geom, spot, i * rowH, rowH);
 
         m_brush->SetColor(g_cfg.getFloat4(m_name, "centerline_col", COLOR_CENTERLINE));
-        for (int i = 1; i <= above + below; ++i)
+        for (int i = 1; i < rows; ++i)
             m_renderTarget->DrawLine(float2(0, i * rowH + 0.5f), float2((float)m_width, i * rowH + 0.5f), m_brush.Get(), 1.0f);
 
-        drawButton();
-
         m_renderTarget->EndDraw();
-    }
-
-    // Three lines, faint until the mouse is over them
-    void drawButton()
-    {
-        POINT mouse = {};
-        const bool hover = GetCursorPos(&mouse) && ScreenToClient(m_hwnd, &mouse) && isButton(mouse.x, mouse.y);
-        m_brush->SetColor(float4(1, 1, 1, hover ? 0.9f : 0.35f));
-        const RECT r = buttonRect();
-        for (int i = 0; i < 3; ++i)
-        {
-            const float y = r.top + 8.0f + i * 6.0f;
-            m_renderTarget->DrawLine(float2(r.left + 6.0f, y), float2(r.right - 6.0f, y), m_brush.Get(), 2.0f);
-        }
     }
 
     // Why a row doesn't show what its driver did at the user's spot
@@ -381,7 +312,7 @@ protected:
     }
 
     // `data`, `geom` and `spot` are the user's own
-    void drawPlace(const Place& p, Trace& t, bool live, RowData data, SlipGeom geom, const LapPos& spot, int top, int height)
+    void drawPanel(const Place& p, Trace& t, bool live, RowData data, SlipGeom geom, const LapPos& spot, int top, int height)
     {
         const bool mate = p.who == "mate";
         RowSource source = RowSource::Live;
@@ -557,7 +488,7 @@ protected:
     }
 
     // Adds a sample to the trace and draws the row. Without live data that is a neutral (0 degree) sample,
-    // or made-up driving while the overlay is being placed. An empty label means the main row.
+    // or made-up driving while the overlay is being placed.
     void drawRow(Trace& t, bool live, SlipInputs in, SlipGeom geom, int top, int height, const std::string& label, bool network)
     {
         const float w = (float)m_width;
@@ -742,8 +673,7 @@ protected:
         m_brush->SetColor(g_cfg.getFloat4(m_name, "rear_slip_col", COLOR_REAR_SLIP));
         m_renderTarget->DrawGeometry(rearPath.Get(), m_brush.Get(), thickness);
 
-        const float headerHeight = label.empty() ? 0.0f
-            : drawRowHeader(m_textFormat.Get(), label, live ? 0.9f : 0.4f, network);
+        const float headerHeight = drawRowHeader(m_textFormat.Get(), label, live ? 0.9f : 0.4f, network);
 
         // Draw labels and values (compact upper left corner).
         // Not the old "show_current_values" key: existing config.json files have its former default (true) saved.
@@ -810,12 +740,12 @@ protected:
 
 protected:
 
-    Trace m_trace; // The main row's
-    std::array<Place, 4> m_places; // As of onConfigChanged()
-    std::array<Trace, 4> m_placeTraces;
+    const int m_stackId; // Stack::id
+    OverlayPlacement m_placement; // The last known
+    std::vector<Panel> m_panels; // As of onConfigChanged()
+    std::map<int, Trace> m_traces; // By Panel::id
     Microsoft::WRL::ComPtr<IDWriteTextFormat> m_textFormat;
     float m_scrollSpeed = DEFAULT_SCROLL_SPEED; // Pixels per frame
-    bool m_buttonPressed = false;
 
     // Create filled geometry for understeer (red) or oversteer (green)
     void createBalanceFillPath(const Trace& t,

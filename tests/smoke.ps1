@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'places', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'import')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'import')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -18,7 +18,6 @@ $Port   = 9333
 $Laps   = Join-Path $RunDir 'laps'  # for every config used with FakeSim, or its laps would go to the real folder
 $LapsSetting = '"laps_folder":' + (ConvertTo-Json $Laps)
 $Mine   = 'OverlaySlipAngleFrontRear'
-$Places4 = 'above2', 'above1', 'below1', 'below2'
 $script:started = @()
 
 function Log([string]$text) { Add-Content -Path (Join-Path $RunDir 'log.txt') -Value $text -Encoding UTF8 }
@@ -98,26 +97,36 @@ public static class Win
         Array.Copy(px, i * n, row, 0, n);
         return row;
     }
-    public static int[] Capture(IntPtr h)
+    static Bitmap Print(IntPtr h)
+    {
+        RECT r;
+        GetWindowRect(h, out r);
+        var b = new Bitmap(r.r - r.l, r.b - r.t);
+        using (var g = Graphics.FromImage(b))
+        {
+            IntPtr dc = g.GetHdc();
+            bool ok = PrintWindow(h, dc, 2);  // PW_RENDERFULLCONTENT
+            g.ReleaseHdc(dc);
+            if (!ok) throw new Exception("PrintWindow failed");
+        }
+        return b;
+    }
+    static int[] Pixels(Bitmap b)
+    {
+        var px = new int[b.Width * b.Height];
+        for (int y = 0; y < b.Height; y++) for (int x = 0; x < b.Width; x++) px[y * b.Width + x] = b.GetPixel(x, y).ToArgb();
+        return px;
+    }
+    public static int[] Capture(IntPtr h) { return CaptureBoth(h, h, false)[0]; }
+    // Two windows at almost the same time: reading the pixels is the slow part, and comes after both
+    public static int[][] CaptureBoth(IntPtr a, IntPtr b) { return CaptureBoth(a, b, true); }
+    static int[][] CaptureBoth(IntPtr a, IntPtr b, bool both)
     {
         IntPtr old = SetThreadDpiAwarenessContext((IntPtr)(-1));
         try
         {
-            RECT r;
-            GetWindowRect(h, out r);
-            using (var b = new Bitmap(r.r - r.l, r.b - r.t))
-            {
-                using (var g = Graphics.FromImage(b))
-                {
-                    IntPtr dc = g.GetHdc();
-                    bool ok = PrintWindow(h, dc, 2);  // PW_RENDERFULLCONTENT
-                    g.ReleaseHdc(dc);
-                    if (!ok) throw new Exception("PrintWindow failed");
-                }
-                var px = new int[b.Width * b.Height];
-                for (int y = 0; y < b.Height; y++) for (int x = 0; x < b.Width; x++) px[y * b.Width + x] = b.GetPixel(x, y).ToArgb();
-                return px;
-            }
+            using (Bitmap first = Print(a), second = both ? Print(b) : null)
+                return new int[][] { Pixels(first), both ? Pixels(second) : null };
         }
         finally { SetThreadDpiAwarenessContext(old); }
     }
@@ -128,16 +137,17 @@ public static class Win
         foreach (int p in px) { int r = p >> 16 & 255, b = p & 255; if (front ? r > 150 && b < 80 : b > 150 && r < 100) n++; }
         return n;
     }
-    // Center column of the stretch where a trace is at the very top, above the row's header (y 5 to 33).
-    // -1 unless all of it is in the row. Red is the brake graph, blue the rear slip.
+    // Center column of the newest stretch where a trace is at the very top, above the row's header (y 5 to 33).
+    // -1 unless all of it is in the row. Red is the brake graph, blue the rear slip. A row can show more than
+    // one lap: over Remote Desktop, for example, there are only about 32 frames per second.
     public static int TopCenter(int[] px, int width, bool red)
     {
         int first = -1, last = -1;
-        for (int y = 0; y < 4; y++)
-            for (int x = 0; x < width; x++)
+        for (int x = width - 1; x >= 0 && (first < 0 || first - x < 20); x--)
+            for (int y = 0; y < 4; y++)
             {
                 int p = px[y * width + x], r = p >> 16 & 255, b = p & 255;
-                if (red ? r > 150 && b < 80 : b > 150 && r < 100) { if (first < 0 || x < first) first = x; last = Math.Max(last, x); }
+                if (red ? r > 150 && b < 80 : b > 150 && r < 100) { first = x; if (last < 0) last = x; }
             }
         return first < 3 || last > width - 4 ? -1 : (first + last) / 2;
     }
@@ -229,6 +239,12 @@ public static class Win
     {
         keybd_event(0x1B, 0, 0, UIntPtr.Zero);
         keybd_event(0x1B, 0, 2, UIntPtr.Zero);
+    }
+    // The real keys, with ctrl and shift held down
+    public static void PressCtrlShift(byte vk)
+    {
+        foreach (byte key in new byte[] { 0x11, 0x10, vk }) keybd_event(key, 0, 0, UIntPtr.Zero);
+        foreach (byte key in new byte[] { vk, 0x10, 0x11 }) keybd_event(key, 0, 2, UIntPtr.Zero);
     }
     // As if the hotkey was pressed, without pressing keys that another program might take
     public static void PostHotkey(IntPtr anyWindowOfThread, int id)
@@ -669,10 +685,104 @@ function Switch-Move([string]$label) {
     Wait-Text 'move' $label 3
 }
 
+# ---- The layout --------------------------------------------------------------------------------
+
+# A stack for the settings. rect: "x y width height" of its anchor row. A panel is "graph who name", with
+# " (live)" after it if it isn't lined up. Their ids are 11, 12... in stack 1, 21, 22... in stack 2.
+function New-Stack([int]$id, [string]$rect, [string[]]$panels, [int]$top = 0) {
+    $x, $y, $w, $h = $rect -split ' ' | ForEach-Object { [int]$_ }
+    $next = 10 * $id
+    $list = foreach ($text in $panels) {
+        $next++
+        $graph, $who, $name = ($text -replace ' \(live\)$') -split ' ', 3
+        $panel = @{ id = $next; graph = $graph; who = $who }
+        if ($name) { $panel.name = $name }
+        if ($text -like '* (live)') { $panel.lined_up = 'off' }
+        $panel
+    }
+    return @{ id = $id; x = $x; y = $y; w = $w; h = $h; top = $top; panels = @($list) }
+}
+
+function Get-LayoutJson([object[]]$stacks) { return ConvertTo-Json -InputObject @{ stacks = @($stacks) } -Depth 8 -Compress }
+
+# Replaces the layout in the settings
+function Set-Layout([object[]]$stacks) {
+    $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+    $c.PSObject.Properties.Remove('Layout')
+    $c | Add-Member Layout (Get-LayoutJson $stacks | ConvertFrom-Json)
+    Write-Config ($c | ConvertTo-Json -Depth 32)
+}
+
+# The saved panels as in New-Stack, | between them and / between stacks. Null while the file is being written.
+function Get-Layout {
+    try {
+        $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+        if (-not $c) { return $null }
+        $stacks = foreach ($s in $c.Layout.stacks) {
+            @($s.panels | ForEach-Object { "$($_.graph) $($_.who) $($_.name)".Trim() + $(if ($_.lined_up -ceq 'off') { ' (live)' }) }) -join '|'
+        }
+        return @($stacks) -join '/'
+    } catch { return $null }
+}
+
+function Get-Stack([int]$id) { return Get-Setting 'Layout' 'stacks' | ForEach-Object { $_ } | Where-Object { $_.id -eq $id } }
+
+# Everything that is saved about a stack, to see that it stays the same
+function Get-StackText([int]$id) { return Get-Stack $id | ConvertTo-Json -Depth 8 -Compress }
+
+function Get-SavedRect([int]$id) { $s = Get-Stack $id; return "$($s.x) $($s.y) $($s.w) $($s.h)" }
+
+# The visible overlays' "x y width height"
+function Get-Rects($p) { return @(Get-VisibleOverlays $p | ForEach-Object { "$([Win]::Rect($_))" } | Sort-Object) }
+
+# These overlays and no others, in any order
+function Wait-Rects($p, [string[]]$want, [string]$text) {
+    $sorted = @($want | Sort-Object) -join '; '
+    Wait-Until { (@(Get-Rects $p) -join '; ') -ceq $sorted } 5 "$text ($sorted)"
+}
+
+function Get-Overlay($p, [string]$rect) {
+    $hwnd = Get-VisibleOverlays $p | Where-Object { "$([Win]::Rect($_))" -ceq $rect } | Select-Object -First 1
+    if (-not $hwnd) { throw "no overlay at $rect, only at $((Get-Rects $p) -join '; ')" }
+    return $hwnd
+}
+
+# Which of an overlay's rows, from top to bottom, change within half a second
+function Get-MovingRows($hwnd, [int]$rows) {
+    $a = [Win]::Capture($hwnd)
+    Start-Sleep -Milliseconds 500
+    $b = [Win]::Capture($hwnd)
+    return "$(0..($rows - 1) | Where-Object { [Win]::CountDifferent([Win]::Row($a, $rows, $_), [Win]::Row($b, $rows, $_)) -gt 0 })"
+}
+
+function Click-Control([string]$id) { [void](Invoke-Page "document.getElementById('$id').click()") }
+
+function Test-Disabled([string]$id) { return Invoke-Page "document.getElementById('$id').disabled" }
+
+# What the page shows, as "driver=graph", with | and / as in Get-Layout
+function Get-Choices {
+    return Invoke-Page "[...document.querySelectorAll('.stack')].map(s => [...s.querySelectorAll('.panel')].map(r => [...r.querySelectorAll('select')].map(e => e.selectedOptions[0].textContent).join('=')).join('|')).join('/')"
+}
+
+# Lined up in each panel, or - where it isn't offered
+function Get-LinedUp {
+    return Invoke-Page "[...document.querySelectorAll('.lineup')].map(l => l.hidden ? '-' : l.firstChild.checked).join('|')"
+}
+
+# Everyone the first panel can show
+function Get-Drivers { return Invoke-Page "[...document.querySelector('.panel select').options].map(o => o.textContent).join('|')" }
+
+# As a user does: picks the option with this text
+function Set-Choice([string]$id, [string]$text) {
+    $js = "(() => { const e = document.getElementById('$id'); e.selectedIndex = [...e.options].findIndex(o => o.textContent === $(ConvertTo-Json $text)); e.dispatchEvent(new Event('change')); })()"
+    [void](Invoke-Page $js)
+}
+
 # ---- Cases -------------------------------------------------------------------------------------
 
 function Test-Toggles {
-    Write-Config "{`"$Mine`":{`"enabled`":true}}"
+    $one = '600 400 200 120'; $two = '100 100 220 100'
+    Write-Config "{`"General`":{$LapsSetting},`"$Mine`":{`"enabled`":true},`"Layout`":$(Get-LayoutJson (New-Stack 1 $one 'slip me'), (New-Stack 2 $two 'speed me'))}"
     $p = Start-App
     Wait-Page
     $script:flip = [bool]$ForceFail
@@ -704,6 +814,22 @@ function Test-Toggles {
     Write-Config ($c | ConvertTo-Json -Depth 32)
     Wait-Until { (Get-Switch $Mine) -eq $want } 5 'a repaired config.json is loaded'
 
+    # The switch and the real hotkey act on every stack
+    $sim = New-Object FakeSim
+    try {
+        if ($want -eq $false) { Click-Control 'mine' }
+        Wait-Rects $p @($one, $two) 'on track both stacks show'
+        foreach ($how in 'the switch', 'the hotkey') {
+            foreach ($rects in @(), @($one, $two)) {
+                if ($how -eq 'the switch') { Click-Control 'mine' } else { [Win]::PressCtrlShift(0x53) }  # ctrl-shift-s
+                Wait-Rects $p $rects "$how $(if ($rects) { 'brings both back in place' } else { 'hides both' })"
+                Wait-Until { (Get-Enabled $Mine) -eq [bool]$rects } 3 'and saves it'
+                Start-Sleep -Milliseconds 500  # the save reloads the settings
+            }
+        }
+    }
+    finally { $sim.Dispose() }
+
     $files = @(Get-ChildItem $Work -Recurse -Force | ForEach-Object { $_.Name })
     Assert ("$files" -eq 'config.json') "only config.json is in the settings folder ($files)"
     Exit-App $p
@@ -728,10 +854,10 @@ function Test-Status {
         Exit-App $p
 
         # Without a name of my own the app uses the iRacing name, and remembers it
-        Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port),$LapsSetting}}"
+        Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port),$LapsSetting},`"Layout`":$(Get-LayoutJson (New-Stack 1 '600 400 200 120' 'slip me'))}"
         $p = Start-App
         Wait-Page
-        Wait-Until { (Get-Drivers) -ceq 'Off|Me|Reference lap' } 3 'my name is unknown before the first session'
+        Wait-Until { (Get-Drivers) -ceq 'Me|Reference lap' } 3 'my name is unknown before the first session'
         $sim = New-Object FakeSim
         Wait-Until { (Get-Setting 'General' 'iracing_name') -ceq 'Smoke Driver' } 5 'the iRacing name is saved'
         Assert (-not (Get-Setting 'General' 'team_name')) 'and not as a name I chose'
@@ -739,14 +865,14 @@ function Test-Status {
         Exit-App $p
         $p = Start-App
         Wait-Page
-        Wait-Until { (Get-Drivers) -ceq 'Off|Me|My relayed data|Reference lap' } 5 'my name is known without iRacing after a restart'
+        Wait-Until { (Get-Drivers) -ceq 'Me|My relayed data|Reference lap' } 5 'my name is known without iRacing after a restart'
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
 function Test-Window {
-    Write-Config "{`"$Mine`":{`"enabled`":true}}"
+    Write-Config "{`"$Mine`":{`"enabled`":true},`"Layout`":$(Get-LayoutJson (New-Stack 1 '600 400 200 120' 'slip me'))}"
     $before = Get-Date
     $p = Start-App
     Wait-Until { Test-PanelVisible $p } 10 'the window appears'
@@ -919,19 +1045,20 @@ function Test-Settings {
 }
 
 function Test-Move {
-    # One overlay window with two rows: mine on top, the teammate's below it
-    Write-Config "{`"$Mine`":{`"enabled`":true},`"Place_below1`":{`"graph`":`"slip`",`"who`":`"mate`",`"name`":`"Bert`"}}"
+    # Mine above a teammate's, with the anchor on mine, and another stack
+    Write-Config "{`"$Mine`":{`"enabled`":true},`"Layout`":$(Get-LayoutJson (New-Stack 1 '200 300 800 200' 'slip me', 'slip mate Bert'), (New-Stack 2 '1100 300 300 150' 'brake me'))}"
     $p = Start-App
     Wait-Page
     $script:flip = [bool]$ForceFail
     Assert ((Get-VisibleOverlays $p).Count -eq 0) 'no overlay is showing'
     Switch-Move 'Done moving'
     Wait-Text 'moveHint' 'Drag an overlay to move it. Drag its bottom-right corner to resize it.' 2
-    Wait-Until { (Get-VisibleOverlays $p).Count -eq 1 } 3 'the overlay appears'
-    Assert ((Invoke-Page 'document.documentElement.scrollHeight <= innerHeight') -eq $true) 'the page fits the window'
+    Wait-Rects $p '200 300 800 400', '1100 300 300 150' 'both stacks appear'
+    $fit = Invoke-Page 'document.documentElement.scrollHeight + " of " + innerHeight'
+    Assert ((Invoke-Page 'document.documentElement.scrollHeight <= innerHeight') -eq $true) "the page fits the window ($fit)"
 
     Start-Sleep -Seconds 4  # let the traces grow
-    $hwnd = (Get-VisibleOverlays $p)[0]
+    $hwnd = Get-Overlay $p '200 300 800 400'
     $a = [Win]::Capture($hwnd)
     Start-Sleep -Milliseconds 700
     $b = [Win]::Capture($hwnd)
@@ -942,189 +1069,190 @@ function Test-Move {
         Assert ($diff -gt 50) "row $i is moving ($diff pixels changed)"
     }
 
-    Assert ([Win]::Place($hwnd, 210, 130, 620, 310)) 'the overlay is moved and resized'
-    Wait-Until { (Get-Setting $Mine 'window_pos_x') -eq 210 -and (Get-Setting $Mine 'window_pos_y') -eq 130 -and
-                 (Get-Setting $Mine 'window_size_x') -eq 620 -and (Get-Setting $Mine 'window_size_y') -eq 155 } 3 'the place of my row is saved'
+    # Both saved in full, so that a later difference is a change
+    Assert ([Win]::Place($hwnd, 200, 300, 802, 400)) 'the first stack is resized a little'
+    Wait-Until { (Get-SavedRect 1) -eq '200 300 802 200' } 3 'which saves it'
+    Start-Sleep -Milliseconds 1000
+    $other = Get-StackText 2
+    Assert ([Win]::Place($hwnd, 210, 130, 620, 310)) 'it is moved and resized'
+    Wait-Until { (Get-SavedRect 1) -eq '210 130 620 155' } 3 'the place of its anchor row is saved'
     Start-Sleep -Milliseconds 1000  # the save reloads the settings
     Assert ([Win]::IsWindowVisible($hwnd)) 'it stays visible after the reload'
+    Assert ((Get-StackText 2) -ceq $other) "nothing else about the layout changed ($other)"
+    Wait-Rects $p '210 130 620 310', '1100 300 300 150' 'the other stack stayed'
+
+    $first = Get-StackText 1
+    Assert ([Win]::Place((Get-Overlay $p '1100 300 300 150'), 900, 500, 320, 170)) 'the other stack is moved and resized'
+    Wait-Until { (Get-SavedRect 2) -eq '900 500 320 170' } 3 'and saved'
+    Start-Sleep -Milliseconds 1000
+    Assert ((Get-StackText 1) -ceq $first) 'without changing the first'
+    Assert ($null -eq (Get-Setting $Mine 'window_pos_x')) 'and no place is saved outside the layout'
 
     # The switch still works in this mode
-    [void](Invoke-Page "document.getElementById('mine').click()")
-    Wait-Until { (Get-VisibleOverlays $p).Count -eq 0 } 3 'switching the overlay off hides it'
-    [void](Invoke-Page "document.getElementById('mine').click()")
-    Wait-Rect $p '210 130 620 310' 'and on shows it again in the same place'
+    Click-Control 'mine'
+    Wait-Until { (Get-VisibleOverlays $p).Count -eq 0 } 3 'switching the panels off hides them'
+    Click-Control 'mine'
+    Wait-Rects $p '210 130 620 310', '900 500 320 170' 'and on shows them again in the same places'
 
     Switch-Move 'Move & resize'
-    Wait-Until { [Win]::Find($p.Id, 'overlay').Count -eq 0 } 3 'the overlay is gone'
+    Wait-Until { [Win]::Find($p.Id, 'overlay').Count -eq 0 } 3 'the overlays are gone'
     Exit-App $p
 }
 
-# place id -> graph, who, name and, if not lined up, 'off'. The other places are off.
-function Set-Places([hashtable]$places) {
-    $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
-    foreach ($id in $Places4) { $c.PSObject.Properties.Remove("Place_$id") }
-    foreach ($id in $places.Keys) {
-        $graph, $who, $name, $linedUp = $places[$id]
-        $section = @{ graph = $graph; who = $who; name = $name }
-        if ($linedUp) { $section.lined_up = $linedUp }
-        $c | Add-Member "Place_$id" $section
-    }
-    Write-Config ($c | ConvertTo-Json -Depth 32)
-}
-
-# The saved places as "graph who name", from top to bottom. Null while the file is being written.
-function Get-Places {
-    try {
-        $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
-        if (-not $c) { return $null }
-        return ($Places4 | ForEach-Object { $p = $c."Place_$_"; "$($p.graph) $($p.who) $($p.name)".Trim() }) -join '|'
-    } catch { return $null }
-}
-
-function Wait-Rect($p, [string]$want, [string]$what) {
-    Wait-Until { $o = Get-VisibleOverlays $p; $o.Count -eq 1 -and "$([Win]::Rect($o[0]))" -eq $want } 5 "$what ($want)"
-}
-
-# Which rows, from top to bottom, change within half a second
-function Get-MovingRows($p, [int]$rows = 3) {
-    $hwnd = (Get-VisibleOverlays $p)[0]
-    $a = [Win]::Capture($hwnd)
-    Start-Sleep -Milliseconds 500
-    $b = [Win]::Capture($hwnd)
-    return "$(0..($rows - 1) | Where-Object { [Win]::CountDifferent([Win]::Row($a, $rows, $_), [Win]::Row($b, $rows, $_)) -gt 0 })"
-}
-
-function Test-Places {
+function Test-Stacks {
     $relay = New-Object FakeRelay
     $sim = $null
+    $a = "Zo$([char]0xEB)"; $b = 'Bert'
+    function Get-Rate {
+        $before = $relay.Received
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        Start-Sleep -Seconds 3
+        return [Math]::Round(($relay.Received - $before) / $clock.Elapsed.TotalSeconds, 1)
+    }
     try {
-        # Small and fast, so a row's history fills in about half a second. Sections of the wrong type are ignored.
+        # No settings at all. The simulated car has no position, so no laps are written to the real folder.
+        $sim = New-Object FakeSim
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        $script:flip = [bool]$ForceFail
+        Start-Sleep -Milliseconds 500
+        Assert ((Get-VisibleOverlays $p).Count -eq 0) 'without settings nothing is on screen on track'
+        Wait-Text 'noPanels' 'Nothing is on screen yet. Add your first panel.' 1
+        Wait-Text 'addStack' 'Add a panel' 1
+
+        # Small and fast, so a row's history fills in about half a second
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1],"window_pos_x":600,"window_pos_y":400,"window_size_x":200,"window_size_y":120},
- "StackedTeammates":[1],"Place_above1":[1]}
+ "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1]}}
 "@
-        $a = "Zo$([char]0xEB)"; $b = 'Bert'
         $relay.Drive($a, 0)
         $relay.Drive($b, 0)
-        $p = Start-App
-        Wait-Page
-        $script:flip = [bool]$ForceFail
-        Assert ((Get-VisibleOverlays $p).Count -eq 0) 'no overlay is showing without iRacing'
-        $sim = New-Object FakeSim
-        Wait-Rect $p '600 400 200 120' 'on track the overlay appears, one row at the saved place'
-        $sim.SetOnTrack($false)
-        Wait-Until { (Get-VisibleOverlays $p).Count -eq 0 } 5 'with every place off, leaving the track hides it'
-        $sim.SetOnTrack($true)
-        Wait-Rect $p '600 400 200 120' 'back on track it returns'
+        Wait-Until { (Get-Text 'teammate') -like '* is driving now' } 5 'the settings are loaded'
 
-        Set-Places @{ above2 = 'fuel', 'mate', $a; above1 = 'slip', 'mate', $a; below1 = 'slip', 'mate', $b; below2 = 'slip', 'left', $b }
-        Wait-Rect $p '600 280 200 360' 'one above and one below make three rows, and invalid places none'
+        Click-Control 'addStack'
+        Wait-Text 'move' 'Done moving' 3
+        Wait-Until { (Get-Layout) -ceq 'slip me' } 3 'the first panel is my slip angle'
+        Wait-Rects $p (Get-SavedRect 1) 'it appears where it is saved'
+        Assert ((Get-Text 'noPanels') -ceq '') 'and the hint is gone'
+        [void][Win]::Place((Get-VisibleOverlays $p)[0], 600, 400, 200, 120)
+        Wait-Until { (Get-SavedRect 1) -eq '600 400 200 120' } 3 'it can be moved at once'
+        Start-Sleep -Milliseconds 500
 
+        Click-Control 'addAbove-1'
+        Wait-Rects $p '600 280 200 240' 'a panel above leaves the first where it was'
+        Click-Control 'addBelow-1'
+        Wait-Rects $p '600 280 200 360' 'and so does one below'
+        Wait-Until { (Get-Layout) -ceq 'slip me|slip me|slip me' } 3 'all three are saved'
+        Assert ((Get-SavedRect 1) -eq '600 400 200 120') 'the saved place is still that of the first panel'
+        Wait-Until { (Get-Choices) -ceq 'Me=Slip angle|Me=Slip angle|Me=Slip angle' } 3 'the window shows them'
+        Set-Choice 'driver-2' $a
+        Wait-Until { (Get-Layout) -ceq "slip mate $a|slip me|slip me" } 3 'the top one is for a teammate'
+        Set-Choice 'driver-3' $b
+        Wait-Until { (Get-Layout) -ceq "slip mate $a|slip me|slip mate $b" } 3 'the bottom one for another'
+        Switch-Move 'Move & resize'
+
+        $rect = '600 280 200 360'
         Start-Sleep -Milliseconds 1500  # let the histories fill
-        $px = [Win]::Capture((Get-VisibleOverlays $p)[0])
+        $px = [Win]::Capture((Get-Overlay $p $rect))
         foreach ($i in 0..2) {
             $row = [Win]::Row($px, 3, $i)
             Assert ([Win]::CountTrace($row, $true) -gt 50 -and [Win]::CountTrace($row, $false) -gt 50) "row $i draws both traces"
+            Assert ([Win]::CountText($row, 200, 8, 32) -gt 50) "and has a name"
         }
-        Assert ((Get-MovingRows $p) -eq '') 'with steady data nothing moves'
+        Assert ((Get-MovingRows (Get-Overlay $p $rect) 3) -eq '') 'with steady data nothing moves'
         $relay.Drive($a, 2)
-        Start-Sleep -Milliseconds 1500
-        Assert ((Get-MovingRows $p) -eq '0') "only the top row follows the first teammate's data"
+        Start-Sleep -Milliseconds 1200
+        Assert ((Get-MovingRows (Get-Overlay $p $rect) 3) -eq '0') "only the top row follows the first teammate's data"
         $relay.Drive($a, 0)
         $relay.Drive($b, 2)
-        Start-Sleep -Milliseconds 1500
-        Assert ((Get-MovingRows $p) -eq '2') "only the bottom row follows the second teammate's data"
+        Start-Sleep -Milliseconds 1200
+        Assert ((Get-MovingRows (Get-Overlay $p $rect) 3) -eq '2') "only the bottom row follows the second teammate's data"
 
-        $sim.SetOnTrack($false)
-        Wait-Text 'status' 'iRacing connected' 3
-        Wait-Text 'statusDetail' 'Your overlay is showing so you can watch your teammates' 1
-        Start-Sleep -Milliseconds 1500
-        Assert ((Get-MovingRows $p) -eq '2') 'off track the overlay stays and still follows the teammate'
-        $row = [Win]::Row([Win]::Capture((Get-VisibleOverlays $p)[0]), 3, 1)
-        $flat = [Win]::CountTrace($row, $false)
-        Assert ($flat -gt 50 -and [Win]::CountDifferent([Win]::Row($px, 3, 1), $row) -gt 50) 'my own row is flat'
-        $relay.Stop($b)
-        Start-Sleep -Milliseconds 2500
-        Assert ((Get-MovingRows $p) -eq '') 'a teammate who stops sending goes flat'
-        Wait-Rect $p '600 280 200 360' 'and keeps the row'
-
-        Switch-Move 'Done moving'
-        Start-Sleep -Seconds 1
-        Assert ((Get-MovingRows $p) -eq '1 2') 'in Move & resize the rows without data show moving samples'
-        Assert ([Win]::Place((Get-VisibleOverlays $p)[0], 500, 200, 240, 450)) 'the window is moved and resized'
-        Wait-Until { (Get-Setting $Mine 'window_size_y') -eq 150 } 3 'the saved height is one row'
-        Assert ("$(Get-Setting $Mine 'window_pos_x') $(Get-Setting $Mine 'window_pos_y') $(Get-Setting $Mine 'window_size_x')" -eq '500 350 240') 'the saved place is my row'
-        Start-Sleep -Milliseconds 1000  # the save reloads the settings
-        Wait-Rect $p '500 200 240 450' 'the window stays as it was'
-        Assert ((Get-Setting $Mine 'window_size_y') -eq 150) 'and the saved height too'
+        # A second stack
+        $first = Get-StackText 1
+        Click-Control 'addStack'
+        Wait-Text 'move' 'Done moving' 3
+        Wait-Until { (Get-VisibleOverlays $p).Count -eq 2 } 3 'a panel somewhere else gets its own window'
+        Wait-Rects $p $rect, (Get-SavedRect 2) 'and the first stack stays'
+        $x, $y, $w, $h = (Get-SavedRect 2) -split ' ' | ForEach-Object { [int]$_ }
+        Assert ($x + $w -le 600 -or $x -ge 800 -or $y + $h -le 280 -or $y -ge 640) "they don't overlap ($x $y $w $h)"
+        [void][Win]::Place((Get-Overlay $p "$x $y $w $h"), 900, 300, 220, 100)
+        Wait-Until { (Get-SavedRect 2) -eq '900 300 220 100' } 3 'it is dragged on its own'
+        Start-Sleep -Milliseconds 500
+        Wait-Rects $p $rect, '900 300 220 100' 'and the first stack stays'
+        Assert ((Get-StackText 1) -ceq $first) 'with the same settings'
         Switch-Move 'Move & resize'
+
+        # Changes in the first stack don't touch the second
+        $second = Get-StackText 2
+        Click-Control 'up-3'
+        Wait-Until { (Get-Layout) -ceq "slip mate $a|slip mate $b|slip me/slip me" } 3 'a panel moves up'
+        Start-Sleep -Milliseconds 1200
+        Assert ((Get-MovingRows (Get-Overlay $p $rect) 3) -eq '1') 'also on screen'
+        Click-Control 'remove-1'
+        Wait-Rects $p '600 280 200 240', '900 300 220 100' 'removing the last panel leaves the others in place'
+        Click-Control 'remove-2'
+        Wait-Rects $p '600 400 200 120', '900 300 220 100' 'and so does removing the first'
+        Wait-Until { (Get-Layout) -ceq "slip mate $b/slip me" } 3 'both are saved'
+        Assert ((Get-StackText 2) -ceq $second) "the second stack's settings are unchanged"
+
+        # Off track
+        $sim.SetOnTrack($false)
+        Wait-Text 'statusDetail' 'Your overlay is showing so you can watch your teammates' 4
+        Wait-Rects $p '600 400 200 120' 'off track the stack with a teammate stays, the other one hides'
+        Start-Sleep -Milliseconds 1000
+        Assert ((Get-MovingRows (Get-Overlay $p '600 400 200 120') 1) -eq '0') 'and it still follows the teammate'
+        $relay.Stop($b)
+        Start-Sleep -Milliseconds 2200
+        Assert ((Get-MovingRows (Get-Overlay $p '600 400 200 120') 1) -eq '') 'a teammate who stops sending goes flat'
+        Switch-Move 'Done moving'
+        Wait-Rects $p '600 400 200 120', '900 300 220 100' 'Move & resize shows both'
+        Start-Sleep -Milliseconds 500
+        foreach ($r in '600 400 200 120', '900 300 220 100') { Assert ((Get-MovingRows (Get-Overlay $p $r) 1) -eq '0') "with moving samples ($r)" }
+        Switch-Move 'Move & resize'
+        Wait-Rects $p '600 400 200 120' 'and afterwards the second hides again'
+        $sim.SetOnTrack($true)
+        Wait-Rects $p '600 400 200 120', '900 300 220 100' 'on track both show'
+        Exit-App $p
+
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        Wait-Rects $p '600 400 200 120', '900 300 220 100' 'both are in the same places after a restart'
 
         $long = 'Maximilian von und zu Habsburg-L'  # 32 characters, the longest name there is
         $relay.Drive($long, 0)
-        Set-Places @{ above1 = 'slip', 'mate', $long; below1 = 'slip', 'mate', $b }
-        Start-Sleep -Milliseconds 1500
-        $px = [Win]::Capture((Get-VisibleOverlays $p)[0])
+        $four = '600 400 240 120', '900 400 240 120', '600 50 240 120', '900 50 240 120'
+        Set-Layout (New-Stack 1 $four[0] "slip mate $long"), (New-Stack 2 $four[1] 'slip me'), (New-Stack 3 $four[2] 'speed me'), (New-Stack 4 $four[3] 'inputs me')
+        Wait-Rects $p $four 'four stacks show'
+        Start-Sleep -Milliseconds 1000
+        $px = [Win]::Capture((Get-Overlay $p $four[0]))
         Assert ([Win]::CountText($px, 240, 8, 32) -gt 50) 'a long name is shown'
         Assert ([Win]::CountText($px, 240, 34, 110) -eq 0) 'and does not wrap over the graph'
+        $rate = Get-Rate
+        Assert ($rate -ge 16) "teammates still get my data 20 times a second with four stacks ($rate)"
 
-        $sim.SetOnTrack($true)
-        Wait-Text 'status' 'On track' 3
-
-        # My own data alone doesn't keep the overlay up
-        Set-Places @{ above2 = 'slip', 'me', '' }
-        Wait-Rect $p '500 200 240 300' 'only the top place makes one row above mine'
-        $sim.SetOnTrack($false)
-        Wait-Until { (Get-VisibleOverlays $p).Count -eq 0 } 5 'and leaving the track hides my own data'
-        $sim.SetOnTrack($true)
-        # Not in name order
-        Set-Places @{ above2 = 'slip', 'mate', $a; above1 = 'slip', 'mate', $b; below2 = 'slip', 'mate', $a }
-        Wait-Rect $p '500 50 240 600' 'two above and one below'
-        $relay.Drive($a, 2)
-        $relay.Drive($b, 0)
-        Start-Sleep -Milliseconds 1500
-        Assert ((Get-MovingRows $p 4) -eq '0 3') 'the rows are in the chosen order, and one teammate can have two'
-
-        Set-Places @{}
-        Wait-Rect $p '500 350 240 150' 'with every place off only my row is left, in the same place'
-        $sim.SetOnTrack($false)
-        Wait-Until { (Get-VisibleOverlays $p).Count -eq 0 } 5 'and leaving the track hides it again'
-        $sim.SetOnTrack($true)
-        Wait-Until { (Get-VisibleOverlays $p).Count -eq 1 } 5 'on track it shows'
-        $sim.Dispose()
-        Wait-Until { (Get-VisibleOverlays $p).Count -eq 0 } 5 'ending the session hides it'
-        Exit-App $p
-
-        # The stack of an earlier version
-        Write-Config @"
-{"General":{$LapsSetting},"$Mine":{"enabled":true,"window_pos_x":600,"window_pos_y":400,"window_size_x":200,"window_size_y":120},
- "StackedTeammates":{"Cleo":"above","Bert":"above","Austin":"above","Dora":"below","Bad":"left"}}
-"@
-        $want = 'slip mate Austin|slip mate Bert|slip mate Dora|slip mate Cleo'
-        foreach ($start in 'an old stack is carried over', 'and is still there after a restart') {
-            $sim = New-Object FakeSim
-            $p = Start-App
-            Wait-Text 'status' 'On track' 20
-            Wait-Rect $p '600 160 200 600' $start
-            Assert ((Get-Places) -ceq $want) "as places ($(Get-Places))"
-            $old = (Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json).StackedTeammates
-            Assert (@($old.PSObject.Properties).Count -eq 0) 'and the old setting is gone'
-            Exit-App $p
-            $sim.Dispose()
+        # The first stack in the list goes first: the next one takes over VR
+        foreach ($i in 1..4) {
+            Click-Control "remove-$($i)1"
+            Wait-Rects $p @($four | Select-Object -Skip $i) "removing the last panel of stack $i removes its window"
         }
+        Wait-Text 'noPanels' 'Nothing is on screen yet. Add your first panel.' 2
+        Assert ((Get-Layout) -ceq '') 'and the settings have none'
+        Assert ([Win]::Find($p.Id, 'overlay').Count -eq 0) 'no window is left'
+        Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
-# For every graph, my own row above and a teammate's below: both follow their channel and no other
+# For every graph, my own row above a teammate's: both follow their channel and no other
 function Test-Graphs {
     $relay = New-Object FakeRelay
     $sim = $null
-    function Get-SpeedLabel { return [Win]::CountText([Win]::Row([Win]::Capture((Get-VisibleOverlays $p)[0]), 2, 0), 200, 8, 32) }
+    function Get-SpeedLabel { return [Win]::CountText([Win]::Capture((Get-Overlay $p '600 280 200 120')), 200, 8, 32) }
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1],"window_pos_x":600,"window_pos_y":400,"window_size_x":200,"window_size_y":120}}
+ "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1]}}
 "@
         $sim = New-Object FakeSim
         $relay.DriveData('Bert', 'brake', 0)
@@ -1149,23 +1277,25 @@ function Test-Graphs {
             yaw      = @(, @('YawRate', 'YawRate', 0.3)), $brake
         }
         foreach ($g in $graphs.Keys) {
-            Set-Places @{ above1 = $g, 'me', ''; below1 = $g, 'mate', 'Bert' }
-            Wait-Rect $p '600 280 200 360' "$g rows"
+            Set-Layout (New-Stack 1 '600 280 200 120' "$g me", "$g mate Bert")
+            Wait-Until { (Get-Text 'noPanels') -ceq '' -and (Invoke-Page "document.getElementById('graph-11').value + document.getElementById('graph-12').value") -ceq "$g$g" } 5 "$g rows are set"
+            Wait-Rects $p '600 280 200 240' 'and shown'
+            $hwnd = Get-Overlay $p '600 280 200 240'
             $moving, $still = $graphs[$g]
             foreach ($c in $moving) {
                 $sim.Swing($c[0], $c[2]); $relay.DriveData('Bert', $c[1], $c[2])
                 Start-Sleep -Milliseconds 700
-                $rows = Get-MovingRows $p
-                Assert ($rows -match '0' -and $rows -match '2') "$g follows $($c[1]) ($rows)"
+                $rows = Get-MovingRows $hwnd 2
+                Assert ($rows -eq '0 1') "$g follows $($c[1]) ($rows)"
             }
             $sim.Swing($still[0], $still[2]); $relay.DriveData('Bert', $still[1], $still[2])
             Start-Sleep -Milliseconds 1000
-            $rows = Get-MovingRows $p
+            $rows = Get-MovingRows $hwnd 2
             Assert ($rows -eq '') "$g doesn't follow $($still[1]) ($rows)"
         }
 
-        Set-Places @{ above1 = 'speed', 'me', '' }
-        Wait-Rect $p '600 280 200 240' 'the speed row'
+        Set-Layout (New-Stack 1 '600 280 200 120' 'speed me')
+        Wait-Rects $p '600 280 200 120' 'the speed row'
         Start-Sleep -Milliseconds 500
         $mph = Get-SpeedLabel
         Assert ($mph -gt 50 -and (Get-SpeedLabel) -eq $mph) "the speed label is steady ($mph pixels)"
@@ -1173,17 +1303,18 @@ function Test-Graphs {
         Wait-Until { (Get-SpeedLabel) -ne $mph } 3 'metric units change the speed label'
 
         # A teammate on an older version, whose slip still moves. Not lined up, or the label says something in both cases.
-        Set-Places @{ above1 = 'delta', 'me', ''; below1 = 'brake', 'mate', 'Bert', 'off'; below2 = 'slip', 'mate', 'Bert' }
-        Wait-Rect $p '600 280 200 480' 'three places'
+        Set-Layout (New-Stack 1 '600 280 200 120' 'delta me', 'brake mate Bert (live)', 'slip mate Bert')
+        Wait-Rects $p '600 280 200 360' 'three rows'
         Start-Sleep -Milliseconds 700
-        $new = [Win]::Capture((Get-VisibleOverlays $p)[0])
+        $hwnd = Get-Overlay $p '600 280 200 360'
+        $new = [Win]::Capture($hwnd)
         $relay.Drive('Bert', 2)
         $sim.Set('LapDeltaToBestLap_OK', 0)
         Start-Sleep -Milliseconds 1500
-        Assert ((Get-MovingRows $p 4) -eq '3') "an older version's brake row is flat, and the slip row isn't"
-        $old = [Win]::Capture((Get-VisibleOverlays $p)[0])
-        foreach ($i in 0, 2) {
-            $a, $b = $new, $old | ForEach-Object { [Win]::CountText([Win]::Row($_, 4, $i), 200, 8, 32) }
+        Assert ((Get-MovingRows $hwnd 3) -eq '2') "an older version's brake row is flat, and the slip row isn't"
+        $old = [Win]::Capture($hwnd)
+        foreach ($i in 0, 1) {
+            $a, $b = $new, $old | ForEach-Object { [Win]::CountText([Win]::Row($_, 3, $i), 200, 8, 32) }
             Assert ($b -gt $a + 50) "row $i says why it has no data ($a and $b pixels)"
         }
         Exit-App $p
@@ -1191,24 +1322,27 @@ function Test-Graphs {
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
-# A teammate half a lap behind, with slip and brake below my own slip row. The setting isn't in the config: on is the default.
+# For Test-LineUp and Test-Reference: my slip in one stack, and slip and brake to compare it with in another.
+# Wide enough to tell the labels apart.
+$MyRect = '600 400 400 120'; $OtherRow = '100 100 400 120'; $OtherRect = '100 100 400 240'
+
+# The center columns of the marked stretch in my row and the two others, from captures at the same time
+function Get-Centers($p) {
+    $mine, $other = [Win]::CaptureBoth((Get-Overlay $p $MyRect), (Get-Overlay $p $OtherRect))
+    return @([Win]::TopCenter($mine, 400, $false), [Win]::TopCenter([Win]::Row($other, 2, 0), 400, $false), [Win]::TopCenter([Win]::Row($other, 2, 1), 400, $true))
+}
+
+# A teammate half a lap behind, in another stack than my own row. The setting isn't in the config: on is the default.
 function Test-LineUp {
     $relay = New-Object FakeRelay
     $sim = $null
-    # Less than a lap wide, but wide enough to tell the labels apart
-    $w = 400
-    # The center columns of the marked stretch in the three rows, from one capture
-    function Get-Centers {
-        $px = [Win]::Capture((Get-VisibleOverlays $p)[0])
-        return @(0..2 | ForEach-Object { [Win]::TopCenter([Win]::Row($px, 3, $_), $w, $_ -eq 2) })
-    }
-    function Get-Label([int]$row) { return [Win]::CountText([Win]::Row([Win]::Capture((Get-VisibleOverlays $p)[0]), 3, $row), $w, 8, 32) }
-    function Wait-Moving([string]$what) { Wait-Until { (Get-MovingRows $p) -match '1' } 10 $what }
+    function Get-Label { return [Win]::CountText([Win]::Row([Win]::Capture((Get-Overlay $p $OtherRect)), 2, 0), 400, 8, 32) }
+    function Wait-Moving([string]$text) { Wait-Until { (Get-MovingRows (Get-Overlay $p $OtherRect) 2) -match '0' } 10 $text }
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":1,"background_col":[0,0,0,1],"window_pos_x":600,"window_pos_y":400,"window_size_x":$w,"window_size_y":120},
- "Place_below1":{"graph":"slip","who":"mate","name":"B"},"Place_below2":{"graph":"brake","who":"mate","name":"B"}}
+ "$Mine":{"enabled":true,"scroll_speed":1,"background_col":[0,0,0,1]},
+ "Layout":$(Get-LayoutJson (New-Stack 1 $MyRect 'slip me'), (New-Stack 2 $OtherRow 'slip mate B', 'brake mate B'))}
 "@
         $relay.DriveLap('B', -0.5, 0)
         $sim = New-Object FakeSim
@@ -1216,322 +1350,222 @@ function Test-LineUp {
         $p = Start-App
         Wait-Text 'status' 'On track' 20
         Wait-Text 'teammate' 'B is driving now' 5
-        Wait-Rect $p "600 400 $w 360" 'my row and two below it'
+        Wait-Rects $p $MyRect, $OtherRect "my stack and the teammate's"
         $script:flip = [bool]$ForceFail
 
         Start-Sleep -Seconds 13  # more than a lap and a half
-        Wait-Until { $script:c = Get-Centers; ($c | Measure-Object -Minimum).Minimum -ge 0 } 10 'the marked stretch is in all three rows'
+        Wait-Until { $script:c = Get-Centers $p; ($c | Measure-Object -Minimum).Minimum -ge 0 } 10 'the marked stretch is in all three rows'
         Assert ([Math]::Abs($c[1] - $c[0]) -le 8) "the teammate's slip is lined up with mine (columns $c)"
         Assert ([Math]::Abs($c[2] - $c[0]) -le 8) 'and so is their brake'
-        $linedUp = Get-Label 1
+        $linedUp = Get-Label
 
-        Select-Path $p (Open-Menu $p 0) 'Below my graph', 'Lined up'
-        Assert (($script:items | Select-Object -Last 1) -ceq 'Lined up*') "it was on ($($script:items -join '|'))"
-        Wait-Until { (Get-Setting 'Place_below1' 'lined_up') -ceq 'off' } 3 'off is saved'
+        # Changes around a panel keep its curve: an empty one would need up to a lap to show the stretch again
+        Wait-Until { $script:c = Get-Centers $p; $c[0] -gt 200 -and $c[1] -gt 200 } 15 'the stretch has just passed'
+        Click-Control 'down-21'
+        Wait-Until { (Get-Layout) -ceq 'slip me/brake mate B|slip mate B' } 3 'the rows change places'
+        Start-Sleep -Milliseconds 300
+        $row = [Win]::Row([Win]::Capture((Get-Overlay $p $OtherRect)), 2, 1)
+        $center = [Win]::TopCenter($row, 400, $false)
+        Assert ($center -ge 0) "with their curves (column $center)"
+        Click-Control 'up-21'
+        Wait-Until { (Get-Layout) -ceq 'slip me/slip mate B|brake mate B' } 3 'and back'
+
+        Click-Control 'linedUp-21'
+        Wait-Until { (Get-Layout) -ceq 'slip me/slip mate B (live)|brake mate B' } 3 'off is saved'
         Start-Sleep -Milliseconds 500
         # Live, their stretch comes half a lap after mine, which fits in the window too
-        Wait-Until { $script:c = Get-Centers; ($c | Measure-Object -Minimum).Minimum -ge 0 } 15 'the stretch is visible in all three rows'
+        Wait-Until { $script:c = Get-Centers $p; ($c | Measure-Object -Minimum).Minimum -ge 0 } 15 'the stretch is visible in all three rows'
         Assert ([Math]::Abs($c[1] - $c[0]) -gt 40) "switched off, the slip isn't lined up (columns $c)"
         Assert ([Math]::Abs($c[2] - $c[0]) -le 8) 'the brake still is'
 
-        Wait-Until { (Invoke-Page "document.getElementById('linedUp-below1').checked") -eq $false } 2 'the window shows that it is off'
-        [void](Invoke-Page "document.getElementById('linedUp-below1').click()")
-        Wait-Until { $s = Get-Setting 'Place_below1' 'graph'; $s -and $null -eq (Get-Setting 'Place_below1' 'lined_up') } 3 'on is saved from the window'
+        Wait-Until { (Invoke-Page "document.getElementById('linedUp-21').checked") -eq $false } 2 'the window shows that it is off'
+        Click-Control 'linedUp-21'
+        Wait-Until { (Get-Layout) -ceq 'slip me/slip mate B|brake mate B' } 3 'on is saved'
         Start-Sleep -Milliseconds 500
-        Wait-Until { $script:c = Get-Centers; $c[0] -ge 0 -and $c[1] -ge 0 } 15 'both stretches are visible again'
+        Wait-Until { $script:c = Get-Centers $p; $c[0] -ge 0 -and $c[1] -ge 0 } 15 'both stretches are visible again'
         Assert ([Math]::Abs($c[1] - $c[0]) -le 8) "and lined up (columns $c)"
 
         $sim.Set('OnPitRoad', 1)
-        Wait-Until { $script:live = Get-Label 1; $live -gt $linedUp + 50 } 3 "on pit road the label says it is live (from $linedUp pixels)"
+        Wait-Until { $script:live = Get-Label; $live -gt $linedUp + 50 } 3 "on pit road the label says it is live (from $linedUp pixels)"
         Wait-Moving 'and the row keeps moving'
         $sim.Set('OnPitRoad', 0)
-        Wait-Until { (Get-Label 1) -lt $live - 50 } 3 'back on track it is lined up again'
+        Wait-Until { (Get-Label) -lt $live - 50 } 3 'back on track it is lined up again'
         $sim.SetOnTrack($false)
-        Wait-Until { $script:live = Get-Label 1; $live -gt $linedUp + 50 } 3 'off track it is live too'
+        Wait-Rects $p $OtherRect "off track only the teammate's stack stays"
+        Wait-Until { $script:live = Get-Label; $live -gt $linedUp + 50 } 3 'and is live too'
         Wait-Moving 'and the row keeps moving'
 
         $relay.Drive('B', 2)
-        Wait-Until { (Get-Label 1) -gt $live + 50 } 3 "an older version gets another label (from $live pixels)"
+        Wait-Until { (Get-Label) -gt $live + 50 } 3 "an older version gets another label (from $live pixels)"
         Wait-Moving 'and its row moves'
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
-# Open menu windows: the menu, then its open submenu
-function Get-Menus($p) { return @([Win]::Find($p.Id, '#32768') | Where-Object { [Win]::IsWindowVisible($_) }) }
-
-# Clicks the button in the lower left corner of my own row, which is 120 high here
-function Open-Menu($p, [int]$rowsAbove) {
-    $hwnd = (Get-VisibleOverlays $p)[0]
-    [Win]::ClickIn($hwnd, 19, ($rowsAbove + 1) * 120 - 19)
-    Wait-Until { (Get-Menus $p).Count -eq 1 } 3 'a click on the button opens the menu'
-    return (Get-Menus $p)[0]
-}
-
-# Clicks one label after the other, each in the submenu that the one before opened. $script:items has the last one's lines.
-function Select-Path($p, $menu, [string[]]$path) {
-    $open = @()
-    foreach ($label in $path) {
-        $script:items = [Win]::MenuItems($menu)
-        $i = [Array]::IndexOf(@($script:items | ForEach-Object { $_.TrimEnd('*') }), $label)
-        Assert ($i -ge 0) "the menu has '$label' ($($script:items -join '|'))"
-        [Win]::ClickMenuItem($menu, $i)
-        $open += $menu
-        if ($label -eq $path[-1]) { break }
-        Wait-Until { (Get-Menus $p).Count -eq $open.Count + 1 } 3 'its submenu opens'
-        $menu = Get-Menus $p | Where-Object { $open -notcontains $_ }
-    }
-    Wait-Until { (Get-Menus $p).Count -eq 0 } 3 "$label closes the menu"
-}
-
-function Test-Menu {
-    $relay = New-Object FakeRelay
-    $sim = $null; $iracing = $null; $other = $null
-    try {
-        Write-Config @"
-{"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1],"window_pos_x":600,"window_pos_y":400,"window_size_x":200,"window_size_y":120},
- "Place_above1":{"graph":"slip","who":"mate","name":"Bert"}}
-"@
-        $odd = "Zo$([char]0xEB) `"&\"
-        $oddItem = "Zo$([char]0xEB) `"&&\"
-        $relay.Drive('Bert', 2)
-        $relay.Drive($odd, 0)
-        $sim = New-Object FakeSim
-        $iracing = New-Object FakeWindow('SimWinClass', 40, 40)
-        $other = New-Object FakeWindow('SlideGuideSmokeOther', 240, 40)
-        $p = Start-App
-        Wait-Text 'status' 'On track' 20
-        Wait-Rect $p '600 280 200 240' 'on track, with one teammate above'
-        Wait-Until { (Invoke-Page "document.getElementById('driver-above1').options.length") -eq 6 } 5 'both teammates are heard from'
-        $script:flip = [bool]$ForceFail
-
-        $menu = Open-Menu $p 1
-        $items = [Win]::MenuItems($menu)
-        Assert (($items -join '|') -ceq "Top row|Above my graph|Below my graph|Bottom row|-|Reference lap") "the menu lists the places ($($items -join '|'))"
-        Assert ([Win]::GetForegroundWindow() -ne (Get-Panel $p)) 'the Slide Guide window stays behind the game'
-        $before = $relay.Received
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        Start-Sleep -Milliseconds 1000
-        $moving = Get-MovingRows $p 2
-        Start-Sleep -Milliseconds ([Math]::Max(0, 3000 - $clock.ElapsedMilliseconds))
-        $n = $relay.Received - $before
-        Assert ((Get-Menus $p).Count -eq 1) 'the menu is still open after 3 s'
-        Assert ($n -ge 40) "packets kept coming while it was open ($n)"
-        Assert ($moving -eq '0') "and the teammate's row kept moving ($moving)"
-
-        Select-Path $p $menu 'Above my graph', 'Bert', 'Slip angle'
-        Assert (($script:items -join '|') -ceq 'Slip angle*|Inputs|Throttle|Brake|Steering|Speed|G-forces|Lap delta|Yaw rate') "the current graph was marked ($($script:items -join '|'))"
-        Select-Path $p (Open-Menu $p 1) 'Below my graph', $oddItem, 'Brake'
-        Assert (($script:items -join '|') -ceq 'Slip angle|Inputs|Throttle|Brake|Steering|Speed|G-forces|Lap delta|Yaw rate') 'no graph was marked for someone else'
-        Wait-Until { (Get-Places) -ceq "|slip mate Bert|brake mate $odd|" } 3 'the choice is saved'
-        Wait-Rect $p '600 280 200 360' 'the overlay grows by a row'
-        Wait-Until { [Win]::GetForegroundWindow() -eq $iracing.Hwnd } 2 'iRacing gets the focus back'
-        Exit-App $p
-
-        $p = Start-App
-        Wait-Text 'status' 'On track' 20
-        Wait-Rect $p '600 280 200 360' 'the choice survives a restart'
-        [void][Win]::PostMessage((Get-Panel $p), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)  # WM_CLOSE
-        Wait-Until { -not (Test-PanelVisible $p) } 3 'the window is closed'
-        Select-Path $p (Open-Menu $p 1) 'Below my graph', 'Off'
-        Assert (($script:items -join '|') -ceq "Off|Me|Bert|$oddItem|My relayed data|Reference lap|-|Lined up*") "everyone is listed, and Off wasn't marked ($($script:items -join '|'))"
-        Wait-Until { (Get-Places) -ceq '|slip mate Bert||' } 3 'Off clears the place in the settings'
-        Wait-Rect $p '600 280 200 240' 'and from the overlay'
-        Select-Path $p (Open-Menu $p 1) 'Bottom row', 'Off'
-        Assert ($script:items[0] -ceq 'Off*') "Off was marked ($($script:items[0]))"
-        Assert ($script:items -notcontains 'Lined up*') 'a place without a teammate has nothing to line up'
-        Select-Path $p (Open-Menu $p 1) 'Above my graph', 'Lined up'
-        Wait-Until { (Get-Setting 'Place_above1' 'lined_up') -ceq 'off' } 3 'Lined up is switched off'
-        Select-Path $p (Open-Menu $p 1) 'Above my graph', 'Lined up'
-        Assert (($script:items | Select-Object -Last 1) -ceq 'Lined up') 'and shown as off'
-        Wait-Until { (Get-Places) -ceq '|slip mate Bert||' -and $null -eq (Get-Setting 'Place_above1' 'lined_up') } 3 'and on again'
-        Select-Path $p (Open-Menu $p 1) 'Top row', 'My relayed data', 'Yaw rate'
-        Wait-Until { (Get-Places) -ceq 'yaw mate Smoke Driver|slip mate Bert||' } 3 'my relayed data can be shown'
-        Wait-Rect $p '600 160 200 360' 'above'
-
-        $saved = Get-Content -Raw -Encoding UTF8 $Config
-        [void](Open-Menu $p 2)
-        [Win]::Escape()
-        Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'Esc closes the menu'
-        Wait-Until { [Win]::GetForegroundWindow() -eq $iracing.Hwnd } 2 'and iRacing gets the focus back'
-        $menu = Open-Menu $p 2
-        [Win]::ClickIn((Get-VisibleOverlays $p)[0], 9, 331)  # the menu opened at the mouse and covers the rest of the button
-        Wait-Until { (Get-Menus $p) -notcontains $menu } 3 'clicking the button again closes the menu'
-        Start-Sleep -Milliseconds 500
-        Assert ((Get-Menus $p).Count -eq 0) 'and does not open it again'
-        [void](Open-Menu $p 2)
-        [Win]::ClickIn($other.Hwnd, 75, 50)
-        Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'a click on another program closes the menu'
-        Start-Sleep -Milliseconds 500
-        Assert ([Win]::GetForegroundWindow() -eq $other.Hwnd) 'and that program keeps the focus'
-        Assert ((Get-Content -Raw -Encoding UTF8 $Config) -ceq $saved) 'neither changes the settings'
-        Assert (-not (Select-String -Path $AppLog -SimpleMatch 'window: could not' -Quiet)) 'closing a menu is not logged as a failure'
-
-        [Win]::PostHotkey((Get-VisibleOverlays $p)[0], 0)  # Hotkey::UiEdit
-        Start-Sleep -Milliseconds 500
-        [void](Open-Menu $p 2)
-        [Win]::Escape()
-        Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'the button works in Move & resize too'
-        [Win]::PostHotkey((Get-VisibleOverlays $p)[0], 0)
-        Start-Sleep -Milliseconds 500
-        [void](Open-Menu $p 2)
-        [Win]::PostHotkey((Get-VisibleOverlays $p)[0], 4)  # Hotkey::Exit
-        Assert ($p.WaitForExit(8000)) 'the exit hotkey works while the menu is open'
-        Assert ($p.ExitCode -eq 0) 'the exit code is 0'
-
-        $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = Join-Path $RunDir 'no-runtime'
-        $p = Start-App
-        Wait-Until { [Win]::Find($p.Id, '#32770').Count -gt 0 } 10 'a missing runtime shows a message'
-        Close-RuntimeMessage $p
-        Wait-Rect $p '600 160 200 360' 'the overlay shows without the runtime'
-        Select-Path $p (Open-Menu $p 2) 'Below my graph', 'Me', 'Speed'
-        Wait-Until { (Get-Places) -ceq 'yaw mate Smoke Driver|slip mate Bert|speed me|' } 3 'the menu works without the runtime'
-    }
-    finally { foreach ($d in $sim, $iracing, $other, $relay) { if ($d) { $d.Dispose() } } }
-}
-
-# What the page shows, from top to bottom, as "driver=graph", or Off
-function Get-Choices {
-    return Invoke-Page "[...document.querySelectorAll('.place:not(.mine)')].map(r => { const [d, g] = r.querySelectorAll('select'); const t = s => s.selectedOptions[0].textContent; return t(d) + (g.hidden ? '' : '=' + t(g)); }).join('|')"
-}
-
-# Lined up in each place, or - where it isn't offered
-function Get-LinedUp {
-    return Invoke-Page "[...document.querySelectorAll('.lineup')].map(l => l.hidden ? '-' : l.firstChild.checked).join('|')"
-}
-
-function Get-Drivers { return Invoke-Page "[...document.getElementById('driver-below2').options].map(o => o.textContent).join('|')" }
-
-# As a user does: picks the option with this text
-function Set-Choice([string]$id, [string]$text) {
-    $js = "(() => { const e = document.getElementById('$id'); e.selectedIndex = [...e.options].findIndex(o => o.textContent === $(ConvertTo-Json $text)); e.dispatchEvent(new Event('change')); })()"
-    [void](Invoke-Page $js)
-}
+# Tests the menu on the overlay, which has no button until every panel gets its own
+function Test-Menu { Log 'SKIPPED: the overlay has no menu button now. It returns with a menu for each panel (panel stacks, phase 3).' }
 
 function Test-Choices {
     $relay = New-Object FakeRelay
+    # A command that the page has no control for now
+    function Send-Ignored([string]$js, [string]$text) {
+        $logged = @(Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command').Count
+        $saved = Get-Content -Raw -Encoding UTF8 $Config
+        [void](Invoke-Page "chrome.webview.postMessage($js)")
+        Wait-Until { @(Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command').Count -eq $logged + 1 } 3 "$text is ignored and logged"
+        Assert ((Get-Content -Raw -Encoding UTF8 $Config) -ceq $saved) 'and changes nothing'
+    }
     try {
         # Hand edits can leave a section of the wrong type
-        Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)},`"Place_above1`":[1]}"
+        Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)},`"Layout`":[1]}"
         $p = Start-App
         Wait-Page
         $script:flip = [bool]$ForceFail
         Wait-Text 'noMates' 'No teammates heard from yet' 3
-        Assert ((Get-Drivers) -ceq 'Off|Me|Reference lap') 'I can always choose myself and the reference lap'
+        Wait-Text 'noPanels' 'Nothing is on screen yet. Add your first panel.' 1
+        Click-Control 'addStack'
+        Wait-Until { (Get-Layout) -ceq 'slip me' } 3 'the first panel is saved'
+        Wait-Until { (Get-Choices) -ceq 'Me=Slip angle' } 3 'and shown'
+        Wait-Text 'addStack' 'New panel somewhere else' 1
+        Switch-Move 'Move & resize'
+        Assert ((Get-Drivers) -ceq 'Me|Reference lap') 'I can always choose myself and the reference lap'
         $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
-        $c.General | Add-Member team_name 'Smoke Driver'
+        $c.General | Add-Member team_name 'Smoke Driver' -Force  # saved as empty by now
         Write-Config ($c | ConvertTo-Json -Depth 32)
-        Wait-Until { (Get-Drivers) -ceq 'Off|Me|My relayed data|Reference lap' } 5 'my relayed data is listed once my name is known'
-        Set-Places @{ above1 = 'slip', 'mate', 'Never Heard' }
-        Wait-Until { (Get-Drivers) -ceq 'Off|Me|Never Heard|My relayed data|Reference lap' } 5 'so is a saved teammate'
+        Wait-Until { (Get-Drivers) -ceq 'Me|My relayed data|Reference lap' } 5 'my relayed data is listed once my name is known'
+        Set-Layout (New-Stack 1 '600 300 200 120' 'slip me'), (New-Stack 2 '900 300 200 120' 'slip mate Never Heard')
+        Wait-Until { (Get-Drivers) -ceq 'Me|Never Heard|My relayed data|Reference lap' } 5 'so is a saved teammate, from any stack'
         Assert ((Get-Text 'noMates') -ceq 'No teammates heard from yet') 'but nobody was heard from'
-        Set-Places @{}
 
         $odd = "Zo$([char]0xEB) `"&\ <b>"
         $relay.Drive('Bert', 0)
         $relay.Drive($odd, 0)
-        Wait-Until { (Get-Drivers) -ceq "Off|Me|Bert|$odd|My relayed data|Reference lap" } 5 'everyone heard from is listed'
+        Set-Layout (New-Stack 1 '600 300 200 120' 'slip me', 'slip me'), (New-Stack 2 '900 300 200 120' 'slip me', 'slip me')
+        Wait-Until { (Get-Drivers) -ceq "Me|Bert|$odd|My relayed data|Reference lap" } 5 'everyone heard from is listed'
         Wait-Text 'noMates' '' 1
-        Assert ((Get-Choices) -ceq 'Off|Off|Off|Off') 'every place starts off'
+        Assert ((Get-Choices) -ceq 'Me=Slip angle|Me=Slip angle/Me=Slip angle|Me=Slip angle') 'the page follows the file'
 
-        Set-Choice 'driver-above2' 'Bert'
-        Wait-Until { (Get-Places) -ceq 'slip mate Bert|||' } 3 'a driver starts with slip angle'
-        Set-Choice 'driver-above1' $odd
-        Wait-Until { (Get-Places) -ceq "slip mate Bert|slip mate $odd||" } 3 'an odd name is saved'
-        Set-Choice 'driver-below1' 'Me'
-        Wait-Until { (Get-Places) -ceq "slip mate Bert|slip mate $odd|slip me|" } 3 'so am I'
-        Set-Choice 'driver-below2' 'My relayed data'
-        Wait-Until { (Get-Choices) -ceq "Bert=Slip angle|$odd=Slip angle|Me=Slip angle|My relayed data=Slip angle" } 3 'all four are shown'
+        Set-Choice 'driver-11' 'Bert'
+        Wait-Until { (Get-Layout) -ceq 'slip mate Bert|slip me/slip me|slip me' } 3 'a driver is saved'
+        Set-Choice 'driver-12' $odd
+        Wait-Until { (Get-Layout) -ceq "slip mate Bert|slip mate $odd/slip me|slip me" } 3 'an odd name too'
+        Set-Choice 'driver-22' 'My relayed data'
+        Wait-Until { (Get-Choices) -ceq "Bert=Slip angle|$odd=Slip angle/Me=Slip angle|My relayed data=Slip angle" } 3 'all four are shown'
         $ids = 'slip', 'inputs', 'throttle', 'brake', 'steering', 'speed', 'g', 'delta', 'yaw'
         $labels = 'Slip angle', 'Inputs', 'Throttle', 'Brake', 'Steering', 'Speed', 'G-forces', 'Lap delta', 'Yaw rate'
         foreach ($i in 8..0) {
-            Set-Choice 'graph-above1' $labels[$i]
-            Wait-Until { (Get-Places) -ceq "slip mate Bert|$($ids[$i]) mate $odd|slip me|slip mate Smoke Driver" } 3 "$($labels[$i]) is saved"
+            Set-Choice 'graph-12' $labels[$i]
+            Wait-Until { (Get-Layout) -ceq "slip mate Bert|$($ids[$i]) mate $odd/slip me|slip mate Smoke Driver" } 3 "$($labels[$i]) is saved"
         }
         Assert ((Get-LinedUp) -ceq 'true|true|-|-') "only teammates can be lined up, and are ($(Get-LinedUp))"
-        [void](Invoke-Page "document.getElementById('linedUp-above2').click()")
-        Wait-Until { (Get-Setting 'Place_above2' 'lined_up') -ceq 'off' } 3 'Lined up is switched off'
-        Set-Choice 'graph-above2' 'Brake'
-        Wait-Until { (Get-Places) -clike 'brake mate Bert|*' } 3 'the graph is saved'
-        Assert ((Get-Setting 'Place_above2' 'lined_up') -ceq 'off') 'and still not lined up'
-        Start-Sleep -Milliseconds 500  # the page gets the new state up to 250 ms later
-        Assert ((Get-LinedUp) -ceq 'false|true|-|-') 'as the page shows'
-        Set-Choice 'driver-above2' 'Me'
-        Wait-Until { (Get-Places) -clike 'brake me|*' } 3 'another driver keeps the graph'
-        Assert ($null -eq (Get-Setting 'Place_above2' 'lined_up')) 'but not Lined up'
-        [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'lineUp', place: 'above2', on: false })")
-        Wait-Until { Select-String -Path $AppLog -SimpleMatch '"lineUp"' -Quiet } 3 'lining up my own data is ignored and logged'
-        Assert ($null -eq (Get-Setting 'Place_above2' 'lined_up')) 'and not saved'
-        Set-Choice 'driver-above2' 'Off'
-        Wait-Until { (Get-Places) -clike '|slip mate *' } 3 'Off is saved'
+        Click-Control 'linedUp-11'
+        Wait-Until { (Get-Layout) -clike 'slip mate Bert (live)|*' } 3 'Lined up is switched off'
+        Set-Choice 'graph-11' 'Brake'
+        Wait-Until { (Get-Layout) -clike 'brake mate Bert (live)|*' } 3 'and stays off with another graph'
+        Wait-Until { (Get-LinedUp) -ceq 'false|true|-|-' -and (Get-Choices) -clike 'Bert=Brake|*' } 2 'as the page shows'
+        Set-Choice 'driver-11' 'Me'
+        Wait-Until { (Get-Layout) -clike 'brake me|*' } 3 'another driver keeps the graph'
+        Set-Choice 'driver-11' 'Bert'
+        Wait-Until { (Get-Layout) -clike 'brake mate Bert|*' } 3 'but not Lined up'
 
-        Set-Places @{ above1 = 'g', 'mate', 'Never Heard'; below1 = 'brake', 'mate', 'Bert'; below2 = 'brake', 'left', 'Bert' }
-        Wait-Until { (Get-Choices) -ceq 'Off|Never Heard=G-forces|Bert=Brake|Off' } 5 'edits to config.json show up'
-        Assert ((Get-Drivers) -ceq "Off|Me|Bert|Never Heard|$odd|My relayed data|Reference lap") 'with a teammate never heard from'
+        # Adding, moving and removing
+        Set-Layout (New-Stack 1 '600 300 200 120' 'slip me', 'brake me')
+        Wait-Until { (Get-Choices) -ceq 'Me=Slip angle|Me=Brake' } 5 'one stack is left'
+        $state = "['up-11','down-11','up-12','down-12'].map(id => document.getElementById(id).disabled).join('|')"
+        Assert ((Invoke-Page $state) -ceq 'true|false|false|true') 'the first can only move down and the last only up'
+        Click-Control 'down-11'
+        Wait-Until { (Get-Layout) -ceq 'brake me|slip me' } 3 'a panel moves down'
+        Wait-Until { (Get-Choices) -ceq 'Me=Brake|Me=Slip angle' -and (Invoke-Page $state) -ceq 'false|true|true|false' } 3 'in the page too'
+        Click-Control 'up-11'
+        Wait-Until { (Get-Layout) -ceq 'slip me|brake me' -and (Get-Choices) -ceq 'Me=Slip angle|Me=Brake' } 3 'and up'
+        Click-Control 'addAbove-1'
+        Wait-Until { (Get-Layout) -ceq 'slip me|slip me|brake me' -and (Get-Stack 1).panels[0].id -eq 13 } 3 'Add above adds at the top'
+        Wait-Until { (Get-Choices) -ceq 'Me=Slip angle|Me=Slip angle|Me=Brake' } 2 'in the page too'
+        Set-Choice 'graph-13' 'Speed'
+        Wait-Until { (Get-Layout) -ceq 'speed me|slip me|brake me' } 3 'the new panel can be changed'
+        Click-Control 'addBelow-1'
+        Wait-Until { (Get-Layout) -ceq 'speed me|slip me|brake me|slip me' } 3 'Add below adds at the bottom'
+        Wait-Until { (Get-Choices) -ceq 'Me=Speed|Me=Slip angle|Me=Brake|Me=Slip angle' } 2 'in the page too'
+        Assert ((Test-Disabled 'addBelow-1') -eq $false) 'a fifth fits'
+        Click-Control 'addBelow-1'
+        Wait-Until { (Get-Layout) -ceq 'speed me|slip me|brake me|slip me|slip me' } 3 'and is added'
+        Wait-Until { (Test-Disabled 'addAbove-1') -and (Test-Disabled 'addBelow-1') } 2 'after which both buttons are disabled'
+        Send-Ignored "{ cmd: 'addPanel', at: 'below', panel: 11 }" 'a sixth panel'
+        foreach ($n in 2..4) {
+            Assert ((Test-Disabled 'addStack') -eq $false) "stack $n fits"
+            Click-Control 'addStack'
+            Wait-Until { (Invoke-Page "document.querySelectorAll('.stack').length") -eq $n } 3 'and is added'
+        }
+        Wait-Until { Test-Disabled 'addStack' } 2 'after which its button is disabled'
+        Send-Ignored "{ cmd: 'addPanel', at: 'new' }" 'a fifth stack'
+        Switch-Move 'Move & resize'
+        Click-Control 'remove-12'
+        Wait-Until { (Get-Layout) -ceq 'speed me|slip me|slip me|slip me/slip me/slip me/slip me' } 3 'a panel is removed'
+        Wait-Until { -not (Test-Disabled 'addBelow-1') } 2 'and there is room again'
+        Send-Ignored "{ cmd: 'removePanel', panel: 12 }" 'a panel that is gone'
+        Send-Ignored "{ cmd: 'movePanel', panel: 13, up: true }" 'moving the first panel up'
+        Send-Ignored "{ cmd: 'lineUp', panel: 11, on: false }" 'lining up my own data'
+        Send-Ignored "{ cmd: 'setPanel', panel: 11, graph: 'fuel', who: 'me' }" 'an invalid graph'
+        Send-Ignored "{ cmd: 'place', place: 'above1', graph: 'slip', who: 'me' }" 'the command of an older window'
+
+        Set-Layout (New-Stack 1 '600 300 200 120' 'slip me', 'g mate Never Heard', 'brake left Bert'), (New-Stack 2 '900 300 200 120' 'brake mate Bert')
+        Wait-Until { (Get-Choices) -ceq 'Me=Slip angle|Never Heard=G-forces/Bert=Brake' } 5 'edits to config.json show up, without what is invalid'
+        Assert ((Get-Drivers) -ceq "Me|Bert|Never Heard|$odd|My relayed data|Reference lap") 'with a teammate never heard from'
 
         # New state must not touch a list that is in use
-        [void](Invoke-Page "(() => { document.hasFocus = () => true; const e = document.getElementById('driver-above1'); e.focus(); e.selectedIndex = 1; window.first = e.options[0]; })()")
-        Set-Places @{ below1 = 'speed', 'mate', 'Bert' }
-        Wait-Until { (Get-Choices) -clike '*|Bert=Speed|Off' -and (Get-Drivers) -ceq "Off|Me|Bert|$odd|My relayed data|Reference lap" } 5 'a teammate never heard from is gone once switched off'
-        Assert ((Invoke-Page "(() => { const e = document.getElementById('driver-above1'); return document.activeElement === e && e.selectedIndex === 1 && e.options[0] === window.first; })()") -eq $true) 'the list in use is left alone'
+        [void](Invoke-Page "(() => { document.hasFocus = () => true; const e = document.getElementById('driver-12'); e.focus(); e.selectedIndex = 1; window.first = e.options[0]; })()")
+        Set-Layout (New-Stack 1 '600 300 200 120' 'slip me', 'g me'), (New-Stack 2 '900 300 200 120' 'speed mate Bert')
+        Wait-Until { (Get-Choices) -clike '*/Bert=Speed' -and (Get-Drivers) -ceq "Me|Bert|$odd|My relayed data|Reference lap" } 5 'a teammate never heard from is gone once no panel shows them'
+        Assert ((Invoke-Page "(() => { const e = document.getElementById('driver-12'); return document.activeElement === e && e.selectedIndex === 1 && e.options[0] === window.first; })()") -eq $true) 'the list in use is left alone'
         [void](Invoke-Page "delete document.hasFocus; document.activeElement.blur()")
-        Wait-Until { (Get-Choices) -ceq 'Off|Off|Bert=Speed|Off' } 3 'and follows the app again afterwards'
+        Wait-Until { (Get-Choices) -ceq 'Me=Slip angle|Me=G-forces/Bert=Speed' } 3 'and follows the app again afterwards'
 
         Assert ((Get-Text 'reference') -ceq 'Finish a lap and your best one appears here') 'the window says how to get a reference lap'
-        Set-Choice 'driver-below2' 'Reference lap'
-        Wait-Until { (Get-Places) -ceq '||speed mate Bert|slip reference' } 3 'the reference lap is saved'
-        Set-Choice 'graph-below2' 'Brake'
-        Wait-Until { (Get-Places) -ceq '||speed mate Bert|brake reference' } 3 'with another graph too'
-        Wait-Until { (Get-Choices) -ceq 'Off|Off|Bert=Speed|Reference lap=Brake' -and (Get-LinedUp) -ceq '-|-|true|-' } 3 'and shown, always lined up'
-        Set-Choice 'graph-below2' 'Slip angle'
-        Set-Choice 'driver-below2' 'My relayed data'
-        Wait-Until { (Get-Places) -ceq '||speed mate Bert|slip mate Smoke Driver' } 3 'my relayed data is saved under my name'
+        Set-Choice 'driver-12' 'Reference lap'
+        Wait-Until { (Get-Layout) -ceq 'slip me|g reference/speed mate Bert' } 3 'the reference lap is saved'
+        Wait-Until { (Get-Choices) -ceq 'Me=Slip angle|Reference lap=G-forces/Bert=Speed' -and (Get-LinedUp) -ceq '-|-|true' } 3 'and shown, always lined up'
+        Set-Choice 'driver-12' 'My relayed data'
+        Wait-Until { (Get-Layout) -ceq 'slip me|g mate Smoke Driver/speed mate Bert' } 3 'my relayed data is saved under my name'
+        Set-Choice 'driver-21' 'My relayed data'
+        Wait-Until { (Get-Layout) -ceq 'slip me|g mate Smoke Driver/speed mate Smoke Driver' } 3 'in both stacks'
         Set-Control 'name' 'New Name'
-        Wait-Until { (Get-Places) -ceq '||speed mate Bert|slip mate New Name' } 5 'and follows my new name'
-        Wait-Until { (Get-Choices) -ceq 'Off|Off|Bert=Speed|My relayed data=Slip angle' -and (Get-Drivers) -ceq "Off|Me|Bert|$odd|My relayed data|Reference lap" } 3 'which leaves nothing under the old one'
-
-        [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'place', place: 'below1', graph: 'fuel', who: 'me' })")
-        Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command' -Quiet } 3 'an invalid graph is logged'
-        Assert ((Get-Places) -ceq '||speed mate Bert|slip mate New Name') 'and not saved'
+        Wait-Until { (Get-Layout) -ceq 'slip me|g mate New Name/speed mate New Name' } 5 'and follows my new name'
+        Wait-Until { (Get-Choices) -ceq 'Me=Slip angle|My relayed data=G-forces/My relayed data=Speed' -and (Get-Drivers) -ceq "Me|Bert|$odd|My relayed data|Reference lap" } 3 'which leaves nothing under the old one'
         Exit-App $p
     }
     finally { $relay.Dispose() }
 }
 
-# The reference lap's slip and brake below my own slip row: my best lap, then saved ones
+# The reference lap's slip and brake in another stack than my own slip row: my best lap, then saved ones
 function Test-Reference {
     $relay = New-Object FakeRelay
     $sim = $null
-    $w = 400  # as in Test-LineUp
-    # The center columns of the marked stretch in the three rows, from one capture
-    function Get-Centers {
-        $px = [Win]::Capture((Get-VisibleOverlays $p)[0])
-        return @(0..2 | ForEach-Object { [Win]::TopCenter([Win]::Row($px, 3, $_), $w, $_ -eq 2) })
-    }
     function Get-Laps { return "$(Get-ChildItem $Laps -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.Name })" }
     # The reference rows show the stretch at my own (0) or at the teammate's, 0.3 laps later
-    function Wait-Stretch([bool]$mine, [string]$what) {
-        Wait-Until { $script:c = Get-Centers; $c[0] -ge 0 -and $c[1] -ge 0 -and $c[2] -ge 0 } 15 'the marked stretch is in every row'
+    function Wait-Stretch([bool]$mine, [string]$text) {
+        # The newest one in my row can also be a lap after the teammate's
+        Wait-Until { $script:c = Get-Centers $p; $c[0] -ge 0 -and $c[1] -ge 0 -and $c[2] -ge 0 -and ($mine -or $c[1] -gt $c[0]) } 15 'the marked stretch is in every row'
         foreach ($i in 1, 2) {
             $by = $c[$i] - $c[0]
-            Assert ($(if ($mine) { [Math]::Abs($by) -le 8 } else { $by -gt 40 })) "$what (row $i, columns $c)"
+            Assert ($(if ($mine) { [Math]::Abs($by) -le 8 } else { $by -gt 40 })) "$text (row $i, columns $c)"
         }
     }
     function Start-OnTrack {
         $p = Start-App
         Wait-Text 'status' 'On track' 20
-        Wait-Rect $p "600 400 $w 360" 'my row and two below it'
+        Wait-Rects $p $MyRect, $OtherRect 'my stack and the reference lap'
         return $p
     }
+    # Until the overlay's menu is back there is no control for this
+    function Use-Lap([string]$js) { [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'useLap', $js })") }
     $best = 'smoke_track__smokecar_gt3.best.lap'
     $saved = 'smoke_track__smokecar_gt3.saved.lap'
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":1,"background_col":[0,0,0,1],"window_pos_x":600,"window_pos_y":400,"window_size_x":$w,"window_size_y":120},
- "Place_below1":{"graph":"slip","who":"reference"},"Place_below2":{"graph":"brake","who":"reference"}}
+ "$Mine":{"enabled":true,"scroll_speed":1,"background_col":[0,0,0,1]},
+ "Layout":$(Get-LayoutJson (New-Stack 1 $MyRect 'slip me'), (New-Stack 2 $OtherRow 'slip reference', 'brake reference'))}
 "@
         $relay.DriveLap('B', 0, 0.3)
         $sim = New-Object FakeSim
@@ -1539,29 +1573,26 @@ function Test-Reference {
         Wait-Text 'teammate' 'B is driving now' 5
         $script:flip = [bool]$ForceFail
         # The pixels of a reference row's line that aren't at the bottom
-        function Get-High([int]$i) { return [Win]::CountTrace([Win]::Row([Win]::Capture((Get-VisibleOverlays $p)[0]), 3, $i)[0..($w * 110 - 1)], $i -eq 2) }
+        function Get-High([int]$i) { return [Win]::CountTrace([Win]::Row([Win]::Capture((Get-Overlay $p $OtherRect)), 2, $i)[0..(400 * 110 - 1)], $i -eq 1) }
         Switch-Move 'Done moving'
         Start-Sleep -Milliseconds 1500
-        foreach ($i in 1, 2) { $n = Get-High $i; Assert ($n -gt 50) "without a lap, reference row $i shows sample data in Move & resize ($n pixels)" }
+        foreach ($i in 0, 1) { $n = Get-High $i; Assert ($n -gt 50) "without a lap, reference row $i shows sample data in Move & resize ($n pixels)" }
         Switch-Move 'Move & resize'
         $sim.SetLapping($true)  # only now, so the teammate has a whole lap when I do
 
-        Wait-Until { $script:c = Get-Centers; $c[0] -ge 0 } 15 'the marked stretch is in my row'
+        Wait-Until { $script:c = Get-Centers $p; $c[0] -ge 0 } 15 'the marked stretch is in my row'
         Assert ((Get-Laps) -eq '') 'there is no lap yet'
-        foreach ($i in 1, 2) { $n = Get-High $i; Assert ($n -eq 0) "and reference row $i is flat ($n pixels)" }
+        foreach ($i in 0, 1) { $n = Get-High $i; Assert ($n -eq 0) "and reference row $i is flat ($n pixels)" }
         Wait-Text 'reference' 'Finish a lap and your best one appears here' 1
 
         Wait-Until { (Get-Laps) -ceq $best } 20 'my first complete lap is kept as the best'
         Wait-Text 'reference' 'Reference lap: My best lap 8.0' 2
         Wait-Stretch $true 'the best lap is lined up with my row'
 
-        $menu = Open-Menu $p 0
-        Select-Path $p $menu 'Reference lap', 'Use my last lap (8.0)'
-        Assert (($script:items -join '|') -ceq "My best lap (8.0)*|Use my last lap (8.0)|Use B's last lap (8.0)") "the menu lists the laps ($($script:items -join '|'))"
+        Use-Lap "from: 'mine'"
         Wait-Until { (Get-Laps) -ceq "$best $saved" } 3 'my last lap is saved'
         Wait-Text 'reference' 'Reference lap: My lap 8.0' 2
-        Select-Path $p (Open-Menu $p 0) 'Reference lap', "Use B's last lap (8.0)"
-        Assert (($script:items -join '|') -ceq "My lap 8.0*-|My best lap (8.0)|Use my last lap (8.0)|Use B's last lap (8.0)") "with the saved one marked ($($script:items -join '|'))"
+        Use-Lap "from: 'teammate', name: 'B'"
         Wait-Text 'reference' 'Reference lap: B 8.0' 3
         Wait-Stretch $false "the teammate's lap has its stretch later"
         Exit-App $p
@@ -1569,7 +1600,7 @@ function Test-Reference {
         $p = Start-OnTrack
         Wait-Text 'reference' 'Reference lap: B 8.0' 2
         Wait-Stretch $false 'the saved lap is still there after a restart'
-        Select-Path $p (Open-Menu $p 0) 'Reference lap', 'My best lap (8.0)'
+        Use-Lap "from: 'best'"
         Wait-Until { (Get-Laps) -ceq $best } 3 'My best lap deletes the saved one'
         Wait-Stretch $true 'and the best lap is back'
         Exit-App $p
@@ -1696,7 +1727,7 @@ try {
         'window'  { Test-Window }
         'settings' { Test-Settings }
         'move'    { Test-Move }
-        'places'  { Test-Places }
+        'stacks'  { Test-Stacks }
         'graphs'  { Test-Graphs }
         'lineup'  { Test-LineUp }
         'menu'    { Test-Menu }

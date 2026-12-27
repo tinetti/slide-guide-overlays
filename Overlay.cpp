@@ -29,7 +29,6 @@ SOFTWARE.
 #include <math.h>
 #include "Overlay.h"
 #include "Config.h"
-#include "StackLayout.h"
 
 using namespace Microsoft::WRL;
 
@@ -268,33 +267,17 @@ void Overlay::configChanged()
     if( !m_enabled )
         return;
 
-    // Somewhat silly way to ensure the default positions of the overlays aren't all on top of each other.
-    const unsigned hash = MurmurHash2(m_name.c_str(),(int)m_name.length(),0x1234);
-    const int defaultX = (hash % 100) * 15;
-    const int defaultY = (hash % 80) * 10;
-
-    const float2 defaultSize = getDefaultSize();
-
     // Position/dimensions might have changed
-    const int x = g_cfg.getInt(m_name,"window_pos_x", defaultX);
-    const int y = g_cfg.getInt(m_name,"window_pos_y", defaultY);
-    const int w = g_cfg.getInt(m_name,"window_size_x", (int)defaultSize.x);
-    const int h = g_cfg.getInt(m_name,"window_size_y", (int)defaultSize.y);
+    const OverlayPlacement placement = readPlacement();
     getStack( m_stackAbove, m_stackBelow );
-    const RowRect window = stackWindow( { x, y, w, h }, m_stackAbove, m_stackBelow );
+    const RowRect window = stackWindow( placement.row, m_stackAbove, m_stackBelow );
     setWindowPosAndSize( window.x, window.y, window.w, window.h );
 
     // VR mirroring
+    releaseVr();
     if( canShowInVr() )
     {
-        const VrPlacement def;
-        m_vrPlacement.posX     = g_cfg.getFloat( m_name, "vr_pos_x", def.posX );
-        m_vrPlacement.posY     = g_cfg.getFloat( m_name, "vr_pos_y", def.posY );
-        m_vrPlacement.posZ     = g_cfg.getFloat( m_name, "vr_pos_z", def.posZ );
-        m_vrPlacement.yawDeg   = g_cfg.getFloat( m_name, "vr_yaw", def.yawDeg );
-        m_vrPlacement.pitchDeg = g_cfg.getFloat( m_name, "vr_pitch", def.pitchDeg );
-        m_vrPlacement.widthM   = std::max( 0.02f, g_cfg.getFloat( m_name, "vr_width", def.widthM ) );
-        m_vrPlacement.heightM  = g_cfg.getFloat( m_name, "vr_height", def.heightM );  // <= 0: follow the window's aspect ratio
+        m_vrPlacement = placement.vr;
 
         const bool vrOn = g_cfg.getBool( m_name, "vr_enabled", true );
         if( vrOn && !m_vr )
@@ -314,6 +297,15 @@ void Overlay::configChanged()
     }
 
     onConfigChanged();
+}
+
+void Overlay::releaseVr()
+{
+    if( m_vr && !canShowInVr() )
+    {
+        delete m_vr;
+        m_vr = nullptr;
+    }
 }
 
 void Overlay::sessionChanged()
@@ -405,13 +397,56 @@ void Overlay::setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindo
 
 void Overlay::saveWindowPosAndSize()
 {
-    const RowRect row = stackRow( { m_xpos, m_ypos, m_width, m_height }, m_stackAbove, m_stackBelow );
-    g_cfg.setInt( m_name, "window_pos_x", row.x );
-    g_cfg.setInt( m_name, "window_pos_y", row.y );
-    g_cfg.setInt( m_name, "window_size_x", row.w );
-    g_cfg.setInt( m_name, "window_size_y", row.h );
+    OverlayPlacement p = readPlacement();  // the VR part stays as it is
+    p.row = stackRow( { m_xpos, m_ypos, m_width, m_height }, m_stackAbove, m_stackBelow );
+    writePlacement( p );
 
     g_cfg.save();
+}
+
+OverlayPlacement Overlay::readPlacement()
+{
+    // Somewhat silly way to ensure the default positions of the overlays aren't all on top of each other.
+    const unsigned hash = MurmurHash2(m_name.c_str(),(int)m_name.length(),0x1234);
+    const int defaultX = (hash % 100) * 15;
+    const int defaultY = (hash % 80) * 10;
+
+    const float2 defaultSize = getDefaultSize();
+
+    OverlayPlacement p;
+    p.row.x = g_cfg.getInt( m_name, "window_pos_x", defaultX );
+    p.row.y = g_cfg.getInt( m_name, "window_pos_y", defaultY );
+    p.row.w = g_cfg.getInt( m_name, "window_size_x", (int)defaultSize.x );
+    p.row.h = g_cfg.getInt( m_name, "window_size_y", (int)defaultSize.y );
+    if( canShowInVr() )  // reading adds missing keys to the settings
+    {
+        p.vr.posX     = g_cfg.getFloat( m_name, "vr_pos_x", p.vr.posX );
+        p.vr.posY     = g_cfg.getFloat( m_name, "vr_pos_y", p.vr.posY );
+        p.vr.posZ     = g_cfg.getFloat( m_name, "vr_pos_z", p.vr.posZ );
+        p.vr.yawDeg   = g_cfg.getFloat( m_name, "vr_yaw", p.vr.yawDeg );
+        p.vr.pitchDeg = g_cfg.getFloat( m_name, "vr_pitch", p.vr.pitchDeg );
+        p.vr.widthM   = std::max( 0.02f, g_cfg.getFloat( m_name, "vr_width", p.vr.widthM ) );
+        p.vr.heightM  = g_cfg.getFloat( m_name, "vr_height", p.vr.heightM );  // <= 0: follow the window's aspect ratio
+    }
+    return p;
+}
+
+void Overlay::writePlacement( const OverlayPlacement& p )
+{
+    g_cfg.setInt( m_name, "window_pos_x", p.row.x );
+    g_cfg.setInt( m_name, "window_pos_y", p.row.y );
+    g_cfg.setInt( m_name, "window_size_x", p.row.w );
+    g_cfg.setInt( m_name, "window_size_y", p.row.h );
+    if( canShowInVr() )
+    {
+        g_cfg.setFloat( m_name, "vr_pos_x", p.vr.posX );
+        g_cfg.setFloat( m_name, "vr_pos_y", p.vr.posY );
+        g_cfg.setFloat( m_name, "vr_pos_z", p.vr.posZ );
+        g_cfg.setFloat( m_name, "vr_yaw", p.vr.yawDeg );
+        g_cfg.setFloat( m_name, "vr_pitch", p.vr.pitchDeg );
+        g_cfg.setFloat( m_name, "vr_width", p.vr.widthM );
+        g_cfg.setFloat( m_name, "vr_height", p.vr.heightM );
+    }
 }
 
 bool Overlay::nudgeVr( float dx, float dy, float dz, float dw, float dh, float dpitch, float dyaw )
@@ -420,27 +455,23 @@ bool Overlay::nudgeVr( float dx, float dy, float dz, float dw, float dh, float d
         return false;
 
     // Start from the config, not m_vrPlacement, which is only loaded while the overlay is enabled
-    const VrPlacement def;
-    VrPlacement& p = m_vrPlacement;
-    p.posX    = g_cfg.getFloat( m_name, "vr_pos_x", def.posX ) + dx;
-    p.posY    = g_cfg.getFloat( m_name, "vr_pos_y", def.posY ) + dy;
-    p.posZ    = std::min( -0.05f, g_cfg.getFloat( m_name, "vr_pos_z", def.posZ ) + dz );  // keep it in front of you
-    p.widthM  = g_cfg.getFloat( m_name, "vr_width", def.widthM );
-    p.heightM = g_cfg.getFloat( m_name, "vr_height", def.heightM );
-    p.pitchDeg = std::min( 90.0f, std::max( -90.0f, g_cfg.getFloat( m_name, "vr_pitch", def.pitchDeg ) + dpitch ) );
+    OverlayPlacement placement = readPlacement();
+    VrPlacement& p = placement.vr;
+    p.posX += dx;
+    p.posY += dy;
+    p.posZ = std::min( -0.05f, p.posZ + dz );  // keep it in front of you
+    p.pitchDeg = std::min( 90.0f, std::max( -90.0f, p.pitchDeg + dpitch ) );
     p.pitchDeg = roundf( p.pitchDeg * 10.0f ) / 10.0f;
-    p.yawDeg   = std::min( 90.0f, std::max( -90.0f, g_cfg.getFloat( m_name, "vr_yaw", def.yawDeg ) + dyaw ) );
-    p.yawDeg   = roundf( p.yawDeg * 10.0f ) / 10.0f;
+    p.yawDeg = std::min( 90.0f, std::max( -90.0f, p.yawDeg + dyaw ) );
+    p.yawDeg = roundf( p.yawDeg * 10.0f ) / 10.0f;
 
     if( dw != 0 || dh != 0 )
     {
         // Width and height resize independently, so pin the height first if it was following the aspect ratio
         if( p.heightM <= 0 )
         {
-            const float2 defSize = getDefaultSize();
-            const float winW = m_width  > 0 ? (float)m_width  : (float)g_cfg.getInt( m_name, "window_size_x", (int)defSize.x );
-            const float winH = m_height > 0 ? (float)stackRow( { m_xpos, m_ypos, m_width, m_height }, m_stackAbove, m_stackBelow ).h : (float)g_cfg.getInt( m_name, "window_size_y", (int)defSize.y );
-            p.heightM = p.widthM * winH / std::max( 1.0f, winW );
+            const RowRect row = m_width > 0 ? stackRow( { m_xpos, m_ypos, m_width, m_height }, m_stackAbove, m_stackBelow ) : placement.row;
+            p.heightM = p.widthM * row.h / std::max( 1.0f, (float)row.w );
         }
         p.widthM  = std::max( 0.02f, p.widthM + dw );
         p.heightM = std::max( 0.02f, p.heightM + dh );
@@ -452,13 +483,8 @@ bool Overlay::nudgeVr( float dx, float dy, float dz, float dw, float dh, float d
     if( p.heightM > 0 )
         p.heightM = r(p.heightM);
 
-    g_cfg.setFloat( m_name, "vr_pos_x", p.posX );
-    g_cfg.setFloat( m_name, "vr_pos_y", p.posY );
-    g_cfg.setFloat( m_name, "vr_pos_z", p.posZ );
-    g_cfg.setFloat( m_name, "vr_width", p.widthM );
-    g_cfg.setFloat( m_name, "vr_height", p.heightM );
-    g_cfg.setFloat( m_name, "vr_pitch", p.pitchDeg );
-    g_cfg.setFloat( m_name, "vr_yaw", p.yawDeg );
+    writePlacement( placement );
+    m_vrPlacement = p;
 
     if( p.heightM > 0 )
         printf( "VR panel: x %.3f  y %.3f  z %.3f  width %.3f  height %.3f m  pitch %.1f  yaw %.1f deg\n", p.posX, p.posY, p.posZ, p.widthM, p.heightM, p.pitchDeg, p.yawDeg );

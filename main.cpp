@@ -132,53 +132,91 @@ static void stepScrollSpeed( bool faster )
     printf( "Slip overlay scroll_speed: %.3f px/frame\n", next );
 }
 
-static void savePlace( const std::string& id, const Place& p )
-{
-    const std::string section = "Place_" + id;
-    if( !keepsLinedUp( placeFromConfig( g_cfg.getStringMap( section ) ), p ) )
-        g_cfg.remove( section, "lined_up" );
-    const std::pair<const char*, std::string> values[] = { { "graph", p.graph }, { "who", p.who }, { "name", p.name } };
-    for( const auto& kv : values )
-    {
-        if( kv.second.empty() )
-            g_cfg.remove( section, kv.first );
-        else
-            g_cfg.setString( section, kv.first, kv.second );
-    }
-}
-
-// Earlier versions saved a stack of teammates. Runs once, because it removes that.
-static void carryOverStack()
-{
-    const std::map<std::string,std::string> stacked = g_cfg.getStringMap( "StackedTeammates" );
-    std::vector<std::string> dropped;
-    const std::array<Place,4> places = carryOver( stacked, dropped );
-    if( places == std::array<Place,4>() )
-        return;
-    for( const char* id : PLACE_IDS )
-        if( g_cfg.getStringMap( std::string( "Place_" ) + id ).count( "graph" ) )
-            return;
-
-    for( size_t i = 0; i < places.size(); ++i )
-        if( !places[i].graph.empty() )
-            savePlace( PLACE_IDS[i], places[i] );
-    for( const auto& kv : stacked )
-        g_cfg.remove( "StackedTeammates", kv.first );
-    g_cfg.save();
-    for( const std::string& name : dropped )
-        printf( "No place left for the stacked teammate %s\n", name.c_str() );
-}
-
 static_assert( PANEL_MIN_SCROLL_SPEED == OverlaySlipAngleFrontRear::MIN_SCROLL_SPEED &&
                PANEL_MAX_SCROLL_SPEED == OverlaySlipAngleFrontRear::MAX_SCROLL_SPEED, "The window and the overlay must agree on the scroll speed limits" );
 
-// uiEdit: in move & resize mode every switched-on overlay is shown, whatever iRacing is doing
-static void handleConfigChange( std::vector<Overlay*> overlays, ConnectionStatus status, bool uiEdit )
+// The change that a window command asks for, in memory only. False, without a change, when it's impossible.
+static bool changeLayout( const PanelCommand& cmd )
 {
+    Layout layout = OverlaySlipAngleFrontRear::readLayout();
+    bool ok = false;
+    switch( cmd.type )
+    {
+    case PanelCommand::AddPanel:
+    {
+        const Place show = { "slip", "me", "" };
+        ok = cmd.at == "new" ? addStack( layout, show, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) )
+                             : addPanel( layout, cmd.panel, cmd.at == "above", show );
+        break;
+    }
+    case PanelCommand::SetPanel:
+        ok = setPanel( layout, cmd.panel, cmd.row );
+        break;
+    case PanelCommand::LineUp:
+    {
+        const Panel* panel = findPanel( layout, cmd.panel );
+        ok = panel && canLineUp( panel->show, team_myName() ) && setLinedUp( layout, cmd.panel, cmd.on );
+        break;
+    }
+    case PanelCommand::MovePanel:
+        ok = movePanel( layout, cmd.panel, cmd.on );
+        break;
+    case PanelCommand::RemovePanel:
+        ok = removePanel( layout, cmd.panel );
+        break;
+    }
+    if( ok )
+        OverlaySlipAngleFrontRear::writeLayout( layout );
+    return ok;
+}
+
+static bool isLayoutCommand( const PanelCommand& cmd )
+{
+    return cmd.type == PanelCommand::AddPanel || cmd.type == PanelCommand::SetPanel || cmd.type == PanelCommand::LineUp ||
+           cmd.type == PanelCommand::MovePanel || cmd.type == PanelCommand::RemovePanel;
+}
+
+// One overlay for each stack in the layout. Returns the new ones. Not from a window procedure: a drag runs
+// a message loop of its own, inside the overlay that could be deleted here.
+static std::vector<Overlay*> syncStacks( std::vector<Overlay*>& overlays )
+{
+    const Layout layout = OverlaySlipAngleFrontRear::readLayout();
+    std::vector<int> existing;
+    for( size_t i = 0; i < overlays.size(); )
+    {
+        const OverlaySlipAngleFrontRear* o = dynamic_cast<OverlaySlipAngleFrontRear*>( overlays[i] );  // not OverlayDebug
+        if( o && !findStack( layout, o->stackId() ) )
+        {
+            delete o;
+            overlays.erase( overlays.begin() + i );
+            continue;
+        }
+        if( o )
+            existing.push_back( o->stackId() );
+        ++i;
+    }
+
+    std::vector<Overlay*> added;
+    for( const Stack& stack : layout.stacks )
+        if( std::find( existing.begin(), existing.end(), stack.id ) == existing.end() )
+            added.push_back( new OverlaySlipAngleFrontRear( stack.id ) );
+    overlays.insert( overlays.end(), added.begin(), added.end() );
+    return added;
+}
+
+// uiEdit: in move & resize mode every switched-on overlay is shown, whatever iRacing is doing
+static void handleConfigChange( std::vector<Overlay*>& overlays, ConnectionStatus status, bool uiEdit )
+{
+    const std::vector<Overlay*> added = syncStacks( overlays );
+
     registerHotkeys();
 
     ir_handleConfigChange();
     team_init();
+
+    // Only one can publish: the old one stops before another starts
+    for( Overlay* o : overlays )
+        o->releaseVr();
 
     for( Overlay* o : overlays )
     {
@@ -190,6 +228,11 @@ static void handleConfigChange( std::vector<Overlay*> overlays, ConnectionStatus
             ));
         o->configChanged();
     }
+
+    // Only now that they are in place: in this mode a window saves its position whenever its size changes
+    if( uiEdit )
+        for( Overlay* o : added )
+            o->enableUiEdit( true );
 }
 
 // config.json (and the config watcher) use the working directory. When it isn't writable, as
@@ -265,14 +308,13 @@ static std::wstring exeFolder()
     return exe.substr( 0, exe.find_last_of( L'\\' ) );
 }
 
-static std::string buildPanelState( const std::vector<Overlay*>& overlays, ConnectionStatus status, bool uiEdit, const VrLayerSetup& vrLayer, const LapImport& lapImport )
+static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const VrLayerSetup& vrLayer, const LapImport& lapImport )
 {
     PanelState s;
     s.iracing = status == ConnectionStatus::DRIVING ? "driving" : status == ConnectionStatus::CONNECTED ? "connected" : "disconnected";
     s.teamSetUp = team_isSetUp();
     s.teammate = team_teammateName();
-    for( Overlay* o : overlays )
-        s.overlays.push_back( std::make_pair( o->getName(), g_cfg.getBool( o->getName(), "enabled", true ) ) );
+    s.overlays.push_back( std::make_pair( "OverlaySlipAngleFrontRear", g_cfg.getBool( "OverlaySlipAngleFrontRear", "enabled", true ) ) );
     s.moveResize = uiEdit;
     s.vr = g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );
     s.vrLayerInstalled = vrLayer.installed();
@@ -281,10 +323,10 @@ static std::string buildPanelState( const std::vector<Overlay*>& overlays, Conne
     s.scrollSpeed = std::min( PANEL_MAX_SCROLL_SPEED, std::max( PANEL_MIN_SCROLL_SPEED,
         g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED ) ) );
     s.teamName = g_cfg.getString( "General", "team_name", "" );
-    s.places = OverlaySlipAngleFrontRear::readPlaces();
+    s.layout = OverlaySlipAngleFrontRear::readLayout();
     s.myName = team_myName();
     const std::vector<std::string> names = team_names();
-    s.drivers = driverEntries( names, s.places, s.myName );
+    s.drivers = driverEntries( names, shownPlaces( s.layout ), s.myName );
     s.heardFromMate = heardFromMate( names, s.myName );
     s.reference = laps_referenceLabel();
     s.import = lapImport.state();
@@ -300,7 +342,6 @@ int main()
 
     // Load the config and watch it for changes
     g_cfg.load();
-    carryOverStack();
     g_cfg.watchForChanges();
     team_init();
 
@@ -336,9 +377,8 @@ int main()
     printf("\nHappy Racing!\n");
     printf("====================================================================================\n\n");
 
-    // Create overlays
+    // handleConfigChange() adds one for each stack in the layout
     std::vector<Overlay*> overlays;
-    overlays.push_back( new OverlaySlipAngleFrontRear() );
 #ifdef _DEBUG
     overlays.push_back( new OverlayDebug() );
 #endif
@@ -427,16 +467,20 @@ int main()
         if( !newName.empty() && newName != myName )
         {
             bool moved = false;
-            const std::array<Place,4> places = OverlaySlipAngleFrontRear::readPlaces();
-            for( size_t i = 0; i < places.size(); ++i )
+            Layout layout = OverlaySlipAngleFrontRear::readLayout();
+            for( const Stack& stack : layout.stacks )
             {
-                if( myName.empty() || places[i].name != myName )
-                    continue;
-                savePlace( PLACE_IDS[i], { places[i].graph, places[i].who, newName } );
-                moved = true;
+                for( const Panel& panel : stack.panels )
+                {
+                    if( myName.empty() || panel.show.name != myName )
+                        continue;
+                    const Place show = { panel.show.graph, panel.show.who, newName };
+                    moved = setPanel( layout, panel.id, show ) || moved;
+                }
             }
             if( moved )
             {
+                OverlaySlipAngleFrontRear::writeLayout( layout );
                 g_cfg.save();
                 handleConfigChange( overlays, status, uiEdit );
             }
@@ -495,10 +539,16 @@ int main()
         while( panel_poll( json ) )
         {
             PanelCommand cmd;
-            if( !parsePanelCommand( json, cmd ) ||
-                cmd.type == PanelCommand::LineUp && !canLineUp( placeFromConfig( g_cfg.getStringMap( "Place_" + cmd.place ) ), team_myName() ) )
+            if( !parsePanelCommand( json, cmd ) || isLayoutCommand( cmd ) && !changeLayout( cmd ) )
             {
                 printf( "Ignored an invalid window command: %.200s\n", json.c_str() );
+            }
+            else if( isLayoutCommand( cmd ) )
+            {
+                g_cfg.save();
+                handleConfigChange( overlays, status, uiEdit );
+                if( cmd.at == "new" )
+                    setUiEdit( true );  // to drag it to where it should be
             }
             else if( cmd.type == PanelCommand::Exit )
             {
@@ -553,15 +603,6 @@ int main()
                 case PanelCommand::TeamName:
                     g_cfg.setString( "General", "team_name", cmd.text );
                     break;
-                case PanelCommand::SetPlace:
-                    savePlace( cmd.place, cmd.row );
-                    break;
-                case PanelCommand::LineUp:
-                    if( cmd.on )
-                        g_cfg.remove( "Place_" + cmd.place, "lined_up" );  // on is the default
-                    else
-                        g_cfg.setString( "Place_" + cmd.place, "lined_up", "off" );
-                    break;
                 }
 
                 g_cfg.save();
@@ -573,7 +614,7 @@ int main()
         if( GetTickCount64() >= nextPanelState )
         {
             nextPanelState = GetTickCount64() + 250;
-            const std::string s = buildPanelState( overlays, status, uiEdit, vrLayer, lapImport );
+            const std::string s = buildPanelState( status, uiEdit, vrLayer, lapImport );
             if( s != panelState )
             {
                 panelState = s;
