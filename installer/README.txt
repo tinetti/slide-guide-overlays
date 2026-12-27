@@ -73,6 +73,14 @@ REFERENCE LAP
   - A teammate's lap is offered after they finished one on this track. They need
     an up-to-date version of this app.
 
+TEAM KEY
+  The installer asks for the team key once. With it you and your teammates see
+  each other's data. Installing a newer version doesn't ask again and keeps it.
+  - If you chose Skip, run the installer again to enter it.
+  - To replace the key: exit Slide Guide, open config.json (see FILES), remove
+    everything between the quotes after "team_key":, save, and run the installer
+    again.
+
 HOTKEYS
   ctrl-shift-m       Move & resize mode (drag a stack; drag its bottom-right
                      corner to resize). While it's on, the arrow keys move the
@@ -99,8 +107,8 @@ VR
 
 FILES
   Installed to C:\Program Files\Slide Guide Overlays. Settings are saved in
-  %APPDATA%\SlideGuideOverlays\config.json (created the first time you change
-  a setting). Laps are saved in %LOCALAPPDATA%\SlideGuideOverlays\laps.
+  %APPDATA%\SlideGuideOverlays\config.json (created when you enter the team key or first
+  change a setting). Laps are saved in %LOCALAPPDATA%\SlideGuideOverlays\laps.
   Installing a newer version keeps both.
 
 UNINSTALL
