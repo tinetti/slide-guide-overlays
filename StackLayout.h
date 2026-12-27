@@ -23,7 +23,8 @@ struct FramePace
         const double period = 1000.0 / 60;
         if( nowMs < next )
             return false;
-        next = nowMs - next > period ? nowMs + period : next + period;     // after a pause it doesn't catch up
+        // A call that is a bit late or early costs no update, but after a pause it doesn't catch up
+        next = nowMs - next > 2 * period ? nowMs + period : next + period;
         return true;
     }
 };

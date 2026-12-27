@@ -808,6 +808,17 @@ static void test_frame_pace()
         n += pace.due( 50000 + tick * 1000.0 / 60 ) + pace.due( 50016 + tick * 1000.0 / 60 );
     CHECK( abs( n - 600 ) <= 2 );
 
+    // Irregular ticks, and three calls every 31.2 ms: what a rounded up Windows timer gives
+    FramePace irregular, bursts;
+    n = 0;
+    for( int tick = 0; tick < 600; ++tick )
+        n += irregular.due( 50000 + tick * 1000.0 / 60 + ( tick * 7 % 5 - 2 ) );
+    CHECK( abs( n - 600 ) <= 2 );
+    n = 0;
+    for( int i = 0; i < 960; ++i )
+        n += bursts.due( 50000 + i / 3 * 31.2 + i % 3 * 0.5 );
+    CHECK( abs( n - 599 ) <= 3 );
+
     // No burst after a pause
     CHECK( pace.due( 90000 ) && !pace.due( 90001 ) && !pace.due( 90015 ) && pace.due( 90017 ) );
 }

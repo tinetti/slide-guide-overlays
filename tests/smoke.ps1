@@ -424,6 +424,9 @@ public sealed class FakeSim : IDisposable
     readonly MemoryMappedViewAccessor mem;
     readonly EventWaitHandle ready;
     readonly Timer timer;
+    // Otherwise Windows rounds the 16 ms up to 31. The real simulator is on time.
+    [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
+    [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
     readonly Dictionary<string, int> offsets = new Dictionary<string, int>();
     int vars = 0;
     bool ended = false, lapping = false;
@@ -474,6 +477,7 @@ public sealed class FakeSim : IDisposable
         // irsdk_header: ver, status, tickRate, sessionInfo update/length/offset, vars count/offset, buffer count/length, padding, varBuf[0]
         int[] header = { 2, 1, 60, 1, yaml.Length + 1, YamlAt, vars, VarsAt, 1, 60, 0, 0, 1, RowAt };
         mem.WriteArray(0, header, 0, header.Length);
+        timeBeginPeriod(1);
         timer = new Timer(OnTick, null, 0, 16);
     }
 
@@ -553,6 +557,7 @@ public sealed class FakeSim : IDisposable
             mem.Write(4, 0);  // programs that still have the mapping open see the session end
         }
         timer.Dispose();
+        timeEndPeriod(1);
         mem.Dispose();
         map.Dispose();
         ready.Dispose();
