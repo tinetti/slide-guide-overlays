@@ -26,7 +26,7 @@ This runs with administrator rights on teammates' PCs. Whatever goes wrong, a wo
 
 **Why this approach**: The administrator prompt can't be clicked by a script, so everything around it is tested apart.
 
-**Sharing the Sim PC**: other sessions use the same build folder and desktop. Before every `tests/sim-pc.sh` run: `while pgrep -f 'bash tests/sim-pc.sh' >/dev/null; do sleep 5; done`. If another run started during yours, repeat yours, also when it passed. Don't change code because of locked or missing files.
+**Sharing the Sim PC**: other sessions use the same build folder and desktop. Before every `tests/sim-pc.sh` run: `while pgrep -f '^bash tests/sim-pc.sh' >/dev/null; do sleep 5; done`. If another run started during yours, repeat yours, also when it passed. Don't change code because of locked or missing files.
 
 ## File Changes
 
