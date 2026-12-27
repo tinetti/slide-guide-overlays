@@ -424,6 +424,9 @@ public sealed class FakeSim : IDisposable
     readonly MemoryMappedViewAccessor mem;
     readonly EventWaitHandle ready;
     readonly Timer timer;
+    // Otherwise Windows rounds the 16 ms up to 31. The real simulator is on time.
+    [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
+    [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
     readonly Dictionary<string, int> offsets = new Dictionary<string, int>();
     int vars = 0;
     bool ended = false, lapping = false;
@@ -474,6 +477,7 @@ public sealed class FakeSim : IDisposable
         // irsdk_header: ver, status, tickRate, sessionInfo update/length/offset, vars count/offset, buffer count/length, padding, varBuf[0]
         int[] header = { 2, 1, 60, 1, yaml.Length + 1, YamlAt, vars, VarsAt, 1, 60, 0, 0, 1, RowAt };
         mem.WriteArray(0, header, 0, header.Length);
+        timeBeginPeriod(1);
         timer = new Timer(OnTick, null, 0, 16);
     }
 
@@ -553,6 +557,7 @@ public sealed class FakeSim : IDisposable
             mem.Write(4, 0);  // programs that still have the mapping open see the session end
         }
         timer.Dispose();
+        timeEndPeriod(1);
         mem.Dispose();
         map.Dispose();
         ready.Dispose();
@@ -805,7 +810,7 @@ function Wait-Text([string]$id, [string]$text, [double]$seconds) {
 
 function Wait-Page { Wait-Text 'status' "iRacing isn't running" 20 }
 
-function Get-Switch([string]$overlay) { return Invoke-Page "document.querySelector('[data-overlay=$overlay]').checked" }
+function Get-Switch([string]$overlay) { return (Invoke-Page "document.querySelector('[data-overlay=$overlay]').textContent") -ceq 'Hide panels' }
 
 function Exit-App($p) {
     [void](Invoke-Page "document.getElementById('exit').click()")
@@ -1043,6 +1048,40 @@ function Test-Toggles {
                 Start-Sleep -Milliseconds 500  # the save reloads the settings
             }
         }
+
+        # Only in VR: the windows hide, the headset still gets frames
+        function Wait-Showing([int]$n, [string]$text) { Wait-Until { [VrSlot]::Showing().Count -eq $n } 3 $text }
+        function Measure-Frames {
+            $before = [VrSlot]::Showing()
+            Start-Sleep -Milliseconds 1500
+            $after = [VrSlot]::Showing()
+            foreach ($i in 0, 1) { $after[$i].Frame - $before[$i].Frame }
+        }
+        Wait-Showing 2 'both are in VR'
+        $both = Measure-Frames
+        Click-Control 'monitors'
+        Wait-Rects $p @() 'off the monitors both are gone'
+        Wait-Until { (Get-Setting $Mine 'monitor_enabled') -eq $false } 3 'which is saved'
+        Wait-Text 'statusDetail' $(if (Invoke-Page 'state.vrLayer.installed') { 'Your overlay is showing in VR only' } else { 'Your overlay is switched off for monitors and VR' }) 2
+        Start-Sleep -Milliseconds 1500  # a stale heartbeat would hide them by now
+        Wait-Showing 2 'they stay in VR'
+        $only = Measure-Frames
+        Assert (-not ($only | Where-Object { $_ -lt 80 -or $_ -gt 100 })) "at 60 frames a second ($only in 1.5 s, $both with the monitors)"
+        [Win]::PressCtrlShift(0x53)
+        Wait-Showing 0 'the hotkey hides them there too'
+        [Win]::PressCtrlShift(0x53)
+        Wait-Showing 2 'and shows them again'
+        Assert ((Get-VisibleOverlays $p).Count -eq 0) 'but not on the monitors'
+        Switch-Move 'Done moving'
+        Wait-Rects $p @($one, $two) 'Move & resize shows them on the monitors'
+        Switch-Move 'Move & resize'
+        Wait-Rects $p @() 'only while it is on'
+        Wait-Showing 2 'they are still in VR'
+        Switch-Vr
+        Wait-Showing 0 'without VR they are nowhere'
+        Click-Control 'monitors'
+        Wait-Rects $p @($one, $two) 'back on the monitors'
+        Assert ([VrSlot]::Showing().Count -eq 0) 'and only there'
     }
     finally { $sim.Dispose() }
 

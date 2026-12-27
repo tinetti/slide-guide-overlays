@@ -30,6 +30,7 @@ header, .editorHead { flex: none; display: flex; align-items: center; gap: 20px;
 header { padding-top: 16px; }
 header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .editorHead { margin-top: 18px; }
+.editorHead > button { flex: none; }
 
 /* The editor: stacks as they look on the screen. Only this part scrolls, unless the window is very low. */
 #editor { flex: 1 1 0; min-height: 230px; position: relative; padding: 0 24px 12px; overflow: hidden auto; color-scheme: dark; scrollbar-width: thin; }
@@ -157,6 +158,7 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
         <p class="secondary" id="outdated"></p>
         <p class="secondary" id="moveHint" role="status"></p>
     </div>
+    <button type="button" id="mine" class="small" data-overlay="OverlaySlipAngleFrontRear">Hide panels</button>
 </div>
 <main id="editor" aria-labelledby="graphsName">
     <div id="stacks"></div>
@@ -177,8 +179,8 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
         <button type="button" id="importClose" class="small">Close</button>
     </div>
     <div class="row">
-        <div><label for="mine">Show on monitors</label> <span id="mineDetail" class="secondary">Off hides them in VR too</span></div>
-        <input type="checkbox" role="switch" id="mine" data-overlay="OverlaySlipAngleFrontRear" aria-describedby="mineDetail">
+        <label for="monitors">Show on monitors</label>
+        <input type="checkbox" role="switch" id="monitors">
     </div>
     <div class="row">
         <div><label for="vr">Show in VR headset</label> <span id="vrLayer" class="secondary" role="status">VR support</span></div>
@@ -285,8 +287,10 @@ function panelsOf(s) {
 
 function statusDetail(s) {
     const on = s.overlays.OverlaySlipAngleFrontRear;
-    if (s.iracing === "driving" && !on) return "Your overlay is switched off";
-    if (s.iracing === "connected" && on && panelsOf(s).some(p => p.who === "mate")) return "Your overlay is showing so you can watch your teammates";
+    const vr = s.vr && s.vrLayer.installed;
+    if (s.iracing === "driving" && !on) return "Your panels are hidden";
+    if (s.iracing === "driving" && !s.monitors) return vr ? "Your overlay is showing in VR only" : "Your overlay is switched off for monitors and VR";
+    if (s.iracing === "connected" && on && (s.monitors || vr) && panelsOf(s).some(p => p.who === "mate")) return "Your overlay is showing so you can watch your teammates";
     return STATUS[s.iracing][1];
 }
 
@@ -626,7 +630,8 @@ function render() {
     if (!drag) renderStacks(state);  // the panels stay put under a drag; its end catches up
     document.body.classList.toggle("off", !state.overlays.OverlaySlipAngleFrontRear);
     renderImport(state.import);
-    $("mine").checked = state.overlays.OverlaySlipAngleFrontRear;
+    setText("mine", state.overlays.OverlaySlipAngleFrontRear ? "Hide panels" : "Show panels");
+    $("monitors").checked = state.monitors;
     $("vr").checked = state.vr;
     $("vr").disabled = !state.vrLayer.installed;
     setText("vrLayer", vrLayerLine(state.vrLayer));
@@ -659,7 +664,15 @@ function renderOnBlur(el) {
     el.addEventListener("blur", () => { if (app) setTimeout(render, 1000); });
 }
 
-sendOnChange($("mine"), () => ({ cmd: "toggle", overlay: "OverlaySlipAngleFrontRear", on: $("mine").checked }));
+$("mine").addEventListener("click", () => {
+    if (!state) return;
+    const on = !state.overlays.OverlaySlipAngleFrontRear;
+    send({ cmd: "toggle", overlay: "OverlaySlipAngleFrontRear", on });
+    state = { ...state, overlays: { ...state.overlays, OverlaySlipAngleFrontRear: on } };  // at once, or a quick second click would send the same
+    render();
+    if (app) setTimeout(() => { state = appState; render(); }, 1000);
+});
+sendOnChange($("monitors"), () => ({ cmd: "monitors", on: $("monitors").checked }));
 sendOnChange($("vr"), () => ({ cmd: "vr", on: $("vr").checked }));
 sendOnChange($("speed"), () => ({ cmd: "scrollSpeed", value: Number($("speed").value) }));
 $("speed").addEventListener("input", () => { $("speedValue").value = $("speed").value; });
@@ -694,7 +707,7 @@ if (app) {
     state = {
         iracing: "driving", teamSetUp: true, teammate: "Jörg Müller", outdated: ["Austin"],
         overlays: { OverlaySlipAngleFrontRear: true },
-        moveResize: false, vr: true, vrLayer: { installed: true, status: "idle" }, scrollSpeed: 0.35, teamName: "",
+        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, scrollSpeed: 0.35, teamName: "",
         stacks: [
             { id: 1, canAdd: true, panels: [
                 { id: 1, graph: "slip", who: "me", name: "" },

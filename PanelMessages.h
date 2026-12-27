@@ -15,9 +15,9 @@ static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, LineUp, UseLap, ImportLap, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, InstallUpdate, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ScrollSpeed, TeamName, LineUp, UseLap, ImportLap, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, InstallUpdate, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
-    bool        on = false; // Toggle, MoveResize, Vr, LineUp. VrLayer: install, else remove. MovePanel: up, else down
+    bool        on = false; // Toggle, MoveResize, Monitors, Vr, LineUp. VrLayer: install, else remove. MovePanel: up, else down
     float       speed = 0;  // ScrollSpeed: within the limits above
     std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others
     std::string from;       // UseLap: "best", "mine" or "teammate"
@@ -62,6 +62,7 @@ struct PanelState
     std::vector<std::string> outdated;  // teammates with an older version than this one, UTF-8
     std::vector<std::pair<std::string,bool>> overlays;
     bool        moveResize = false;
+    bool        monitors = true;    // where the panels show, while they are switched on
     bool        vr = false;
     bool        vrLayerInstalled = false;
     std::string vrLayerStatus;      // VrLayerSetup::status()
@@ -80,6 +81,7 @@ struct PanelState
 // False on anything but these:
 //   {"cmd":"toggle","overlay":"OverlaySlipAngleFrontRear","on":true}
 //   {"cmd":"moveResize","on":true}
+//   {"cmd":"monitors","on":true}
 //   {"cmd":"vr","on":true}
 //   {"cmd":"scrollSpeed","value":0.35}
 //   {"cmd":"teamName","value":"Jane"}

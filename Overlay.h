@@ -90,6 +90,7 @@ class Overlay
         virtual void    writePlacement( const OverlayPlacement& p );     // to g_cfg, in memory only: callers save
         virtual int     getVrSlot() const;    // its own slot in VrShared.h, mirrored into VR via the OpenXR layer. -1 = not shown in VR.
         bool            canShowInVr() const;
+        void            updateOnMonitors();   // shows or hides the window; in Move & resize it always shows
 
         std::string     m_name;
         VrPublisher*    m_vr = nullptr;
@@ -97,6 +98,8 @@ class Overlay
         HWND            m_hwnd = 0;
         bool            m_enabled = false;
         bool            m_uiEditEnabled = false;
+        bool            m_onMonitors = true;  // false: only drawn for VR, the window is hidden
+        FramePace       m_vrPace;             // used then
         bool            m_selected = false;
         int             m_xpos = 0;
         int             m_ypos = 0;

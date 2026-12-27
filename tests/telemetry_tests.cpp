@@ -337,6 +337,8 @@ static void test_panel_command()
     CHECK( parsePanelCommand( "{\"cmd\":\"installUpdate\"}", c ) && c.type == PanelCommand::InstallUpdate );
     CHECK( parsePanelCommand( "{\"cmd\":\"moveResize\",\"on\":true}", c ) && c.type == PanelCommand::MoveResize && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"moveResize\",\"on\":false}", c ) && c.type == PanelCommand::MoveResize && !c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"monitors\",\"on\":true}", c ) && c.type == PanelCommand::Monitors && c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"monitors\",\"on\":false}", c ) && c.type == PanelCommand::Monitors && !c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"vr\",\"on\":true}", c ) && c.type == PanelCommand::Vr && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"vr\",\"on\":false}", c ) && c.type == PanelCommand::Vr && !c.on );
 
@@ -356,6 +358,8 @@ static void test_panel_command()
         "{\"cmd\":7}",
         "{\"cmd\":\"format\"}",
         "{\"cmd\":\"toggle\"}",
+        "{\"cmd\":\"monitors\"}",
+        "{\"cmd\":\"monitors\",\"on\":1}",
         "{\"cmd\":\"toggle\",\"on\":true}",
         "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\"}",
         "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":\"yes\"}",
@@ -429,6 +433,7 @@ static void test_panel_state()
     s.outdated = { "Ann", s.teammate };
     s.moveResize = true;
     s.vr = true;
+    s.monitors = false;
     s.vrLayerInstalled = true;
     s.vrLayerStatus = "restart";
     s.scrollSpeed = 0.35f;
@@ -452,6 +457,7 @@ static void test_panel_state()
     }
     CHECK( v.get( "moveResize" ).get<bool>() );
     CHECK( v.get( "vr" ).get<bool>() );
+    CHECK( v.contains( "monitors" ) && !v.get( "monitors" ).get<bool>() );
     CHECK( v.contains( "vrLayer" ) && v.get( "vrLayer" ).contains( "installed" ) && v.get( "vrLayer" ).get( "installed" ).get<bool>() );
     CHECK( v.contains( "vrLayer" ) && v.get( "vrLayer" ).contains( "status" ) && v.get( "vrLayer" ).get( "status" ).get<std::string>() == "restart" );
     CHECK( fabs( v.get( "scrollSpeed" ).get<double>() - 0.35 ) < 1e-6 );
@@ -478,7 +484,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 18 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 19 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -778,6 +784,43 @@ static void test_stack_window()
     const RowRect low = stackWindow( { 5, 100, 200, 10 }, 1, 1 );
     CHECK( sameRect( low, { 5, 70, 200, 90 } ) );
     CHECK( sameRect( stackRow( low, 1, 1 ), { 5, 100, 200, 30 } ) );
+}
+
+// Updates let through in 10 s when asked every `step` ms
+static void test_frame_pace()
+{
+    const auto count = []( double step )
+    {
+        FramePace pace;
+        int n = 0;
+        for( double t = 50000; t < 60000; t += step )
+            n += pace.due( t );
+        return n;
+    };
+    for( const double step : { 1.0, 8.0, 10.3, 15.6, 1000.0 / 60 - 0.01 } )
+        CHECK( abs( count( step ) - 600 ) <= 2 );
+    CHECK( count( 25 ) == 400 );    // slower than that: all of them
+
+    // Asked at each tick of the simulator and once in between, as when the wait for data times out
+    FramePace pace;
+    int n = 0;
+    for( int tick = 0; tick < 600; ++tick )
+        n += pace.due( 50000 + tick * 1000.0 / 60 ) + pace.due( 50016 + tick * 1000.0 / 60 );
+    CHECK( abs( n - 600 ) <= 2 );
+
+    // Irregular ticks, and three calls every 31.2 ms: what a rounded up Windows timer gives
+    FramePace irregular, bursts;
+    n = 0;
+    for( int tick = 0; tick < 600; ++tick )
+        n += irregular.due( 50000 + tick * 1000.0 / 60 + ( tick * 7 % 5 - 2 ) );
+    CHECK( abs( n - 600 ) <= 2 );
+    n = 0;
+    for( int i = 0; i < 960; ++i )
+        n += bursts.due( 50000 + i / 3 * 31.2 + i % 3 * 0.5 );
+    CHECK( abs( n - 599 ) <= 3 );
+
+    // No burst after a pause
+    CHECK( pace.due( 90000 ) && !pace.due( 90001 ) && !pace.due( 90015 ) && pace.due( 90017 ) );
 }
 
 static void test_stack_vr()
@@ -3033,6 +3076,7 @@ int wmain( int argc, wchar_t** argv )
     test_smoothed();
     test_gap_areas();
     test_stack_window();
+    test_frame_pace();
     test_stack_vr();
     test_peer_by_name();
     test_config_lists();

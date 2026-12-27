@@ -257,6 +257,7 @@ bool Overlay::isEnabled() const
 void Overlay::enableUiEdit( bool on )
 {
     m_uiEditEnabled = on;
+    updateOnMonitors();
     update();
 }
 
@@ -274,6 +275,8 @@ void Overlay::configChanged()
 {
     if( !m_enabled )
         return;
+
+    updateOnMonitors();
 
     // Position/dimensions might have changed
     const OverlayPlacement placement = readPlacement();
@@ -306,6 +309,15 @@ void Overlay::configChanged()
     onConfigChanged();
 }
 
+void Overlay::updateOnMonitors()
+{
+    if( !m_enabled )
+        return;
+    m_onMonitors = m_uiEditEnabled || !canShowInVr() || g_cfg.getBool( m_name, "monitor_enabled", true );
+    if( !IsWindowVisible( m_hwnd ) == m_onMonitors )  // showing it again could put it over an open menu
+        ShowWindow( m_hwnd, m_onMonitors ? SW_SHOWNOACTIVATE : SW_HIDE );
+}
+
 void Overlay::sessionChanged()
 {
     onSessionChanged();
@@ -315,6 +327,15 @@ void Overlay::update()
 {
     if( !m_enabled )
         return;
+
+    if( !m_onMonitors )
+    {
+        LARGE_INTEGER now, perSecond;
+        QueryPerformanceCounter( &now );
+        QueryPerformanceFrequency( &perSecond );
+        if( !m_vrPace.due( 1000.0 * now.QuadPart / perSecond.QuadPart ) )
+            return;
+    }
 
     const float w = (float)m_width;
     const float h = (float)m_height;
@@ -371,7 +392,17 @@ void Overlay::update()
         }
     }
 
-    HRCHECK(m_swapChain->Present( 1, 0 ));
+    if( m_onMonitors )
+    {
+        HRCHECK(m_swapChain->Present( 1, 0 ));
+        return;
+    }
+
+    // Nothing takes frames from the swap chain of a hidden window. Without Present the back buffer stays
+    // the same one, drawn anew each time, but the copy for VR still has to be sent to the GPU.
+    ComPtr<ID3D11DeviceContext> ctx;
+    m_d3dDevice->GetImmediateContext( &ctx );
+    ctx->Flush();
 }
 
 void Overlay::setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindowPos )
@@ -380,7 +411,7 @@ void Overlay::setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindo
     h = std::max( h, 30 );
 
     if( callSetWindowPos )
-        SetWindowPos( m_hwnd, NULL, x, y, w, h, SWP_NOZORDER|SWP_NOACTIVATE|SWP_SHOWWINDOW );  // topmost since it was created. Raised again, it would cover an open menu.
+        SetWindowPos( m_hwnd, NULL, x, y, w, h, SWP_NOZORDER|SWP_NOACTIVATE );  // topmost since it was created. Raised again, it would cover an open menu.
     
     m_xpos = x;
     m_ypos = y;
