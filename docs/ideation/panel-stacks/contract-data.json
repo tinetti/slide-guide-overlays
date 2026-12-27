@@ -1,0 +1,381 @@
+{
+  "projectName": "Panel Stacks",
+  "slug": "panel-stacks",
+  "date": "2026-12-27",
+  "status": "Approved",
+  "gates": {
+    "dimensions": [
+      {
+        "key": "problem",
+        "label": "Problem Clarity",
+        "status": "ready",
+        "evidence": "John named three things the fixed layout prevents or makes hard: graphs in separate spots on screen, a layout without his own slip graph, and a setup that is easy to understand."
+      },
+      {
+        "key": "goals",
+        "label": "Goal Definition",
+        "status": "ready",
+        "evidence": "John described the exact sequence (start empty, add a panel, stack above or below, add one elsewhere, stack on that) and chose where it is controlled, the limits, reordering and all stacks in VR."
+      },
+      {
+        "key": "criteria",
+        "label": "Success Criteria",
+        "status": "ready",
+        "evidence": "John agreed that unit tests and smoke tests on the Sim PC decide the desktop part and that his own check in the headset completes the VR part."
+      },
+      {
+        "key": "scope",
+        "label": "Scope Boundaries",
+        "status": "ready",
+        "evidence": "From four offered extras John picked only move up/down; drag to snap, a look per stack and saved layouts are out, and no migration is needed because nobody has anything configured."
+      },
+      {
+        "key": "consistency",
+        "label": "Consistency",
+        "status": "ready",
+        "evidence": "This reverses two telemetry-rows decisions (four fixed places, own slip graph in the middle) at John's request, and John put it before the separate front/back layers plan."
+      }
+    ]
+  },
+  "problem": [
+    "Everyone who uses Slide Guide (John and his teammates) gets one block of graphs: their own slip angle in the middle and up to four rows around it. The block has one position, so slip can't sit in one spot on screen while pedals or lap delta sit in another.",
+    "The user's own slip graph can't be removed or replaced. Someone who wants only a teammate, or only inputs, still has it on screen.",
+    "The four places (\"Top row\", \"Above my graph\", \"Below my graph\", \"Bottom row\") have to be understood before anything can be set up. Adding one panel at a time is easier to follow."
+  ],
+  "goals": [
+    "With no layout configured, nothing is drawn on the desktop or in VR until the user adds a panel.",
+    "The user can add a panel (one graph for one driver), stack panels directly above or below any panel, change, reorder and remove them, and start separate stacks elsewhere: up to 4 stacks of up to 5 panels.",
+    "The user's own slip graph is an ordinary panel: any panel can show any graph for the user, a teammate or the reference lap.",
+    "Adding, removing or reordering panels never moves or resizes the other stacks, and adding or removing never moves the panels that stay in the same stack. The layout survives a restart.",
+    "The Slide Guide window and the menu button on each panel offer the same panel actions.",
+    "In VR, every stack is a separate surface with its own position, tilt and size, and a key selects which one the arrow keys move."
+  ],
+  "successCriteria": [
+    {
+      "criterion": "The app and the VR layer build in Release x64 on the Sim PC",
+      "check": {
+        "cmd": "tests/sim-pc.sh build",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests for the layout pass: a layout reads back as written; damaged entries and anything over 4 stacks or 5 panels are ignored; add above, add below, move up, move down and remove give the right order; the panels that stay keep their screen rectangle and their place in VR, also when the stack is tilted; removing the last panel removes the stack; and bad commands are rejected",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite layout: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests for VR slots pass: each stack gets its own slot; a removed or stale stack is hidden without hiding the others; slot 1 keeps the existing field offsets, so an older layer still reads it; and the layer never adds more surfaces than the runtime has room for",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite vrslots: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Starting without a config file shows no overlay on track. From the window, the first panel appears with Move & resize on; panels stacked above and below leave it where it was; a second stack appears without overlapping the first and can be dragged on its own; adding, removing and reordering panels in one stack leaves the other stack's window and saved position unchanged; both come back in the same place after a restart; and removing every panel leaves nothing on screen",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke stacks",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "With real mouse clicks, a panel's menu does all of these: add above, add below, new panel elsewhere, change graph, change driver, Lined up, move up, move down and remove. Adding is unavailable at 5 panels or 4 stacks, the Reference lap submenu still works, and drawing and packets continue while the menu is open",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke menu",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The Slide Guide window does the same: add above, add below, new panel elsewhere, change graph, change driver, Lined up, move up, move down and remove. Each change is saved, changes made elsewhere show up in the window, and adding is unavailable at 5 panels or 4 stacks",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke choices",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Each kind of graph still changes only with its own data, in stacks that don't contain the user's slip graph",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke graphs",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Teammates' panels still line up with the user's position on track, also when they are in a different stack",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke lineup",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Reference lap panels line up with the user's position, are flat without a lap, and switch between best and saved laps, also after a restart",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke reference",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Dragging and resizing one stack saves only that stack's position and size",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke move",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "With several stacks, the app publishes one VR slot per stack with its own position; the select key changes which stack the arrow keys move; removing a stack hides only its slot; and with an empty layout, or after the last panel is removed, no slot is visible",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke vrstacks",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "With two stacks on screen, the switch and the toggle hotkey each hide both windows and bring both back in the same places",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke toggles",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Window and tray check passes, with a one-panel layout as its starting point",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke window",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Status check passes, with the new driver control",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke status",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Existing check still passes: settings",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke settings",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Existing check still passes: .ibt import",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke import",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Existing check still passes: VR support row",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke vrlayer",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "No code for the four places or the old carry-over is left",
+      "check": {
+        "cmd": "! git grep -nE 'Place_|StackedTeammates' -- '*.cpp' '*.h' ui/",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Existing check still passes: installer",
+      "check": {
+        "cmd": "tests/sim-pc.sh installer",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "In the headset, John sees every stack and moves each one separately with the keys",
+      "check": {
+        "judgment": "John installs the new package with iRacing closed, starts iRacing in OpenXR mode, confirms in %TEMP%\\slide-guide-xr-layer.log that the multi-stack layer is loaded, then builds 4 stacks and moves each"
+      }
+    },
+    {
+      "criterion": "Going from 1 to 4 stacks lowers iRacing's average frame rate in VR by no more than 3%",
+      "check": {
+        "judgment": "John drives the same car, track and settings with 1 and then 4 stacks, and compares frames/s in the stats lines of %TEMP%\\slide-guide-xr-layer.log"
+      }
+    },
+    {
+      "criterion": "The user docs explain adding, stacking and moving panels, and no longer mention the four places",
+      "check": {
+        "judgment": "John reads README.md and installer/README.txt"
+      }
+    }
+  ],
+  "scope": {
+    "mvp": [
+      {
+        "item": "A layout of stacks and panels, saved in config.json, that starts empty",
+        "reason": "The core of the request; it replaces the four Place_* sections"
+      },
+      {
+        "item": "One overlay window per stack, created and removed while the app runs",
+        "reason": "Gives each stack its own position and size. Position, size and VR placement come from the stack; colors, scroll speed, the VR switch and the on/off switch stay shared"
+      },
+      {
+        "item": "Add above, add below, new panel elsewhere, change graph or driver, Lined up and remove, in the Slide Guide window",
+        "reason": "With an empty layout, the window is the only place the first panel can come from"
+      },
+      {
+        "item": "New panels appear in a free spot with Move & resize on",
+        "reason": "John's choice; the panel is visible at once, even without iRacing"
+      },
+      {
+        "item": "Removal of the fixed own row, the Place_* settings and the StackedTeammates carry-over",
+        "reason": "Nobody has anything configured, so there is nothing to convert"
+      }
+    ],
+    "full": [
+      {
+        "item": "A menu button on every panel with the same actions as the window, plus the existing Reference lap submenu",
+        "reason": "John wants both; the menu is quicker when the overlay is on screen"
+      },
+      {
+        "item": "Move up / down within a stack",
+        "reason": "Without it, a new order means removing and adding panels again"
+      },
+      {
+        "item": "Every stack in VR as its own surface",
+        "reason": "John wants all stacks in the headset; the VR layer can show only one today"
+      },
+      {
+        "item": "A Move & resize hotkey that selects the next stack and outlines it",
+        "reason": "The arrow keys would otherwise move all stacks together, and the mouse is awkward in a headset"
+      },
+      {
+        "item": "Updated README and installer README",
+        "reason": "Both describe the four places"
+      }
+    ],
+    "stretch": [],
+    "outOfScope": [
+      {
+        "item": "Converting old layouts",
+        "reason": "John says nobody has anything configured yet"
+      },
+      {
+        "item": "Dragging a panel from one stack to another",
+        "reason": "Not picked; needs new mouse handling on the overlay. Remove and add does the same"
+      },
+      {
+        "item": "A separate look (colors, scroll speed, opacity) per stack",
+        "reason": "Not picked; matching panels are easier to compare"
+      },
+      {
+        "item": "Several saved layouts",
+        "reason": "Not picked"
+      },
+      {
+        "item": "A second graph layer behind a panel's graph",
+        "reason": "Planned in a separate session; it builds on this panel format"
+      },
+      {
+        "item": "New kinds of graph or telemetry",
+        "reason": "This is about layout only"
+      },
+      {
+        "item": "Adding or changing panels from inside the headset",
+        "reason": "The native menu isn't visible in VR; only moving and resizing work there"
+      }
+    ],
+    "future": [
+      "Front and back graph layers per panel (the next plan)",
+      "Drag to snap between stacks",
+      "Saved layouts"
+    ]
+  },
+  "decisions": [
+    {
+      "decision": "Free stacks of ordinary panels",
+      "rejected": "Four fixed places around the user's own slip graph (telemetry-rows)",
+      "reason": "John wants graphs in separate spots, layouts without his own slip graph, and an easier setup"
+    },
+    {
+      "decision": "All stacks appear in VR, each with its own position",
+      "rejected": "One chosen stack, or all stacks drawn on one flat panel",
+      "reason": "John's choice; one flat panel can't give stacks their own depth or angle"
+    },
+    {
+      "decision": "Extend the existing shared memory with one slot per stack, without changing its version",
+      "rejected": "A separate shared memory mapping per stack",
+      "reason": "An explicit list is simpler to discover, and an older VR layer still shows the first stack"
+    },
+    {
+      "decision": "Everyone starts empty",
+      "rejected": "Converting existing rows into one stack",
+      "reason": "John says nobody has anything configured yet"
+    },
+    {
+      "decision": "Controls in the window and in a menu on each panel",
+      "rejected": "Window only",
+      "reason": "John's choice, although it is more to build"
+    },
+    {
+      "decision": "A key selects the stack that the arrow keys move in VR",
+      "rejected": "Selecting only by clicking",
+      "reason": "Clicking is awkward while wearing a headset"
+    },
+    {
+      "decision": "At most 4 stacks of 5 panels",
+      "rejected": "8 stacks, or 2",
+      "reason": "Enough locations while limiting the time spent on iRacing's render thread"
+    },
+    {
+      "decision": "This work merges before the front/back layers plan",
+      "rejected": "Layers first",
+      "reason": "Layers add a few settings to the new panel format; the other order would mean writing parts of them twice"
+    },
+    {
+      "decision": "Phase 2 tests use the window; menu steps return in phase 3",
+      "rejected": "Leaving the lineup and reference checks unchanged through phase 2",
+      "reason": "They click a menu that phase 2 removes with the user's own row, so they could not pass between the phases"
+    }
+  ],
+  "execution": {
+    "strategy": "Sequential",
+    "phases": [
+      {
+        "title": "Layout model",
+        "risk": "low",
+        "blocking": true,
+        "specPath": "docs/ideation/panel-stacks/spec-phase-1.md",
+        "notes": "Stacks and panels as pure, unit-tested code, how they are saved in one list in config.json (needs a new Config accessor, and leaves nothing behind when a stack is removed), and the panel commands. Nothing visible changes yet."
+      },
+      {
+        "title": "Stacks on the desktop",
+        "risk": "medium",
+        "blocking": true,
+        "prereqs": [
+          "Layout model"
+        ],
+        "specPath": "docs/ideation/panel-stacks/spec-phase-2.md",
+        "notes": "One window per stack, with per-stack settings split from shared ones; the new page in the Slide Guide window; removal of the four places and their menu. VR shows the first stack only. smoke places becomes stacks and keeps its valid checks (off-track visibility, a teammate going flat); window, status, graphs, lineup, reference, move and choices get new fixtures, without menu steps. Choosing the reference lap by hand is missing until phase 3, so don't release between the two."
+      },
+      {
+        "title": "Panel menu and docs",
+        "risk": "low",
+        "blocking": true,
+        "prereqs": [
+          "Stacks on the desktop"
+        ],
+        "specPath": "docs/ideation/panel-stacks/spec-phase-3.md",
+        "notes": "A menu button on every panel with the same actions as the window, the Reference lap submenu, the menu steps of the lineup, reference and menu smoke cases, and the user docs."
+      },
+      {
+        "title": "All stacks in VR",
+        "risk": "high",
+        "blocking": true,
+        "prereqs": [
+          "Panel menu and docs"
+        ],
+        "specPath": "docs/ideation/panel-stacks/spec-phase-4.md",
+        "notes": "One slot per stack in the shared memory, several surfaces in the VR layer, and the key that selects a stack. The layer logs that it supports several stacks. Runs inside iRacing, so John must install the new package with iRacing closed and check it in the headset."
+      }
+    ]
+  },
+  "approvalMode": "express",
+  "branch": "feat/panel-stacks",
+  "approvedOn": "2026-12-27",
+  "approvedBy": "John"
+}
