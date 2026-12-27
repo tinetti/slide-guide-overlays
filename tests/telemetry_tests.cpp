@@ -2734,7 +2734,6 @@ static void test_update_source()
     CHECK( std::string( UPDATE_PUBLIC_KEY ).size() == 128 );
 }
 
-// A new folder in %TEMP%, without a \ at the end
 static void test_packet_version()
 {
     // Sent whether driving or not
@@ -2811,6 +2810,7 @@ static void test_outdated_peers()
     CHECK( outdated( "Me", "2026.12.27.10" ) == "Before Day " );
 }
 
+// A new folder in %TEMP%, without a \ at the end
 static std::wstring scratchFolder()
 {
     wchar_t temp[MAX_PATH + 1] = {};
@@ -2827,9 +2827,9 @@ static void test_open_package()
     info.size = 3;
     info.sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";  // of "abc", from FIPS 180
 
-    std::string error = "x";
+    std::string error = "x", detail = "x";
     writeBytes( path, "abc" );
-    HANDLE h = openPackage( path, info, error );
+    HANDLE h = openPackage( path, info, error, detail );
     CHECK( h != INVALID_HANDLE_VALUE && error.empty() );
 
     // It can be read, which starting it needs, but neither changed nor replaced
@@ -2849,7 +2849,7 @@ static void test_open_package()
     const auto rejects = [&]( const char* why )
     {
         std::string e;
-        const HANDLE bad = openPackage( path, info, e );
+        const HANDLE bad = openPackage( path, info, e, detail );
         if( bad != INVALID_HANDLE_VALUE )
             CloseHandle( bad );
         if( e.find( why ) == std::string::npos )
@@ -2860,6 +2860,7 @@ static void test_open_package()
     {
         writeBytes( path, bad );
         CHECK( rejects( "damaged" ) );
+        CHECK( detail == ( strlen( bad ) == 3 ? "its checksum is wrong" : "it has " + std::to_string( strlen( bad ) ) + " bytes, not 3" ) );
     }
     writeBytes( path, "abc" );
     info.size = 4;
@@ -2888,7 +2889,7 @@ static void test_open_package()
         info.sha256 += two;
     }
     writeBytes( path, large );
-    h = openPackage( path, info, error );
+    h = openPackage( path, info, error, detail );
     CHECK( h != INVALID_HANDLE_VALUE && error.empty() );
     CloseHandle( h );
     writeBytes( path, large.substr( 1 ) + "b" );

@@ -2407,11 +2407,11 @@ public static class Package
         $server.Send($null, 0)
         Assert-Fails 'no such file' 'the download failed' ': the server answered 404'
         $server.Send($changed, $changed.Length)
-        Assert-Fails 'one byte changed' 'the download was damaged' ''
+        Assert-Fails 'one byte changed' 'the download was damaged' ': its checksum is wrong'
         $server.Send($short, $short.Length)
-        Assert-Fails 'one byte missing' 'the download was damaged' ''
+        Assert-Fails 'one byte missing' 'the download was damaged' ': it has \d+ bytes, not \d+'
         $server.Send($short, $good.Length)
-        Assert-Fails 'cut off' 'the download was damaged' ''  # WinHTTP doesn't say that less came than announced
+        Assert-Fails 'cut off' 'the download was damaged' ': it has \d+ bytes, not \d+'  # WinHTTP doesn't say that less came than announced
         $server.Send($long, $long.Length)
         Assert-Fails 'one byte more' 'the download was damaged' ': it is longer than signed'
         Log "after $([int]$clock.Elapsed.TotalSeconds) s"

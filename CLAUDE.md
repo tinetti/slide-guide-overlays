@@ -174,7 +174,7 @@ Run the smoke tests, then `installer/release.sh` on a clean, pushed `main`. It p
 
 ### Team telemetry (`TeamTelemetry.h/.cpp`)
 
-Sends this PC's slip inputs to a UDP relay (`relay/`, Rust; wire format in `docs/ideation/team-telemetry-relay/spec-phase-1.md`) and receives teammates'. Each datagram is a 32-byte HMAC-SHA256 tag (BCrypt) over a picojson body, at most 1200 bytes. `main.cpp` calls `team_init()` at startup and on every config change, `team_tick(status)` right after `ir_tick()` (non-blocking socket: drains received packets; sends at 20 Hz while DRIVING, 1 Hz keepalive otherwise so the relay keeps the NAT mapping) and `team_shutdown()` on exit. No threads.
+Sends this PC's slip inputs to a UDP relay (`relay/`, Rust; wire format in `docs/ideation/team-telemetry-relay/spec-phase-1.md`) and receives teammates'. Each datagram is a 32-byte HMAC-SHA256 tag (BCrypt) over a picojson body, at most 1200 bytes. `main.cpp` calls `team_init()` at startup and on every config change, `team_tick(status, version)` (the version from `updateSource()`) right after `ir_tick()` (non-blocking socket: drains received packets; sends at 20 Hz while DRIVING, 1 Hz keepalive otherwise so the relay keeps the NAT mapping) and `team_shutdown()` on exit. No threads.
 
 - `General.team_key` (default empty = module off, no socket): shared team key; never print it
 - `General.team_name` (default empty): name sent to teammates; empty = the local user's iRacing name (the `DriverInfo:Drivers` entry whose `UserID` is `DriverUserID`, converted from CP-1252 to UTF-8), then `iracing_name`, then `User <id>`. Cut to 32 characters

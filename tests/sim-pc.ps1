@@ -59,7 +59,8 @@ function Sync-Tree {
 # Without a version it is a dev build
 function Invoke-Build([string]$version) {
     $extra = @(if ($version) { "/p:AppVersion=$version" })
-    & $MsBuild (Join-Path $Root 'slide-guide-overlays.sln') /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal @extra
+    # Without node reuse: Windows ends the kept processes with the SSH session, maybe during the next build
+    & $MsBuild (Join-Path $Root 'slide-guide-overlays.sln') /p:Configuration=Release /p:Platform=x64 /m /nodeReuse:false /nologo /v:minimal @extra
     if ($LASTEXITCODE -ne 0) { throw "Build failed (exit code $LASTEXITCODE)." }
 }
 
@@ -474,12 +475,14 @@ function Invoke-DefenderScan([string]$file) {
 
 # Tests the binaries just built and packages those same ones. tests/sim-pc.sh reads the SHA-256.
 function Invoke-Package {
-    $exe = (Get-FileHash (Join-Path $Bin 'slide-guide-overlays.exe')).Hash
+    # What was just built. The Mac compares the other files with the commit.
+    $built = @{}
+    foreach ($f in 'slide-guide-overlays.exe', 'slide-guide-xr-layer.dll') { $built[$f] = (Get-FileHash (Join-Path $Bin $f)).Hash }
     Test-Unit
     Test-Setup
     Test-Package $Version
-    if ((Get-FileHash (Join-Path $Root 'x64\installer\stage\slide-guide-overlays.exe')).Hash -ne $exe) {
-        throw 'The exe changed during the tests. Is another run using the Sim PC?'
+    foreach ($f in $built.Keys) {
+        if ((Get-FileHash (Join-Path $Root "x64\installer\stage\$f")).Hash -ne $built[$f]) { throw "$f changed during the tests. Is another run using the Sim PC?" }
     }
     $package = Join-Path $Root 'x64\SlideGuideOverlaysSetup.exe'
     $hash = (Get-FileHash $package).Hash

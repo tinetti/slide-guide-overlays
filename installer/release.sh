@@ -91,8 +91,10 @@ verify_update() {
 # --- Package
 
 # The Sim PC checks this too. The package is public, so a key or settings in it would be as well.
+repo_files="installer/setup.ps1 installer/setup.cmd installer/uninstall.ps1 installer/README.txt xr_layer/install-vr-layer.ps1
+    xr_layer/uninstall-vr-layer.ps1 xr_layer/XR_APILAYER_slideguide_overlay.json webview2/WebView2Loader.dll"    # packaged as they are
 check_package() {
-    local package="$1" version="$2" found known packaged
+    local package="$1" version="$2" found known packaged f
     if ! found="$(tar -tf "$package" 2> /dev/null)"; then
         echo "Note: tar can't list the package here, so only the Sim PC checked what is in it."
         return
@@ -103,6 +105,12 @@ check_package() {
     [ "$found" = "$known" ] || fail "the package has other files than it should: $(diff <(echo "$known") <(echo "$found") | sed -n 's/^</missing/p; s/^>/extra/p' | tr '\n' ' ')"
     packaged="$(tar -xOf "$package" version.txt | tr -d '\r\n')" || fail "can't read version.txt in the package"
     [ "$packaged" = "$version" ] || fail "the package has version $packaged, not $version"
+
+    # Another session can sync other sources to the same folder on the Sim PC in between
+    for f in $repo_files; do
+        cmp -s <(LC_ALL=C tr -d '\r' < "$f") <(tar -xOf "$package" "${f##*/}" | LC_ALL=C tr -d '\r') ||
+            fail "${f##*/} in the package isn't the one in this commit; did another run use the Sim PC?"
+    done
 }
 
 # --- The release
@@ -177,12 +185,13 @@ release() {
 
 # A repository in $1/work on main, with its origin beside it, and the public key $2 in Update.cpp
 test_repository() {
+    local f
     git init -q --bare "$1/origin"
     git init -q "$1/work"
     cd "$1/work"
     git symbolic-ref HEAD refs/heads/main
-    mkdir installer
-    cp "$root/installer/setup.ps1" "$root/installer/sign-update.sh" installer/
+    mkdir installer xr_layer webview2
+    for f in $repo_files installer/sign-update.sh; do cp "$root/$f" "$f"; done
     printf 'x64/\n' > .gitignore
     awk -v key="$2" '/UPDATE_PUBLIC_KEY =/ {
             print "const char* const UPDATE_PUBLIC_KEY =\n    \"" substr(key, 1, 64) "\"\n    \"" substr(key, 65) "\";"; skip = 1 }
@@ -198,8 +207,9 @@ test_repository() {
 test_package() {
     local files="$PWD/x64/files" f
     mkdir -p "$files"
-    for f in slide-guide-overlays.exe WebView2Loader.dll slide-guide-xr-layer.dll XR_APILAYER_slideguide_overlay.json \
-        install-vr-layer.ps1 uninstall-vr-layer.ps1 uninstall.ps1 README.txt setup.ps1 setup.cmd ${2:+"$2"}; do echo "$f" > "$files/$f"; done
+    for f in slide-guide-overlays.exe slide-guide-xr-layer.dll ${2:+"$2"}; do echo "$f" > "$files/$f"; done
+    for f in $repo_files; do cp "$f" "$files/"; done
+    awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' installer/setup.cmd > "$files/setup.cmd"  # as build-installer.ps1 does
     printf '%s\r\n' "$1" > "$files/version.txt"
     pack_files
 }
@@ -248,7 +258,7 @@ outcome() { if ("$@") > /dev/null 2>&1; then echo yes; else echo no; fi; }
 
 # shellcheck disable=SC2016  # expect runs the text in single quotes later
 self_test() {
-    local root="$PWD" failures=0 test_key other_key test_public zeros
+    local root="$PWD" failures=0 f test_key other_key test_public zeros
     # shellcheck disable=SC2086
     unset SLIDE_GUIDE_UPDATE_KEY ${!GIT_@}
     export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -334,6 +344,10 @@ self_test() {
     expect "settings in the package" 1 "extra config.json" 'build_package() { test_package "$1" config.json; }'
     expect "a file is missing in the package" 1 "missing README.txt" \
         'build_package() { test_package "$1"; rm x64/files/README.txt; pack_files; }'
+    for f in setup.ps1 WebView2Loader.dll; do
+        expect "another $f in the package" 1 "$f in the package isn't the one in this commit" \
+            "build_package() { test_package \"\$1\"; echo x >> x64/files/$f; pack_files; }"
+    done
     expect "a dev build in the package" 1 "the package has version dev" 'build_package() { test_package dev; }'
     expect "the upload fails" 1 "draft, which apps don't see; delete it with: gh release delete v2026.12.9 --yes" 'create_status=1'
     expect "publishing fails" 1 "draft, delete it with: gh release delete v2026.12.9 --yes" 'edit_status=1'

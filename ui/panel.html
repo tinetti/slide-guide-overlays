@@ -176,7 +176,7 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
         </span>
     </div>
     <label class="row">Your name for teammates <input type="text" id="name" maxlength="32" placeholder="Your iRacing name" autocomplete="off" spellcheck="false"></label>
-    <div class="row last"><button type="button" id="exit">Exit Slide Guide</button> <span class="update"><span class="secondary" id="version" role="status"></span> <button type="button" id="update" class="small" hidden>Update</button></span></div>
+    <div class="row last"><button type="button" id="exit">Exit Slide Guide</button> <span class="update"><span class="secondary" id="version"></span><span class="unseen" id="versionSpoken" role="status"></span> <button type="button" id="update" class="small" hidden>Update</button></span></div>
 </footer>
 <script>
 "use strict";
@@ -230,11 +230,12 @@ function vrLayerLine({ installed, status }) {
     return "VR support: " + (installed ? "installed" : "not installed") + (status === "restart" ? ", restart iRacing" : "");
 }
 
-function versionLine({ version, update, iracing }) {
+// `spoken` for screen readers, which would announce every percent
+function versionLine({ version, update, iracing }, spoken) {
     const { status } = update;
     return "Version " + version + (
         status === "none" ? "" :
-        status === "downloading" ? " - downloading " + update.version + "... " + update.percent + "%" :
+        status === "downloading" ? " - downloading " + update.version + "..." + (spoken ? "" : " " + update.percent + "%") :
         iracing !== "disconnected" ? " - " + update.version + " is available, close iRacing to update" :
         status === "failed" ? " - " + update.error :
         " - " + update.version + " is available");
@@ -444,6 +445,7 @@ function render() {
     if (!inUse($("speed"))) setValue($("speedValue"), String(state.scrollSpeed));  // it follows the slider while that is dragged
     setValue($("name"), state.teamName);
     setText("version", versionLine(state));
+    setText("versionSpoken", versionLine(state, true));
     $("update").hidden = state.update.status === "none";
     $("update").disabled = state.update.status === "downloading" || state.iracing !== "disconnected";
 }

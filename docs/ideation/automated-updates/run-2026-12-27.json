@@ -1,0 +1,69 @@
+{
+  "projectName": "Automated Updates",
+  "slug": "automated-updates",
+  "date": "2026-12-27",
+  "branch": "ideation/automated-updates",
+  "baseBranch": "main",
+  "strict": true,
+  "summary": {
+    "completed": [
+      "One-click install",
+      "Release command",
+      "Teammates' versions"
+    ],
+    "noops": [],
+    "failed": [],
+    "skipped": [],
+    "results": [
+      {
+        "title": "One-click install",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "9eddf8c0f113ed1ab57e2789cb47c01ae058e76f",
+        "summary": "The window now has an Update button. The app downloads the package, checks its size and SHA-256 through a locked handle, starts it with SLIDE_GUIDE_UPDATE=1 and exits. setup.ps1 in update mode asks only for the UAC prompt, replaces files all-or-nothing with rollback, keeps the VR layer as the user left it, never writes config.json, and always starts the app again. All 7 validation commands pass on the Sim PC. Three deliberate breaks in setup.ps1 (no rollback, app not restarted, VR layer always registered) and SMOKE_FORCE_FAIL are all reported as failures. A one-off check with a non-elevated token showed that CreateProcessW accepts the real package (no error 740) and that an IExpress package passes the variable on to its command. Not tested: the real elevated update with its UAC prompt, which the spec leaves to John, and Defender actually blocking a package (only the missing-file case is covered by a unit test). Left unchanged because they are outside the spec's file list: README.md:112 still says every update registers the VR layer, and uninstall.ps1:84 can leave a downloaded package behind when the user keeps their settings. — The implementation matches the spec in the parts that matter most: the checked file handle stays open until the process has started, the package address comes only from the signed version, Install-Files rolls back on any error, and a single finally block restarts the app for every outcome in update mode. Tests cover the listed download failures, file rollback, layer states and both setup stages; I reviewed by reading only and did not run the Sim PC commands. There are no blocking findings, so it is ready to commit; the remaining points are antivirus error reporting, log detail, a screen reader detail and one outdated README sentence.",
+        "findings": [
+          "medium/spec-deviation Update.cpp:357 — openPackage() treats a failed read (hashFile() returning \"\" or GetFileSizeEx failing) as a wrong checksum. If antivirus blocks the read with ERROR_VIRUS_INFECTED or ERROR_VIRUS_DELETED, the user sees \"the download was damaged\" instead of the antivirus message the spec asks for, and the error code is not logged. → Have hashFile() report the ReadFile error and pass it through startError(); use DAMAGED only for a real size or hash mismatch.",
+          "low/spec-deviation Update.cpp:304 — Errors from CreateFileW and WriteFile in downloadFile() (lines 304 and 320) always show as \"the download failed\", also for ERROR_VIRUS_INFECTED and ERROR_VIRUS_DELETED, which the spec wants reported as blocked by Windows. The code reaches only the log. → For those two codes, set `message` to the antivirus text.",
+          "low/logic Update.cpp:459 — When openPackage() rejects a file, job->error stays empty, so the log has only \"update: the download was damaged\". A short file, a wrong hash and a read error can't be told apart from a teammate's log. → Also return a detail for the log, such as the received and signed size, or \"checksum differs\".",
+          "low/logic ui/panel.html:178 — #version now has role=\"status\" and its text changes with every download percent, so a screen reader may announce progress up to 4 times a second. → Keep the changing percent outside the live region, or announce only the start and the outcome.",
+          "low/spec-deviation README.md:112 — It still says the installer registers the VR layer \"on every install and update, also if you removed it before\". That is no longer true for the Update button, and contradicts the updated installer/README.txt and CLAUDE.md. README.md is not in the spec's File Changes, so this is a note, not a missed step. → Change the sentence to say the Update button leaves the registration as it is, here or in a later phase."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Release command",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "a490b93923a6d98380002dc2be4457e586034a43",
+        "summary": "Added installer/release.sh (checks, version choice, Sim PC build, signing and verification, draft-then-publish, and a --self-test), a `package <version>` command in tests/sim-pc.sh/.ps1 with a Defender scan and SHA-256-checked copy back, dev-build refusal in build-installer.ps1, published-version checks in publish.ps1, and docs in README.md and CLAUDE.md. All four validation commands pass, with no overlapping sim-pc.sh run from this Mac in the final pass; nothing was published, tagged or signed with a real key. The gh calls that create and publish a release were only tested with stand-ins. While trying publish.ps1 in a scratch repository on the Sim PC, one fresh build failed with exit code 1 and its output wasn't kept; four later fresh builds of the same files and a repeat of the whole test passed, so the cause is unknown. The README's latest-release link will not work until John publishes the first release. — The implementation follows the spec closely: all release.sh steps are present in the specified order, the gh and Sim PC stand-ins exist only inside the self-test, the package is signed from a private copy and verified against the key in Update.cpp, and the draft is published last. The sim-pc package command, the -AllowDev and -Version guards and the CLAUDE.md release docs also match the spec, and the self-test has a case for each refusal in the contract. It is ready to commit; the one finding worth fixing before the first real release is the shared-build-folder gap for files other than the exe. This was a review by reading only: I did not run the self-test or any Sim PC command.",
+        "findings": [
+          "medium/logic tests/sim-pc.ps1:Invoke-Package (and installer/release.sh:94 check_package) — Only slide-guide-overlays.exe is hashed before the tests and compared with the staged copy. The spec says other sessions share this build folder. If another session's Sync-Tree runs between this run's sync and staging, before its own build relinks the exe, then setup.ps1, uninstall.ps1, the VR layer scripts, README.txt or the DLLs in the package can come from another working tree. File names, version.txt and the exe hash would all still match, so release.sh would sign and publish it, and setup.ps1 runs elevated on teammates' PCs. The implementation notes mention only the exe and package checks → In check_package, also extract the script and text files (setup.ps1, uninstall.ps1, install-vr-layer.ps1, uninstall-vr-layer.ps1, README.txt) and compare them with the ones in the checked-out commit. Hash the DLLs in Invoke-Package next to the exe. Optionally have release.sh stop or wait while another 'bash tests/sim-pc.sh' is running.",
+          "low/spec-deviation README.md:112 — The new download section tells users to use the Update button, but the VR section of the same file still says the installer registers the VR layer 'on every install and update, also if you removed it before'. CLAUDE.md and installer/README.txt say the Update button leaves the layer as the user left it. The sentence predates this diff, but the new text now makes it misleading → Change it to say that running the installer registers the layer again, while the Update button leaves it as it was."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Teammates' versions",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "39451f779ee267ce7684c899cb9e6b23e1057c08",
+        "summary": "Every non-echo telemetry packet now carries the sender's version in an optional `app` field, and the Slide Guide window has a line naming teammates on an older version than the user's (from updateSource()). All four validation commands passed on the Sim PC, and the line's text was also checked in headless Chrome. Two deviations are in the implementation notes: the malformed-version test uses 900 characters because the spec's 1000 don't fit in a packet, and the new tests were written first but never run in a failing state because the Sim PC was busy. — The implementation matches the spec: `app` goes out in every non-echo packet, malformed versions read as empty while the packet stays valid, and own name, dev and missing-field cases follow the stated rules. The window line uses textContent, and the unit and smoke tests cover the listed experiments; the 900-character string instead of 1000 is justified, because a 1000-character one would exceed the datagram limit. The two low findings are a misplaced comment and a stale signature in the docs, so it is ready to commit from a code-reading standpoint; I did not run the build or tests.",
+        "findings": [
+          "low/logic tests/telemetry_tests.cpp:2737 — The new tests were inserted between the comment \"A new folder in %TEMP%, without a \\ at the end\" and the function it describes, scratchFolder() (now line 2814). The comment now sits above test_packet_version() and is wrong there → Move the comment back to directly above scratchFolder(), so test_packet_version() starts without it.",
+          "low/spec-deviation CLAUDE.md:177 — The Team telemetry section still says main.cpp calls `team_tick(status)`, but this diff changes the signature to `team_tick( status, version )` → Update the text to `team_tick(status, version)`, with the version coming from updateSource()."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      }
+    ]
+  },
+  "verify": null,
+  "notesFiles": [
+    "implementation-notes-phase-1.html",
+    "implementation-notes-phase-2.html",
+    "implementation-notes-phase-3.html",
+    "implementation-notes-phase-4.html"
+  ]
+}

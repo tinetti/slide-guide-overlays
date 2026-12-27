@@ -214,11 +214,18 @@ static std::string withCode( const std::string& what, DWORD code )
     return what + " (error " + std::to_string( code ) + ")";
 }
 
-// For the user: why Windows didn't open or start the package
+static const char* const BLOCKED = "Windows blocked the update, check your antivirus software";
+
+static bool isVirusError( DWORD code )
+{
+    return code == ERROR_VIRUS_INFECTED || code == ERROR_VIRUS_DELETED;
+}
+
+// For the user: why Windows didn't open, read or start the package
 static std::string startError( DWORD code )
 {
-    if( code == ERROR_VIRUS_INFECTED || code == ERROR_VIRUS_DELETED || code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND )
-        return "Windows blocked the update, check your antivirus software";
+    if( isVirusError( code ) || code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND )
+        return BLOCKED;
     return withCode( "the update could not start", code );
 }
 
@@ -295,15 +302,20 @@ static bool downloadText( const std::string& url, size_t limit, std::string& out
 static bool downloadFile( const std::string& url, const std::wstring& path, uint64_t size, std::atomic<int>& percent, std::string& message, std::string& error )
 {
     message = DOWNLOAD_FAILED;
+    const auto fileError = [&]( const char* what )
+    {
+        const DWORD code = GetLastError();
+        if( isVirusError( code ) )
+            message = BLOCKED;
+        error = withCode( what, code );
+        return false;
+    };
     const std::wstring folder = path.substr( 0, path.find_last_of( L'\\' ) );
     CreateDirectoryW( folder.substr( 0, folder.find_last_of( L'\\' ) ).c_str(), NULL );  // these fail if they are there
     CreateDirectoryW( folder.c_str(), NULL );
     const HANDLE file = CreateFileW( path.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
     if( file == INVALID_HANDLE_VALUE )
-    {
-        error = withCode( "can't create the file", GetLastError() );
-        return false;
-    }
+        return fileError( "can't create the file" );
     uint64_t have = 0;
     const bool ok = download( url, [&]( const char* data, DWORD n )
     {
@@ -316,10 +328,7 @@ static bool downloadFile( const std::string& url, const std::wstring& path, uint
         }
         DWORD written = 0;
         if( !WriteFile( file, data, n, &written, NULL ) || written != n )
-        {
-            error = withCode( "can't write the file", GetLastError() );
-            return false;
-        }
+            return fileError( "can't write the file" );
         percent = (int)( have * 100 / size );
         return true;
     }, error );
@@ -327,9 +336,10 @@ static bool downloadFile( const std::string& url, const std::wstring& path, uint
     return ok;
 }
 
-// The SHA-256 of an open file from where it is, or "" if it can't be read
-static std::string hashFile( HANDLE file )
+// The SHA-256 of an open file from where it is, or "" with the reason in `code`
+static std::string hashFile( HANDLE file, DWORD& code )
 {
+    code = ERROR_INTERNAL_ERROR;
     BCRYPT_HASH_HANDLE h = NULL;
     if( !BCRYPT_SUCCESS( BCryptCreateHash( BCRYPT_SHA256_ALG_HANDLE, &h, NULL, 0, NULL, 0, 0 ) ) )
         return std::string();
@@ -338,29 +348,51 @@ static std::string hashFile( HANDLE file )
     DWORD n = 0;
     bool ok = true;
     do
-        ok = ReadFile( file, piece.data(), (DWORD)piece.size(), &n, NULL ) && BCRYPT_SUCCESS( BCryptHashData( h, piece.data(), n, 0 ) );
+    {
+        ok = ReadFile( file, piece.data(), (DWORD)piece.size(), &n, NULL );
+        if( !ok )
+            code = GetLastError();
+        ok = ok && BCRYPT_SUCCESS( BCryptHashData( h, piece.data(), n, 0 ) );
+    }
     while( ok && n > 0 );
     ok = ok && BCRYPT_SUCCESS( BCryptFinishHash( h, hash, sizeof(hash), 0 ) );
     BCryptDestroyHash( h );
     return ok ? sha256Hex( hash ) : std::string();
 }
 
-HANDLE openPackage( const std::wstring& path, const UpdateInfo& info, std::string& error )
+HANDLE openPackage( const std::wstring& path, const UpdateInfo& info, std::string& message, std::string& detail )
 {
     const HANDLE file = CreateFileW( path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
     if( file == INVALID_HANDLE_VALUE )
     {
-        error = startError( GetLastError() );
+        const DWORD code = GetLastError();
+        message = startError( code );
+        detail = withCode( "can't open the package", code );
         return file;
     }
-    LARGE_INTEGER size = {};
-    if( !GetFileSizeEx( file, &size ) || (uint64_t)size.QuadPart != info.size || hashFile( file ) != info.sha256 )
+    const auto reject = [&]( const std::string& why, const std::string& log )
     {
         CloseHandle( file );
-        error = DAMAGED;
+        message = why;
+        detail = log;
         return INVALID_HANDLE_VALUE;
+    };
+    LARGE_INTEGER size = {};
+    if( !GetFileSizeEx( file, &size ) )
+    {
+        const DWORD code = GetLastError();
+        return reject( startError( code ), withCode( "can't read the package", code ) );
     }
-    error.clear();
+    if( (uint64_t)size.QuadPart != info.size )
+        return reject( DAMAGED, "it has " + std::to_string( size.QuadPart ) + " bytes, not " + std::to_string( info.size ) );
+    DWORD code = 0;
+    const std::string hash = hashFile( file, code );
+    if( hash.empty() )
+        return reject( startError( code ), withCode( "can't read the package", code ) );
+    if( hash != info.sha256 )
+        return reject( DAMAGED, "its checksum is wrong" );
+    message.clear();
+    detail.clear();
     return file;
 }
 
@@ -456,7 +488,7 @@ bool Updater::install()
     std::thread( []( std::shared_ptr<Job> job )  // detached, like the check
     {
         if( downloadFile( job->url, job->path, job->info.size, job->percent, job->message, job->error ) )
-            job->package = openPackage( job->path, job->info, job->message );
+            job->package = openPackage( job->path, job->info, job->message, job->error );
         job->done = true;
     }, m_job ).detach();
     return true;

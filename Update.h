@@ -33,9 +33,9 @@ struct UpdateSource { bool enabled = false; std::string version, baseUrl, public
 // SLIDE_GUIDE_TEST_UPDATE_KEY count only when the version is "dev" and all three are set.
 UpdateSource updateSource( const std::string& appVersion, const std::string& builtInKey, const std::function<std::string(const char*)>& env );
 
-// Opens a downloaded package if it is the signed one, else returns INVALID_HANDLE_VALUE and, for the user, why. While
+// Opens a downloaded package if it is the signed one, else returns INVALID_HANDLE_VALUE and why: `message` for the user, `detail` for the log. While
 // the handle is open nobody can change, replace or delete the file, so what was checked is what runs. Any thread.
-HANDLE openPackage( const std::wstring& path, const UpdateInfo& info, std::string& error );
+HANDLE openPackage( const std::wstring& path, const UpdateInfo& info, std::string& message, std::string& detail );
 
 // Where packages are downloaded to. Not the settings folder: every write there reloads the config. Empty if unknown.
 std::wstring updateFolder();
