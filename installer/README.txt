@@ -76,9 +76,11 @@ REFERENCE LAP
 HOTKEYS
   ctrl-shift-m       Move & resize mode (drag a stack; drag its bottom-right
                      corner to resize). While it's on, the arrow keys move the
-                     VR panel, ctrl-up/down move it away/closer, shift-arrows
-                     resize it, shift-ctrl-up/down tilt it, shift-ctrl-
-                     left/right turn it.
+                     selected stack in VR, ctrl-up/down move it away/closer,
+                     shift-arrows resize it, shift-ctrl-up/down tilt it,
+                     shift-ctrl-left/right turn it.
+  ctrl-shift-n       In that mode: select the next stack for these keys. It has
+                     a thick orange outline. A click on a stack selects it too.
   shift-ctrl-s       Show/hide your panels
   shift-ctrl-]  [    Scroll speed up / down
   ctrl-shift-w       Exit
@@ -86,8 +88,8 @@ HOTKEYS
 VR
   The installer registers an OpenXR API layer, so your panels appear inside
   iRacing when it runs in OpenXR mode (works with SteamVR, Oculus/Meta, WMR and
-  other OpenXR runtimes). For now that is one stack: the first one in the
-  window. Start Slide Guide Overlays before or after iRacing.
+  other OpenXR runtimes). Every stack has its own place there; see HOTKEYS for
+  how to move them. Start Slide Guide Overlays before or after iRacing.
   To turn VR off, use "Show in VR headset" in the window.
   "VR support" in the window shows whether the layer is registered. Remove
   unregisters it and Install registers it again; both ask for administrator

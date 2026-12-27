@@ -1,0 +1,133 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 4 (phase number, twice), Panel Stacks, 2026-12-27, All stacks in VR —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 4</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 4</h1>
+      <p class="doc-meta">Panel Stacks · 2026-12-27 · All stacks in VR</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Selecting &mdash; a click needs another message</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec selects a stack on <code>WM_ENTERSIZEMOVE</code>. The smoke test showed that Windows doesn't send it for a click without a drag.</dd>
+          <dt>Decision</dt>
+          <dd><code>windowProc</code> calls <code>onSelect()</code> on <code>WM_NCLBUTTONDOWN</code>, which comes for a click, a drag and a resize. The overlay class keeps the pressed stack's id until the main loop takes it, directly after that message, so an arrow key that follows moves the right stack.</dd>
+          <dt>Alternative</dt>
+          <dd>Both messages, which would only do the same thing twice.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Layer &mdash; one budget for waiting</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec allows one 1 ms timeout per frame. Four waits that each succeed after just under 1 ms would still add up to almost 4 ms.</dd>
+          <dt>Decision</dt>
+          <dd>All slots share 1 ms per frame: each wait gets what the earlier ones left, and nothing after a timeout.</dd>
+          <dt>Alternative</dt>
+          <dd>Counting only timeouts, as the spec words it.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Layer &mdash; swapchain errors</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec wants at most one attempt a second. Before, a failure while opening a new texture was tried again on the next frame, and an image wait error recreated the swapchain on the next frame.</dd>
+          <dt>Decision</dt>
+          <dd><code>createSwapchain()</code> itself refuses for a second after either error. A slot with a wait error is therefore gone for a second instead of a frame. The frame counter is now taken over before the swapchain is created, so a later attempt can't copy a texture that the exe hasn't drawn yet.</dd>
+          <dt>Alternative</dt>
+          <dd>Keeping the limit in the caller, where one of the two paths missed it.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Slots &mdash; a free slot as a pure function</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The contract wants a test that every stack has its own slot, but <code>syncStacks()</code> can't be tested.</dd>
+          <dt>Decision</dt>
+          <dd><code>vrFreeSlot()</code> in <code>VrShared.h</code>, with tests. <code>Overlay::getVrSlot()</code> replaces the virtual <code>canShowInVr()</code>, and <code>releaseVr()</code> is gone because no stack has to make room for another.</dd>
+          <dt>Alternative</dt>
+          <dd>Choosing the slot inside <code>main.cpp</code> without a test.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Known limit &mdash; dragging with the mouse</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>While a stack is dragged, Windows runs its own message loop and the other stacks aren't updated. After a second their heartbeat is stale.</dd>
+          <dt>Decision</dt>
+          <dd>Left as it is: the other stacks disappear in the headset until the mouse button is released, and the outline moves to the dragged stack only then. With the keys this doesn't happen. It already was so for the one stack while another was dragged.</dd>
+          <dt>Alternative</dt>
+          <dd>Updating all overlays from inside a window procedure, where a settings reload could delete the one being dragged. Worth a follow-up if it bothers anyone.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Not tested &mdash; the layer in a headset</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>No automated test can load the DLL into iRacing.</dd>
+          <dt>Decision</dt>
+          <dd>Checked: the slot rules by unit tests, the exe's side by <code>vrstacks</code>, and that the Debug and Release DLLs build, export <code>xrNegotiateLoaderApiLayerInterface</code> and need only kernel32. John's two headset checks in the spec are still to be done before merging.</dd>
+          <dt>Alternative</dt>
+          <dd>None.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

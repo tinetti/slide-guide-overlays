@@ -48,12 +48,24 @@ class OverlaySlipAngleFrontRear : public Overlay
 {
 public:
 
-    OverlaySlipAngleFrontRear( int stackId )
-        : Overlay("OverlaySlipAngleFrontRear"), m_stackId( stackId )
+    OverlaySlipAngleFrontRear( int stackId, int vrSlot )
+        : Overlay("OverlaySlipAngleFrontRear"), m_stackId( stackId ), m_vrSlot( vrSlot )
     {
     }
 
     int stackId() const { return m_stackId; }
+
+    virtual int getVrSlot() const { return m_vrSlot; }
+
+    virtual void onSelect() { pressedStack() = m_stackId; }
+
+    // The stack that the mouse was pressed on in Move & resize, for the main loop. 0 = none since the last call.
+    static int takePressedStack()
+    {
+        const int id = pressedStack();
+        pressedStack() = 0;
+        return id;
+    }
 
     static Layout readLayout()
     {
@@ -298,13 +310,6 @@ protected:
     float4 COLOR_BRAKE = float4(0.93f, 0.03f, 0.13f, 0.9f);      // Red
     float4 COLOR_BRAKE_FILL = float4(0.93f, 0.03f, 0.13f, 0.3f); // Red fill
     float4 COLOR_STEERING = float4(1.0f, 1.0f, 1.0f, 0.6f);      // White
-
-    // Only the first stack: there is one VR panel
-    virtual bool canShowInVr() const
-    {
-        const Layout layout = readLayout();
-        return !layout.stacks.empty() && layout.stacks[0].id == m_stackId;
-    }
 
     virtual void onConfigChanged()
     {
@@ -867,7 +872,10 @@ protected:
 
 protected:
 
+    static int& pressedStack() { static int id = 0; return id; }
+
     const int m_stackId; // Stack::id
+    const int m_vrSlot;
     OverlayPlacement m_placement; // The last known
     std::vector<Panel> m_panels; // As of onConfigChanged()
     std::map<int, Trace> m_traces; // By Panel::id

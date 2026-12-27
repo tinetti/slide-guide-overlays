@@ -3,12 +3,17 @@
 // Protocol shared between the overlay exe (producer) and the OpenXR API layer DLL that is
 // loaded into iRacing (consumer). Kept free of any project headers so both sides can include it.
 //
-// The exe owns a named file mapping holding a VrSharedHeader, plus two named, NT-handle-shared
-// D3D11 textures (B8G8R8A8_UNORM, premultiplied alpha, each guarded by a keyed mutex using key 0).
-// The exe copies its rendered overlay into one texture, waits (without blocking) for that copy
-// to finish on the GPU, then publishes it via latestTex and frameSeq. The layer copies the
-// latest texture into an XrSwapchain and submits it as a quad layer in iRacing's LOCAL space.
+// The exe owns a named file mapping with VR_SHARED_SLOTS slots, one for each stack of panels. A slot
+// is a VrSharedHeader, plus two named, NT-handle-shared D3D11 textures (B8G8R8A8_UNORM, premultiplied
+// alpha, each guarded by a keyed mutex using key 0). The exe copies a rendered stack into one texture,
+// waits (without blocking) for that copy to finish on the GPU, then publishes it via latestTex and
+// frameSeq. The layer copies the latest texture into an XrSwapchain and submits it as a quad layer in
+// iRacing's LOCAL space.
+//
+// The exe and the layer can be different builds. Slot 0 is where the only header used to be: an older
+// layer shows just that one, and an older exe leaves the other slots empty.
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define VR_SHARED_MAPPING_NAME   L"Local\\SlideGuideOverlaysVR"
@@ -56,4 +61,52 @@ struct VrSharedHeader
 #pragma pack(pop)
 
 #define VR_SHARED_MAPPING_SIZE 4096
-static_assert( sizeof(VrSharedHeader) <= VR_SHARED_MAPPING_SIZE, "VrSharedHeader outgrew the mapping" );
+#define VR_SHARED_SLOTS        4
+#define VR_SHARED_SLOT_STRIDE  1024     // never change: other builds look for the slots there
+#define VR_SHARED_STALE_MS     1000
+
+static_assert( sizeof(VrSharedHeader) <= VR_SHARED_SLOT_STRIDE, "VrSharedHeader outgrew its slot" );
+static_assert( VR_SHARED_SLOTS * VR_SHARED_SLOT_STRIDE <= VR_SHARED_MAPPING_SIZE, "The slots outgrew the mapping" );
+
+// Fields are only ever appended (then update the size): these must stay where other builds expect them
+static_assert( offsetof(VrSharedHeader, heartbeatMs) == 8 && offsetof(VrSharedHeader, texName) == 32 &&
+               offsetof(VrSharedHeader, visible) == 224 && offsetof(VrSharedHeader, heightM) == 252 &&
+               offsetof(VrSharedHeader, latestTex) == 448 && offsetof(VrSharedHeader, bufferedGen) == 452 &&
+               sizeof(VrSharedHeader) == 456, "The layout of VrSharedHeader changed" );
+
+// base = start of the mapping, slot = 0 to VR_SHARED_SLOTS - 1
+inline VrSharedHeader* vrSlot( void* base, int slot )
+{
+    return (VrSharedHeader*)((char*)base + slot * VR_SHARED_SLOT_STRIDE);
+}
+
+inline const VrSharedHeader* vrSlot( const void* base, int slot )
+{
+    return (const VrSharedHeader*)((const char*)base + slot * VR_SHARED_SLOT_STRIDE);
+}
+
+// The lowest slot that isn't in use (bit n = slot n), -1 if there is none
+inline int vrFreeSlot( uint32_t used )
+{
+    for( int slot = 0; slot < VR_SHARED_SLOTS; ++slot )
+        if( !(used & (1u << slot)) )
+            return slot;
+    return -1;
+}
+
+// False for a slot that was never used, that the exe hid, or that a crash or exit left behind
+inline bool vrSlotShowing( const VrSharedHeader& h, uint64_t nowMs )
+{
+    const uint64_t beat = h.heartbeatMs;    // read once: the exe can update it at any time, also after nowMs was taken
+    return h.magic == VR_SHARED_MAGIC && h.version == VR_SHARED_VERSION && h.visible && beat != 0 &&
+           (beat >= nowMs || nowMs - beat <= VR_SHARED_STALE_MS);
+}
+
+// How many of the wanted quads fit in a frame next to iRacing's own layers
+inline int vrQuadRoom( uint32_t appLayers, uint32_t maxLayers, int wanted )
+{
+    if( wanted <= 0 || appLayers >= maxLayers )
+        return 0;
+    const uint32_t room = maxLayers - appLayers;
+    return room < (uint32_t)wanted ? (int)room : wanted;
+}

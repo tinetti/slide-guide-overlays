@@ -100,6 +100,9 @@ static LRESULT CALLBACK windowProc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
             }
             break;
         }
+        case WM_NCLBUTTONDOWN:  // the title or corner above. WM_ENTERSIZEMOVE doesn't come for a click without a drag.
+            o->onSelect();
+            break;
     }
     return DefWindowProc( hwnd, msg, wparam, lparam );
 }
@@ -262,6 +265,11 @@ bool Overlay::isUiEditEnabled() const
     return m_uiEditEnabled;
 }
 
+void Overlay::setSelected( bool on )
+{
+    m_selected = on;
+}
+
 void Overlay::configChanged()
 {
     if( !m_enabled )
@@ -274,7 +282,6 @@ void Overlay::configChanged()
     setWindowPosAndSize( window.x, window.y, window.w, window.h );
 
     // VR mirroring
-    releaseVr();
     if( canShowInVr() )
     {
         m_vrPlacement = placement.vr;
@@ -282,7 +289,7 @@ void Overlay::configChanged()
         const bool vrOn = g_cfg.getBool( m_name, "vr_enabled", true );
         if( vrOn && !m_vr )
         {
-            m_vr = new VrPublisher();
+            m_vr = new VrPublisher( getVrSlot() );
             if( !m_vr->isValid() )
             {
                 delete m_vr;
@@ -297,15 +304,6 @@ void Overlay::configChanged()
     }
 
     onConfigChanged();
-}
-
-void Overlay::releaseVr()
-{
-    if( m_vr && !canShowInVr() )
-    {
-        delete m_vr;
-        m_vr = nullptr;
-    }
 }
 
 void Overlay::sessionChanged()
@@ -349,6 +347,14 @@ void Overlay::update()
         rr.radiusY = cornerRadius;
         m_brush->SetColor( float4(1,1,1,0.7f) );
         m_renderTarget->DrawRoundedRectangle( &rr, m_brush.Get(), 2 );
+        if( m_selected )
+        {
+            const float line = 6;  // all of it inside the window
+            rr.rect = { line/2, line/2, w-line/2, h-line/2 };
+            m_brush->SetColor( float4(1,0.5f,0,1) );
+            m_renderTarget->DrawRoundedRectangle( &rr, m_brush.Get(), line );
+            m_brush->SetColor( float4(1,1,1,0.7f) );
+        }
         m_renderTarget->DrawLine( float2(w-0.5f,h-0.5f-ResizeBorderWidth), float2(w-0.5f-ResizeBorderWidth,h-0.5f-ResizeBorderWidth), m_brush.Get(), 2 );
         m_renderTarget->DrawLine( float2(w-0.5f-ResizeBorderWidth,h-0.5f), float2(w-0.5f-ResizeBorderWidth,h-0.5f-ResizeBorderWidth), m_brush.Get(), 2 );
         m_renderTarget->EndDraw();
@@ -511,5 +517,6 @@ void Overlay::onSessionChanged() {}
 float2 Overlay::getDefaultSize() { return float2(400,300); }
 bool Overlay::hasCustomBackground() { return false; }
 void Overlay::getStack( int& above, int& below ) const { above = below = 0; }
-bool Overlay::canShowInVr() const { return false; }
+int Overlay::getVrSlot() const { return -1; }
+bool Overlay::canShowInVr() const { return getVrSlot() >= 0; }
 

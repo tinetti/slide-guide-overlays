@@ -106,24 +106,28 @@ _Note that currently, the config file will be created only after you change some
 
 ## VR (OpenXR)
 
-Your panels can also be shown inside the headset. For now that is one stack: the first one in the Slide Guide window. This works through an OpenXR API layer (`slide-guide-xr-layer.dll`) that the OpenXR loader puts into iRacing, so it works with any OpenXR runtime: SteamVR, Oculus/Meta (Quest Link, Air Link, Rift), Windows Mixed Reality, Pimax, Varjo and others.
+Your panels can also be shown inside the headset: every stack, each in its own place there. This works through an OpenXR API layer (`slide-guide-xr-layer.dll`) that the OpenXR loader puts into iRacing, so it works with any OpenXR runtime: SteamVR, Oculus/Meta (Quest Link, Air Link, Rift), Windows Mixed Reality, Pimax, Varjo and others.
 
 1. Build the solution. The exe, `slide-guide-xr-layer.dll`, `XR_APILAYER_slideguide_overlay.json` and the install scripts all end up in `x64\Release`.
 2. Run `slide-guide-overlays.exe` and choose Install next to "VR support" in the Slide Guide window. Windows asks for administrator rights, and the layer is registered machine-wide. Remove undoes it. If you move the folder, choose Install again. If another copy is already registered, such as the installed one, choose Remove first and then Install. The buttons run `install-vr-layer.ps1` and `uninstall-vr-layer.ps1` in that folder, which you can also run yourself. The installer registers the layer too, on every install and update, also if you removed it before.
 3. Start iRacing in **OpenXR** mode (iRacing's native Oculus and OpenVR modes are not supported). For Oculus/Meta headsets, set Meta Quest Link (Oculus) as the active OpenXR runtime, or use SteamVR's.
-4. The first stack appears in VR whenever it's showing on the desktop.
+4. A stack appears in VR whenever it's showing on the desktop.
 
-The panel is fixed in the cockpit, relative to your recentered head position. To place it from inside the headset, press ctrl-shift-m to enter move & resize mode, then:
+After an update of this app, start iRacing again: a layer from before this version shows only one stack.
 
+The stacks are fixed in the cockpit, relative to your recentered head position. To place them from inside the headset, press ctrl-shift-m to enter move & resize mode. The keys below change one stack, the one with the thick orange outline (with a single stack there is no such outline):
+
+- **Ctrl-shift-n:** select the next stack (`vr_select_hotkey` under `General`). Clicking a stack on the desktop selects it too, and so does adding one.
 - **Arrow keys:** move it left, right, up and down
 - **Ctrl-up / ctrl-down:** move it farther away or closer
 - **Shift-right / shift-left:** make it wider or narrower
 - **Shift-up / shift-down:** make it taller or shorter
 - **Shift-ctrl-up / shift-ctrl-down:** tilt it so its face turns up (top away from you) or down
+- **Shift-ctrl-right / shift-ctrl-left:** turn it so its face turns to the right or left
 
-Each press moves or resizes it 1 cm, or tilts it 1° (`vr_move_step`, `vr_resize_step` and `vr_rotate_step` under `General`), and holding a key repeats. The arrow keys only belong to the overlay while this mode is on. Press ctrl-shift-m again to leave it, which saves the placement.
+Each press moves or resizes it 1 cm, or tilts or turns it 1° (`vr_move_step`, `vr_resize_step` and `vr_rotate_step` under `General`), and holding a key repeats. These keys only belong to the app while this mode is on. Press ctrl-shift-m again to leave it, which saves the placement.
 
-You can also edit the placement directly in `config.json`, in the first entry of `stacks` under `Layout` (changes apply live). It describes one panel's height of the stack; the others are placed above and below it. `vr_enabled` ("Show in VR headset" in the window, `true` by default) is under `OverlaySlipAngleFrontRear`.
+You can also edit the placement directly in `config.json`, in each entry of `stacks` under `Layout` (changes apply live). It describes one panel's height of the stack; the others are placed above and below it. `vr_enabled` ("Show in VR headset" in the window, `true` by default) is for all stacks, and is under `OverlaySlipAngleFrontRear`.
 
 | Key | Default | Meaning |
 |-----|---------|---------|

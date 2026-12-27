@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'import')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -298,6 +298,39 @@ public static class Win
             Click((r.l + r.r) / 2, (r.t + r.b) / 2);
         }
         finally { SetThreadDpiAwarenessContext(old); }
+    }
+}
+
+// What the VR layer in iRacing reads, by the layout in VrShared.h
+public sealed class VrSlot
+{
+    public int Index;
+    public uint Generation, Frame;
+    public string Texture;
+    public float X, Y, Z;
+    [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
+
+    // The slots that the layer would show. Opened anew each time: a handle would keep the memory alive after the app ends.
+    public static VrSlot[] Showing()
+    {
+        var found = new List<VrSlot>();
+        try
+        {
+            using (var map = MemoryMappedFile.OpenExisting("Local\\SlideGuideOverlaysVR", MemoryMappedFileRights.Read))
+            using (var mem = map.CreateViewAccessor(0, 4096, MemoryMappedFileAccess.Read))
+                for (int i = 0; i < 4; i++)
+                {
+                    int at = 1024 * i;
+                    ulong beat = mem.ReadUInt64(at + 8), now = GetTickCount64();
+                    if (mem.ReadUInt32(at) != 0x52565347 || mem.ReadUInt32(at + 4) != 1 || mem.ReadUInt32(at + 224) == 0 || beat == 0 || beat + 1000 < now) continue;
+                    var name = new StringBuilder();
+                    for (int c = 0; c < 96 && mem.ReadChar(at + 32 + 2 * c) != 0; c++) name.Append(mem.ReadChar(at + 32 + 2 * c));
+                    found.Add(new VrSlot { Index = i, Frame = mem.ReadUInt32(at + 16), Generation = mem.ReadUInt32(at + 20), Texture = name.ToString(),
+                        X = mem.ReadSingle(at + 228), Y = mem.ReadSingle(at + 232), Z = mem.ReadSingle(at + 236) });
+                }
+        }
+        catch (FileNotFoundException) { }
+        return found.ToArray();
     }
 }
 
@@ -1936,6 +1969,128 @@ function Test-VrLayer {
     Exit-App $p
 }
 
+# The slots of the shared memory that show a stack: "slot:x y z"
+function Get-VrPlaces {
+    return @([VrSlot]::Showing() | ForEach-Object { [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0}:{1:0.00} {2:0.00} {3:0.00}', $_.Index, $_.X, $_.Y, $_.Z) }) -join '; '
+}
+
+function Wait-VrPlaces([string]$want, [string]$text) {
+    Wait-Until { $script:places = Get-VrPlaces; $script:places -ceq $want } 5 "$text ($want)"
+}
+
+# Which picture is in each slot
+function Get-VrTextures { return @([VrSlot]::Showing() | ForEach-Object { "$($_.Index):$($_.Generation) $($_.Texture)" }) }
+
+# Every stack in VR has a slot of its own, and the keys move only the selected one
+function Test-VrStacks {
+    $rects = '100 100 240 120', '500 100 240 120', '900 100 240 120'
+    $select = 5; $right = 101; $up = 102  # Hotkey ids in main.cpp
+    function Send-Key([int]$id) { [Win]::PostHotkey((Get-VisibleOverlays $p)[0], $id) }
+    # The left border, halfway up, where the outline of the selected stack is thicker than the usual one
+    function Get-Marked {
+        $marked = foreach ($rect in Get-Rects $p) {
+            $x, $y, $w, $h = $rect -split ' ' | ForEach-Object { [int]$_ }
+            $pixel = [Win]::Capture((Get-Overlay $p $rect))[[int]($h / 2) * $w + 4]
+            if (($pixel -shr 16 -band 255) -gt 200 -and ($pixel -shr 8 -band 255) -in 90..170 -and ($pixel -band 255) -lt 60) { $rect }
+        }
+        return @($marked) -join '; '
+    }
+
+    Write-Config "{`"General`":{$LapsSetting},`"$Mine`":{`"enabled`":true,`"vr_enabled`":true,`"background_col`":[0,0,0,1]}}"
+    $p = Start-App
+    Wait-Page
+    $script:flip = [bool]$ForceFail
+    Switch-Move 'Done moving'
+    Start-Sleep -Milliseconds 500
+    Assert ((Get-VrPlaces) -ceq '') 'without panels nothing shows in VR'
+
+    $stacks = foreach ($i in 0..2) {
+        $s = New-Stack ($i + 1) $rects[$i] 'speed me'
+        $s.vr_pos_x = -0.4 + 0.4 * $i; $s.vr_pos_y = -0.1 * ($i + 1); $s.vr_pos_z = -0.5 - 0.1 * $i
+        $s
+    }
+    Set-Layout $stacks
+    Wait-Rects $p $rects 'three stacks show'
+    Wait-VrPlaces '0:-0.40 -0.10 -0.50; 1:0.00 -0.20 -0.60; 2:0.40 -0.30 -0.70' 'each has a slot with its own place'
+    $slots = [VrSlot]::Showing()
+    Assert (@($slots | ForEach-Object { $_.Texture } | Sort-Object -Unique).Count -eq 3) "and its own texture ($($slots[0].Texture)...)"
+    Start-Sleep -Milliseconds 1500
+    $later = [VrSlot]::Showing()
+    Assert ($later.Count -eq 3) 'they stay fresh'
+    foreach ($i in 0..2) { Assert ($later[$i].Frame -gt $slots[$i].Frame + 10) "slot $i gets new frames ($($later[$i].Frame - $slots[$i].Frame) in 1.5 s)" }
+
+    # The arrow keys move the first stack until another one is selected
+    $saved = Get-Content -Raw -Encoding UTF8 -Path $Config
+    Wait-Until { (Get-Marked) -ceq $rects[0] } 2 'the first stack is marked'
+    Send-Key $right
+    Wait-VrPlaces '0:-0.39 -0.10 -0.50; 1:0.00 -0.20 -0.60; 2:0.40 -0.30 -0.70' 'an arrow key moves the first stack only'
+    [Win]::PressCtrlShift(0x4E)  # the real ctrl-shift-n
+    Wait-Until { (Get-Marked) -ceq $rects[1] } 2 'the select key marks the second'
+    Send-Key $right
+    Wait-VrPlaces '0:-0.39 -0.10 -0.50; 1:0.01 -0.20 -0.60; 2:0.40 -0.30 -0.70' 'then it moves the second'
+    Send-Key $select
+    Send-Key $right
+    Wait-VrPlaces '0:-0.39 -0.10 -0.50; 1:0.01 -0.20 -0.60; 2:0.41 -0.30 -0.70' 'then the third'
+    Send-Key $select
+    Send-Key $up
+    Wait-VrPlaces '0:-0.39 -0.09 -0.50; 1:0.01 -0.20 -0.60; 2:0.41 -0.30 -0.70' 'and then the first again'
+    [Win]::ClickIn((Get-Overlay $p $rects[2]), 120, 60)
+    Wait-Until { (Get-Marked) -ceq $rects[2] } 2 'a click marks the third'
+    Send-Key $up
+    Wait-VrPlaces '0:-0.39 -0.09 -0.50; 1:0.01 -0.20 -0.60; 2:0.41 -0.29 -0.70' 'and the arrow keys move it'
+    Assert ((Get-Content -Raw -Encoding UTF8 -Path $Config) -ceq $saved) 'nothing is saved yet'
+
+    # Without iRacing the overlays hide outside of this mode
+    Switch-Move 'Move & resize'
+    Wait-VrPlaces '' 'leaving the mode hides them'
+    Wait-Until { "$(1..3 | ForEach-Object { $s = Get-Stack $_; '{0:0.00}/{1:0.00}' -f $s.vr_pos_x, $s.vr_pos_y })" -ceq '-0.39/-0.09 0.01/-0.20 0.41/-0.29' } 3 'and saves the three places'
+    Switch-Move 'Done moving'
+    $all = '0:-0.39 -0.09 -0.50; 1:0.01 -0.20 -0.60; 2:0.41 -0.29 -0.70'
+    Wait-VrPlaces $all 'they return to the same slots and places'
+
+    Switch-Vr
+    Wait-VrPlaces '' 'turning VR off hides all'
+    Wait-Rects $p $rects 'but not on the desktop'
+    Switch-Vr
+    Wait-VrPlaces $all 'and on shows them again'
+
+    # Removing the selected one in the middle
+    Send-Key $select
+    Send-Key $select
+    Wait-Until { (Get-Marked) -ceq $rects[1] } 2 'the second stack is marked'
+    $before = Get-VrTextures
+    Click-Control 'remove-21'
+    Wait-VrPlaces '0:-0.39 -0.09 -0.50; 2:0.41 -0.29 -0.70' 'removing it hides only its slot'
+    Start-Sleep -Milliseconds 500  # the save reloads the settings
+    Assert (((Get-VrTextures) -join '; ') -ceq "$($before[0]); $($before[2])") 'the others keep their textures'
+    Wait-Until { (Get-Marked) -ceq $rects[0] } 2 'the first stack is marked'
+
+    # A new stack takes the free slot, is selected, and never reuses an old texture's name
+    Click-Control 'addStack'
+    Wait-Until { [VrSlot]::Showing().Count -eq 3 } 5 'a new stack shows in VR'
+    $new = [VrSlot]::Showing()[1]
+    Assert ($new.Index -eq 1 -and $new.Generation -gt [int]($before[1] -split '[: ]')[1]) "in the free slot, with a new texture ($($new.Texture))"
+    $was = $new.X
+    Send-Key $right
+    Wait-Until { [Math]::Abs([VrSlot]::Showing()[1].X - $was - 0.01) -lt 0.001 } 3 'the arrow keys move the new one'
+    Assert ((Get-VrPlaces) -clike '0:-0.39 -0.09 -0.50; 1:*; 2:0.41 -0.29 -0.70') 'and only that one'
+
+    # The stack in slot 0 goes first: the others stay where they are
+    $id = (Get-Setting 'Layout' 'stacks' | ForEach-Object { $_ } | Select-Object -Last 1).panels[0].id
+    Click-Control 'remove-11'
+    Wait-Until { "$([VrSlot]::Showing() | ForEach-Object { $_.Index })" -ceq '1 2' } 5 'removing the first stack leaves slots 1 and 2'
+    Click-Control "remove-$id"
+    Wait-VrPlaces '2:0.41 -0.29 -0.70' 'then the new one'
+    Wait-Until { (Get-Rects $p) -ceq $rects[2] } 3 'one stack is left'
+    Start-Sleep -Milliseconds 500
+    Assert ((Get-Marked) -ceq '') 'which needs no mark'
+    Send-Key $right
+    Wait-VrPlaces '2:0.42 -0.29 -0.70' 'and the arrow keys move it'
+    Click-Control 'remove-31'
+    Wait-VrPlaces '' 'removing the last panel leaves nothing in VR'
+    Exit-App $p
+}
+
 # ---- Run ---------------------------------------------------------------------------------------
 
 $result = 'FAIL'
@@ -1958,6 +2113,7 @@ try {
         'choices' { Test-Choices }
         'reference' { Test-Reference }
         'vrlayer' { Test-VrLayer }
+        'vrstacks' { Test-VrStacks }
         'import' { Test-Import }
     }
     $result = 'PASS'

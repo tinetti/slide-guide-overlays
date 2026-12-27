@@ -53,11 +53,12 @@ enum class Hotkey
     ScrollSlower,
     Exit,
 
-    // Only registered while UI edit mode is on, since they take the arrow keys from every app
+    // Only registered while UI edit mode is on. The nudge keys take the arrow keys from every app.
+    SelectStack,
     VrFirst = 100
 };
 
-// UI edit mode keys for the VR panel: arrows move it, ctrl-up/down move it away/closer,
+// UI edit mode keys for the selected stack's VR panel: arrows move it, ctrl-up/down move it away/closer,
 // shift-left/right change its width, shift-up/down its height, shift-ctrl-up/down tilt it
 // (up = face turns upward, top away from you) and shift-ctrl-left/right turn it (right = face
 // turns to the right, left edge away from you)
@@ -90,6 +91,12 @@ static void registerVrNudgeHotkeys( bool on )
         if( on && !RegisterHotKey( NULL, (int)Hotkey::VrFirst + i, VrNudgeKeys[i].mod, VrNudgeKeys[i].vk ) )
             printf( "Could not register %s for VR panel adjustment (in use by another app?)\n", VrNudgeKeys[i].label );
     }
+
+    UnregisterHotKey( NULL, (int)Hotkey::SelectStack );
+    UINT vk, mod;
+    const std::string select = g_cfg.getString( "General", "vr_select_hotkey", "ctrl-shift-n" );
+    if( on && parseHotkey( select, &mod, &vk ) && !RegisterHotKey( NULL, (int)Hotkey::SelectStack, mod, vk ) )
+        printf( "Could not register %s for selecting a stack (in use by another app?)\n", select.c_str() );
 }
 
 static void registerHotkeys()
@@ -182,6 +189,7 @@ static std::vector<Overlay*> syncStacks( std::vector<Overlay*>& overlays )
 {
     const Layout layout = OverlaySlipAngleFrontRear::readLayout();
     std::vector<int> existing;
+    uint32_t usedSlots = 0;
     for( size_t i = 0; i < overlays.size(); )
     {
         const OverlaySlipAngleFrontRear* o = dynamic_cast<OverlaySlipAngleFrontRear*>( overlays[i] );  // not OverlayDebug
@@ -192,31 +200,64 @@ static std::vector<Overlay*> syncStacks( std::vector<Overlay*>& overlays )
             continue;
         }
         if( o )
+        {
             existing.push_back( o->stackId() );
+            usedSlots |= 1u << o->getVrSlot();
+        }
         ++i;
     }
 
+    // A stack keeps its VR slot until it is removed. The deleted ones have hidden theirs by now.
+    static_assert( MAX_STACKS <= VR_SHARED_SLOTS, "Every stack needs a VR slot" );
     std::vector<Overlay*> added;
     for( const Stack& stack : layout.stacks )
-        if( std::find( existing.begin(), existing.end(), stack.id ) == existing.end() )
-            added.push_back( new OverlaySlipAngleFrontRear( stack.id ) );
+    {
+        if( std::find( existing.begin(), existing.end(), stack.id ) != existing.end() )
+            continue;
+        const int slot = vrFreeSlot( usedSlots );
+        usedSlots |= 1u << slot;
+        added.push_back( new OverlaySlipAngleFrontRear( stack.id, slot ) );
+    }
     overlays.insert( overlays.end(), added.begin(), added.end() );
     return added;
+}
+
+// The stack that the arrow keys move in VR. Not a setting. 0 = none, without stacks.
+static int g_selectedStack = 0;
+
+// Selects this stack, or the first one if it is gone. With only one there is nothing to mark.
+static void selectStack( const std::vector<Overlay*>& overlays, int id )
+{
+    const Layout layout = OverlaySlipAngleFrontRear::readLayout();
+    if( !findStack( layout, id ) )
+        id = layout.stacks.empty() ? 0 : layout.stacks[0].id;
+    g_selectedStack = id;
+    for( Overlay* o : overlays )
+    {
+        const OverlaySlipAngleFrontRear* stack = dynamic_cast<OverlaySlipAngleFrontRear*>( o );
+        o->setSelected( stack && stack->stackId() == id && layout.stacks.size() > 1 );
+    }
+}
+
+static void selectNextStack( const std::vector<Overlay*>& overlays )
+{
+    const std::vector<Stack> stacks = OverlaySlipAngleFrontRear::readLayout().stacks;
+    size_t i = 0;
+    while( i < stacks.size() && stacks[i].id != g_selectedStack )
+        ++i;
+    selectStack( overlays, i + 1 < stacks.size() ? stacks[i + 1].id : 0 );
 }
 
 // uiEdit: in move & resize mode every switched-on overlay is shown, whatever iRacing is doing
 static void handleConfigChange( std::vector<Overlay*>& overlays, ConnectionStatus status, bool uiEdit )
 {
     const std::vector<Overlay*> added = syncStacks( overlays );
+    selectStack( overlays, g_selectedStack );
 
     registerHotkeys();
 
     ir_handleConfigChange();
     team_init();
-
-    // Only one can publish: the old one stops before another starts
-    for( Overlay* o : overlays )
-        o->releaseVr();
 
     for( Overlay* o : overlays )
     {
@@ -359,6 +400,7 @@ int main()
     printf("NOTE: Most overlays are only active when iRacing is running and the car is on track.\n\n");
     printf("Current hotkeys:\n");
     printf("    Move & resize:                %s\n", g_cfg.getString("General","ui_edit_hotkey","").c_str() );
+    printf("      (in this mode, select:      %s chooses which stack the next keys move in VR)\n", g_cfg.getString("General","vr_select_hotkey","ctrl-shift-n").c_str() );
     printf("      (in this mode, VR panel:    arrows move, ctrl-up/down away/closer, shift-left/right width, shift-up/down height, shift-ctrl-up/down tilt, shift-ctrl-left/right turn)\n" );
     printf("    Toggle slip F/R overlay:      %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","").c_str() );
     printf("    Scroll slip overlay faster:   %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_faster_hotkey","").c_str() );
@@ -417,7 +459,7 @@ int main()
 
         if( on )
         {
-            printf( "Move & resize mode: arrows move the VR panel, ctrl-up/down move it away/closer, shift-left/right set its width, shift-up/down its height, shift-ctrl-up/down tilt it, shift-ctrl-left/right turn it\n" );
+            printf( "Move & resize mode: arrows move the selected stack in VR, ctrl-up/down move it away/closer, shift-left/right set its width, shift-up/down its height, shift-ctrl-up/down tilt it, shift-ctrl-left/right turn it\n" );
             return;
         }
 
@@ -545,6 +587,8 @@ int main()
             }
             else if( isLayoutCommand( cmd ) )
             {
+                if( cmd.at == "new" )
+                    g_selectedStack = OverlaySlipAngleFrontRear::readLayout().stacks.back().id;  // likely the next one to be placed
                 g_cfg.save();
                 handleConfigChange( overlays, status, uiEdit );
                 if( cmd.at == "new" )
@@ -638,6 +682,10 @@ int main()
                 {
                     setUiEdit( !uiEdit );
                 }
+                else if( msg.wParam == (int)Hotkey::SelectStack )  // changes no setting
+                {
+                    selectNextStack( overlays );
+                }
                 else if( msg.wParam >= (int)Hotkey::VrFirst && msg.wParam < (int)Hotkey::VrFirst + VrNudgeKeyCount )
                 {
                     const VrNudgeKey& k = VrNudgeKeys[msg.wParam - (int)Hotkey::VrFirst];
@@ -645,8 +693,11 @@ int main()
                     const float size = g_cfg.getFloat( "General", "vr_resize_step", 0.01f );
                     const float turn = g_cfg.getFloat( "General", "vr_rotate_step", 1.0f );
                     for( Overlay* o : overlays )
-                        if( o->nudgeVr( k.dx * move, k.dy * move, k.dz * move, k.dw * size, k.dh * size, k.dpitch * turn, k.dyaw * turn ) )
+                    {
+                        const OverlaySlipAngleFrontRear* stack = dynamic_cast<OverlaySlipAngleFrontRear*>( o );
+                        if( stack && stack->stackId() == g_selectedStack && o->nudgeVr( k.dx * move, k.dy * move, k.dz * move, k.dw * size, k.dh * size, k.dpitch * turn, k.dyaw * turn ) )
                             vrNudged = true;
+                    }
                 }
                 else
                 {
@@ -670,6 +721,10 @@ int main()
 
             TranslateMessage(&msg);
             DispatchMessage(&msg);            
+
+            // A drag has ended by now. Before the next message, which may be an arrow key.
+            if( const int pressed = OverlaySlipAngleFrontRear::takePressedStack() )
+                selectStack( overlays, pressed );
         }
 
         frameCnt++;
@@ -679,7 +734,7 @@ int main()
 
     panel_stop();
 
-    // Closes the overlay windows and tells the VR layer to hide the panel
+    // Closes the overlay windows and tells the VR layer to hide the panels
     for( Overlay* o : overlays )
         delete o;
 

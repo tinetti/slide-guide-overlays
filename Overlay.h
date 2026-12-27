@@ -68,7 +68,9 @@ class Overlay
         void            setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindowPos=true );
         void            saveWindowPosAndSize();  // saves the anchor row, not the whole window
 
-        void            releaseVr();  // stops publishing if another overlay is the one shown in VR now
+        // The mouse was pressed on it in Move & resize. Called from its window procedure, so only take note of it.
+        virtual void    onSelect() {}
+        void            setSelected( bool on );  // marked in Move & resize as the one that the arrow keys move in VR
 
         // Move the VR panel by (dx,dy,dz) meters, grow it by dw (width) / dh (height) meters, tilt it by
         // dpitch degrees and turn it by dyaw degrees (positive = face turns right). Updates the in-memory config only (caller saves). Returns false if this overlay isn't shown in VR.
@@ -86,7 +88,8 @@ class Overlay
         virtual void    getStack( int& above, int& below ) const;  // rows on each side of the anchor row, from g_cfg
         virtual OverlayPlacement readPlacement();                        // from g_cfg, here from the section m_name
         virtual void    writePlacement( const OverlayPlacement& p );     // to g_cfg, in memory only: callers save
-        virtual bool    canShowInVr() const;  // true => mirrored into VR via the OpenXR layer (only one overlay may return true)
+        virtual int     getVrSlot() const;    // its own slot in VrShared.h, mirrored into VR via the OpenXR layer. -1 = not shown in VR.
+        bool            canShowInVr() const;
 
         std::string     m_name;
         VrPublisher*    m_vr = nullptr;
@@ -94,6 +97,7 @@ class Overlay
         HWND            m_hwnd = 0;
         bool            m_enabled = false;
         bool            m_uiEditEnabled = false;
+        bool            m_selected = false;
         int             m_xpos = 0;
         int             m_ypos = 0;
         int             m_width = 0;

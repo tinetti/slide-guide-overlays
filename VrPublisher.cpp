@@ -4,7 +4,8 @@
 
 using namespace Microsoft::WRL;
 
-VrPublisher::VrPublisher()
+VrPublisher::VrPublisher( int slot )
+    : m_slot( slot )
 {
     m_mapping = CreateFileMappingW( INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, VR_SHARED_MAPPING_SIZE, VR_SHARED_MAPPING_NAME );
     if( !m_mapping )
@@ -12,10 +13,9 @@ VrPublisher::VrPublisher()
         printf( "VR: could not create shared memory (error %lu); VR output disabled\n", GetLastError() );
         return;
     }
-    const bool existed = GetLastError() == ERROR_ALREADY_EXISTS;  // the layer in iRacing may still hold it open
 
-    m_header = (VrSharedHeader*)MapViewOfFile( m_mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(VrSharedHeader) );
-    if( !m_header )
+    m_base = MapViewOfFile( m_mapping, FILE_MAP_ALL_ACCESS, 0, 0, VR_SHARED_MAPPING_SIZE );
+    if( !m_base )
     {
         printf( "VR: could not map shared memory (error %lu); VR output disabled\n", GetLastError() );
         CloseHandle( m_mapping );
@@ -23,9 +23,11 @@ VrPublisher::VrPublisher()
         return;
     }
 
-    // Keep counting textureGen up from where a previous run left it, so the layer never
-    // mistakes a new texture for the one it already has open.
-    const uint32_t gen = (existed && m_header->magic == VR_SHARED_MAGIC) ? m_header->textureGen : 0;
+    // The mapping is new (all zero), or other publishers or the layer in iRacing hold it open.
+    // Keep counting textureGen up from where the last user of this slot left it, so the layer
+    // never mistakes a new texture for the one it already has open.
+    m_header = vrSlot( m_base, m_slot );
+    const uint32_t gen = m_header->magic == VR_SHARED_MAGIC ? m_header->textureGen : 0;
     ZeroMemory( m_header, sizeof(VrSharedHeader) );
     m_header->magic = VR_SHARED_MAGIC;
     m_header->version = VR_SHARED_VERSION;
@@ -39,7 +41,7 @@ VrPublisher::~VrPublisher()
     {
         m_header->visible = 0;
         m_header->heartbeatMs = 0;
-        UnmapViewOfFile( m_header );
+        UnmapViewOfFile( m_base );
     }
     if( m_mapping )
         CloseHandle( m_mapping );
@@ -81,7 +83,7 @@ bool VrPublisher::recreateTextures( ID3D11Device* device, int w, int h )
     wchar_t names[2][VR_SHARED_TEXNAME_LEN];
     for( int i = 0; i < 2; ++i )
     {
-        swprintf( names[i], VR_SHARED_TEXNAME_LEN, L"Local\\SlideGuideOverlaysVR_Tex_%lu_%u_%d", GetCurrentProcessId(), gen, i );
+        swprintf( names[i], VR_SHARED_TEXNAME_LEN, L"Local\\SlideGuideOverlaysVR_Tex_%lu_%d_%u_%d", GetCurrentProcessId(), m_slot, gen, i );  // each slot counts its own generations
 
         ComPtr<IDXGIResource1> res;
         if( FAILED(device->CreateTexture2D( &desc, NULL, &m_tex[i] )) ||
@@ -89,7 +91,7 @@ bool VrPublisher::recreateTextures( ID3D11Device* device, int w, int h )
             FAILED(res->CreateSharedHandle( NULL, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, names[i], &m_texHandle[i] )) ||
             FAILED(m_tex[i].As( &m_mutex[i] )) )
         {
-            printf( "VR: could not create shared texture\n" );
+            printf( "VR slot %d: could not create shared texture\n", m_slot );
             releaseTextures();
             return false;
         }
@@ -98,7 +100,7 @@ bool VrPublisher::recreateTextures( ID3D11Device* device, int w, int h )
     D3D11_QUERY_DESC qd = { D3D11_QUERY_EVENT, 0 };
     if( FAILED(device->CreateQuery( &qd, &m_copyDone )) )
     {
-        printf( "VR: could not create GPU query\n" );
+        printf( "VR slot %d: could not create GPU query\n", m_slot );
         releaseTextures();
         return false;
     }
@@ -188,8 +190,8 @@ void VrPublisher::printStats()
         return;
 
     const double secs = (now - m_statsStartMs) / 1000.0;
-    printf( "VR: %.0f updates/s, %.0f frames/s published to the headset; previous copy still on GPU %u times, texture busy %u times\n",
-        m_statCalls / secs, m_statPublished / secs, m_statGpuBusy, m_statMutexBusy );
+    printf( "VR slot %d: %.0f updates/s, %.0f frames/s published to the headset; previous copy still on GPU %u times, texture busy %u times\n",
+        m_slot, m_statCalls / secs, m_statPublished / secs, m_statGpuBusy, m_statMutexBusy );
 
     m_statsStartMs = now;
     m_statCalls = m_statPublished = m_statGpuBusy = m_statMutexBusy = 0;

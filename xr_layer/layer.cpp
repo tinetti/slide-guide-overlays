@@ -1,11 +1,11 @@
 /*
-OpenXR API layer that draws slide-guide-overlays' slip angle overlay inside iRacing's VR view.
+OpenXR API layer that draws slide-guide-overlays' stacks of panels inside iRacing's VR view.
 
 The OpenXR loader puts this DLL between iRacing and whatever OpenXR runtime is active (SteamVR,
 Oculus/Meta, WMR, Pimax, Varjo...). The layer only does anything inside iRacing and only for
-D3D11 sessions; everywhere else it just forwards calls. Each xrEndFrame it copies the overlay
-texture shared by slide-guide-overlays.exe (see VrShared.h) into its own swapchain and appends
-one quad layer, placed in the app's LOCAL reference space, to the frame.
+D3D11 sessions; everywhere else it just forwards calls. Each xrEndFrame it copies the texture of
+each stack shared by slide-guide-overlays.exe (see VrShared.h) into a swapchain of its own and
+appends a quad layer for each, placed in the app's LOCAL reference space, to the frame.
 */
 
 #define WIN32_LEAN_AND_MEAN
@@ -107,29 +107,19 @@ static PFN_xrAcquireSwapchainImage          next_xrAcquireSwapchainImage = nullp
 static PFN_xrWaitSwapchainImage             next_xrWaitSwapchainImage = nullptr;
 static PFN_xrReleaseSwapchainImage          next_xrReleaseSwapchainImage = nullptr;
 
-struct SessionState
+// One stack's picture: its slot in the shared memory and what we show of it
+struct SlotState
 {
-    XrSession                       session = XR_NULL_HANDLE;
-    ComPtr<ID3D11Device1>           device;
-    ComPtr<ID3D11DeviceContext>     context;
-    XrSpace                         space = XR_NULL_HANDLE;
-    uint32_t                        maxLayers = 16;
-
     XrSwapchain                     swapchain = XR_NULL_HANDLE;
     std::vector<XrSwapchainImageD3D11KHR> images;
-    int64_t                         swapFormat = 0;
     uint32_t                        swapWidth = 0;
     uint32_t                        swapHeight = 0;
     bool                            hasImage = false;   // a frame has been released into the swapchain
-    bool                            failed = false;     // unrecoverable (e.g. no usable format); stop trying
     int                             acquiredIdx = -1;   // swapchain image acquired but not yet released
     bool                            imageReady = false; // ...and xrWaitSwapchainImage succeeded on it
-    ULONGLONG                       nextSwapchainAttemptMs = 0;
+    ULONGLONG                       nextSwapchainAttemptMs = 0;  // after an error
 
     // Producer side
-    HANDLE                          mapping = NULL;
-    const VrSharedHeader*           header = nullptr;
-    ULONGLONG                       nextMapAttemptMs = 0;
     uint32_t                        openedGen = 0;
     uint32_t                        lastSeq = 0;
     bool                            buffered = false;   // producer double buffers (see VrShared.h)
@@ -138,11 +128,34 @@ struct SessionState
     ComPtr<ID3D11Texture2D>         sharedTex[2];
     ComPtr<IDXGIKeyedMutex>         sharedMutex[2];
 
-    bool                            loggedFirstSubmit = false;
     bool                            loggedWaitError = false;
 };
 
+struct SessionState
+{
+    XrSession                       session = XR_NULL_HANDLE;
+    ComPtr<ID3D11Device1>           device;
+    ComPtr<ID3D11DeviceContext>     context;
+    XrSpace                         space = XR_NULL_HANDLE;
+    uint32_t                        maxLayers = 16;
+    int64_t                         swapFormat = 0;
+    bool                            failed = false;     // no usable swapchain format; stop trying
+
+    HANDLE                          mapping = NULL;
+    const void*                     base = nullptr;     // start of the mapping, read only
+    ULONGLONG                       nextMapAttemptMs = 0;
+
+    SlotState                       slots[VR_SHARED_SLOTS];
+
+    bool                            loggedFirstSubmit = false;
+};
+
 static SessionState g_s;
+
+static int slotNo( const SlotState& s )  // for the log
+{
+    return (int)(&s - g_s.slots);
+}
 
 // ---------------------------------------------------------------------------------------------
 // Timing stats, logged every StatsIntervalMs while a session exists, so a log from a slow PC
@@ -153,14 +166,14 @@ struct Stats
 {
     ULONGLONG   startMs = 0;
     uint32_t    frames = 0;
-    uint32_t    quads = 0;
+    uint32_t    quads = 0;          // of all slots together, like the counts below
     uint32_t    copied = 0;
     uint32_t    imageNotReady = 0;  // xrWaitSwapchainImage timed out; retried next frame
     uint32_t    imageError = 0;     // acquire/wait/release failed
     uint32_t    texBusy = 0;        // the exe held the shared texture
     uint32_t    raced = 0;          // the exe published a newer frame while we were acquiring
     double      ourUs = 0, ourMaxUs = 0;        // our own work in xrEndFrame
-    double      nextUs = 0, nextMaxUs = 0;      // the runtime's xrEndFrame (with our quad, if any)
+    double      nextUs = 0, nextMaxUs = 0;      // the runtime's xrEndFrame (with our quads, if any)
 };
 
 static const ULONGLONG StatsIntervalMs = 10000;
@@ -190,43 +203,46 @@ static void logStats()
 
     const double secs = (now - g_stats.startMs) / 1000.0;
     const double n = g_stats.frames ? (double)g_stats.frames : 1.0;
-    logf( "stats %.1fs: %.1f frames/s, quad shown in %u, overlay frames copied %u | skipped: image not ready %u, image error %u, texture busy %u, raced %u"
+    logf( "stats %.1fs: %.1f frames/s, %.2f quads/frame, overlay frames copied %u | skipped: image not ready %u, image error %u, texture busy %u, raced %u"
           " | layer avg %.0fus max %.0fus | runtime xrEndFrame avg %.0fus max %.0fus",
-          secs, g_stats.frames / secs, g_stats.quads, g_stats.copied, g_stats.imageNotReady, g_stats.imageError, g_stats.texBusy, g_stats.raced,
+          secs, g_stats.frames / secs, g_stats.quads / n, g_stats.copied, g_stats.imageNotReady, g_stats.imageError, g_stats.texBusy, g_stats.raced,
           g_stats.ourUs / n, g_stats.ourMaxUs, g_stats.nextUs / n, g_stats.nextMaxUs );
     g_stats = Stats();
     g_stats.startMs = now;
 }
 
-static void destroySwapchain()
+static void destroySwapchain( SlotState& s )
 {
-    if( g_s.swapchain != XR_NULL_HANDLE )
-        next_xrDestroySwapchain( g_s.swapchain );
-    g_s.swapchain = XR_NULL_HANDLE;
-    g_s.images.clear();
-    g_s.swapWidth = g_s.swapHeight = 0;
-    g_s.hasImage = false;
-    g_s.acquiredIdx = -1;
-    g_s.imageReady = false;
+    if( s.swapchain != XR_NULL_HANDLE )
+        next_xrDestroySwapchain( s.swapchain );
+    s.swapchain = XR_NULL_HANDLE;
+    s.images.clear();
+    s.swapWidth = s.swapHeight = 0;
+    s.hasImage = false;
+    s.acquiredIdx = -1;
+    s.imageReady = false;
 }
 
-static void releaseSharedTextures()
+static void releaseSharedTextures( SlotState& s )
 {
     for( int i = 0; i < 2; ++i )
     {
-        g_s.sharedMutex[i].Reset();
-        g_s.sharedTex[i].Reset();
+        s.sharedMutex[i].Reset();
+        s.sharedTex[i].Reset();
     }
 }
 
 static void resetSessionState()
 {
-    destroySwapchain();
+    for( SlotState& s : g_s.slots )
+    {
+        destroySwapchain( s );
+        releaseSharedTextures( s );
+    }
     if( g_s.space != XR_NULL_HANDLE )
         next_xrDestroySpace( g_s.space );
-    releaseSharedTextures();
-    if( g_s.header )
-        UnmapViewOfFile( g_s.header );
+    if( g_s.base )
+        UnmapViewOfFile( g_s.base );
     if( g_s.mapping )
         CloseHandle( g_s.mapping );
     g_s = SessionState();
@@ -234,12 +250,12 @@ static void resetSessionState()
 }
 
 // ---------------------------------------------------------------------------------------------
-// Frame preparation: returns true when the swapchain holds a frame that should be shown
+// Frame preparation. An error in one slot leaves the others alone.
 // ---------------------------------------------------------------------------------------------
 
 static bool openMapping()
 {
-    if( g_s.header )
+    if( g_s.base )
         return true;
 
     const ULONGLONG now = GetTickCount64();
@@ -250,20 +266,25 @@ static bool openMapping()
     g_s.mapping = OpenFileMappingW( FILE_MAP_READ, FALSE, VR_SHARED_MAPPING_NAME );
     if( !g_s.mapping )
         return false;
-    g_s.header = (const VrSharedHeader*)MapViewOfFile( g_s.mapping, FILE_MAP_READ, 0, 0, sizeof(VrSharedHeader) );
-    if( !g_s.header )
+    g_s.base = MapViewOfFile( g_s.mapping, FILE_MAP_READ, 0, 0, VR_SHARED_MAPPING_SIZE );
+    if( !g_s.base )
     {
         CloseHandle( g_s.mapping );
         g_s.mapping = NULL;
         return false;
     }
-    logf( "connected to slide-guide-overlays shared memory" );
+    logf( "connected to slide-guide-overlays shared memory (multi-stack layer: up to %d stacks)", VR_SHARED_SLOTS );
     return true;
 }
 
-static bool createSwapchain( uint32_t w, uint32_t h )
+// After an error it isn't tried again for a second, and until then this returns false
+static bool createSwapchain( SlotState& s, uint32_t w, uint32_t h )
 {
-    destroySwapchain();
+    destroySwapchain( s );
+
+    const ULONGLONG now = GetTickCount64();
+    if( now < s.nextSwapchainAttemptMs )
+        return false;
 
     if( g_s.swapFormat == 0 )
     {
@@ -301,184 +322,175 @@ static bool createSwapchain( uint32_t w, uint32_t h )
     ci.faceCount = 1;
     ci.arraySize = 1;
     ci.mipCount = 1;
-    XrResult r = next_xrCreateSwapchain( g_s.session, &ci, &g_s.swapchain );
+    XrResult r = next_xrCreateSwapchain( g_s.session, &ci, &s.swapchain );
     if( XR_FAILED(r) )
     {
-        logf( "xrCreateSwapchain(%ux%u) failed: %d", w, h, (int)r );
-        g_s.swapchain = XR_NULL_HANDLE;
+        logf( "slot %d: xrCreateSwapchain(%ux%u) failed: %d", slotNo( s ), w, h, (int)r );
+        s.swapchain = XR_NULL_HANDLE;
+        s.nextSwapchainAttemptMs = now + 1000;
         return false;
     }
 
     uint32_t n = 0;
-    next_xrEnumerateSwapchainImages( g_s.swapchain, 0, &n, nullptr );
-    g_s.images.assign( n, { XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR } );
-    next_xrEnumerateSwapchainImages( g_s.swapchain, n, &n, (XrSwapchainImageBaseHeader*)g_s.images.data() );
+    next_xrEnumerateSwapchainImages( s.swapchain, 0, &n, nullptr );
+    s.images.assign( n, { XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR } );
+    next_xrEnumerateSwapchainImages( s.swapchain, n, &n, (XrSwapchainImageBaseHeader*)s.images.data() );
 
-    g_s.swapWidth = w;
-    g_s.swapHeight = h;
-    logf( "created %ux%u swapchain with %u images", w, h, n );
+    s.swapWidth = w;
+    s.swapHeight = h;
+    logf( "slot %d: created %ux%u swapchain with %u images", slotNo( s ), w, h, n );
     return true;
 }
 
-static bool openOneTexture( const volatile wchar_t* srcName, int i )
+static bool openOneTexture( SlotState& s, const volatile wchar_t* srcName, int i )
 {
     wchar_t name[VR_SHARED_TEXNAME_LEN];
     memcpy( name, (const void*)srcName, sizeof(name) );
     name[VR_SHARED_TEXNAME_LEN-1] = 0;
 
-    HRESULT hr = g_s.device->OpenSharedResourceByName( name, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, IID_PPV_ARGS(&g_s.sharedTex[i]) );
-    if( FAILED(hr) || FAILED(g_s.sharedTex[i].As( &g_s.sharedMutex[i] )) )
+    HRESULT hr = g_s.device->OpenSharedResourceByName( name, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, IID_PPV_ARGS(&s.sharedTex[i]) );
+    if( FAILED(hr) || FAILED(s.sharedTex[i].As( &s.sharedMutex[i] )) )
     {
-        logf( "could not open shared texture (hr=0x%08X); is iRacing on the same GPU as slide-guide-overlays?", (unsigned)hr );
+        logf( "slot %d: could not open shared texture (hr=0x%08X); is iRacing on the same GPU as slide-guide-overlays?", slotNo( s ), (unsigned)hr );
         return false;
     }
     return true;
 }
 
-static bool openSharedTexture( uint32_t gen )
+static bool openSharedTexture( SlotState& s, const VrSharedHeader* h, uint32_t gen )
 {
-    releaseSharedTextures();
-    g_s.openedGen = gen;
+    releaseSharedTextures( s );
+    s.openedGen = gen;
 
-    const VrSharedHeader* h = g_s.header;
     const uint32_t w = h->texWidth, hh = h->texHeight;
-    g_s.buffered = h->bufferedGen == gen && h->texName2[0] != 0;
+    s.buffered = h->bufferedGen == gen && h->texName2[0] != 0;
 
-    if( !openOneTexture( h->texName, 0 ) || (g_s.buffered && !openOneTexture( h->texName2, 1 )) )
+    if( !openOneTexture( s, h->texName, 0 ) || (s.buffered && !openOneTexture( s, h->texName2, 1 )) )
     {
-        releaseSharedTextures();
+        releaseSharedTextures( s );
         return false;
     }
 
     D3D11_TEXTURE2D_DESC desc;
-    g_s.sharedTex[0]->GetDesc( &desc );
+    s.sharedTex[0]->GetDesc( &desc );
     if( desc.Width != w || desc.Height != hh )
-        logf( "shared texture size %ux%u differs from header %ux%u", desc.Width, desc.Height, w, hh );
-    g_s.texWidth = desc.Width;
-    g_s.texHeight = desc.Height;
-
-    if( desc.Width != g_s.swapWidth || desc.Height != g_s.swapHeight )
-        if( !createSwapchain( desc.Width, desc.Height ) )
-            return false;
+        logf( "slot %d: shared texture size %ux%u differs from header %ux%u", slotNo( s ), desc.Width, desc.Height, w, hh );
+    s.texWidth = desc.Width;
+    s.texHeight = desc.Height;
 
     // Wait for the exe to publish a frame written into the new texture(s) before copying
-    g_s.hasImage = false;
-    g_s.lastSeq = h->frameSeq;
-    logf( "opened shared texture %ux%u (generation %u, %s)", desc.Width, desc.Height, gen, g_s.buffered ? "double buffered" : "single buffered, older exe" );
+    s.hasImage = false;
+    s.lastSeq = h->frameSeq;
+
+    if( desc.Width != s.swapWidth || desc.Height != s.swapHeight )
+        if( !createSwapchain( s, desc.Width, desc.Height ) )
+            return false;
+
+    logf( "slot %d: opened shared texture %ux%u (generation %u, %s)", slotNo( s ), desc.Width, desc.Height, gen, s.buffered ? "double buffered" : "single buffered, older exe" );
     return true;
 }
 
 // Copies the exe's latest frame (frameSeq 'seq') into the swapchain. Runs on iRacing's render
 // thread, so nothing here may wait: whatever isn't ready is retried on the next frame, and the
-// quad keeps showing the last frame released into the swapchain.
-static void copyLatestFrame( uint32_t seq )
+// quad keeps showing the last frame released into the swapchain. The exception is waitNs, what
+// is left of the time that all slots together may wait for the runtime in this frame.
+static void copyLatestFrame( SlotState& s, const VrSharedHeader* h, uint32_t seq, XrDuration& waitNs )
 {
-    const VrSharedHeader* h = g_s.header;
-
     // 1. A swapchain image to write into. It stays acquired across frames until we can use it.
-    if( g_s.acquiredIdx < 0 )
+    if( s.acquiredIdx < 0 )
     {
         uint32_t idx = 0;
         XrSwapchainImageAcquireInfo ai = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
-        if( XR_FAILED(next_xrAcquireSwapchainImage( g_s.swapchain, &ai, &idx )) || idx >= g_s.images.size() )
+        if( XR_FAILED(next_xrAcquireSwapchainImage( s.swapchain, &ai, &idx )) || idx >= s.images.size() )
         {
             g_stats.imageError++;
             return;
         }
-        g_s.acquiredIdx = (int)idx;
-        g_s.imageReady = false;
+        s.acquiredIdx = (int)idx;
+        s.imageReady = false;
     }
-    if( !g_s.imageReady )
+    if( !s.imageReady )
     {
         XrSwapchainImageWaitInfo wi = { XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO };
-        wi.timeout = 1000000;  // 1ms; the image is normally free long before we come back to it
-        const XrResult r = next_xrWaitSwapchainImage( g_s.swapchain, &wi );
+        wi.timeout = waitNs;  // the image is normally free long before we come back to it
+        const double t0 = nowUs();
+        const XrResult r = next_xrWaitSwapchainImage( s.swapchain, &wi );
+        waitNs = std::max<XrDuration>( 0, waitNs - (XrDuration)((nowUs() - t0) * 1000) );
         if( r == XR_TIMEOUT_EXPIRED )
         {
+            waitNs = 0;
             g_stats.imageNotReady++;
             return;
         }
         if( XR_FAILED(r) )
         {
-            if( !g_s.loggedWaitError )
-                logf( "xrWaitSwapchainImage failed: %d; recreating swapchain", (int)r );
-            g_s.loggedWaitError = true;
+            if( !s.loggedWaitError )
+                logf( "slot %d: xrWaitSwapchainImage failed: %d; recreating swapchain", slotNo( s ), (int)r );
+            s.loggedWaitError = true;
             g_stats.imageError++;
-            destroySwapchain();  // recreated on the next frame
+            destroySwapchain( s );
+            s.nextSwapchainAttemptMs = GetTickCount64() + 1000;
             return;
         }
-        g_s.imageReady = true;
+        s.imageReady = true;
     }
 
     // 2. The exe's texture. Timeout 0, and in double-buffered mode the exe only publishes a
     // texture once its GPU work on it is done, so iRacing's GPU never waits on the exe.
-    const int t = g_s.buffered ? (int)(h->latestTex & 1) : 0;
-    if( g_s.sharedMutex[t]->AcquireSync( 0, 0 ) != S_OK )
+    const int t = s.buffered ? (int)(h->latestTex & 1) : 0;
+    if( s.sharedMutex[t]->AcquireSync( 0, 0 ) != S_OK )
     {
         g_stats.texBusy++;
         return;
     }
-    if( g_s.buffered && h->frameSeq != seq )
+    if( s.buffered && h->frameSeq != seq )
     {
         // The exe published a newer frame meanwhile, so it may have rewritten texture t too
-        g_s.sharedMutex[t]->ReleaseSync( 0 );
+        s.sharedMutex[t]->ReleaseSync( 0 );
         g_stats.raced++;
         return;
     }
-    g_s.context->CopyResource( g_s.images[g_s.acquiredIdx].texture, g_s.sharedTex[t].Get() );
-    g_s.sharedMutex[t]->ReleaseSync( 0 );
+    g_s.context->CopyResource( s.images[s.acquiredIdx].texture, s.sharedTex[t].Get() );
+    s.sharedMutex[t]->ReleaseSync( 0 );
 
     XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
-    const bool released = XR_SUCCEEDED(next_xrReleaseSwapchainImage( g_s.swapchain, &ri ));
-    g_s.acquiredIdx = -1;
-    g_s.imageReady = false;
+    const bool released = XR_SUCCEEDED(next_xrReleaseSwapchainImage( s.swapchain, &ri ));
+    s.acquiredIdx = -1;
+    s.imageReady = false;
     if( !released )
     {
         g_stats.imageError++;
         return;
     }
-    g_s.hasImage = true;
-    g_s.lastSeq = seq;
+    s.hasImage = true;
+    s.lastSeq = seq;
     g_stats.copied++;
 }
 
-static bool prepareFrame()
+// Returns true when the slot's swapchain holds a frame that should be shown. A slot that isn't
+// showing keeps its swapchain, so that it can return without delay.
+static bool prepareSlot( SlotState& s, const VrSharedHeader* h, ULONGLONG nowMs, XrDuration& waitNs )
 {
-    if( g_s.failed || !g_s.device || g_s.space == XR_NULL_HANDLE )
-        return false;
-    if( !openMapping() )
-        return false;
-
-    const VrSharedHeader* h = g_s.header;
-    if( h->magic != VR_SHARED_MAGIC || h->version != VR_SHARED_VERSION )
-        return false;
-    if( !h->visible || GetTickCount64() - h->heartbeatMs > 1000 )  // exe hid it, or isn't running anymore
+    if( !vrSlotShowing( *h, nowMs ) )  // the exe hid it, or isn't running anymore
         return false;
 
     const uint32_t gen = h->textureGen;
     MemoryBarrier();
     if( gen == 0 )
         return false;
-    if( gen != g_s.openedGen && !openSharedTexture( gen ) )
+    if( gen != s.openedGen && !openSharedTexture( s, h, gen ) )
         return false;
-    if( !g_s.sharedTex[0] )
+    if( !s.sharedTex[0] )
         return false;
-    if( g_s.swapchain == XR_NULL_HANDLE )
-    {
-        const ULONGLONG now = GetTickCount64();
-        if( now < g_s.nextSwapchainAttemptMs )
-            return false;
-        g_s.nextSwapchainAttemptMs = now + 1000;
-        if( !createSwapchain( g_s.texWidth, g_s.texHeight ) )
-            return false;
-    }
+    if( s.swapchain == XR_NULL_HANDLE && !createSwapchain( s, s.texWidth, s.texHeight ) )
+        return false;
 
     const uint32_t seq = h->frameSeq;
     MemoryBarrier();
-    if( seq != g_s.lastSeq )
-        copyLatestFrame( seq );
+    if( seq != s.lastSeq )
+        copyLatestFrame( s, h, seq, waitNs );
 
-    return g_s.hasImage;
+    return s.hasImage;
 }
 
 static XrQuaternionf placementOrientation( float yawDeg, float pitchDeg )
@@ -495,6 +507,44 @@ static XrQuaternionf placementOrientation( float yawDeg, float pitchDeg )
     return q;
 }
 
+static XrCompositionLayerQuad makeQuad( const SlotState& s, const VrSharedHeader* h )
+{
+    XrCompositionLayerQuad quad = { XR_TYPE_COMPOSITION_LAYER_QUAD };
+    quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;  // texture alpha is premultiplied (the default)
+    quad.space = g_s.space;
+    quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    quad.subImage.swapchain = s.swapchain;
+    quad.subImage.imageRect.offset = { 0, 0 };
+    quad.subImage.imageRect.extent = { (int32_t)s.swapWidth, (int32_t)s.swapHeight };
+    quad.subImage.imageArrayIndex = 0;
+    quad.pose.orientation = placementOrientation( h->yawDeg, h->pitchDeg );
+    quad.pose.position = { h->posX, h->posY, h->posZ };
+    const float widthM = h->widthM > 0.01f ? h->widthM : 0.3f;
+    const float heightM = h->heightM > 0.01f ? h->heightM : widthM * (float)s.swapHeight / (float)s.swapWidth;
+    quad.size = { widthM, heightM };
+    return quad;
+}
+
+// The quads of all slots that are showing, in slot order. Slots beyond the room that the runtime
+// has for layers cost no time. Returns how many there are.
+static int prepareQuads( uint32_t appLayers, XrCompositionLayerQuad (&quads)[VR_SHARED_SLOTS] )
+{
+    if( g_s.failed || !g_s.device || g_s.space == XR_NULL_HANDLE || !openMapping() )
+        return 0;
+
+    const int room = vrQuadRoom( appLayers, g_s.maxLayers, VR_SHARED_SLOTS );
+    const ULONGLONG nowMs = GetTickCount64();
+    XrDuration waitNs = 1000000;  // 1ms for all slots together
+    int count = 0;
+    for( int i = 0; i < VR_SHARED_SLOTS && count < room; ++i )
+    {
+        const VrSharedHeader* h = vrSlot( g_s.base, i );
+        if( prepareSlot( g_s.slots[i], h, nowMs, waitNs ) )
+            quads[count++] = makeQuad( g_s.slots[i], h );
+    }
+    return count;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Hooked OpenXR functions
 // ---------------------------------------------------------------------------------------------
@@ -509,49 +559,31 @@ static XrResult XRAPI_CALL hook_xrEndFrame( XrSession session, const XrFrameEndI
     const double t0 = nowUs();
     g_stats.frames++;
 
-    if( !prepareFrame() || info->layerCount >= g_s.maxLayers )
+    // Not a vector: `layers` points into it
+    XrCompositionLayerQuad quads[VR_SHARED_SLOTS];
+    const int quadCount = prepareQuads( info->layerCount, quads );
+
+    std::vector<const XrCompositionLayerBaseHeader*> layers;
+    XrFrameEndInfo patched = *info;
+    if( quadCount > 0 )
     {
-        const double t1 = nowUs();
-        const XrResult r = next_xrEndFrame( session, info );
-        const double t2 = nowUs();
-        g_stats.ourUs += t1 - t0;  g_stats.ourMaxUs = std::max( g_stats.ourMaxUs, t1 - t0 );
-        g_stats.nextUs += t2 - t1; g_stats.nextMaxUs = std::max( g_stats.nextMaxUs, t2 - t1 );
-        logStats();
-        return r;
+        layers.reserve( info->layerCount + quadCount );
+        layers.assign( info->layers, info->layers + info->layerCount );
+        for( int i = 0; i < quadCount; ++i )
+            layers.push_back( (const XrCompositionLayerBaseHeader*)&quads[i] );
+        patched.layerCount = (uint32_t)layers.size();
+        patched.layers = layers.data();
     }
 
-    const VrSharedHeader* h = g_s.header;
-
-    XrCompositionLayerQuad quad = { XR_TYPE_COMPOSITION_LAYER_QUAD };
-    quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;  // texture alpha is premultiplied (the default)
-    quad.space = g_s.space;
-    quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-    quad.subImage.swapchain = g_s.swapchain;
-    quad.subImage.imageRect.offset = { 0, 0 };
-    quad.subImage.imageRect.extent = { (int32_t)g_s.swapWidth, (int32_t)g_s.swapHeight };
-    quad.subImage.imageArrayIndex = 0;
-    quad.pose.orientation = placementOrientation( h->yawDeg, h->pitchDeg );
-    quad.pose.position = { h->posX, h->posY, h->posZ };
-    const float widthM = h->widthM > 0.01f ? h->widthM : 0.3f;
-    const float heightM = h->heightM > 0.01f ? h->heightM : widthM * (float)g_s.swapHeight / (float)g_s.swapWidth;
-    quad.size = { widthM, heightM };
-
-    std::vector<const XrCompositionLayerBaseHeader*> layers( info->layers, info->layers + info->layerCount );
-    layers.push_back( (const XrCompositionLayerBaseHeader*)&quad );
-
-    XrFrameEndInfo patched = *info;
-    patched.layerCount = (uint32_t)layers.size();
-    patched.layers = layers.data();
-
     const double t1 = nowUs();
-    const XrResult r = next_xrEndFrame( session, &patched );
+    const XrResult r = next_xrEndFrame( session, quadCount > 0 ? &patched : info );
     const double t2 = nowUs();
-    g_stats.quads++;
+    g_stats.quads += quadCount;
     g_stats.ourUs += t1 - t0;  g_stats.ourMaxUs = std::max( g_stats.ourMaxUs, t1 - t0 );
     g_stats.nextUs += t2 - t1; g_stats.nextMaxUs = std::max( g_stats.nextMaxUs, t2 - t1 );
     logStats();
 
-    if( !g_s.loggedFirstSubmit )
+    if( quadCount > 0 && !g_s.loggedFirstSubmit )
     {
         logf( "first quad submitted (xrEndFrame result %d)", (int)r );
         g_s.loggedFirstSubmit = true;

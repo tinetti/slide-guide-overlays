@@ -1,5 +1,5 @@
 // Assert-based tests for the team telemetry codec, the management window messages, the rows and their
-// layout, the stacks of panels, reference laps, the VR layer setup, and the config lists. Exit code 0 = all passed.
+// layout, the stacks of panels, reference laps, the VR slots and layer setup, and the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -24,6 +24,7 @@
 #include "../StackLayout.h"
 #include "../TeamTelemetry.h"
 #include "../VrLayerSetup.h"
+#include "../VrShared.h"
 #include "../irsdk/irsdk_defines.h"
 #include "../picojson.h"
 
@@ -2317,6 +2318,93 @@ static void test_config_values()
     CHECK( g_cfg.getString( "Values", "list", "" ) == "text" );
 }
 
+static VrSharedHeader showingSlot( uint64_t heartbeatMs )
+{
+    VrSharedHeader h = {};
+    h.magic = VR_SHARED_MAGIC;
+    h.version = VR_SHARED_VERSION;
+    h.visible = 1;
+    h.heartbeatMs = heartbeatMs;
+    return h;
+}
+
+static void test_vr_slot_places()
+{
+    // Slot 0 is the header that older builds know. The others never move.
+    static uint64_t mapping[VR_SHARED_MAPPING_SIZE / sizeof(uint64_t)];
+    char* const base = (char*)mapping;
+    const void* const readOnly = mapping;
+    for( int slot = 0; slot < VR_SHARED_SLOTS; ++slot )
+    {
+        CHECK( (char*)vrSlot( base, slot ) == base + 1024 * slot );
+        CHECK( (const char*)vrSlot( readOnly, slot ) == base + 1024 * slot );
+        CHECK( (char*)(vrSlot( base, slot ) + 1) <= base + VR_SHARED_MAPPING_SIZE );
+    }
+    CHECK( VR_SHARED_SLOTS == 4 && VR_SHARED_MAPPING_SIZE == 4096 );
+    CHECK( MAX_STACKS <= VR_SHARED_SLOTS );
+}
+
+static void test_vr_free_slot()
+{
+    // A new stack gets the lowest free slot, so every stack has its own and the first has slot 0
+    uint32_t used = 0;
+    for( int want = 0; want < VR_SHARED_SLOTS; ++want )
+    {
+        CHECK( vrFreeSlot( used ) == want );
+        used |= 1u << want;
+    }
+    CHECK( vrFreeSlot( used ) == -1 );
+    CHECK( vrFreeSlot( used & ~1u ) == 0 );
+    CHECK( vrFreeSlot( used & ~4u ) == 2 );
+    CHECK( vrFreeSlot( used & ~(2u | 8u) ) == 1 );
+}
+
+static void test_vr_slot_showing()
+{
+    const uint64_t now = 5000000;
+    for( const uint64_t beat : { now, now - 1, now - 1000, now + 1, now + 16 } )    // it can be a little newer than `now`
+        CHECK( vrSlotShowing( showingSlot( beat ), now ) );
+    for( const uint64_t beat : { now - 1001, now - 60000, (uint64_t)1, (uint64_t)0 } )
+        CHECK( !vrSlotShowing( showingSlot( beat ), now ) );
+    CHECK( !vrSlotShowing( showingSlot( 0 ), 500 ) );   // hidden by the exe just after Windows started
+
+    VrSharedHeader h = showingSlot( now );
+    h.visible = 0;
+    CHECK( !vrSlotShowing( h, now ) );
+    h = showingSlot( now );
+    h.magic = 0;
+    CHECK( !vrSlotShowing( h, now ) );
+    h = showingSlot( now );
+    h.version = VR_SHARED_VERSION + 1;
+    CHECK( !vrSlotShowing( h, now ) );
+    CHECK( !vrSlotShowing( VrSharedHeader(), now ) );   // never used, as with an older exe
+
+    // One that a crash left behind, among others that show
+    static uint64_t mapping[VR_SHARED_MAPPING_SIZE / sizeof(uint64_t)];
+    for( const int slot : { 0, 1, 2 } )
+        *vrSlot( mapping, slot ) = showingSlot( slot == 1 ? now - 5000 : now - 10 );
+    CHECK( vrSlotShowing( *vrSlot( mapping, 0 ), now ) );
+    CHECK( !vrSlotShowing( *vrSlot( mapping, 1 ), now ) );
+    CHECK( vrSlotShowing( *vrSlot( mapping, 2 ), now ) );
+    CHECK( !vrSlotShowing( *vrSlot( mapping, 3 ), now ) );
+}
+
+static void test_vr_quad_room()
+{
+    CHECK( vrQuadRoom( 0, 16, 4 ) == 4 );
+    CHECK( vrQuadRoom( 12, 16, 4 ) == 4 );
+    CHECK( vrQuadRoom( 13, 16, 4 ) == 3 );
+    CHECK( vrQuadRoom( 15, 16, 4 ) == 1 );
+    CHECK( vrQuadRoom( 16, 16, 4 ) == 0 );
+    CHECK( vrQuadRoom( 17, 16, 4 ) == 0 );
+    CHECK( vrQuadRoom( 0, 0, 4 ) == 0 );
+    CHECK( vrQuadRoom( 1, 0, 4 ) == 0 );
+    CHECK( vrQuadRoom( 0, 0xFFFFFFFFu, 4 ) == 4 );
+    CHECK( vrQuadRoom( 1, 16, 1 ) == 1 );
+    CHECK( vrQuadRoom( 1, 16, 0 ) == 0 );
+    CHECK( vrQuadRoom( 1, 16, -1 ) == 0 );
+}
+
 int wmain( int argc, wchar_t** argv )
 {
     setvbuf( stdout, NULL, _IONBF, 0 );  // a crash must not hide the failures before it
@@ -2378,6 +2466,14 @@ int wmain( int argc, wchar_t** argv )
     test_config_values();
     if( g_failures == beforeLayout )
         printf( "suite layout: ok\n" );
+
+    const int beforeVrSlots = g_failures;
+    test_vr_slot_places();
+    test_vr_free_slot();
+    test_vr_slot_showing();
+    test_vr_quad_room();
+    if( g_failures == beforeVrSlots )
+        printf( "suite vrslots: ok\n" );
 
     if( g_failures )
         printf( "%d check(s) failed\n", g_failures );
