@@ -6,8 +6,8 @@ understeer/oversteer analysis, on your monitor and (through OpenXR) in VR. It
 can show other graphs, your teammates and a reference lap too.
 
 Start it from the Start menu (or the desktop shortcut, if you chose one). The Slide Guide window
-opens. Click "Add a panel" there, drag the panel to where you want it and click
-"Done moving". Your panels show up while you're driving.
+opens. Your slip angle shows up while you're driving. To place it, click "Move &
+resize" there, drag the panel to where you want it and click "Done moving".
 
 THE WINDOW
   Shows whether iRacing is running and which teammate is driving, and has a
@@ -40,13 +40,14 @@ PANELS
   A panel shows one graph for one driver: slip angle, inputs, throttle, brake,
   steering, speed, G-forces, lap delta or yaw rate. Panels directly above each
   other form a stack, which moves and resizes as one. You can have up to 4
-  stacks of up to 5 panels each. To begin with there are none.
-  - In the window: "Add a panel" adds the first one. "Add above" and "Add below"
-    put more in the same stack, and "New panel somewhere else" starts a new
-    stack. Then choose each panel's driver and graph.
+  stacks of up to 5 panels each. To begin with there is one: your slip angle.
+  - In the window: choose each panel's driver and graph. "Add above" and "Add
+    below" put more in the same stack, and "New panel somewhere else" starts a
+    new stack.
   - On a panel: click the three lines in its lower left corner. That panel's
     menu has the same choices, also "Move up", "Move down" and "Remove". What
-    isn't possible is gray.
+    isn't possible is gray. The only panel you have can't be removed; to hide
+    it, use the switch in the window or shift-ctrl-s.
   - You can choose yourself, everyone heard from since you started the app, the
     reference lap (see below) and "My relayed data": your own data as the team
     receives it, to check your connection.
@@ -81,6 +82,14 @@ REFERENCE LAP
   - A teammate's lap is offered after they finished one on this track. They need
     an up-to-date version of this app.
 
+TEAM KEY
+  The installer asks for the team key once. With it you and your teammates see
+  each other's data. Installing a newer version doesn't ask again and keeps it.
+  - If you chose Skip, run the installer again to enter it.
+  - To replace the key: exit Slide Guide, open config.json (see FILES), remove
+    everything between the quotes after "team_key":, save, and run the installer
+    again.
+
 HOTKEYS
   ctrl-shift-m       Move & resize mode (drag a stack; drag its bottom-right
                      corner to resize). While it's on, the arrow keys move the
@@ -107,8 +116,8 @@ VR
 
 FILES
   Installed to C:\Program Files\Slide Guide Overlays. Settings are saved in
-  %APPDATA%\SlideGuideOverlays\config.json (created the first time you change
-  a setting). Laps are saved in %LOCALAPPDATA%\SlideGuideOverlays\laps.
+  %APPDATA%\SlideGuideOverlays\config.json (created when you enter the team key or first
+  change a setting). Laps are saved in %LOCALAPPDATA%\SlideGuideOverlays\laps.
   Installing a newer version keeps both.
 
 UNINSTALL

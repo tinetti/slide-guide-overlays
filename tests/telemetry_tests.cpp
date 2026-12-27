@@ -2129,9 +2129,11 @@ static void test_layout_geometry()
             }
 
             Layout less = l;
-            CHECK( removePanel( less, i + 1 ) );
-            CHECK( less.stacks.size() == ( n > 1 ? 1 : 0 ) );
-            check( less, i, [&]( int j ) { return i > 0 && j > i ? -1 : 0; } );
+            CHECK( removePanel( less, i + 1 ) == ( n > 1 ) );
+            if( n == 1 )
+                CHECK( layoutText( less ) == layoutText( l ) );     // there is always a panel
+            else
+                check( less, i, [&]( int j ) { return i > 0 && j > i ? -1 : 0; } );
 
             for( const bool up : { true, false } )
             {
@@ -2202,6 +2204,24 @@ static void test_layout_operations()
     CHECK( addPanel( l, 5, false, me ) && findPanel( l, 1 ) );
     CHECK( addStack( l, me, 1920, 1080 ) && findStack( l, 1 ) && findPanel( l, 4 ) );
     CHECK( reread( l ).stacks.size() == 2 );
+}
+
+static void test_layout_start()
+{
+    const Layout start = orStartLayout( Layout() );
+    CHECK( start.stacks.size() == 1 && start.stacks[0].panels.size() == 1 );
+    CHECK( findStack( start, 1 ) && findPanel( start, 1 ) && findPanel( start, 1 )->show == Place( { "slip", "me", "" } ) );
+    CHECK( layoutText( orStartLayout( Layout() ) ) == layoutText( start ) );    // it is read many times before it is saved
+    CHECK( layoutText( orStartLayout( start ) ) == layoutText( start ) );
+    const Layout other = oneStack( 2 );
+    CHECK( layoutText( orStartLayout( other ) ) == layoutText( other ) );
+
+    // The last panel of a stack can go while there is another stack
+    Layout l = start;
+    CHECK( addStack( l, { "speed", "me", "" }, 1920, 1080 ) && removePanel( l, 1 ) );
+    CHECK( l.stacks.size() == 1 && findPanel( l, 2 ) );
+    const std::string text = layoutText( l );
+    CHECK( !removePanel( l, 2 ) && layoutText( l ) == text );
 }
 
 static void test_layout_new_stack()
@@ -2784,6 +2804,7 @@ int wmain( int argc, wchar_t** argv )
     test_layout_damaged();
     test_layout_geometry();
     test_layout_operations();
+    test_layout_start();
     test_layout_new_stack();
     test_layout_commands();
     test_config_values();

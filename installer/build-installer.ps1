@@ -3,16 +3,11 @@
 # and does not build the solution: build that first.
 #
 # The package extracts to a temp folder and runs setup.cmd -> setup.ps1, which does the actual
-# install (see setup.ps1). The exe is unsigned, so SmartScreen will warn about an unknown publisher.
+# install (see setup.ps1). It is the same for everyone and holds no team key: setup asks for that.
+# The exe is unsigned, so SmartScreen will warn about an unknown publisher.
 
 param(
-    [string]$Configuration = 'Release',
-    # Optional file holding the 64-hex-char team relay key; setup.ps1 writes it to General.team_key.
-    # Anyone with the resulting installer can read the key and join the relay.
-    [string]$TeamKeyFile,
-    # Optional partial config.json (sections -> keys) for one person, e.g. installer\users\austin.json.
-    # setup.ps1 writes its values over the user's config, except a name that is already set. Output becomes SlideGuideOverlaysSetup-<name>.exe.
-    [string]$ConfigFile
+    [string]$Configuration = 'Release'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,8 +17,7 @@ $bin    = Join-Path $root "x64\$Configuration"
 $work   = Join-Path $root 'x64\installer'
 $stage  = Join-Path $work 'stage'
 $sed    = Join-Path $work 'SlideGuideOverlaysSetup.sed'
-$suffix = if ($ConfigFile) { '-' + [IO.Path]::GetFileNameWithoutExtension($ConfigFile) } else { '' }
-$target = Join-Path $root "x64\SlideGuideOverlaysSetup$suffix.exe"
+$target = Join-Path $root "x64\SlideGuideOverlaysSetup.exe"
 
 $binFiles = 'slide-guide-overlays.exe', 'WebView2Loader.dll', 'slide-guide-xr-layer.dll', 'XR_APILAYER_slideguide_overlay.json',
             'install-vr-layer.ps1', 'uninstall-vr-layer.ps1'
@@ -45,21 +39,6 @@ foreach ($f in $ownFiles) { Copy-Item (Join-Path $PSScriptRoot $f) $stage }
 $version = "$((Get-Item (Join-Path $bin 'slide-guide-overlays.exe')).VersionInfo.ProductVersion)".Trim()
 if (-not $version) { throw "$bin\slide-guide-overlays.exe has no version. Build the solution again." }
 Set-Content -Path (Join-Path $stage 'version.txt') -Value $version -Encoding Ascii
-
-if ($TeamKeyFile) {
-    if (-not (Test-Path $TeamKeyFile)) { throw "Team key file not found: $TeamKeyFile" }
-    if ((Get-Content -Raw -Path $TeamKeyFile).Trim() -notmatch '^[0-9a-fA-F]{64}$') {
-        throw "Team key file $TeamKeyFile must hold exactly 64 hex characters (key not shown)."
-    }
-    # Written straight from file to file so the key never sits in a variable or the console
-    Set-Content -Path (Join-Path $stage 'team_key.txt') -Value (Get-Content -Raw -Path $TeamKeyFile).Trim() -NoNewline -Encoding Ascii
-}
-
-if ($ConfigFile) {
-    if (-not (Test-Path $ConfigFile)) { throw "Config file not found: $ConfigFile" }
-    Get-Content -Raw -Path $ConfigFile | ConvertFrom-Json | Out-Null  # throws on invalid JSON
-    Copy-Item -Path $ConfigFile -Destination (Join-Path $stage 'config_overrides.json')
-}
 
 # IExpress directive file
 $files = Get-ChildItem $stage -File | Select-Object -ExpandProperty Name
@@ -111,7 +90,6 @@ if (Test-Path $target) { Remove-Item $target -Force }
 # contain spaces either
 if ($sed -match ' ') { throw "IExpress can't take a path with spaces: $sed. Move the repo to a path without spaces." }
 $p = Start-Process -FilePath (Join-Path $env:windir 'System32\iexpress.exe') -ArgumentList '/N', '/Q', $sed -Wait -PassThru
-Remove-Item (Join-Path $stage 'team_key.txt') -Force -ErrorAction SilentlyContinue
 if (-not (Test-Path $target)) { throw "IExpress did not produce $target (exit code $($p.ExitCode))." }
 
 Write-Host "Built $target"

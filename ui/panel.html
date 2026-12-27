@@ -146,9 +146,8 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
     <section class="graphs" aria-labelledby="graphsName">
         <h2 class="name" id="graphsName">Panels</h2>
         <p class="secondary" id="teammate">&nbsp;</p>
-        <p id="noPanels"></p>
         <div id="stacks"></div>
-        <button type="button" id="addStack" class="small" disabled>Add a panel</button>
+        <button type="button" id="addStack" class="small" disabled>New panel somewhere else</button>
         <p class="secondary" id="noMates"></p>
         <p class="secondary" id="lineUpHelp"></p>
         <div class="reference">
@@ -209,7 +208,6 @@ function panelsOf(s) {
 function statusDetail(s) {
     const on = s.overlays.OverlaySlipAngleFrontRear;
     if (s.iracing === "driving" && !on) return "Your overlay is switched off";
-    if (s.iracing !== "disconnected" && !s.stacks.length) return "You have no panels yet";
     if (s.iracing === "connected" && on && panelsOf(s).some(p => p.who === "mate")) return "Your overlay is showing so you can watch your teammates";
     return STATUS[s.iracing][1];
 }
@@ -319,7 +317,7 @@ function setLabel(id, text) {
     if ($(id).getAttribute("aria-label") !== text) $(id).setAttribute("aria-label", text);
 }
 
-function renderPanel(p, at, first, last, options, key) {
+function renderPanel(p, at, first, last, only, options, key) {
     const driver = $("driver-" + p.id);
     if (driver.dataset.options !== key && !inUse(driver)) {
         driver.dataset.options = key;
@@ -332,6 +330,7 @@ function renderPanel(p, at, first, last, options, key) {
     box.parentNode.hidden = p.linedUp === undefined;  // only for teammates
     $("up-" + p.id).disabled = first;
     $("down-" + p.id).disabled = last;
+    $("remove-" + p.id).disabled = only;
     setLabel("driver-" + p.id, at + ", driver");
     setLabel("graph-" + p.id, at + ", graph");
     setLabel("linedUp-" + p.id, "Lined up, " + at);
@@ -348,11 +347,9 @@ function renderStacks(s) {
         const el = $("stack-" + stack.id);
         setLabel(el.id, "Stack " + (n + 1));
         arrange(el.querySelector(".panels"), stack.panels.map(p => $("panel-" + p.id) || createPanel(p.id)));
-        stack.panels.forEach((p, i) => renderPanel(p, "stack " + (n + 1) + ", panel " + (i + 1), i === 0, i === stack.panels.length - 1, options, key));
+        stack.panels.forEach((p, i) => renderPanel(p, "stack " + (n + 1) + ", panel " + (i + 1), i === 0, i === stack.panels.length - 1, panelsOf(s).length === 1, options, key));
         $("addAbove-" + stack.id).disabled = $("addBelow-" + stack.id).disabled = !stack.canAdd;
     });
-    setText("noPanels", s.stacks.length ? "" : "Nothing is on screen yet. Add your first panel.");
-    setText("addStack", s.stacks.length ? "New panel somewhere else" : "Add a panel");
     $("addStack").disabled = !s.canAddStack;
     setText("lineUpHelp", panelsOf(s).some(p => p.linedUp !== undefined) ? "Lined up shows what they did at the spot on track where you are now" : "");
     setText("reference", s.reference ? "Reference lap: " + s.reference : "Finish a lap and your best one appears here");

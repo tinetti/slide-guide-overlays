@@ -224,7 +224,7 @@ static std::vector<Overlay*> syncStacks( std::vector<Overlay*>& overlays )
     return added;
 }
 
-// The stack that the arrow keys move in VR. Not a setting. 0 = none, without stacks.
+// The stack that the arrow keys move in VR. Not a setting. 0 = none yet.
 static int g_selectedStack = 0;
 
 // Selects this stack, or the first one if it is gone. With only one there is nothing to mark.
@@ -232,7 +232,7 @@ static void selectStack( const std::vector<Overlay*>& overlays, int id )
 {
     const Layout layout = OverlaySlipAngleFrontRear::readLayout();
     if( !findStack( layout, id ) )
-        id = layout.stacks.empty() ? 0 : layout.stacks[0].id;
+        id = layout.stacks[0].id;
     g_selectedStack = id;
     for( Overlay* o : overlays )
     {

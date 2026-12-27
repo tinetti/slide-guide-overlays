@@ -240,6 +240,13 @@ bool addStack( Layout& l, const Place& show, int screenW, int screenH )
     return true;
 }
 
+Layout orStartLayout( Layout l )
+{
+    if( l.stacks.empty() )
+        addStack( l, { "slip", "me", "" }, 1920, 1080 );    // the first one goes to the same spot on any screen
+    return l;
+}
+
 bool addPanel( Layout& l, int panelId, bool above, const Place& show )
 {
     size_t s, p;
@@ -292,6 +299,8 @@ bool removePanel( Layout& l, int panelId )
     if( !locate( l, panelId, s, p ) )
         return false;
     Stack& stack = l.stacks[s];
+    if( l.stacks.size() == 1 && stack.panels.size() == 1 )
+        return false;
     stack.panels.erase( stack.panels.begin() + p );
     if( p == 0 )
         stack.top++;

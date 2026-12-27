@@ -22,9 +22,11 @@ This runs with administrator rights on teammates' PCs. Whatever goes wrong, a wo
 
 **Inner-loop command**: `tests/sim-pc.sh installer` for the scripts, `tests/sim-pc.sh smoke updateinstall` for the app
 
-**Playground**: The functions of `setup.ps1`, loaded on their own as `Test-Overrides` does, against scratch folders and a scratch HKCU key. For the app, `FakeUpdateServer` with a harmless stand-in package.
+**Playground**: The functions of `setup.ps1`, loaded on their own as `Test-TeamKey` in `tests/sim-pc.ps1` does, against scratch folders and a scratch HKCU key. For the app, `FakeUpdateServer` with a harmless stand-in package.
 
 **Why this approach**: The administrator prompt can't be clicked by a script, so everything around it is tested apart.
+
+**Sharing the Sim PC**: other sessions use the same build folder and desktop. Before every `tests/sim-pc.sh` run: `while pgrep -f 'bash tests/sim-pc.sh' >/dev/null; do sleep 5; done`. If another run started during yours, repeat yours, also when it passed. Don't change code because of locked or missing files.
 
 ## File Changes
 
@@ -79,6 +81,7 @@ Command: `{"cmd":"installUpdate"}`, no other fields. The button `Update` is on t
 
 ### setup.ps1
 
+- The installer is the same for everyone and asks for the team key if there is none (`Get-KeyState`, `Read-TeamKey`, `Save-TeamKey`). Update mode never asks for it and never writes config.json: whoever has no key chose that.
 - User stage in update mode: no intro dialog. Desktop shortcut as it is now. Wait up to 20 s without a dialog for the app to exit, then the existing `Wait-Closed`. Keep the iRacing check. Start the elevated stage with `-Update`.
 - After it, whatever the result: start the app through Explorer as today, if the exe is there. No final dialog on success. If the prompt was declined, just start the app. If the elevated stage failed, it has already said why.
 - The 64-bit relaunch at the top must pass on `-Update` too.
@@ -95,7 +98,7 @@ Command: `{"cmd":"installUpdate"}`, no other fields. The button `Update` is on t
 ## Testing Requirements
 
 - Smoke `updateinstall`: button disabled with the simulated iRacing and enabled after it; every failure above gives its message, the app is still running, and trying again works; a good package starts with the variable set and the app exits. It must stay within 120 s.
-- The installer test asserts, from the parsed script, that no dialog function runs in update mode before the elevated stage, except waiting for a program that stays open.
+- The installer test asserts, from the parsed script, that no dialog function (`Show-Dialog`, `Read-TeamKey`) runs in update mode before the elevated stage, except waiting for a program that stays open.
 - Don't run the real elevated stage or change the real install on the Sim PC.
 
 ## Error Handling

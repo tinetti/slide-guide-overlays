@@ -22,6 +22,8 @@ Panels already say "needs the new version" when data is missing. This also cover
 
 **Why this approach**: The packet and the comparison are pure code.
 
+**Sharing the Sim PC**: other sessions use the same build folder and desktop. Before every `tests/sim-pc.sh` run: `while pgrep -f 'bash tests/sim-pc.sh' >/dev/null; do sleep 5; done`. If another run started during yours, repeat yours, also when it passed. Don't change code because of locked or missing files.
+
 ## File Changes
 
 ### Modified Files

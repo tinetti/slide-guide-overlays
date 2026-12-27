@@ -41,6 +41,9 @@ struct Layout { std::vector<Stack> stacks; };
 Layout          layoutFromJson( const picojson::value& v );
 picojson::value layoutToJson( const Layout& l );
 
+// There is always a panel: without any stack, one with my slip angle, the same every time
+Layout orStartLayout( Layout l );
+
 // Null for an unknown id
 const Stack* findStack( const Layout& l, int stackId );
 const Panel* findPanel( const Layout& l, int panelId, const Stack** stack = nullptr );
@@ -51,4 +54,4 @@ bool addPanel( Layout& l, int panelId, bool above, const Place& show );         
 bool setPanel( Layout& l, int panelId, const Place& show );
 bool setLinedUp( Layout& l, int panelId, bool on );                                 // only for a teammate's panel
 bool movePanel( Layout& l, int panelId, bool up );                                  // swaps two neighbours
-bool removePanel( Layout& l, int panelId );                                         // the last one removes its stack
+bool removePanel( Layout& l, int panelId );                                         // a stack's last one removes the stack; the only one of all stays

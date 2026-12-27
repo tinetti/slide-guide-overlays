@@ -26,6 +26,8 @@
 
 **Why this approach**: Everything but the Windows build runs in seconds on the Mac without touching GitHub.
 
+**Sharing the Sim PC**: other sessions use the same build folder and desktop. Before every `tests/sim-pc.sh` run: `while pgrep -f 'bash tests/sim-pc.sh' >/dev/null; do sleep 5; done`. If another run started during yours, repeat yours, also when it passed. Don't change code because of locked or missing files.
+
 ## File Changes
 
 ### New Files
@@ -51,7 +53,7 @@
 
 1. Sync, build with `/p:AppVersion=<version>`, run the unit tests.
 2. Run the installer checks against this build, without building again with another version. Refactor `Test-Installer` if it always builds its own.
-3. Check that the staged files include no `team_key.txt` or `config_overrides.json`, and that the exe's `ProductVersion` is the version.
+3. The package is public and the same for everyone. Check that the staged files are exactly the known ones (what `setup.ps1` installs plus `setup.ps1`, `setup.cmd` and `version.txt`), so no key or settings file can slip in, and that the exe's `ProductVersion` is the version.
 4. Scan the package with `MpCmdRun.exe -Scan -ScanType 3 -File <package> -DisableRemediation`. Anything but exit code 0 fails.
 5. The Mac side copies `x64/SlideGuideOverlaysSetup.exe` back with scp to `x64/` (ignored by git) and compares its SHA-256 with the one the PC printed.
 
@@ -69,7 +71,7 @@ In this order, stopping at the first failure with one clear line:
 3. Version: today's date without leading zeros, then `.1`, `.2` and so on if the tag exists on the remote. It must be higher than the latest release's.
 4. Remind about the smoke tests, show the version and commit, ask for `y`.
 5. `tests/sim-pc.sh package <version>`.
-6. Sign, then verify `update.signed` against the public key and the package. Look at the package's own file list too, if macOS `tar` can read it, and refuse the two files above.
+6. Sign, then verify `update.signed` against the public key and the package. Look at the package's own file list too, if macOS `tar` can read it, and refuse any other file than those.
 7. `gh release create v<version> --draft --target <commit>` with `SlideGuideOverlaysSetup.exe` and `update.signed`, then `gh release edit --draft=false --latest`. If a step fails, say that a draft may be left, and how to delete it.
 
 The key is only ever read by openssl. Never print it or copy it.
@@ -81,7 +83,7 @@ The key is only ever read by openssl. Never print it or copy it.
 
 Keep the self-test plain: one function that builds a temporary repository, one line per case, no framework. The stand-ins must be reachable only from the self-test.
 
-### Installers handed out by John
+### The Google Drive copy (`publish.ps1`)
 
 - `build-installer.ps1` throws for a `dev` exe unless `-AllowDev`: such an app would never update. The Sim PC checks use a version or `-AllowDev`.
 - `publish.ps1 -Version <v>` is required unless `-SkipBuild`; the tag `v<v>` must exist on the remote and be the current commit. With `-SkipBuild`, the exe's own version is used.
