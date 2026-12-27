@@ -786,6 +786,32 @@ static void test_stack_window()
     CHECK( sameRect( stackRow( low, 1, 1 ), { 5, 100, 200, 30 } ) );
 }
 
+// Updates let through in 10 s when asked every `step` ms
+static void test_frame_pace()
+{
+    const auto count = []( double step )
+    {
+        FramePace pace;
+        int n = 0;
+        for( double t = 50000; t < 60000; t += step )
+            n += pace.due( t );
+        return n;
+    };
+    for( const double step : { 1.0, 8.0, 10.3, 15.6, 1000.0 / 60 - 0.01 } )
+        CHECK( abs( count( step ) - 600 ) <= 2 );
+    CHECK( count( 25 ) == 400 );    // slower than that: all of them
+
+    // Asked at each tick of the simulator and once in between, as when the wait for data times out
+    FramePace pace;
+    int n = 0;
+    for( int tick = 0; tick < 600; ++tick )
+        n += pace.due( 50000 + tick * 1000.0 / 60 ) + pace.due( 50016 + tick * 1000.0 / 60 );
+    CHECK( abs( n - 600 ) <= 2 );
+
+    // No burst after a pause
+    CHECK( pace.due( 90000 ) && !pace.due( 90001 ) && !pace.due( 90015 ) && pace.due( 90017 ) );
+}
+
 static void test_stack_vr()
 {
     for( float pitch : { 0.0f, 20.0f, 90.0f } )
@@ -3039,6 +3065,7 @@ int wmain( int argc, wchar_t** argv )
     test_smoothed();
     test_gap_areas();
     test_stack_window();
+    test_frame_pace();
     test_stack_vr();
     test_peer_by_name();
     test_config_lists();

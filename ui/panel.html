@@ -664,7 +664,14 @@ function renderOnBlur(el) {
     el.addEventListener("blur", () => { if (app) setTimeout(render, 1000); });
 }
 
-$("mine").addEventListener("click", () => { if (state) send({ cmd: "toggle", overlay: "OverlaySlipAngleFrontRear", on: !state.overlays.OverlaySlipAngleFrontRear }); });
+$("mine").addEventListener("click", () => {
+    if (!state) return;
+    const on = !state.overlays.OverlaySlipAngleFrontRear;
+    send({ cmd: "toggle", overlay: "OverlaySlipAngleFrontRear", on });
+    state = { ...state, overlays: { ...state.overlays, OverlaySlipAngleFrontRear: on } };  // at once, or a quick second click would send the same
+    render();
+    if (app) setTimeout(() => { state = appState; render(); }, 1000);
+});
 sendOnChange($("monitors"), () => ({ cmd: "monitors", on: $("monitors").checked }));
 sendOnChange($("vr"), () => ({ cmd: "vr", on: $("vr").checked }));
 sendOnChange($("speed"), () => ({ cmd: "scrollSpeed", value: Number($("speed").value) }));

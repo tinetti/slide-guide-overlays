@@ -1061,7 +1061,7 @@ function Test-Toggles {
         Start-Sleep -Milliseconds 1500  # a stale heartbeat would hide them by now
         Wait-Showing 2 'they stay in VR'
         $only = Measure-Frames
-        Assert (($only | Measure-Object -Minimum).Minimum -ge 0.8 * ($both | Measure-Object -Minimum).Minimum) "with as many frames ($only, before $both in 1.5 s)"
+        Assert (-not ($only | Where-Object { $_ -lt 80 -or $_ -gt 100 })) "at 60 frames a second ($only in 1.5 s, $both with the monitors)"
         [Win]::PressCtrlShift(0x53)
         Wait-Showing 0 'the hotkey hides them there too'
         [Win]::PressCtrlShift(0x53)

@@ -328,6 +328,15 @@ void Overlay::update()
     if( !m_enabled )
         return;
 
+    if( !m_onMonitors )
+    {
+        LARGE_INTEGER now, perSecond;
+        QueryPerformanceCounter( &now );
+        QueryPerformanceFrequency( &perSecond );
+        if( !m_vrPace.due( 1000.0 * now.QuadPart / perSecond.QuadPart ) )
+            return;
+    }
+
     const float w = (float)m_width;
     const float h = (float)m_height;
     const float cornerRadius = g_cfg.getFloat( m_name, "corner_radius", 6.0f );

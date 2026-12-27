@@ -12,6 +12,22 @@ struct RowRect { int x, y, w, h; };
 
 static const int MIN_ROW_HEIGHT = 30;
 
+// Lets 60 updates a second through, however often it is asked. For a stack that only shows in VR: nothing
+// there waits for a monitor, and panels scroll by a distance per update.
+struct FramePace
+{
+    double next = 0;    // ms
+
+    bool due( double nowMs )
+    {
+        const double period = 1000.0 / 60;
+        if( nowMs < next )
+            return false;
+        next = nowMs - next > period ? nowMs + period : next + period;     // after a pause it doesn't catch up
+        return true;
+    }
+};
+
 // The anchor row -> the whole window
 inline RowRect stackWindow( RowRect row, int above, int below )
 {

@@ -99,6 +99,7 @@ class Overlay
         bool            m_enabled = false;
         bool            m_uiEditEnabled = false;
         bool            m_onMonitors = true;  // false: only drawn for VR, the window is hidden
+        FramePace       m_vrPace;             // used then
         bool            m_selected = false;
         int             m_xpos = 0;
         int             m_ypos = 0;
