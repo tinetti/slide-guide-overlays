@@ -151,7 +151,11 @@ function Test-TeamKey {
 function Test-Installer {
     Test-TeamKey
     Get-AssignedStrings (Join-Path $Root 'installer\uninstall.ps1') 'AppName' | Out-Null  # parses
-    & (Join-Path $Root 'installer\build-installer.ps1')
+    $build = Join-Path $Root 'installer\build-installer.ps1'
+    foreach ($p in 'TeamKeyFile', 'ConfigFile') {
+        if ((Get-Command $build).Parameters.ContainsKey($p)) { throw "build-installer.ps1 has -$p`: the package must be the same for everyone, without a key." }
+    }
+    & $build
     $installed = @(Get-AssignedStrings (Join-Path $Root 'installer\setup.ps1') 'Files')
     $staged = @(Get-ChildItem (Join-Path $Root 'x64\installer\stage') -File | ForEach-Object { $_.Name })
     if ($staged -notcontains 'WebView2Loader.dll') { throw 'The package does not contain WebView2Loader.dll.' }
