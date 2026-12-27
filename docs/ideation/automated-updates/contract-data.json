@@ -1,0 +1,309 @@
+{
+  "projectName": "Automated Updates",
+  "slug": "automated-updates",
+  "date": "2026-12-27",
+  "status": "Approved",
+  "supersedes": null,
+  "gates": {
+    "dimensions": [
+      {
+        "key": "problem",
+        "label": "Problem Clarity",
+        "status": "ready",
+        "evidence": "John chose 'teammates fall behind': Austin and Pauly keep running old versions until they are sent a new installer, and panels then show less data or 'needs to update this app'."
+      },
+      {
+        "key": "goals",
+        "label": "Goal Definition",
+        "status": "ready",
+        "evidence": "Offered within 1 minute of starting the app; one click plus one administrator prompt installs it; settings, team key and VR choice stay unchanged. John chose a check at start only."
+      },
+      {
+        "key": "criteria",
+        "label": "Success Criteria",
+        "status": "ready",
+        "evidence": "Each goal has a unit, smoke, installer or release self-test command on the existing Sim PC harness, and one real update on the Sim PC covers what a script can't click (the administrator prompt)."
+      },
+      {
+        "key": "scope",
+        "label": "Scope Boundaries",
+        "status": "ready",
+        "evidence": "From four offered extras John picked only teammates' versions; release notes, skipping a version and rolling back are out."
+      },
+      {
+        "key": "consistency",
+        "label": "Consistency",
+        "status": "ready",
+        "evidence": "Checking only at start means an app left open for days hears about a release late; John chose that over a periodic check, so the target is stated from app start."
+      }
+    ]
+  },
+  "problem": [
+    "Teammates (Austin and Pauly) stay on old versions of Slide Guide until John builds an installer and gets it to them. Until then their packets lack newer data, so panels on everyone's screen show less or say that they need to update.",
+    "The app can't help: the exe doesn't know its own version, there are no releases to compare with, and an update means finding a file, passing the SmartScreen warning and clicking through setup."
+  ],
+  "goals": [
+    "Within 1 minute of starting, an installed app that is behind the latest release says so in the Slide Guide window and in the tray icon's menu, unless General.check_updates is false.",
+    "Installing the update takes one click plus one Windows administrator prompt. The app then starts again on the new version, with config.json (including the team key), laps, desktop shortcut and VR layer registration as they were.",
+    "The app never installs anything that isn't signed with John's release key, isn't newer than itself, or doesn't match the signed checksum.",
+    "One command on the Mac turns a clean, pushed main into a tested, signed GitHub release.",
+    "The Slide Guide window names the teammates heard from who run an older version than the user, including versions too old to say which they are."
+  ],
+  "successCriteria": [
+    {
+      "criterion": "The app, the VR layer and the tests build in Release x64 on the Sim PC",
+      "check": {
+        "cmd": "tests/sim-pc.sh build",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests for updates pass: versions compare correctly (also a second release on one day); a dev build is never behind; a manifest with a wrong signature, changed byte, missing field, bad version or oversized body is rejected; a manifest signed with openssl on the Mac is accepted; an older or equal version isn't offered; a file with the wrong size or checksum is rejected; and a build with a version ignores the test overrides for version, address and key",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite update: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Against a fake update server on the Sim PC, a newer version is offered in the real window and in the tray menu, also with the window closed. For the same version, a bad signature or no server, nothing is offered, and the log shows that the check finished and why. With General.check_updates off the server gets no request",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke update",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The button is disabled while iRacing runs; a damaged download, or a package that is blocked or gone before it starts, gives a message and the app keeps running; a good download starts the package (a harmless stand-in) and the app exits",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke updateinstall",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The installer check passes: file lists agree; the exe carries the version it was built with; update mode asks nothing itself, keeps the desktop shortcut and keeps the VR layer registered or removed as it was; and if a file can't be replaced, the old files stay complete and the failure is reported (in a scratch folder)",
+      "check": {
+        "cmd": "tests/sim-pc.sh installer",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The release command refuses a dirty tree, a branch other than main, unpushed commits, a missing key, a placeholder or different public key in the app, and a package that contains a team key, per-person settings or a dev exe; it stops when the build, a test or the Defender scan fails (simulated); it picks the next free version; and its signature verifies. Publishes nothing",
+      "check": {
+        "cmd": "installer/release.sh --self-test",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests for teammates' versions pass: the version is sent and read back, packets without it stay valid, a malformed one is ignored, packets stay within 1200 bytes, and teammates with an older version or none are listed, others aren't",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite versions: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Existing window and tray check still passes",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke window",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Existing status check still passes, and the window names a fake teammate on an older version but not one on the same version",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke status",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Existing settings check still passes",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke settings",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "A real update from one published release to the next works on the Sim PC: one click, one administrator prompt, no SmartScreen or Defender warning, the new version runs, and config.json, laps, desktop shortcut and VR layer registration are unchanged. Declining the prompt starts the old version again",
+      "check": {
+        "judgment": "John, at the Sim PC, with the first two releases"
+      }
+    }
+  ],
+  "scope": {
+    "mvp": [
+      {
+        "item": "Version built into the exe",
+        "reason": "Nothing can be compared without it. Date-based like today (2026.12.27, then 2026.12.27.1); builds without one are 'dev' and never check for updates. Installers for handing out refuse a dev exe, because it would never update"
+      },
+      {
+        "item": "Signed update check at start",
+        "reason": "Downloads a small signed manifest from the latest GitHub release; General.check_updates = false turns it off"
+      },
+      {
+        "item": "Update row in the window and entry in the tray menu",
+        "reason": "The window is often closed, and the tray icon is always there"
+      },
+      {
+        "item": "One-click download, verify, install and restart",
+        "reason": "The main goal. Adds an update mode to setup.ps1 that asks nothing itself"
+      },
+      {
+        "item": "Release command on the Mac",
+        "reason": "Without published releases there is nothing to update to"
+      }
+    ],
+    "full": [
+      {
+        "item": "Teammates' versions",
+        "reason": "John asked for it. Panels already say 'needs the new version' when data is missing; this also covers version gaps that change no panel, and teammates without a panel. One optional packet field; the relay passes it on unchanged"
+      }
+    ],
+    "stretch": [],
+    "outOfScope": [
+      {
+        "item": "Installing without an administrator prompt",
+        "reason": "Needs a permanent service with system rights, which would turn a compromised update into full control of teammates' PCs"
+      },
+      {
+        "item": "Checking again while the app runs",
+        "reason": "John chose a check at start only"
+      },
+      {
+        "item": "Release notes, skipping a version, rolling back",
+        "reason": "Offered and not chosen. A bad release is fixed by publishing a newer one"
+      },
+      {
+        "item": "Paid code-signing certificate",
+        "reason": "Yearly cost and an identity check. SmartScreen still warns on a first install"
+      },
+      {
+        "item": "Delivering the first version with the updater",
+        "reason": "Current versions can't update themselves, so John sends Austin and Pauly one last installer"
+      },
+      {
+        "item": "Replacing the Google Drive upload and per-person installers",
+        "reason": "Still how a new teammate gets the team key. They must now be given a published version to build in"
+      },
+      {
+        "item": "GitHub Actions",
+        "reason": "The Sim PC already builds and tests; CI would need the signing key"
+      }
+    ],
+    "future": [
+      "Check again every few hours",
+      "Release notes in the window"
+    ]
+  },
+  "decisions": [
+    {
+      "decision": "The user starts each update with one click",
+      "rejected": "Installing on exit or start, downloading ahead, or only a link",
+      "reason": "An unrequested administrator prompt is easy to mistrust, a background download could happen during a race, and a link brings back the SmartScreen warning"
+    },
+    {
+      "decision": "Updates come from GitHub Releases",
+      "rejected": "Google Drive or the relay server",
+      "reason": "Public, stable URLs without credentials; Drive has no versions and the relay would need a web service"
+    },
+    {
+      "decision": "One release command on the Mac that builds on the Sim PC",
+      "rejected": "GitHub Actions on a tag, or publish.ps1 on the Sim PC",
+      "reason": "Reuses the tested build path and keeps the signing key on the Mac"
+    },
+    {
+      "decision": "Manifest signed with John's own ECDSA P-256 key",
+      "rejected": "HTTPS with a checksum only, or a paid certificate",
+      "reason": "The update runs with administrator rights, so access to the GitHub account must not be enough. Windows' bcrypt is already linked"
+    },
+    {
+      "decision": "An update keeps the VR layer as the user left it",
+      "rejected": "Registering it on every update, as the installer does",
+      "reason": "Someone who removed it would get it back with every update. Running the installer by hand still registers it"
+    },
+    {
+      "decision": "Check once at each start",
+      "rejected": "Every 6 hours or every hour",
+      "reason": "John's choice: fewer requests and simpler"
+    },
+    {
+      "decision": "Opt-out only in config.json",
+      "rejected": "A switch in the window, or none",
+      "reason": "The window is already fairly full"
+    },
+    {
+      "decision": "Only dev builds accept test overrides (version, address and public key, from environment variables)",
+      "rejected": "No stated way to test, which left the smoke test impossible",
+      "reason": "Critic blocker: the smoke test must not need John's key, and a released app must not accept any other key. Dev builds never check for updates otherwise"
+    },
+    {
+      "decision": "The app has a placeholder public key until John creates the real one",
+      "rejected": "Mentioning the key only with the release command",
+      "reason": "The phases can be built and tested without the key. A build with the placeholder never checks, and the release command refuses it"
+    },
+    {
+      "decision": "The release signs exactly the package that was tested, copied back from the Sim PC",
+      "rejected": "Assuming the existing Sim PC script could do it",
+      "reason": "Today it can neither return a file nor pass on a version, and it rebuilds on every call"
+    },
+    {
+      "decision": "Smoke tests are run before a release by hand, not by the release command",
+      "rejected": "Running them in every release",
+      "reason": "They need someone logged in at the Sim PC with iRacing closed"
+    }
+  ],
+  "execution": {
+    "strategy": "Sequential (the phases share one build folder on the Sim PC)",
+    "phases": [
+      {
+        "title": "Version and update check",
+        "risk": "medium",
+        "blocking": true,
+        "specPath": "docs/ideation/automated-updates/spec-phase-1.md",
+        "notes": "Version in the exe, signed manifest format, check at start, and the line in the window and tray. Test overrides in dev builds only; placeholder public key. The button isn't there yet."
+      },
+      {
+        "title": "One-click install",
+        "risk": "high",
+        "blocking": true,
+        "prereqs": [
+          "Version and update check"
+        ],
+        "specPath": "docs/ideation/automated-updates/spec-phase-2.md",
+        "notes": "Download, checksum, update mode in setup.ps1 with all-or-nothing file replacement, exit and restart. High risk: it runs with administrator rights, a mistake can leave a teammate without a working app, and Defender has flagged this unsigned exe before."
+      },
+      {
+        "title": "Release command",
+        "risk": "medium",
+        "blocking": true,
+        "prereqs": [
+          "Version and update check"
+        ],
+        "specPath": "docs/ideation/automated-updates/spec-phase-3.md",
+        "notes": "installer/release.sh: checks, build, unit and installer tests on the Sim PC with a version, copy the package back, Defender scan, sign, tag, publish with gh. publish.ps1 and per-person installers take a published version."
+      },
+      {
+        "title": "Teammates' versions",
+        "risk": "low",
+        "blocking": false,
+        "prereqs": [
+          "Version and update check"
+        ],
+        "specPath": "docs/ideation/automated-updates/spec-phase-4.md",
+        "notes": "Optional version field in team packets, and a line in the window naming who is behind."
+      },
+      {
+        "title": "Signing key and real update",
+        "risk": "medium",
+        "blocking": true,
+        "kind": "gate",
+        "prereqs": [
+          "One-click install",
+          "Release command"
+        ],
+        "notes": "John creates and backs up the signing key, and its public half is committed. Then he publishes two releases and updates from the first to the second on the Sim PC, before sending the first to Austin and Pauly. Their Defender may still react differently."
+      }
+    ]
+  },
+  "approvalMode": "express",
+  "branch": "ideation/automated-updates",
+  "approvedOn": "2026-12-27",
+  "approvedBy": "John"
+}
