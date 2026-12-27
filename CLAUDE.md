@@ -29,7 +29,8 @@ From the Mac, `tests/sim-pc.sh` syncs the working tree (not HEAD, never ignored 
 ```bash
 tests/sim-pc.sh build
 tests/sim-pc.sh unit
-tests/sim-pc.sh smoke toggles   # or status, window, settings, move, stacks, graphs, lineup, menu, choices, reference, vrlayer, vrstacks, import, update, updateinstall: drives the real window; SMOKE_FORCE_FAIL=1 proves failures are reported
+tests/sim-pc.sh smoke all       # every case with one build, also after a failure; ends with FAIL and the cases that failed
+tests/sim-pc.sh smoke toggles   # one or more of toggles, status, window, settings, move, stacks, graphs, lineup, menu, choices, reference, vrlayer, vrstacks, import, update, updateinstall: drives the real window; SMOKE_FORCE_FAIL=1 proves failures are reported
 tests/sim-pc.sh installer       # builds the package and checks both installer file lists agree and the version, and tests how setup finds, checks and saves the team key, replaces files, and runs in update mode
 tests/sim-pc.sh package 2020.1.2   # builds that version, runs the unit and installer tests and a Defender scan on it, and copies the tested package to x64/ here (used by installer/release.sh)
 ```
