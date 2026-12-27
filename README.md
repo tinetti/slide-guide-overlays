@@ -41,11 +41,11 @@ Shows the front and rear axle slip angles separately, so you can see which end o
 
 A panel shows one graph for one driver. Panels directly above each other form a stack, which moves and resizes as one. You can have up to 4 stacks of up to 5 panels each, anywhere on the screen.
 
-1. To begin with there are no panels. Click "Add a panel" in the Slide Guide window: your own slip angle appears, and "Move & resize" is on. Drag the panel to where you want it, drag its bottom-right corner to resize it, and click "Done moving".
+1. To begin with there is one panel: your own slip angle. Click "Move & resize" in the Slide Guide window, drag the panel to where you want it, drag its bottom-right corner to resize it, and click "Done moving".
 2. Choose the driver and the graph of each panel under "Panels" in the window.
-3. To put more panels in the same stack, use "Add above" and "Add below". For a panel in another spot, click "New panel somewhere else", which starts a new stack.
+3. To put more panels in the same stack, use "Add above" and "Add below". For a panel in another spot, click "New panel somewhere else", which starts a new stack and turns "Move & resize" on.
 
-While a panel is on screen you can do the same with the mouse, without the window: click the three lines in its lower left corner. The menu that opens is for that panel. It has its driver and graph, "Lined up", "Add above" and "Add below", "Move up" and "Move down", "New panel somewhere else", the reference lap (see below) and "Remove". What isn't possible is gray, for example adding a sixth panel to a stack. The menu can't be used inside the headset.
+While a panel is on screen you can do the same with the mouse, without the window: click the three lines in its lower left corner. The menu that opens is for that panel. It has its driver and graph, "Lined up", "Add above" and "Add below", "Move up" and "Move down", "New panel somewhere else", the reference lap (see below) and "Remove". What isn't possible is gray, for example adding a sixth panel to a stack, or removing the only panel you have. To hide that one too, use the switch in the window or shift-ctrl-s. The menu can't be used inside the headset.
 
 Every change is saved right away.
 
@@ -84,7 +84,7 @@ Choose "Reference lap" as the driver of a panel to compare with a whole lap, als
 
 The app does not require installation. Just copy `slide-guide-overlays.exe` and `WebView2Loader.dll` to the same folder of your choice. Make sure the folder is not write protected, as the application will attempt to save its configuration file in the working directory.
 
-To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. The Slide Guide window opens. It says whether iRacing is running and which teammate is driving, and has a switch to show your panels, the panels themselves, a "Move & resize" button, and settings for VR, scroll speed and the name your teammates see. Closing the window only hides it: the overlays keep running, and the Slide Guide icon near the clock opens it again. To quit, click "Exit Slide Guide" in the window, right-click the icon and choose Exit, or press ctrl-shift-w. Messages go to `%TEMP%\slide-guide-overlays.log`. Add your first panel in the window. Once you're in the car in iRacing, your panels show up, and you can configure things to your liking. We recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but this hasn't been extensively tested.
+To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. The Slide Guide window opens. It says whether iRacing is running and which teammate is driving, and has a switch to show your panels, the panels themselves, a "Move & resize" button, and settings for VR, scroll speed and the name your teammates see. Closing the window only hides it: the overlays keep running, and the Slide Guide icon near the clock opens it again. To quit, click "Exit Slide Guide" in the window, right-click the icon and choose Exit, or press ctrl-shift-w. Messages go to `%TEMP%\slide-guide-overlays.log`. Once you're in the car in iRacing, your panels show up, and you can configure things to your liking. We recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but this hasn't been extensively tested.
 
 ---
 
@@ -98,9 +98,9 @@ The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "
 
 Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that the application created and experiment by editing the (hopefully mostly self-explanatory) parameters. You can do that while the app is running -- the changes will take effect immediately whenever the file is saved.
 
-Your panels are saved in it under `Layout`: a list of `stacks`, each with its position, size, VR placement and `panels`. Anything invalid there is left out, and is gone after the next change in the app.
+Your panels are saved in it under `Layout`: a list of `stacks`, each with its position, size, VR placement and `panels`. Anything invalid there is left out, and is gone after the next change in the app. If no panel is left, you get your own slip angle.
 
-_Note that currently, the config file will be created only after you change something for the first time, usually by adding a panel._
+_Note that currently, the config file will be created only after you change something for the first time, usually by moving or adding a panel._
 
 ---
 

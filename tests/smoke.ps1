@@ -810,6 +810,15 @@ function Get-MovingRows($hwnd, [int]$rows) {
 
 function Click-Control([string]$id) { [void](Invoke-Page "document.getElementById('$id').click()") }
 
+# A command that the page has no control for now
+function Send-Ignored([string]$js, [string]$text) {
+    $logged = @(Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command').Count
+    $saved = Get-Content -Raw -Encoding UTF8 $Config
+    [void](Invoke-Page "chrome.webview.postMessage($js)")
+    Wait-Until { @(Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command').Count -eq $logged + 1 } 3 "$text is ignored and logged"
+    Assert ((Get-Content -Raw -Encoding UTF8 $Config) -ceq $saved) 'and changes nothing'
+}
+
 function Test-Disabled([string]$id) { return Invoke-Page "document.getElementById('$id').disabled" }
 
 # What the page shows, as "driver=graph", with | and / as in Get-Layout
@@ -1204,10 +1213,10 @@ function Test-Stacks {
         $p = Start-App
         Wait-Text 'status' 'On track' 20
         $script:flip = [bool]$ForceFail
-        Start-Sleep -Milliseconds 500
-        Assert ((Get-VisibleOverlays $p).Count -eq 0) 'without settings nothing is on screen on track'
-        Wait-Text 'noPanels' 'Nothing is on screen yet. Add your first panel.' 1
-        Wait-Text 'addStack' 'Add a panel' 1
+        Wait-Rects $p '40 40 800 200' 'without settings one panel shows on track'
+        Wait-Until { (Get-Choices) -ceq 'Me=Slip angle' } 3 'my slip angle'
+        Assert ((Get-Text 'move') -ceq 'Move & resize') 'and Move & resize is off'
+        Assert (Test-Disabled 'remove-1') "it can't be removed"
 
         # Small and fast, so a row's history fills in about half a second
         Write-Config @"
@@ -1218,13 +1227,10 @@ function Test-Stacks {
         $relay.Drive($b, 0)
         Wait-Until { (Get-Text 'teammate') -like '* is driving now' } 5 'the settings are loaded'
 
-        Click-Control 'addStack'
-        Wait-Text 'move' 'Done moving' 3
-        Wait-Until { (Get-Layout) -ceq 'slip me' } 3 'the first panel is my slip angle'
-        Wait-Rects $p (Get-SavedRect 1) 'it appears where it is saved'
-        Assert ((Get-Text 'noPanels') -ceq '') 'and the hint is gone'
-        [void][Win]::Place((Get-VisibleOverlays $p)[0], 600, 400, 200, 120)
-        Wait-Until { (Get-SavedRect 1) -eq '600 400 200 120' } 3 'it can be moved at once'
+        Switch-Move 'Done moving'
+        [void][Win]::Place((Get-Overlay $p '40 40 800 200'), 600, 400, 200, 120)
+        Wait-Until { (Get-SavedRect 1) -eq '600 400 200 120' } 3 'it can be moved'
+        Assert ((Get-Layout) -ceq 'slip me') 'which saves it'
         Start-Sleep -Milliseconds 500
 
         Click-Control 'addAbove-1'
@@ -1320,13 +1326,21 @@ function Test-Stacks {
         $rate = Get-Rate
         Assert ($rate -ge 16) "teammates still get my data 20 times a second with four stacks ($rate)"
 
-        foreach ($i in 1..4) {
+        foreach ($i in 1..3) {
             Click-Control "remove-$($i)1"
             Wait-Rects $p @($four | Select-Object -Skip $i) "removing the last panel of stack $i removes its window"
         }
-        Wait-Text 'noPanels' 'Nothing is on screen yet. Add your first panel.' 2
-        Assert ((Get-Layout) -ceq '') 'and the settings have none'
-        Assert ([Win]::Find($p.Id, 'overlay').Count -eq 0) 'no window is left'
+        # Not my slip angle in the usual place: that would come back by itself
+        Wait-Until { Test-Disabled 'remove-41' } 2 "the only panel left can't be removed"
+        Send-Ignored "{ cmd: 'removePanel', panel: 41 }" 'removing it anyway'
+        Assert ((Get-Layout) -ceq 'inputs me') 'it is still saved'
+        Wait-Rects $p $four[3] 'and on screen'
+        Exit-App $p
+
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        Wait-Rects $p $four[3] 'also after a restart'
+        Wait-Until { (Get-Choices) -ceq 'Me=Inputs' } 3 'with its graph'
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
@@ -1366,7 +1380,7 @@ function Test-Graphs {
         }
         foreach ($g in $graphs.Keys) {
             Set-Layout (New-Stack 1 '600 280 200 120' "$g me", "$g mate Bert")
-            Wait-Until { (Get-Text 'noPanels') -ceq '' -and (Invoke-Page "document.getElementById('graph-11').value + document.getElementById('graph-12').value") -ceq "$g$g" } 5 "$g rows are set"
+            Wait-Until { (Invoke-Page "document.getElementById('graph-11')?.value + '|' + document.getElementById('graph-12')?.value") -ceq "$g|$g" } 5 "$g rows are set"
             Wait-Rects $p '600 280 200 240' 'and shown'
             $hwnd = Get-Overlay $p '600 280 200 240'
             $moving, $still = $graphs[$g]
@@ -1655,36 +1669,41 @@ function Test-Menu {
         Wait-Rects $p '600 200 200 120' 'the overlay shows without the runtime'
         Select-Path $p (Open-Menu $p '600 200 200 120' 0) 'Graph', 'Speed'
         Wait-Layout 'speed me' 'the menu works without the runtime'
-        Select-Path $p (Open-Menu $p '600 200 200 120' 0) 'Remove'
-        Wait-Layout '' 'also to remove the last panel of all'
-        Wait-Until { (Get-VisibleOverlays $p).Count -eq 0 } 3 'which leaves nothing on screen'
+        Select-Path $p (Open-Menu $p '600 200 200 120' 0) 'Add below'
+        Wait-Layout 'speed me|slip me' 'also to add a panel'
+        Wait-Rects $p '600 200 200 240' 'which shows'
+        Select-Path $p (Open-Menu $p '600 200 200 240' 0) 'Remove'
+        Wait-Layout 'slip me' 'also to remove a panel'
+        Wait-Rects $p '600 320 200 120' 'which leaves the other one'
+        $items = Get-MenuText $p '600 320 200 120' 0
+        Assert ($items -clike '*|Remove-') "the only panel can't be removed ($items)"
     }
     finally { foreach ($d in $sim, $iracing, $other, $relay) { if ($d) { $d.Dispose() } } }
 }
 
 function Test-Choices {
     $relay = New-Object FakeRelay
-    # A command that the page has no control for now
-    function Send-Ignored([string]$js, [string]$text) {
-        $logged = @(Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command').Count
-        $saved = Get-Content -Raw -Encoding UTF8 $Config
-        [void](Invoke-Page "chrome.webview.postMessage($js)")
-        Wait-Until { @(Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command').Count -eq $logged + 1 } 3 "$text is ignored and logged"
-        Assert ((Get-Content -Raw -Encoding UTF8 $Config) -ceq $saved) 'and changes nothing'
-    }
     try {
-        # Hand edits can leave a section of the wrong type
-        Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)},`"Layout`":[1]}"
-        $p = Start-App
-        Wait-Page
+        # Without a valid panel there is my slip angle. Hand edits can leave a section of the wrong type.
+        $invalid = '{"stacks":[{"id":1,"panels":[]},{"id":2,"panels":[{"id":1,"graph":"fuel","who":"me"}]},3]}'
+        $p = $null
+        foreach ($layout in '{"stacks":[]}', $invalid, '[1]') {
+            if ($p) { Exit-App $p }
+            Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)},`"Layout`":$layout}"
+            $p = Start-App
+            Wait-Page
+            Wait-Until { (Get-Choices) -ceq 'Me=Slip angle' } 3 "a layout of $layout shows my slip angle"
+        }
         $script:flip = [bool]$ForceFail
         Wait-Text 'noMates' 'No teammates heard from yet' 3
-        Wait-Text 'noPanels' 'Nothing is on screen yet. Add your first panel.' 1
-        Click-Control 'addStack'
-        Wait-Until { (Get-Layout) -ceq 'slip me' } 3 'the first panel is saved'
-        Wait-Until { (Get-Choices) -ceq 'Me=Slip angle' } 3 'and shown'
-        Wait-Text 'addStack' 'New panel somewhere else' 1
-        Switch-Move 'Move & resize'
+        Assert (Test-Disabled 'remove-1') "it can't be removed"
+        Set-Choice 'graph-1' 'Speed'
+        Wait-Until { (Get-Layout) -ceq 'speed me' } 3 'but its graph can be changed'
+        Set-Choice 'driver-1' 'Reference lap'
+        Wait-Until { (Get-Layout) -ceq 'speed reference' } 3 'and its driver'
+        Wait-Until { (Get-Choices) -ceq 'Reference lap=Speed' } 3 'as the page shows'
+        Set-Layout @()
+        Wait-Until { (Get-Choices) -ceq 'Me=Slip angle' } 5 'without panels in the file my slip angle is back'
         Assert ((Get-Drivers) -ceq 'Me|Reference lap') 'I can always choose myself and the reference lap'
         $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
         $c.General | Add-Member team_name 'Smoke Driver' -Force  # saved as empty by now
@@ -1730,6 +1749,7 @@ function Test-Choices {
         Wait-Until { (Get-Choices) -ceq 'Me=Slip angle|Me=Brake' } 5 'one stack is left'
         $state = "['up-11','down-11','up-12','down-12'].map(id => document.getElementById(id).disabled).join('|')"
         Assert ((Invoke-Page $state) -ceq 'true|false|false|true') 'the first can only move down and the last only up'
+        Assert (-not (Test-Disabled 'remove-11') -and -not (Test-Disabled 'remove-12')) 'either can be removed'
         Click-Control 'down-11'
         Wait-Until { (Get-Layout) -ceq 'brake me|slip me' } 3 'a panel moves down'
         Wait-Until { (Get-Choices) -ceq 'Me=Brake|Me=Slip angle' -and (Invoke-Page $state) -ceq 'false|true|true|false' } 3 'in the page too'
@@ -2000,8 +2020,7 @@ function Test-VrStacks {
     Wait-Page
     $script:flip = [bool]$ForceFail
     Switch-Move 'Done moving'
-    Start-Sleep -Milliseconds 500
-    Assert ((Get-VrPlaces) -ceq '') 'without panels nothing shows in VR'
+    Wait-Until { "$([VrSlot]::Showing() | ForEach-Object { $_.Index })" -ceq '0' } 5 'without a saved layout one stack shows in VR'
 
     $stacks = foreach ($i in 0..2) {
         $s = New-Stack ($i + 1) $rects[$i] 'speed me'
@@ -2089,8 +2108,7 @@ function Test-VrStacks {
     Assert ((Get-Marked) -ceq '') 'which needs no mark'
     Send-Key $right
     Wait-VrPlaces '2:0.42 -0.29 -0.70' 'and the arrow keys move it'
-    Click-Control 'remove-31'
-    Wait-VrPlaces '' 'removing the last panel leaves nothing in VR'
+    Assert (Test-Disabled 'remove-31') "its only panel can't be removed"
     Exit-App $p
 }
 

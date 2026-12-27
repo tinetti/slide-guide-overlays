@@ -68,7 +68,7 @@ public:
 
     static Layout readLayout()
     {
-        return layoutFromJson( g_cfg.getValue( "Layout", "stacks" ) );
+        return orStartLayout( layoutFromJson( g_cfg.getValue( "Layout", "stacks" ) ) );
     }
 
     // In memory only: callers save
@@ -176,6 +176,7 @@ protected:
         const bool canAdd = stack->panels.size() < MAX_PANELS;
         const bool first = stack->panels.front().id == panelId;
         const bool last = stack->panels.back().id == panelId;
+        const bool only = layout.stacks.size() == 1 && first && last;
 
         std::vector<MenuEntry> menu = { driverMenu( layout, *panel, myName ), graphMenu( *panel ) };
         if( canLineUp( panel->show, myName ) )
@@ -190,7 +191,7 @@ protected:
         menu.push_back( entry( "Move down", last ? "" : movePanelJson( panelId, false ) ) );
         menu.push_back( entry( "New panel somewhere else", layout.stacks.size() < MAX_STACKS ? addPanelJson( "new" ) : "" ) );
         menu.push_back( referenceMenu() );
-        menu.push_back( entry( "Remove", removePanelJson( panelId ) ) );
+        menu.push_back( entry( "Remove", only ? "" : removePanelJson( panelId ) ) );
         menu.back().separatorBefore = true;
         panel_showStackMenu( menu );
     }
