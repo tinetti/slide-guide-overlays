@@ -1,7 +1,7 @@
 # Panel layers: handoff
 
 Status on 2026-12-27: the ideation interview is paused. There is no contract, no spec and no code.
-John wants to look at the slip angle graph on its own first.
+John is reworking the look of the slip angle graph first; see "The new slip graph".
 
 ## The request
 
@@ -51,6 +51,18 @@ Two complete laps (2:09.2 and 2:06.9), Mercedes-AMG GT3 at Road America, from th
 - The panel on the Sim PC is 731 x 128 pixels with `scroll_speed` 0.5, so it shows about 24 seconds.
 - This is one car on one track. Others may differ.
 - The graph is drawn by `drawRow()` in `OverlaySlipAngleFrontRear.h`; the math is in `SLIP_ANGLE_FRONT_REAR.md`.
+
+## The new slip graph
+
+John chose **L1** in `mockup/slip-two-lines.html`, after comparing it with single-line versions (`mockup/slip-one-line.html`; C7 was the favorite of those):
+
+- Two lines as today: front orange, rear blue.
+- The whole gap between them is always filled, in one strength (50% in the mockup): orange where the front slips more, blue where the rear does. Today only gaps over 1 degree are filled, at 40%.
+- Light smoothing: each point is the average of 5 samples (0.08 s), centered. In the two laps above that lowers peaks by 0.03 degrees or less in the median and 0.10 at most; 0.2 s lowered them by up to 0.47. The newest two samples settle as new ones arrive, so nothing is delayed.
+- The mockups use a scale of 0 to 8 degrees and no green or red zones. John hasn't confirmed either.
+- In the mockups the best lap behind it is one thin gray line: its axle that slips more. John hasn't confirmed that either.
+
+The Sim PC's `config.json` has `max_angle_deg`, `balance_fill_threshold_deg`, the fill colors and the zones saved with the old defaults, so new defaults in the code alone change nothing there.
 
 ## What the code assumes today
 
