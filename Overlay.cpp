@@ -408,6 +408,15 @@ void Overlay::saveWindowPosAndSize()
     writePlacement( p );
 
     g_cfg.save();
+    m_posSaved = true;
+}
+
+void Overlay::applySavedPos()
+{
+    if( !m_posSaved )
+        return;
+    m_posSaved = false;  // first: placing the window can save again
+    configChanged();
 }
 
 OverlayPlacement Overlay::readPlacement()

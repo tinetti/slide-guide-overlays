@@ -66,7 +66,6 @@ magick $t/{16,20,24,32,40,48,64,128,256}.png icon/app.ico
 - Entry point that initializes overlays and runs the main update loop
 - Manages global hotkeys for toggling overlays and UI edit mode
 - Runs at ~60Hz by default, optional 30Hz performance mode available
-- Watches config file for changes and reloads settings dynamically
 
 **iRacing SDK Integration (`iracing.cpp/h`)**
 - Wraps the iRacing SDK (in `irsdk/` directory) which uses shared memory to communicate with iRacing
@@ -82,16 +81,16 @@ magick $t/{16,20,24,32,40,48,64,128,256}.png icon/app.ico
 - Commands are validated by `parsePanelCommand()`. Setting commands do what a hotkey does: set the value, save, `handleConfigChange()`. The panel commands (`addPanel`, `setPanel`, `lineUp`, `movePanel`, `removePanel`; from the page or a panel's menu) go through `changeLayout()` in `main.cpp`; impossible ones, for example for a panel that is gone, are ignored and logged. `addPanel` with `"at":"new"` also turns Move & resize on. `useLap` picks the reference lap; it changes lap files and no setting, so it neither saves nor reloads. `vrLayer` (`"install":true` or `false`) runs a VR layer script (see VR) and changes no setting either; it's ignored while one is running. `moveResize` and the hotkey share `setUiEdit()` in `main.cpp`. The page doesn't overwrite or rebuild a control while it has focus. The page shows names with `textContent` only, because they arrive over the network
 - `ui/panel.html` opened in a normal browser shows sample state, for layout work
 - `webview2/` holds the vendored SDK header and x64 loader DLL (1.0.4443.33). The DLL is loaded at run time from the exe's folder, copied to the output folder by `iron.vcxproj`, and must be in both `$binFiles` (`build-installer.ps1`) and `$Files` (`setup.ps1`). Without the loader or runtime there is one message box; overlays, hotkeys and the tray icon keep working
-- Browser data is in `%LOCALAPPDATA%\SlideGuideOverlays\WebView2`, never in the settings folder (the config watcher is recursive)
+- Browser data is in `%LOCALAPPDATA%\SlideGuideOverlays\WebView2`
 - The window thread is per-monitor DPI aware; the process isn't, because that would move and resize everyone's overlays
 
 **No console, single instance (`main.cpp`)**
-- Windows subsystem with `int main()`; `printf` goes to `%TEMP%\slide-guide-overlays.log`, truncated at each start (not in the settings folder: every write there reloads the config). Fatal DirectX errors (`HRCHECK`) also show a message box
+- Windows subsystem with `int main()`; `printf` goes to `%TEMP%\slide-guide-overlays.log`, truncated at each start. Fatal DirectX errors (`HRCHECK`) also show a message box
 - A second copy brings up the first one's window and exits (mutex `Local\SlideGuideOverlays`)
 
 **Configuration System (`Config.cpp/h`)**
 - JSON-based configuration stored in `config.json` (created on first use)
-- File watcher thread detects changes and triggers reload. It reports every file in the settings folder (`telemetry-latency.log` is written there every 30 s) and the app's own saves, so `load()` keeps the settings in memory, with unsaved VR nudges, when `config.json` still has the text last loaded or saved. `configChanged()` runs either way: a resized overlay's history gets its new length from it
+- Read once, at startup: editing the file while the app runs has no effect, and the next save overwrites the edit. Code that changes a setting applies it with `handleConfigChange()`. A moved or resized overlay is saved by its window procedure; the main loop then calls `applySavedPos()`, which snaps it to whole rows and gives its history the new length
 - Hierarchical structure: component name → key → value
 - Supports bool, int, float, float4 (RGBA colors), string, and string arrays
 - Global instance: `g_cfg`
@@ -143,7 +142,7 @@ The solution has a second project, `xr_layer/xr_layer.vcxproj` (output `slide-gu
 
 - `LapStore` holds the best and the saved lap for one track (with layout) and car (`CarPath`). The reference is the saved lap if there is one, otherwise the best: there is no setting for it. Everything takes the folder, track and car as parameters, so the tests can use it
 - Files: `<track>__<car>.best.lap` and `.saved.lap`, binary (layout in `ReferenceLap.cpp`; change the magic when it changes). Track and car are checked again after reading. Damaged files are ignored and logged, not deleted
-- `General.laps_folder` (default empty = `%LOCALAPPDATA%\SlideGuideOverlays\laps`): full path, read when the track or car changes. Never in the settings folder, because the config watcher is recursive. `uninstall.ps1` asks before deleting the laps
+- `General.laps_folder` (default empty = `%LOCALAPPDATA%\SlideGuideOverlays\laps`): full path, read when the track or car changes. `uninstall.ps1` asks before deleting the laps
 
 **Import from `.ibt` files:** `ibtReadLaps()` (`IbtFile.h/.cpp`) turns a file into `Lap`s with `LapRecorder`, so the rules are those of live laps. It reads by file size, because iRacing fills in the row count only when it closes the file. It uses no config, window or session, so any thread can call it. `LapImport` runs it on a detached thread (a read can hang, which must not block exit) and holds the `PanelImport` state the page shows. The picker runs on the management window's thread (`panel_pickFile()` / `panel_pickedFile()`); it must keep `FOS_NOCHANGEDIR`, because `config.json` is read from the working directory. `laps_saveImported()` saves for the file's own track and car, also when others are loaded. `telemetry-tests.exe --ibt <file>...` lists the laps in real files.
 
@@ -237,7 +236,7 @@ float opacity = g_cfg.getFloat("OverlayName", "opacity", 0.8f);
 float4 color = g_cfg.getFloat4("OverlayName", "color", float4(1,1,1,1));
 ```
 
-The `get*()` calls insert the default into the in-memory JSON when a key is missing, so calling them is how new settings appear in `config.json`. They only reach disk on `g_cfg.save()` (triggered by hotkey toggles and by moving/resizing an overlay), so a fresh install has no `config.json` until then. The file is loaded from and saved to the current working directory (`%APPDATA%\SlideGuideOverlays` if the starting one isn't writable, e.g. Program Files). A file watcher thread sets a flag; the main loop reloads and calls `configChanged()` on every overlay. `config.json` is gitignored.
+The `get*()` calls insert the default into the in-memory JSON when a key is missing, so calling them is how new settings appear in `config.json`. They only reach disk on `g_cfg.save()` (triggered by hotkey toggles and by moving/resizing an overlay), so a fresh install has no `config.json` until then. The file is loaded from and saved to the current working directory (`%APPDATA%\SlideGuideOverlays` if the starting one isn't writable, e.g. Program Files). It is read once, at startup. `config.json` is gitignored.
 
 ### Hotkeys
 
@@ -247,7 +246,7 @@ Default hotkeys:
 - `ctrl-shift-m` - Toggle UI edit mode ("Move & resize", also a button in the window; config key `General.ui_edit_hotkey`)
 - `shift-ctrl-s` - Toggle all panels
 - `ctrl-shift-w` - Exit the app (`General.exit_hotkey`); saves pending VR panel nudges first, then deletes the overlays so the VR panel is hidden
-- While UI edit mode is on (only then, since they're global and would steal arrows from iRacing): `ctrl-shift-n` (`General.vr_select_hotkey`) selects the next stack for the other keys, arrows move it in VR, ctrl-up/down move it away/closer, shift-left/right change its width (`vr_width`), shift-up/down its height (`vr_height`; 0 = follow window aspect, pinned on the first resize), shift-ctrl-up/down its tilt (`vr_pitch`, ±90°), shift-ctrl-left/right its horizontal turn (`vr_yaw`, ±90°, right = face turns right). Both rotation steps are `General.vr_rotate_step` degrees. These are the `VrNudgeKeys` table in `main.cpp`, registered by `registerVrNudgeHotkeys()` with ids from `Hotkey::VrFirst`. Nudges change only the in-memory config, which is saved once on leaving edit mode, because every `g_cfg.save()` triggers a full config reload.
+- While UI edit mode is on (only then, since they're global and would steal arrows from iRacing): `ctrl-shift-n` (`General.vr_select_hotkey`) selects the next stack for the other keys, arrows move it in VR, ctrl-up/down move it away/closer, shift-left/right change its width (`vr_width`), shift-up/down its height (`vr_height`; 0 = follow window aspect, pinned on the first resize), shift-ctrl-up/down its tilt (`vr_pitch`, ±90°), shift-ctrl-left/right its horizontal turn (`vr_yaw`, ±90°, right = face turns right). Both rotation steps are `General.vr_rotate_step` degrees. These are the `VrNudgeKeys` table in `main.cpp`, registered by `registerVrNudgeHotkeys()` with ids from `Hotkey::VrFirst`. Nudges change only the in-memory config, which is saved once on leaving edit mode, not on every key press.
 - `shift-ctrl-]` / `shift-ctrl-[` - Step the slip overlay's `scroll_speed` (pixels per frame, 0.1–8) up / down by `scroll_speed_step` (default 0.05); each press writes the new value to the log
 
 Punctuation keys are mapped through `VkKeyScanA`, so they follow the active keyboard layout.
@@ -281,4 +280,4 @@ Check `canEnableWhileNotDriving()` and `canEnableWhileDisconnected()` in overlay
 
 ### UI Edit Mode
 
-When enabled (ctrl-shift-m or the window's button), overlays become draggable and resizable. The bottom-right corner is a resize handle. Every overlay that is switched on is shown, whatever the connection state: edit mode is part of the enable rule in `handleConfigChange()`, because positions are saved on every move message and each save reloads the config. Without live data the slip overlays draw `sampleSlipInputs()`; their history is cleared when switching between sample and other data. When exiting edit mode, iRacing window is automatically brought to foreground.
+When enabled (ctrl-shift-m or the window's button), overlays become draggable and resizable. The bottom-right corner is a resize handle. Every overlay that is switched on is shown, whatever the connection state: edit mode is part of the enable rule in `handleConfigChange()`. Without live data the slip overlays draw `sampleSlipInputs()`; their history is cleared when switching between sample and other data. When exiting edit mode, iRacing window is automatically brought to foreground.

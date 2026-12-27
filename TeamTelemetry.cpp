@@ -750,8 +750,7 @@ void team_tick( ConnectionStatus status )
 
     // The local user, not the car's current driver (in team sessions those differ for a spectating teammate)
     const std::string iracingName = teamWireName( ir_session.localUserName );
-    // Not while the file has changes that aren't loaded (or can't be): saving would overwrite them
-    if( !iracingName.empty() && iracingName != g_rememberedName && !g_cfg.hasChanged() )
+    if( !iracingName.empty() && iracingName != g_rememberedName )
     {
         g_rememberedName = iracingName;
         g_cfg.setString( "General", "iracing_name", iracingName );

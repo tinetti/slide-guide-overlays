@@ -23,32 +23,9 @@ SOFTWARE.
 */
 
 
-#include <atomic>
 #include "Config.h"
 
 Config              g_cfg;
-
-static void configWatcher( std::atomic<bool>* m_hasChanged )
-{
-    HANDLE dir = CreateFile( ".", FILE_LIST_DIRECTORY, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL );
-    if( dir == INVALID_HANDLE_VALUE )
-    {
-        printf( "Could not start config watch thread.\n" );
-        return;
-    }
-
-    std::vector<DWORD> buf( 1024*1024 );
-    DWORD bytesReturned = 0;
-
-    while( true )
-    {        
-        if( ReadDirectoryChangesW( dir, buf.data(), (DWORD)buf.size()/sizeof(DWORD), TRUE, FILE_NOTIFY_CHANGE_LAST_WRITE, &bytesReturned, NULL, NULL ) )
-        {
-            Sleep( 100 );  // wait a bit to make sure changes are actually picked up when we reload
-            *m_hasChanged = true;
-        }
-    }
-}
 
 bool Config::load()
 {
@@ -57,14 +34,6 @@ bool Config::load()
     {
         //printf("Could not load config file\n");
         return false;
-    }
-
-    // Another file in the folder was written, or we saved: keep what is set but not saved yet, like a VR panel
-    // being moved
-    if( !m_fileText.empty() && json == m_fileText )
-    {
-        m_hasChanged = false;
-        return true;
     }
 
     picojson::value pjval;
@@ -76,8 +45,6 @@ bool Config::load()
     }
 
     m_pj = pjval.get<picojson::object>();
-    m_fileText = json;
-    m_hasChanged = false;
     return true;
 }
 
@@ -86,25 +53,13 @@ bool Config::save()
     const picojson::value value = picojson::value( m_pj );
     const std::string json = value.serialize(true);
     const bool ok = saveFile( m_filename, json );
-    if( ok )
-        m_fileText = json;
-    else {
+    if( !ok )
+    {
         char s[1024];
         GetCurrentDirectory( sizeof(s), s );
         printf("Could not save config file! Please make sure the application is started from a directory for which it has write permissions. The current directory is: %s.\n", s);
     }
     return ok;
-}
-
-void Config::watchForChanges()
-{
-    m_configWatchThread = std::thread( configWatcher, &m_hasChanged );
-    m_configWatchThread.detach();
-}
-
-bool Config::hasChanged()
-{
-    return m_hasChanged;
 }
 
 bool Config::getBool( const std::string& component, const std::string& key, bool defaultVal )

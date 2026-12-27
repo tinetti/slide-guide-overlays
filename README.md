@@ -76,7 +76,7 @@ Choose "Reference lap" as the driver of a panel to compare with a whole lap, als
 - To compare with another lap, click the three lines on any panel and open "Reference lap" in the menu. "Use my last lap" and "Use Pauly's last lap" save that lap, and it stays the reference until you save another one. "My best lap" deletes the saved lap and goes back to your best. Your best lap is kept all along.
 - A teammate's lap is offered once they have driven a complete lap on this track while you were both running the app. They need an up-to-date version of this app.
 - To use a lap from an iRacing telemetry file (`.ibt`), click "Import lap..." in the Slide Guide window and choose the file. The window lists the complete laps in it, and "Use" saves one as the reference lap for the file's track and car, in place of a lap saved earlier. iRacing doesn't have to be running, and files from other drivers work too. iRacing only records these files while telemetry logging is on (alt-L in the car), in `Documents\iRacing\telemetry`. The laps follow the same rules as the ones the app records: a lap on which the car rolled backwards, after a spin for example, isn't listed. The slip angles use your current axle and steering settings, because the file doesn't have them.
-- Laps are kept in `%LOCALAPPDATA%\SlideGuideOverlays\laps`, at most two files per track and car. To use another folder, set `laps_folder` under `General` in config.json to its full path. Don't put it inside the settings folder: every lap would reload the settings.
+- Laps are kept in `%LOCALAPPDATA%\SlideGuideOverlays\laps`, at most two files per track and car. To use another folder, set `laps_folder` under `General` in config.json to its full path.
 
 ---
 
@@ -96,7 +96,7 @@ All panels can be shown and hidden at runtime with "Show panels" in the Slide Gu
 
 The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "Scroll speed" (for all graphs, like the scroll hotkeys; drag the slider or type a value from 0.1 to 8) and "Your name for teammates" (leave it empty to use your iRacing name).
 
-Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that the application created and experiment by editing the (hopefully mostly self-explanatory) parameters. You can do that while the app is running -- the changes will take effect immediately whenever the file is saved.
+Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that the application created and experiment by editing the (hopefully mostly self-explanatory) parameters. Exit the app first: it reads the file only when it starts, and overwrites your edits when it saves a setting.
 
 Your panels are saved in it under `Layout`: a list of `stacks`, each with its position, size, VR placement and `panels`. Anything invalid there is left out, and is gone after the next change in the app. If no panel is left, you get your own slip angle.
 
@@ -127,7 +127,7 @@ The stacks are fixed in the cockpit, relative to your recentered head position. 
 
 Each press moves or resizes it 1 cm, or tilts or turns it 1° (`vr_move_step`, `vr_resize_step` and `vr_rotate_step` under `General`), and holding a key repeats. These keys only belong to the app while this mode is on. Press ctrl-shift-m again to leave it, which saves the placement.
 
-You can also edit the placement directly in `config.json`, in each entry of `stacks` under `Layout` (changes apply live). It describes one panel's height of the stack; the others are placed above and below it. `vr_enabled` ("Show in VR headset" in the window, `true` by default) is for all stacks, and is under `OverlaySlipAngleFrontRear`.
+You can also edit the placement directly in `config.json`, in each entry of `stacks` under `Layout` (while the app is not running). It describes one panel's height of the stack; the others are placed above and below it. `vr_enabled` ("Show in VR headset" in the window, `true` by default) is for all stacks, and is under `OverlaySlipAngleFrontRear`.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
