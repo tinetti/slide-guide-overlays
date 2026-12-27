@@ -1,0 +1,183 @@
+{
+  "projectName": "Always One Panel",
+  "slug": "always-one-panel",
+  "date": "2026-12-27",
+  "status": "Approved",
+  "gates": {
+    "dimensions": [
+      {
+        "key": "problem",
+        "label": "Problem Clarity",
+        "status": "ready",
+        "evidence": "The layout starts empty and can be emptied (Layout.h, README \"To begin with there are no panels\"), so someone with a new install sees nothing on track until they add a panel in the window; the reason is Claude's reading, stated to John, who did not correct it."
+      },
+      {
+        "key": "goals",
+        "label": "Goal Definition",
+        "status": "ready",
+        "evidence": "John: \"always require a panel. initially, it should be me/slips\"; each goal is an observable count or state of panels."
+      },
+      {
+        "key": "criteria",
+        "label": "Success Criteria",
+        "status": "ready",
+        "evidence": "Every goal maps to unit tests or a smoke case that tests/sim-pc.sh runs on the Sim PC."
+      },
+      {
+        "key": "scope",
+        "label": "Scope Boundaries",
+        "status": "ready",
+        "evidence": "One panel in the whole layout, not per stack; John chose a grayed out Remove and no automatic Move & resize; exclusions are listed with reasons."
+      },
+      {
+        "key": "consistency",
+        "label": "Consistency",
+        "status": "ready",
+        "evidence": "The two panel-stacks decisions this reverses (everyone starts empty, removing every panel leaves nothing on screen) are recorded as replaced, with the smoke checks that enforce them."
+      }
+    ]
+  },
+  "problem": [
+    "The panel layout starts empty and can be emptied again. Someone who installs the app and drives sees nothing until they open the Slide Guide window and add a panel.",
+    "The empty layout also needs its own texts and behavior in the window, and has to be explained in the README and the installer's notes."
+  ],
+  "goals": [
+    "Whenever the saved layout has no valid panel (new install, emptied layout, only invalid entries), the app shows exactly one stack with one panel: the user's own slip graph.",
+    "The only panel in the layout can't be removed: its Remove is grayed out in the window and in the panel's menu, and a remove command for it is refused and changes nothing.",
+    "Everything else about panels stays as it is: the last panel of a stack can still be removed while another stack exists, and the only panel's driver and graph can be changed."
+  ],
+  "successCriteria": [
+    {
+      "criterion": "Unit tests pass, including: the starting layout is one stack with one me / slip panel and the same ids and position every time; a layout with panels is left as it is; removing the only panel is refused and changes nothing; removing the last panel of one of two stacks works",
+      "check": {
+        "cmd": "tests/sim-pc.sh unit",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Without a config file, one overlay shows me / slip on track and Move & resize stays off. When the only panel left is a different one (another graph, moved from the starting place), its Remove is disabled in the window, a remove command sent anyway is logged as ignored, and the panel, its place and config.json stay as they were, also after a restart",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke stacks",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The me / slip panel shows for an empty list of stacks, for a list with only invalid entries and for a Layout of the wrong type, at startup and when config.json is changed to an empty list while the app runs; its driver and graph can be changed",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke choices",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "In a panel's menu, Remove is grayed out for the only panel and works for others",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke menu",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Without a saved layout exactly one VR slot is published in Move & resize, and removing another stack hides only that stack's slot",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke vrstacks",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The other smoke cases still pass: graphs, window, move, toggles, status, settings, import, vrlayer, lineup and reference",
+      "check": {
+        "cmd": "for c in graphs window move toggles status settings import vrlayer lineup reference; do tests/sim-pc.sh smoke $c || exit 1; done",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The window has no empty-layout message any more",
+      "check": {
+        "cmd": "! grep -qE 'noPanels|You have no panels yet' ui/panel.html",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "README.md, installer/README.txt and CLAUDE.md describe the starting panel and no longer say that the layout starts empty",
+      "check": {
+        "judgment": "John reads the three changed passages in the pull request"
+      }
+    }
+  ],
+  "scope": {
+    "mvp": [
+      {
+        "item": "Starting layout of one me / slip panel whenever the saved layout has no valid panel",
+        "reason": "The core of the request; used by readLayout(), so startup and config reloads are both covered"
+      },
+      {
+        "item": "Refuse to remove the only panel, with Remove grayed out in the window and the panel's menu",
+        "reason": "This is what makes it \"always\""
+      },
+      {
+        "item": "Remove the empty-layout texts from the window",
+        "reason": "They can't appear any more"
+      },
+      {
+        "item": "Unit and smoke tests, README.md, installer/README.txt and CLAUDE.md",
+        "reason": "The smoke cases stacks, menu, choices and vrstacks and the unit test that removes each panel (its one-panel pass) expect an empty layout, and graphs waits on a text that goes away"
+      }
+    ],
+    "outOfScope": [
+      {
+        "item": "At least one panel in every stack that is ever created",
+        "reason": "A second stack still goes away with its last panel"
+      },
+      {
+        "item": "Turning Move & resize on at the first start",
+        "reason": "John chose that the panel simply appears when driving"
+      },
+      {
+        "item": "Preventing that everything is hidden",
+        "reason": "The switch for all panels and its hotkey stay the way to hide them"
+      },
+      {
+        "item": "Writing the starting layout to config.json at startup",
+        "reason": "It is saved with the first change, like other settings"
+      }
+    ],
+    "full": [],
+    "stretch": [],
+    "future": []
+  },
+  "decisions": [
+    {
+      "decision": "Remove is grayed out for the only panel",
+      "rejected": "Remove resets the only panel to me / slip",
+      "reason": "John's choice; it is one more behavior to explain and does nothing visible if the panel already shows that"
+    },
+    {
+      "decision": "The starting panel appears when driving, with Move & resize off",
+      "rejected": "Turn Move & resize on at the first start",
+      "reason": "John's choice; nothing unexpected covers the screen"
+    },
+    {
+      "decision": "The starting layout is applied in readLayout()",
+      "rejected": "Write it to config.json at startup, or build it into layoutFromJson()",
+      "reason": "The first misses later reloads; the second mixes a product default into the code that only checks and reads the file"
+    },
+    {
+      "decision": "Everyone without a panel gets the starting one, also people who removed all of theirs",
+      "rejected": "panel-stacks: everyone starts empty, and removing every panel leaves nothing on screen",
+      "reason": "Replaced by John's request to always require a panel"
+    }
+  ],
+  "execution": {
+    "strategy": "Sequential",
+    "phases": [
+      {
+        "title": "Always one panel",
+        "risk": "low",
+        "blocking": false,
+        "specPath": "docs/ideation/always-one-panel/spec.md",
+        "notes": "Starting layout, refused removal, window and menu, tests and docs. Verification needs the Sim PC on, John logged in there, and iRacing and Slide Guide closed"
+      }
+    ]
+  },
+  "approvalMode": "express",
+  "branch": "ideation/always-one-panel"
+}
