@@ -1,7 +1,7 @@
 # Panel layers: handoff
 
 Status on 2026-12-27: the ideation interview is paused. There is no contract, no spec and no code.
-John is reworking the look of the slip angle graph first; see "The new slip graph".
+The new look of the slip angle graph is merged (#17), and the layout project is approved and being built first.
 
 ## The request
 
@@ -17,6 +17,11 @@ John is reworking the look of the slip angle graph first; see "The new slip grap
   - slip angle above a teammate's slip angle
 - Any mix of drivers may share a panel. This reverses "Two drivers on one graph" being out of scope in `docs/ideation/telemetry-rows/contract.md`.
 - The user's own panel is fully selectable, like the others.
+- Look, chosen in `mockup/back-layer-new-look.html` (F6), drawn from two real laps:
+  - Slip in the back is only the filled gap between the axles, at 25%, without lines, in slightly washed out colors: orange `#f09a45`, blue `#6398ee`.
+  - Slip in front has its usual lines, and its fill is 75% (today 50%).
+  - Rejected: lines in the back, yellow and pink, gray lines, a gray area, and a front fill of 0 to 50%.
+- The layout project is built and merged before this one.
 - Layout is a separate project. This one assumes a generic panel that can be placed anywhere, and configures only what the panel shows.
 
 ## Assumed, not confirmed
@@ -27,14 +32,17 @@ John is reworking the look of the slip angle graph first; see "The new slip grap
 - Both layers use the full height of the panel, each on its own scale.
 - Layers can be set in the Slide Guide window and in the overlay's menu.
 
+- Other graphs in the back are lines at 45%, 1.5 pixels, washed out the same way (throttle `#85df78`, brake `#e34a5b`, steering `#eaecee`), with the brake area at 15%. Shown to John in the mockup, not confirmed.
+
 ## Open
 
-1. **Back layer style.** Not chosen. John asked for variations of faded lines, other colors per layer, or an effect. Seven styles are in `mockup/back-layer-styles.html`, drawn from two real laps. Claude recommends style 3 (yellow and pink slip lines in the back), because laps in the same colors merge where they run close together. The outline of style 2 hides the lines behind it.
-2. **Slip scale.** See below. Claude recommends a range control in the window with 15 as the default. This may be settled by the slip graph work.
-3. **Merge order with the layout project.** Claude recommends layout first, because it replaces the four places and their controls.
-4. Measurable goals, success criteria and scope tiers haven't been discussed.
+1. Whether the 75% front fill also applies to slip panels without a back layer.
+2. The points under "Assumed, not confirmed".
+3. Measurable goals, success criteria and scope tiers haven't been discussed.
 
 ## The slip angle graph, measured
+
+Measured before #17, which set the scale to 0 to 8 degrees and the green zone to 3 to 8, and removed the red zone.
 
 Two complete laps (2:09.2 and 2:06.9), Mercedes-AMG GT3 at Road America, from the recording
 `mercedesamgevogt3_roadamerica 2026 full 2026-12-24 23-17-48.ibt` on the Sim PC. Absolute slip in degrees, with the default geometry (1.3 m, 1.4 m, steering ratio 14), which is also what the Sim PC uses:
@@ -54,15 +62,7 @@ Two complete laps (2:09.2 and 2:06.9), Mercedes-AMG GT3 at Road America, from th
 
 ## The new slip graph
 
-John chose **L1** in `mockup/slip-two-lines.html`, after comparing it with single-line versions (`mockup/slip-one-line.html`; C7 was the favorite of those):
-
-- Two lines as today: front orange, rear blue.
-- The whole gap between them is always filled, in one strength (50% in the mockup): orange where the front slips more, blue where the rear does. Today only gaps over 1 degree are filled, at 40%.
-- Light smoothing: each point is the average of 5 samples (0.08 s), centered. In the two laps above that lowers peaks by 0.03 degrees or less in the median and 0.10 at most; 0.2 s lowered them by up to 0.47. The newest two samples settle as new ones arrive, so nothing is delayed.
-- The mockups use a scale of 0 to 8 degrees and no green or red zones. John hasn't confirmed either.
-- In the mockups the best lap behind it is one thin gray line: its axle that slips more. John hasn't confirmed that either.
-
-The Sim PC's `config.json` has `max_angle_deg`, `balance_fill_threshold_deg`, the fill colors and the zones saved with the old defaults, so new defaults in the code alone change nothing there.
+Merged as #17 (from L1 in `mockup/slip-two-lines.html`): front orange, rear blue, the whole gap filled at 50% (`BALANCE_FILL_OPACITY`), averaged over 0.1 s (`smoothed()`), scale `slip_scale_deg` 8. The gap shapes come from `gapAreas()` in `Rows.h`, which the back layer can use too.
 
 ## What the code assumes today
 
@@ -79,16 +79,17 @@ The Sim PC's `config.json` has `max_angle_deg`, `balance_fill_threshold_deg`, th
 
 ## The layout project
 
-It runs in the Claude session "Generic panel layout ideation" and had no contract, slug or branch on 2026-12-27.
+Slug `panel-stacks`, branch `feat/panel-stacks`. Its session reported on 2026-12-27 that John approved the plan and that building has started:
 
-- Decided there by John: start with nothing visible, add a panel, stack panels above or below it, add separate panels elsewhere, and show separate stacks in VR too.
-- Assumed there: a layout is a list of stacks; the user's own graph becomes an ordinary, removable panel; panels keep `graph`, `who`, `name` and `lined_up` with their present meaning.
-- Undecided there: storage format, limits and commands. Don't build on the names above until its contract is approved.
+- One list in `config.json` (section `Layout`, key `stacks`), up to 4 stacks of 5 panels. A panel is an object with `id`, `graph`, `who`, `name` and `lined_up`; optional `back_graph`, `back_who` and `back_name` fit beside them. Code: `Layout.h` / `Layout.cpp`.
+- The user's own graph is an ordinary panel.
+- Commands go by panel id: `addPanel`, `setPanel`, `lineUp`, `movePanel`, `removePanel`. Every panel gets a menu button with Driver and Graph submenus.
+- Names can still change while it is built. Write the layers spec from the merged code; it also makes parts of "What the code assumes today" outdated.
 
 ## To continue
 
-Read this file, check whether the layout contract exists and what the slip graph work changed, and then settle the open points with John. To redraw the mockup (no packages needed):
+Read this file, settle the open points with John, and check whether `feat/panel-stacks` is merged before writing the spec. To redraw the mockup (no packages needed):
 
 ```bash
-python3 mockup/back-layer-styles.py <file.ibt> mockup/back-layer-styles.html
+python3 mockup/back-layer-new-look.py <file.ibt> mockup/back-layer-new-look.html
 ```
