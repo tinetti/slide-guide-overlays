@@ -2,14 +2,16 @@
 # self-extracting package (built by build-installer.ps1 with IExpress) was extracted to.
 #
 # Two stages:
-# - As the user who started setup: asks for options (desktop shortcut), waits for iRacing and the
-#   app to be closed, then starts this script again elevated (one UAC prompt).
+# - As the user who started setup: asks for options (desktop shortcut) and, if config.json has
+#   none yet, the team key, waits for iRacing and the app to be closed, then starts this script
+#   again elevated (one UAC prompt).
 # - Elevated (-Elevated): copies the app to Program Files\Slide Guide Overlays, creates the Start
 #   menu shortcut (all users) and optionally a desktop shortcut (Public desktop), writes the
 #   Add/Remove Programs entry (HKLM) and runs install-vr-layer.ps1 from the install folder to
 #   register the OpenXR layer.
 # - Back as the user: moves settings from an older per-user install (%LOCALAPPDATA%\Programs\
-#   SlideGuideOverlays) to %APPDATA%\SlideGuideOverlays and removes that old install.
+#   SlideGuideOverlays) to %APPDATA%\SlideGuideOverlays, saves the team key there and removes
+#   that old install.
 #
 # The app keeps config.json in %APPDATA%\SlideGuideOverlays, because Program Files isn't writable
 # (it falls back there whenever its working directory isn't writable). Re-running setup upgrades
@@ -127,18 +129,92 @@ function New-Shortcut([string]$path) {
     $lnk.Save()
 }
 
-# Writes the per-person settings into the user's config. They replace what's there, except a name that
-# is already set, because the Slide Guide window can change it.
-# tests/sim-pc.ps1 loads and tests this function on its own.
-function Merge-Overrides($cfg, $overrides) {
-    foreach ($section in $overrides.PSObject.Properties) {
-        if ($null -eq $cfg.($section.Name)) { $cfg | Add-Member -NotePropertyName $section.Name -NotePropertyValue (New-Object PSObject) }
-        foreach ($kv in $section.Value.PSObject.Properties) {
-            $current = $cfg.($section.Name).($kv.Name)
-            if ("$($section.Name).$($kv.Name)" -eq 'General.team_name' -and "$current".Trim()) { continue }
-            $cfg.($section.Name) | Add-Member -NotePropertyName $kv.Name -NotePropertyValue $kv.Value -Force
-        }
+# The team key in config.json. tests/sim-pc.ps1 loads and tests these five functions on their own.
+# Never show the error of a failed read: ConvertFrom-Json puts the file's text, with the key, in it.
+
+# The config as an object, empty if there is no file. Throws if it isn't a config.
+function Read-Settings([string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) { return New-Object PSObject }
+    $text = [IO.File]::ReadAllText($path)
+    if (-not $text.Trim()) { return New-Object PSObject }
+    $cfg = ConvertFrom-Json $text
+    # Not [PSCustomObject]: that is short for PSObject, which matches other types too
+    if ($cfg -isnot [System.Management.Automation.PSCustomObject]) { throw 'config.json is not a JSON object.' }
+    if ($cfg.PSObject.Properties['General'] -and $cfg.General -isnot [System.Management.Automation.PSCustomObject]) { throw 'General in config.json is not a JSON object.' }
+    return $cfg
+}
+
+function Get-KeyState([string]$path) {
+    try { $cfg = Read-Settings $path } catch { return 'unreadable' }
+    if ("$($cfg.General.team_key)") { return 'present' }
+    return 'missing'
+}
+
+# The config the app will use after this install: the old per-user one is only migrated if there is no new one
+function Get-ActiveConfig([string]$new, [string]$old) {
+    if (-not (Test-Path -LiteralPath $new) -and (Test-Path -LiteralPath $old)) { return $old }
+    return $new
+}
+
+# The key without the spaces and line breaks around it, or '' if it isn't one
+function ConvertTo-TeamKey([string]$text) {
+    $text = $text.Trim()
+    if ($text -match '\A[0-9a-fA-F]{64}\z') { return $text }
+    return ''
+}
+
+# Never changes a key that is already there
+function Save-TeamKey([string]$path, [string]$key) {
+    $cfg = Read-Settings $path
+    if ("$($cfg.General.team_key)") { return }
+    if (-not $cfg.PSObject.Properties['General']) { $cfg | Add-Member -NotePropertyName General -NotePropertyValue (New-Object PSObject) }
+    $cfg.General | Add-Member -NotePropertyName team_key -NotePropertyValue $key -Force
+    New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+    # UTF-8 without BOM: Set-Content -Encoding UTF8 in PowerShell 5.1 writes a BOM
+    [IO.File]::WriteAllText($path, ($cfg | ConvertTo-Json -Depth 32), (New-Object Text.UTF8Encoding($false)))
+}
+
+# Asks for the team key until it is valid. Returns '' for Skip, Esc or closing the dialog.
+function Read-TeamKey {
+    $form = New-Object System.Windows.Forms.Form -Property @{
+        Text = "$AppName Setup"; TopMost = $true; StartPosition = 'CenterScreen'
+        FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false
+        AutoSize = $true; AutoSizeMode = 'GrowAndShrink'; Padding = New-Object System.Windows.Forms.Padding(12)
+        Font = [System.Drawing.SystemFonts]::MessageBoxFont; Tag = ''
     }
+    $layout = New-Object System.Windows.Forms.TableLayoutPanel -Property @{ AutoSize = $true; ColumnCount = 1; RowCount = 3 }
+    $label = New-Object System.Windows.Forms.Label -Property @{
+        Text = 'Paste the team key to share data with your teammates. You only need to do this once.'
+        AutoSize = $true; MaximumSize = New-Object System.Drawing.Size(460, 0)
+    }
+    $box = New-Object System.Windows.Forms.TextBox -Property @{
+        Width = 460; UseSystemPasswordChar = $true; AccessibleName = 'Team key'; Margin = New-Object System.Windows.Forms.Padding(3, 12, 3, 0)
+    }
+    $buttons = New-Object System.Windows.Forms.FlowLayoutPanel -Property @{
+        AutoSize = $true; FlowDirection = 'RightToLeft'; Dock = 'Fill'; Margin = New-Object System.Windows.Forms.Padding(0, 16, 0, 0)
+    }
+    $pad  = New-Object System.Windows.Forms.Padding(6, 2, 6, 2)
+    $skip = New-Object System.Windows.Forms.Button -Property @{ Text = 'Skip'; AutoSize = $true; Padding = $pad; TabIndex = 1 }
+    $ok   = New-Object System.Windows.Forms.Button -Property @{ Text = 'Continue'; AutoSize = $true; Padding = $pad; TabIndex = 0 }
+    $skip.Add_Click({ $form.Close() })
+    $ok.Add_Click({
+        $form.Tag = ConvertTo-TeamKey $box.Text
+        if ($form.Tag) { $form.Close(); return }
+        [void][System.Windows.Forms.MessageBox]::Show($form, "That isn't a team key. It has 64 characters, only 0-9 and a-f. Copy the whole key and paste it again.", $form.Text, 'OK', 'Warning')
+        $box.SelectAll()
+        [void]$box.Focus()
+    })
+    $buttons.Controls.Add($skip)  # RightToLeft: the first one is rightmost
+    $buttons.Controls.Add($ok)
+    $layout.Controls.Add($label, 0, 0)
+    $layout.Controls.Add($box, 0, 1)
+    $layout.Controls.Add($buttons, 0, 2)
+    $form.Controls.Add($layout)
+    $form.AcceptButton = $ok
+    $form.CancelButton = $skip
+    $form.Add_Shown({ $form.Activate(); [void]$box.Focus() })
+    [void]$form.ShowDialog()
+    return [string]$form.Tag
 }
 
 # ---- Elevated stage: everything machine-wide -------------------------------------------------
@@ -188,6 +264,13 @@ try {
     $r = Show-Dialog $intro ([System.Drawing.SystemIcons]::Question) @(@('Install', 'Install'), @('Cancel', 'Cancel')) 'Create a desktop shortcut' $wantDesktop
     if ($r.Button -ne 'Install') { exit 1 }
 
+    # Ask for the team key only if there is none yet. An existing one is never changed.
+    $oldConfig = Join-Path $OldDest 'config.json'
+    $newConfig = Join-Path $SettingsDir 'config.json'
+    $keyState = Get-KeyState (Get-ActiveConfig $newConfig $oldConfig)
+    $teamKey = ''
+    if ($keyState -eq 'missing') { $teamKey = Read-TeamKey }
+
     Wait-Closed 'iRacingSim*' 'iRacing' 'It keeps the VR layer file locked while it runs.'
     Wait-Closed 'slide-guide-overlays' $AppName 'Its files can''t be replaced while it runs.' 'Right-click the Slide Guide icon near the clock and choose Exit'
 
@@ -203,29 +286,13 @@ try {
 
     # Move settings from an older per-user install, then remove it (its VR layer registration
     # was already replaced by install-vr-layer.ps1)
-    $oldConfig = Join-Path $OldDest 'config.json'
-    $newConfig = Join-Path $SettingsDir 'config.json'
     if ((Test-Path $oldConfig) -and -not (Test-Path $newConfig)) {
         New-Item -ItemType Directory -Force -Path $SettingsDir | Out-Null
         Copy-Item -Path $oldConfig -Destination $newConfig
     }
 
-    # Per-person settings and team relay key baked in with build-installer.ps1 -ConfigFile /
-    # -TeamKeyFile. The key replaces what's there: the installer carries the current one.
-    $overridesFile = Join-Path $Src 'config_overrides.json'
-    $keyFile = Join-Path $Src 'team_key.txt'
-    if ((Test-Path $overridesFile) -or (Test-Path $keyFile)) {
-        New-Item -ItemType Directory -Force -Path $SettingsDir | Out-Null
-        $cfg = $null
-        if (Test-Path $newConfig) { $cfg = Get-Content -Raw -Encoding UTF8 -Path $newConfig | ConvertFrom-Json }
-        if ($null -eq $cfg) { $cfg = New-Object PSObject }
-        if (Test-Path $overridesFile) { Merge-Overrides $cfg (Get-Content -Raw -Encoding UTF8 -Path $overridesFile | ConvertFrom-Json) }
-        if (Test-Path $keyFile) {
-            if ($null -eq $cfg.General) { $cfg | Add-Member -NotePropertyName General -NotePropertyValue (New-Object PSObject) }
-            $cfg.General | Add-Member -NotePropertyName team_key -NotePropertyValue (Get-Content -Raw -Path $keyFile).Trim() -Force
-        }
-        # UTF-8 without BOM: Set-Content -Encoding UTF8 in PowerShell 5.1 writes a BOM
-        [IO.File]::WriteAllText($newConfig, ($cfg | ConvertTo-Json -Depth 32), (New-Object Text.UTF8Encoding($false)))
+    if ($teamKey) {
+        try { Save-TeamKey $newConfig $teamKey } catch { $keyState = 'unreadable' }
     }
     if (Test-Path $OldUninstallKey) {
         foreach ($path in $OldShortcuts) { Remove-Item -Path $path -Force -ErrorAction SilentlyContinue }
@@ -243,7 +310,12 @@ try {
     } else {
         $msg += 'The VR layer was not registered. To add it later, run install-vr-layer.ps1 in the install folder.'
     }
-    $icon = if ($layerOk) { [System.Drawing.SystemIcons]::Information } else { [System.Drawing.SystemIcons]::Warning }
+    if ($keyState -eq 'unreadable') {
+        $msg += "`n`nYour settings file could not be read or changed, so setup left it alone. Team sharing may not work."
+    } elseif ($keyState -eq 'missing' -and -not $teamKey) {
+        $msg += "`n`nTeam sharing is off. To turn it on, run this installer again and paste the team key."
+    }
+    $icon = if ($layerOk -and $keyState -ne 'unreadable') { [System.Drawing.SystemIcons]::Information } else { [System.Drawing.SystemIcons]::Warning }
     $f = Show-Dialog $msg $icon @(@('Start', "Start $AppName"), @('Folder', 'Open install folder'), @('Close', 'Close'))
     # Through Explorer, so the app starts un-elevated and as a normal desktop launch
     switch ($f.Button) {

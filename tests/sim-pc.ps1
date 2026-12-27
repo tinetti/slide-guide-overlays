@@ -70,33 +70,86 @@ function Get-AssignedStrings([string]$script, [string]$name) {
     $assign.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value }
 }
 
-# setup.ps1's rule for per-person settings, without running setup
-function Test-Overrides {
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root 'installer\setup.ps1'), [ref]$null, [ref]$null)
-    $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Merge-Overrides' }, $true)
-    if (-not $fn) { throw 'No Merge-Overrides in setup.ps1' }
-    . ([scriptblock]::Create($fn.Extent.Text))
-
-    $overrides = '{"General":{"team_name":"Pauly","relay_host":"new.example"}}'
-    $cases = @(
-        @('an empty config', '{}', 'Pauly'),
-        @('an existing name', '{"General":{"team_name":"Mine","relay_host":"old.example"}}', 'Mine'),
-        @('an empty name', '{"General":{"team_name":""}}', 'Pauly'),
-        @('other settings', '{"General":{"relay_port":1234},"OverlaySlipAngleFrontRear":{"scroll_speed":0.5}}', 'Pauly')
-    )
-    foreach ($case in $cases) {
-        $what, $json, $name = $case
-        $cfg = $json | ConvertFrom-Json
-        Merge-Overrides $cfg ($overrides | ConvertFrom-Json)
-        if ($cfg.General.team_name -cne $name) { throw "Overrides with $what`: team_name is '$($cfg.General.team_name)', not '$name'." }
-        if ($cfg.General.relay_host -cne 'new.example') { throw "Overrides with $what`: relay_host was not replaced." }
+# setup.ps1's functions that find, check and save the team key, without running setup
+function Test-TeamKey {
+    $setup = Join-Path $Root 'installer\setup.ps1'
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($setup, [ref]$null, [ref]$null)
+    foreach ($name in 'Read-Settings', 'Get-KeyState', 'Get-ActiveConfig', 'ConvertTo-TeamKey', 'Save-TeamKey') {
+        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+        if (-not $fn) { throw "No $name in setup.ps1" }
+        . ([scriptblock]::Create($fn.Extent.Text))
     }
-    if ($cfg.OverlaySlipAngleFrontRear.scroll_speed -ne 0.5 -or $cfg.General.relay_port -ne 1234) { throw 'Overrides lost a setting they do not contain.' }
-    Write-Host "Overrides OK: $($cases.Count) cases"
+
+    $key  = '0123456789abcdef' * 4  # made up
+    $utf8 = New-Object Text.UTF8Encoding($false)
+    $dir  = Join-Path $env:TEMP ('slide-guide-key-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    try {
+        $file = Join-Path $dir 'config.json'
+        $old  = Join-Path $dir 'old.json'
+
+        if ((Get-KeyState $file) -cne 'missing') { throw 'No config: the key is not missing.' }
+        $states = @(
+            @('', 'missing'), @('{}', 'missing'), @('{"General":{"team_key":""}}', 'missing'), @('{"General":{"team_name":"x"}}', 'missing'),
+            @('{"General":{"team_key":"old"}}', 'present'),
+            @('{"General":', 'unreadable'), @('[1]', 'unreadable'), @('[{}]', 'unreadable'), @('{"General":[]}', 'unreadable'), @('{"General":null}', 'unreadable')
+        )
+        foreach ($case in $states) {
+            $json, $expected = $case
+            [IO.File]::WriteAllText($file, $json, $utf8)
+            $state = Get-KeyState $file
+            if ($state -cne $expected) { throw "Key state of '$json' is '$state', not '$expected'." }
+        }
+
+        Remove-Item $file
+        if ((Get-ActiveConfig $file $old) -ne $file) { throw 'Without any config, the new one is not used.' }
+        [IO.File]::WriteAllText($old, '{"General":{"team_key":"old"}}', $utf8)
+        if ((Get-ActiveConfig $file $old) -ne $old) { throw 'A config that is not migrated yet is not used.' }
+        if ((Get-KeyState (Get-ActiveConfig $file $old)) -cne 'present') { throw 'The key in a config that is not migrated yet is not found.' }
+        [IO.File]::WriteAllText($file, '{}', $utf8)
+        if ((Get-ActiveConfig $file $old) -ne $file) { throw 'The old config is used although there is a new one.' }
+
+        foreach ($text in "  $key`r`n", "`n$key", $key.ToUpper()) {
+            if ((ConvertTo-TeamKey $text) -cne $text.Trim()) { throw 'A valid key is rejected or changed.' }
+        }
+        foreach ($text in '', '   ', $key.Substring(1), "${key}0", ($key.Substring(1) + 'g'), ($key.Substring(0, 32) + ' ' + $key.Substring(32))) {
+            if ((ConvertTo-TeamKey $text) -cne '') { throw "An invalid key of $($text.Length) characters is accepted." }
+        }
+
+        $fresh = Join-Path $dir 'new folder\config.json'
+        Save-TeamKey $fresh $key
+        if ([IO.File]::ReadAllBytes($fresh)[0] -ne [byte][char]'{') { throw 'The new config does not start with {.' }
+        if (([IO.File]::ReadAllText($fresh) | ConvertFrom-Json).General.team_key -cne $key) { throw 'The key is not in the new config.' }
+
+        $json = '{"General":{"team_key":"old"}}'
+        [IO.File]::WriteAllText($file, $json, $utf8)
+        Save-TeamKey $file $key
+        if ([IO.File]::ReadAllText($file) -cne $json) { throw 'A config that has a key was changed.' }
+
+        $json = '{"General":'
+        [IO.File]::WriteAllText($file, $json, $utf8)
+        $threw = $false
+        try { Save-TeamKey $file $key } catch { $threw = $true }
+        if (-not $threw) { throw 'Saving to a damaged config did not fail.' }
+        if ([IO.File]::ReadAllText($file) -cne $json) { throw 'A damaged config was changed.' }
+
+        $name = 'J' + [char]0xF6 + 'rg'
+        $json = '{"General":{"team_name":"' + $name + '","relay_port":1234,"team_key":""},"OverlaySlipAngleFrontRear":{"scroll_speed":0.35},' +
+                '"Layout":{"stacks":[{"top":0,"panels":[{"id":1,"graph":"slip","who":"me"}]}]}}'
+        [IO.File]::WriteAllText($file, $json, $utf8)
+        Save-TeamKey $file $key
+        $text = [IO.File]::ReadAllText($file)
+        $cfg = $text | ConvertFrom-Json
+        if ($cfg.General.team_key -cne $key) { throw 'The key is not in the existing config.' }
+        if ($cfg.General.team_name -cne $name -or $cfg.General.relay_port -ne 1234 -or $cfg.OverlaySlipAngleFrontRear.scroll_speed -ne 0.35) { throw 'Saving the key changed another setting.' }
+        if ($text -notmatch '"stacks":\s*\[\s*\{' -or $text -notmatch '"panels":\s*\[\s*\{' -or $cfg.Layout.stacks[0].panels[0].graph -cne 'slip') { throw 'Saving the key changed the layout.' }
+    }
+    finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    Write-Host 'Team key OK'
 }
 
 function Test-Installer {
-    Test-Overrides
+    Test-TeamKey
     Get-AssignedStrings (Join-Path $Root 'installer\uninstall.ps1') 'AppName' | Out-Null  # parses
     & (Join-Path $Root 'installer\build-installer.ps1')
     $installed = @(Get-AssignedStrings (Join-Path $Root 'installer\setup.ps1') 'Files')
