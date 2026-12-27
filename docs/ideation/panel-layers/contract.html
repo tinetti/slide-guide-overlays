@@ -2116,7 +2116,7 @@ body {
 
     </style>
   </head>
-  <body data-contract-status="Draft">
+  <body data-contract-status="Approved">
     <div class="runhead" id="runhead" data-visible="false">
       <div class="wrap runhead-inner">
         <span class="runhead-name">Panel Layers</span>
@@ -2129,6 +2129,7 @@ body {
           <a href="#done">Done when</a>
           <a href="#decisions">Decisions</a>
         </nav>
+        <button type="button" class="runhead-run" data-copy-text="/ideation:autopilot contract.md">copy run command</button>
       </div>
     </div>
 
@@ -2143,7 +2144,7 @@ body {
             <h1>Panel Layers</h1>
           </div>
           <div class="masthead-aside">
-            <span class="stamp is-caution">Draft</span>
+            <span class="stamp is-go">Approved</span>
             <div class="masthead-dates">
               <span class="meta">drafted 2026-12-27</span>
             </div>
@@ -2238,6 +2239,17 @@ body {
           <li><span class="r-mark m-ok" aria-hidden="true">✓</span><span><span class="sr-only">In favour: </span>2 phases, no high-risk phase</span></li>
           <li><span class="r-mark m-warn" aria-hidden="true">!</span><span><span class="sr-only">Caveat: </span>3 judgment criteria are printed but never counted — verify cannot certify them</span></li>
         </ul>
+      </div>
+      <div class="runbar" style="margin-top: var(--s5)">
+        <div>
+          <span class="kicker">start here</span>
+          <h3>Run the whole contract.</h3>
+          <p>Autopilot reads this plan, orders the phases, and dispatches each one through the loop below. It skips phases that already have a commit, so re-running after a fix is safe.</p>
+        </div>
+        <div class="cmd">
+            <span class="cmd-text" id="cmd-top">/ideation:autopilot contract.md</span>
+            <button type="button" class="copy" data-copy="cmd-top">copy</button>
+          </div>
       </div>
       </div>
     </section>
@@ -2450,10 +2462,6 @@ body {
             <span class="spec">docs/ideation/panel-layers/spec-phase-2.md</span>
           </div>
         </div>
-      </div>
-      <div class="awaiting">
-        <span class="stamp is-caution">awaiting approval</span>
-        <p>Approve this contract in the session. Specs are then written per phase and this document regenerates carrying its run commands.</p>
       </div>
       </div>
     </section>
@@ -2711,7 +2719,95 @@ body {
     </section>
 
 
+    <section class="band" id="run" aria-labelledby="run-h">
+      <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <h2 id="run-h">Run it</h2>
+          <p class="sec-sub">Three ways in, in descending order of how much you can walk away from.</p>
+        </div>
+      </div>
+      <div class="runbar">
+        <div>
+          <span class="kicker">recommended</span>
+          <h3>Autopilot.</h3>
+          <p>Dispatches every phase through the loop above, in dependency order, gating on failure. Already-committed phases are skipped, so re-running after a fix picks up where it stopped.</p>
+        </div>
+        <div class="cmd">
+            <span class="cmd-text" id="cmd-autopilot">/ideation:autopilot contract.md</span>
+            <button type="button" class="copy" data-copy="cmd-autopilot">copy</button>
+          </div>
+      </div>
 
+      <details class="fold">
+        <summary>Unattended, with a stop condition (/goal)</summary>
+        <div class="fold-body">
+          <p>A durability wrapper around the same autopilot run: Claude re-checks this condition before it is allowed to stop, so a failed phase gets repaired and re-run instead of ending the session. The done-when is deliberately disjunctive — two identical failing VERIFY lines release the run, because a contract whose checks have rotted must not trap it forever.</p>
+          <div class="cmd cmd-block">
+            <span class="cmd-text" id="cmd-goal">/goal Drive the Panel Layers contract (panel-layers) to completion with /ideation:autopilot.
+
+1. Run `/ideation:autopilot contract.md`.
+2. It dispatches a BACKGROUND workflow. Wait for the completion notification — never start a second autopilot run while one is in flight.
+3. Then run the ideation plugin's `scripts/verify.mjs` against `contract-data.json` and leave its VERIFY line in the conversation. Resolve the plugin's install directory first — `${CLAUDE_PLUGIN_ROOT}/scripts/verify.mjs` is a placeholder, not a shell variable, and bash will not expand it. That line is the only evidence this goal is judged on.
+4. If anything failed, fix the spec or the implementation and go back to step 1. Autopilot skips phases that already have commits.
+
+Done when the most recent VERIFY line reads fail=0 and commits=2/2 — or when two consecutive VERIFY lines are identical and still failing, in which case name the failing checks and stop, because a contract whose checks have rotted must not trap the run.</span>
+            <button type="button" class="copy" data-copy="cmd-goal">copy</button>
+          </div>
+        </div>
+      </details>
+
+      <details class="fold">
+        <summary>One phase at a time (3)</summary>
+        <div class="fold-body">
+          <p>No orchestration, no failure gating, no resume — you are the scheduler. Start with <strong>Panel Stacks is merged</strong>.</p>
+          <div class="phase-cmds">
+            <div class="phase-cmd">
+              <span class="n">01</span>
+              <span class="t">Panel Stacks is merged</span>
+              <div class="cmd">
+            <span class="cmd-text" id="cmd-1"># Review: Panel Stacks is merged</span>
+            <button type="button" class="copy" data-copy="cmd-1">copy</button>
+          </div>
+            </div>
+            <div class="phase-cmd">
+              <span class="n">02</span>
+              <span class="t">Back layer: data and drawing</span>
+              <div class="cmd">
+            <span class="cmd-text" id="cmd-2">/ideation:execute-spec docs/ideation/panel-layers/spec-phase-1.md</span>
+            <button type="button" class="copy" data-copy="cmd-2">copy</button>
+          </div>
+            </div>
+            <div class="phase-cmd">
+              <span class="n">03</span>
+              <span class="t">Back layer: controls and docs</span>
+              <div class="cmd">
+            <span class="cmd-text" id="cmd-3">/ideation:execute-spec docs/ideation/panel-layers/spec-phase-2.md</span>
+            <button type="button" class="copy" data-copy="cmd-3">copy</button>
+          </div>
+            </div>
+          </div>
+        </div>
+      </details>
+      </div>
+    </section>
+
+    <section class="band" id="close" aria-labelledby="close-h">
+      <div class="wrap">
+        <div class="close">
+          <div>
+            <span class="kicker">the commitment</span>
+            <h2 id="close-h">This plan is what was agreed.</h2>
+            <p>3 phases · Sequential. Scope changes mean a new revision that supersedes this document — not silent drift.</p>
+          </div>
+          <div class="close-meta">
+            <span class="stamp is-go">approved</span>
+            <span class="meta">2026-12-27</span>
+          </div>
+        </div>
+        <p class="colophon">Generated by <code>ideation:contract-gen</code> from <code>contract-data.json</code>. That JSON is the source of truth; this page and <code>contract.md</code> are both rendered from it, so edit the data and re-render rather than editing either output.</p>
+      </div>
+    </section>
     </main>
     <script>
 (function () {

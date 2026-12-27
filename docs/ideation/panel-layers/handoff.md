@@ -1,6 +1,6 @@
 # Panel layers: handoff
 
-Status on 2026-12-27: the interview is done. `contract-data.json` and `contract.html` are the draft contract, waiting for John's approval; where they differ from this file, they win. There is no spec and no code.
+Status on 2026-12-27: the interview is done. `contract-data.json` and `contract.html` are the contract, approved by John on 2026-12-27; where they differ from this file, they win. There is no spec and no code.
 The new look of the slip angle graph is merged (#17), and the layout project is approved and being built first.
 
 ## The request
@@ -85,7 +85,7 @@ Slug `panel-stacks`, branch `feat/panel-stacks`. Its session reported on 2026-12
 
 ## To continue
 
-Read the contract and this file, get John's approval if the contract is still a draft, and check whether `feat/panel-stacks` is merged before writing the spec. To redraw the mockup (no packages needed):
+Read the contract and this file, and check whether `feat/panel-stacks` is merged before writing the spec. To redraw the mockup (no packages needed):
 
 ```bash
 python3 mockup/back-layer-new-look.py <file.ibt> mockup/back-layer-new-look.html
