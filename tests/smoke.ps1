@@ -1237,6 +1237,12 @@ function Test-Settings {
     Assert ((Invoke-Page "document.getElementById('vr').checked") -eq $true) 'VR starts on'
     Assert ((Get-Value 'name') -eq '') 'the name starts empty'
 
+    $tabs = "['panels','settings'].map(id => document.getElementById(id).checkVisibility()).join('|')"
+    Assert ((Invoke-Page $tabs) -ceq 'true|false') 'the window opens on the panels'
+    Click-Control 'tabSettings'
+    Assert ((Invoke-Page $tabs) -ceq 'false|true') 'and the other tab shows the settings'
+    Assert ((Invoke-Page 'document.documentElement.scrollHeight <= innerHeight') -eq $true) 'which fit the window'
+
     Set-Control 'speed' '0.55'
     Wait-Until { (Get-Setting $Mine 'scroll_speed') -eq 0.55 } 3 'the speed is saved'
     Wait-Until { (Get-Value 'speedValue') -eq '0.55' } 3 'and shown as a number'
