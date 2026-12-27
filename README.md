@@ -46,8 +46,9 @@ Shows the front and rear axle slip angles separately, so you can see which end o
 A panel shows one graph for one driver. Panels directly above each other form a stack, which moves and resizes as one. You can have up to 4 stacks of up to 5 panels each, anywhere on the screen.
 
 1. To begin with there is one panel: your own slip angle. Click "Move & resize" in the Slide Guide window, drag the panel to where you want it, drag its bottom-right corner to resize it, and click "Done moving".
-2. Choose the driver and the graph of each panel under "Panels" in the window.
-3. To put more panels in the same stack, use "Add above" and "Add below". For a panel in another spot, click "New panel somewhere else", which starts a new stack and turns "Move & resize" on.
+2. Under "Panels" the window draws your stacks as they look on the screen, with sample curves instead of live ones. Choose the driver and the graph in a panel's label.
+3. To put more panels in the same stack, click the + at the top or bottom of the stack ("Add above" and "Add below"). For a panel in another spot, click "New panel somewhere else", which starts a new stack and turns "Move & resize" on.
+4. Drag a panel to change the order, to put it in another stack, or onto "New panel somewhere else" to give it a stack of its own. Escape cancels the drag. The arrows move a panel within its stack.
 
 While a panel is on screen you can do the same with the mouse, without the window: click the three lines in its lower left corner. The menu that opens is for that panel. It has its driver and graph, "Lined up", "Add above" and "Add below", "Move up" and "Move down", "New panel somewhere else", the reference lap (see below) and "Remove". What isn't possible is gray, for example adding a sixth panel to a stack, or removing the only panel you have. To hide that one too, use the switch in the window or shift-ctrl-s. The menu can't be used inside the headset.
 
@@ -96,7 +97,7 @@ To use it, simply run the executable. It doesn't matter whether you do this befo
 
 To place and resize your panels, click "Move & resize" in the Slide Guide window or press ctrl-shift-m. This will enter a mode in which you can move each stack around with the mouse and resize it by dragging its bottom-right corner. It also works without iRacing: panels that have nothing to show draw moving sample data. Click "Done moving" or press ctrl-shift-m again to go back to normal mode.
 
-All panels can be shown and hidden at runtime with "Show panels" in the Slide Guide window or with shift-ctrl-s. All hotkeys are configurable.
+All panels can be shown and hidden at runtime with "Show on monitors" in the Slide Guide window or with shift-ctrl-s. Hiding them also hides them in VR. All hotkeys are configurable.
 
 The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "Scroll speed" (for all graphs, like the scroll hotkeys; drag the slider or type a value from 0.1 to 8) and "Your name for teammates" (leave it empty to use your iRacing name).
 

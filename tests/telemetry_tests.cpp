@@ -2216,6 +2216,78 @@ static void test_layout_operations()
     CHECK( reread( l ).stacks.size() == 2 );
 }
 
+// Dragging a panel in the window: next to any other, or to a stack of its own
+static void test_layout_place()
+{
+    const auto ids = []( const Stack& s )
+    {
+        std::string text;
+        for( const Panel& p : s.panels )
+            text += std::to_string( p.id );
+        return text;
+    };
+
+    // Within a stack: the window stays where it is
+    for( const int top : { -2, 0, 1 } )
+    {
+        const Layout l = oneStack( 4, top );
+        const auto placed = [&]( int panel, bool above, int next )
+        {
+            Layout now = l;
+            const bool ok = placePanel( now, panel, above, next );
+            CHECK( now.stacks.size() == 1 && now.stacks[0].top == top );
+            CHECK( ok != ( layoutText( now ) == layoutText( l ) ) );
+            return ids( now.stacks[0] );
+        };
+        CHECK( placed( 1, false, 4 ) == "2341" && placed( 4, true, 1 ) == "4123" );
+        CHECK( placed( 1, true, 3 ) == "2134" && placed( 3, false, 1 ) == "1324" );
+        CHECK( placed( 2, false, 1 ) == "1234" && placed( 2, true, 3 ) == "1234" && placed( 2, true, 2 ) == "1234" );  // already there
+    }
+
+    // To another stack: the panels that stay in the old one and the one it is placed next to don't move
+    Layout two = oneStack( 3 );
+    CHECK( setLinedUp( two, 1, false ) );
+    CHECK( addStack( two, { "speed", "me", "" }, 1920, 1080 ) && addPanel( two, 4, false, { "yaw", "me", "" } ) );
+    const std::map<int,PanelSpot> before = panelSpots( two );
+    for( const bool above : { true, false } )
+    {
+        Layout l = two;
+        CHECK( placePanel( l, 1, above, 4 ) );
+        CHECK( ids( l.stacks[0] ) == "23" && ids( l.stacks[1] ) == ( above ? "145" : "415" ) );
+        CHECK( findPanel( l, 1 )->show == findPanel( two, 1 )->show && !findPanel( l, 1 )->show.linedUp );
+        const std::map<int,PanelSpot> after = panelSpots( reread( l ) );
+        for( const int id : { 2, 3, 4 } )
+            CHECK( sameRect( before.at( id ).rect, after.at( id ).rect ) );
+    }
+
+    // The last one takes its stack with it
+    Layout l = two;
+    CHECK( placePanel( l, 4, false, 3 ) && placePanel( l, 5, true, 1 ) );
+    CHECK( l.stacks.size() == 1 && ids( l.stacks[0] ) == "51234" );
+
+    // Not into a full stack, but within it
+    CHECK( addStack( l, { "g", "me", "" }, 1920, 1080 ) );
+    std::string text = layoutText( l );
+    CHECK( !placePanel( l, 6, true, 1 ) && layoutText( l ) == text );
+    CHECK( placePanel( l, 5, false, 4 ) && ids( l.stacks[0] ) == "12345" );
+
+    // To a stack of its own, as itself
+    CHECK( setLinedUp( l, 2, false ) );
+    const Place show = findPanel( l, 2 )->show;
+    CHECK( splitPanel( l, 2, 1920, 1080 ) );
+    CHECK( l.stacks.size() == 3 && ids( l.stacks[0] ) == "1345" && ids( l.stacks[2] ) == "2" );
+    CHECK( findPanel( l, 2 )->show == show && !findPanel( l, 2 )->show.linedUp );
+    text = layoutText( l );
+    CHECK( !splitPanel( l, 2, 1920, 1080 ) && layoutText( l ) == text );    // it has one already
+    CHECK( splitPanel( l, 1, 1920, 1080 ) && l.stacks.size() == MAX_STACKS );
+    text = layoutText( l );
+    CHECK( !splitPanel( l, 3, 1920, 1080 ) && layoutText( l ) == text );
+
+    for( const int unknown : { 0, -1, 99 } )
+        CHECK( !placePanel( l, unknown, true, 3 ) && !placePanel( l, 3, true, unknown ) && !splitPanel( l, unknown, 1920, 1080 ) );
+    CHECK( layoutText( l ) == text );
+}
+
 static void test_layout_start()
 {
     const Layout start = orStartLayout( Layout() );
@@ -2312,6 +2384,9 @@ static void test_layout_commands()
         CHECK( parsePanelCommand( lineUpPanelJson( 3, on ), c ) && c.type == PanelCommand::LineUp && c.panel == 3 && c.on == on );
         CHECK( parsePanelCommand( movePanelJson( 3, on ), c ) && c.type == PanelCommand::MovePanel && c.panel == 3 && c.on == on );
     }
+    for( const char* at : { "above", "below" } )
+        CHECK( parsePanelCommand( std::string( "{\"cmd\":\"placePanel\",\"panel\":3,\"next\":4,\"at\":\"" ) + at + "\"}", c ) && c.type == PanelCommand::PlacePanel && c.panel == 3 && c.next == 4 && c.at == at );
+    CHECK( parsePanelCommand( "{\"cmd\":\"placePanel\",\"panel\":3,\"at\":\"new\"}", c ) && c.type == PanelCommand::PlacePanel && c.panel == 3 && c.next == 0 && c.at == "new" );
     CHECK( parsePanelCommand( removePanelJson( 3 ), c ) && c.type == PanelCommand::RemovePanel && c.panel == 3 );
 
     const PanelCommand kept = c;
@@ -2329,7 +2404,12 @@ static void test_layout_commands()
         CHECK( rejects( std::string( "{\"cmd\":\"lineUp\",\"on\":true" ) + panel + "}" ) );
         CHECK( rejects( std::string( "{\"cmd\":\"movePanel\",\"up\":true" ) + panel + "}" ) );
         CHECK( rejects( std::string( "{\"cmd\":\"removePanel\"" ) + panel + "}" ) );
+        CHECK( rejects( std::string( "{\"cmd\":\"placePanel\",\"at\":\"new\"" ) + panel + "}" ) );
+        CHECK( rejects( std::string( "{\"cmd\":\"placePanel\",\"at\":\"above\",\"next\":4" ) + panel + "}" ) );
     }
+    for( const char* next : { "", ",\"next\":0", ",\"next\":1.5", ",\"next\":\"4\"" } )
+        CHECK( rejects( std::string( "{\"cmd\":\"placePanel\",\"panel\":3,\"at\":\"below\"" ) + next + "}" ) );
+    CHECK( rejects( "{\"cmd\":\"placePanel\",\"panel\":3,\"next\":4}" ) && rejects( "{\"cmd\":\"placePanel\",\"panel\":3,\"next\":4,\"at\":\"left\"}" ) );
     CHECK( rejects( addPanelJson( "left", 3 ) ) && rejects( "{\"cmd\":\"addPanel\",\"panel\":3}" ) && rejects( "{\"cmd\":\"addPanel\",\"at\":7,\"panel\":3}" ) );
     CHECK( rejects( setPanelJson( 3, { "fuel", "me", "" } ) ) && rejects( setPanelJson( 3, { "off", "me", "" } ) ) && rejects( setPanelJson( 3, Place() ) ) );
     CHECK( rejects( setPanelJson( 3, { "slip", "mate", "" } ) ) && rejects( setPanelJson( 3, { "slip", "mate", std::string( 129, 'x' ) } ) ) );
@@ -2983,6 +3063,7 @@ int wmain( int argc, wchar_t** argv )
     test_layout_damaged();
     test_layout_geometry();
     test_layout_operations();
+    test_layout_place();
     test_layout_start();
     test_layout_new_stack();
     test_layout_commands();

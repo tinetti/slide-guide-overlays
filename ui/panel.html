@@ -8,8 +8,8 @@
 <style>
 :root {
     --ground: #2a303b; --recessed: #222731; --plot: #11141a;
-    --text: #f4f6f8; --text2: #b9c2cf; --border: #7b8697;
-    --front: #ff8000; --rear: #3d8bff;
+    --text: #f4f6f8; --text2: #b9c2cf; --border: #7b8697; --line: #3b4351;
+    --front: #ff8000; --rear: #3d8bff; --throttle: #61e84f; --brake: #ed0821;  /* the overlay's defaults */
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -19,58 +19,67 @@ body {
     font: 15px/1.4 "Segoe UI Variable Text", "Segoe UI", sans-serif;
     user-select: none; cursor: default;
 }
-main { flex: 1 0 auto; padding: 18px 24px 12px; }
 h1 { margin: 0; font-size: 21px; line-height: 1.3; font-weight: 600; }
+h2 { margin: 0; font-size: 16px; font-weight: 600; }
 p { margin: 0; }
+p:empty { display: none; }
 .secondary { color: var(--text2); font-size: 14px; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-.top { display: flex; align-items: center; gap: 20px; }
-.top > div { flex: 1; min-width: 0; }
-#moveHint { margin-top: 4px; }
+header, .editorHead { flex: none; display: flex; align-items: center; gap: 20px; padding: 0 24px; }
+header { padding-top: 16px; }
+header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.editorHead { margin-top: 18px; }
 
-.overlay { display: block; margin-top: 14px; }
-.plot {
-    display: block; width: 100%; height: 52px;
-    background: var(--plot); border-radius: 8px;
-    transition: opacity .15s, filter .15s;
+/* The editor: stacks as they look on the screen. Only this part scrolls, unless the window is very low. */
+#editor { flex: 1 1 0; min-height: 230px; position: relative; padding: 0 24px 12px; overflow: hidden auto; color-scheme: dark; scrollbar-width: thin; }
+.stack { margin-top: 10px; background: var(--plot); border-radius: 4px; transition: opacity .15s; }
+.off .plot { filter: grayscale(1); opacity: .35; }
+.panel { position: relative; background: var(--plot); border-top: 1px solid var(--line); cursor: grab; touch-action: none; }
+.panels > :first-child { border-top-color: transparent; }
+.bar { display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 4px 0 0; }
+.bar::before {  /* the grip */
+    content: ""; flex: none; width: 8px; height: 14px; margin: 0 6px 0 8px;
+    background: radial-gradient(circle, var(--border) 1.3px, transparent 1.6px) 0 0 / 4px 5px;
 }
-.plot path { fill: none; stroke-width: 3; stroke-linecap: round; vector-effect: non-scaling-stroke; }
-.plot .center { stroke: var(--border); stroke-width: 1; opacity: .6; }
+.plot { display: block; width: 100%; height: 44px; pointer-events: none; transition: opacity .15s, filter .15s; }
+.plot path { fill: none; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.plot .center { stroke: var(--border); stroke-width: 1; opacity: .5; }
 .plot .front { stroke: var(--front); }
 .plot .rear { stroke: var(--rear); }
-.overlay:has(input:not(:checked)) .plot { filter: grayscale(1); opacity: .4; }
-.caption { display: flex; align-items: center; gap: 20px; margin-top: 10px; }
-.caption > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.caption .secondary { display: block; }
-.name { display: block; margin: 0; font-weight: 600; font-size: 16px; }
+.plot .throttle { stroke: var(--throttle); }
+.plot .brake { stroke: var(--brake); }
+.plot .steering { stroke: #fff; opacity: .6; }
+.plot .area { stroke: none; fill: var(--brake); opacity: .3; }
 
-.graphs { margin-top: 14px; }
-.stack { margin-top: 8px; padding: 4px 8px; background: var(--recessed); border-radius: 6px; }
-.panel { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0; }
-.panel > :first-child { flex: 1 1 130px; min-width: 0; }
-.stack select { background: var(--ground); }
-.stack .small { padding: 1px 10px; font-size: 14px; }
-.stack button:hover:enabled { background: var(--plot); }
-.icons { flex: none; display: flex; gap: 4px; margin-left: auto; }
-.icons button { width: 28px; height: 28px; padding: 0; line-height: 1; }
-#addStack { display: block; margin: 8px 0 6px; }
-.lineup { flex: none; display: flex; align-items: center; gap: 6px; }
+.panel select {
+    flex: 0 1 auto; min-width: 48px; max-width: 164px; field-sizing: content; padding: 2px 4px;
+    font: bold 14px/1.4 Consolas, monospace; text-overflow: ellipsis;
+    background: var(--plot); border-color: transparent; border-radius: 4px;
+}
+.panel select:hover { border-color: var(--border); }
+.lineup { flex: none; display: flex; align-items: center; gap: 6px; margin-left: auto; padding: 0 8px; font-size: 14px; }
 .lineup input { margin: 0; accent-color: #fff; }
+.lineup[hidden] { visibility: hidden; }  /* keeps the columns in place */
+.icons { flex: none; display: flex; }
+.icons button { width: 26px; height: 26px; padding: 0; line-height: 1; color: var(--text2); border-color: transparent; }
+.stack button:hover:enabled { color: var(--text); background: var(--ground); }
+.add {
+    display: block; width: 100%; height: 20px; padding: 0; line-height: 1;
+    color: var(--text2); border: 0; border-radius: 4px;
+}
+.add:disabled { visibility: hidden; }
+#addStack { display: block; width: 100%; margin: 10px 0 8px; border-style: dashed; }
+
+.panel.dragged { z-index: 2; opacity: .8; border-top-color: transparent; border-radius: 4px; outline: 2px solid #fff; cursor: grabbing; box-shadow: 0 8px 20px #0008; }
+.dragging, .dragging * { cursor: grabbing !important; }
+.dragging #addStack.target { position: relative; z-index: 3; color: var(--ground); background: #fff; border-color: #fff; }
+#dropLine { position: absolute; z-index: 3; left: 18px; right: 18px; height: 4px; margin-top: -2px; background: #fff; border-radius: 2px; pointer-events: none; }
+
 select {
-    width: 124px; padding: 4px 8px; font: inherit; color: var(--text); color-scheme: dark;
+    font: inherit; color: var(--text); color-scheme: dark;
     background: var(--recessed); border: 1px solid var(--border); border-radius: 6px;
 }
-.lineup[hidden] { visibility: hidden; }  /* keeps the columns in place */
-.reference { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-top: 8px; }
-.reference > p { min-width: 0; overflow-wrap: anywhere; }
-.reference > button { flex: none; }
-#import { margin-top: 8px; padding: 10px; background: var(--recessed); border-radius: 6px; }
-#importFile { overflow-wrap: anywhere; }
-#importLaps { max-height: 190px; margin: 6px 0; padding: 0; overflow-y: auto; list-style: none; }
-#importLaps li { display: flex; align-items: center; gap: 10px; padding: 4px; }
-#importLaps .time { width: 80px; font-variant-numeric: tabular-nums; }
-#importLaps .note { flex: 1; }
-.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 input[role=switch] {
     appearance: none; flex: none; position: relative;
@@ -85,89 +94,97 @@ input[role=switch]::before {
 }
 input[role=switch]:checked { background: #fff; border-color: #fff; }
 input[role=switch]:checked::before { background: var(--ground); transform: translateX(20px); }
-:focus-visible { outline: 3px solid var(--rear); outline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--rear); outline-offset: 2px; }
 
-footer { flex: none; padding: 14px 24px; background: var(--recessed); }
 button {
     font: inherit; color: var(--text); background: transparent;
     border: 1px solid var(--border); border-radius: 6px; padding: 7px 16px;
 }
 button:hover:enabled { background: var(--ground); }
 button:disabled, input:disabled { opacity: .5; }
+#addStack:hover:enabled { background: var(--recessed); }
 .primary { flex: none; background: #fff; border-color: #fff; color: var(--ground); font-weight: 600; }
 .primary:hover:enabled { background: #dfe4ea; }
+.small { padding: 3px 12px; }
 
-.row { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 36px; margin-bottom: 6px; }
-input[type=range] { width: 200px; margin: 0; accent-color: #fff; }
-.speed { display: flex; align-items: center; gap: 10px; width: 200px; }
-.speed input[type=range] { flex: 1; min-width: 0; }
+footer { flex: none; padding: 10px 24px 14px; background: var(--recessed); }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; }
+.row > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.row > button { flex: none; }
+.row .secondary { display: block; }
+.speed { flex: none; display: flex; align-items: center; gap: 10px; width: 220px; }
+input[type=range] { flex: 1; min-width: 0; margin: 0; accent-color: #fff; }
 input[type=number] { width: 72px; color-scheme: dark; }
-input[type=text] { width: 200px; }
+input[type=text] { flex: none; width: 220px; }
 input[type=text], input[type=number] {
-    padding: 5px 10px; font: inherit; color: var(--text);
+    padding: 4px 10px; font: inherit; color: var(--text);
     background: var(--ground); border: 1px solid var(--border); border-radius: 6px;
 }
 input[type=text]::placeholder { color: var(--text2); opacity: 1; }
-.small { padding: 3px 12px; }
 .last { flex-wrap: wrap; gap: 6px 20px; margin: 6px 0 0; }
+.last > :first-child { flex: none; }
 .update { display: flex; align-items: center; gap: 10px; }
 .update > button { flex: none; }
+
+#import { margin: 4px 0 8px; padding: 10px; background: var(--ground); border-radius: 6px; }
+#import button:hover:enabled { background: var(--recessed); }
+#importFile { overflow-wrap: anywhere; }
+#importLaps { max-height: 150px; margin: 6px 0; padding: 0; overflow-y: auto; list-style: none; }
+#importLaps li { display: flex; align-items: center; gap: 10px; padding: 4px; }
+#importLaps .time { width: 80px; font-variant-numeric: tabular-nums; }
+#importLaps .note { flex: 1; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media (forced-colors: active) {
     input[role=switch]:checked { background: Highlight; forced-color-adjust: none; }
+    #dropLine { background: Highlight; forced-color-adjust: none; }
+    .plot { forced-color-adjust: none; }
 }
 </style>
 </head>
 <body>
-<main>
-    <div class="top">
-        <div role="status">
-            <h1 id="status">Starting…</h1>
-            <p id="statusDetail" class="secondary">&nbsp;</p>
-        </div>
-        <button type="button" id="move" class="primary">Move &amp; resize</button>
+<header>
+    <div role="status">
+        <h1 id="status">Starting…</h1>
+        <p id="statusDetail" class="secondary">&nbsp;</p>
     </div>
-    <p id="moveHint" class="secondary" role="status"></p>
-
-    <label class="overlay">
-        <svg class="plot" viewBox="0 0 512 118" preserveAspectRatio="none" aria-hidden="true">
-            <path class="center" d="M0 59H512"/>
-            <path class="rear" d="M0 60C46 58 62 40 104 42S168 76 214 74S282 34 330 38S398 72 440 68S492 56 512 57"/>
-            <path class="front" d="M0 58C40 54 66 26 108 28S172 92 218 90S284 20 334 24S400 86 444 80S494 58 512 60"/>
-        </svg>
-        <span class="caption">
-            <span>
-                <span class="name" id="mineName">Show panels</span>
-                <span class="secondary" id="mineDetail">Orange is the front, blue is the rear</span>
-            </span>
-            <input type="checkbox" role="switch" id="mine" data-overlay="OverlaySlipAngleFrontRear" aria-labelledby="mineName" aria-describedby="mineDetail">
-        </span>
-    </label>
-
-    <section class="graphs" aria-labelledby="graphsName">
-        <h2 class="name" id="graphsName">Panels</h2>
+    <button type="button" id="move" class="primary">Move &amp; resize</button>
+</header>
+<div class="editorHead">
+    <div>
+        <h2 id="graphsName">Panels</h2>
         <p class="secondary" id="teammate">&nbsp;</p>
         <p class="secondary" id="outdated"></p>
-        <div id="stacks"></div>
-        <button type="button" id="addStack" class="small" disabled>New panel somewhere else</button>
-        <p class="secondary" id="noMates"></p>
-        <p class="secondary" id="lineUpHelp"></p>
-        <div class="reference">
-            <p class="secondary" id="reference"></p>
-            <button type="button" id="importLap" class="small">Import lap...</button>
-        </div>
-        <div id="import" hidden>
-            <p id="importFile"></p>
-            <p class="secondary" id="importStatus" role="status"></p>
-            <ul id="importLaps" aria-label="Laps in the file"></ul>
-            <button type="button" id="importClose" class="small">Close</button>
-        </div>
-    </section>
+        <p class="secondary" id="moveHint" role="status"></p>
+    </div>
+</div>
+<main id="editor" aria-labelledby="graphsName">
+    <div id="stacks"></div>
+    <button type="button" id="addStack" class="small" disabled>New panel somewhere else</button>
+    <p class="secondary" id="noMates"></p>
+    <p class="secondary" id="lineUpHelp"></p>
+    <div id="dropLine" hidden></div>
 </main>
 <footer>
-    <label class="row">Show in VR headset <input type="checkbox" role="switch" id="vr" aria-describedby="vrLayer"></label>
-    <div class="row"><span id="vrLayer" role="status">VR support</span> <button type="button" id="vrLayerSet" class="small" disabled>Install</button></div>
+    <div class="row">
+        <p id="reference"></p>
+        <button type="button" id="importLap" class="small">Import lap...</button>
+    </div>
+    <div id="import" hidden>
+        <p id="importFile"></p>
+        <p class="secondary" id="importStatus" role="status"></p>
+        <ul id="importLaps" aria-label="Laps in the file"></ul>
+        <button type="button" id="importClose" class="small">Close</button>
+    </div>
+    <div class="row">
+        <div><label for="mine">Show on monitors</label> <span id="mineDetail" class="secondary">Off hides them in VR too</span></div>
+        <input type="checkbox" role="switch" id="mine" data-overlay="OverlaySlipAngleFrontRear" aria-describedby="mineDetail">
+    </div>
+    <div class="row">
+        <div><label for="vr">Show in VR headset</label> <span id="vrLayer" class="secondary" role="status">VR support</span></div>
+        <button type="button" id="vrLayerSet" class="small" disabled>Install</button>
+        <input type="checkbox" role="switch" id="vr" aria-describedby="vrLayer">
+    </div>
     <div class="row">
         <label for="speed">Scroll speed</label>
         <span class="speed">
@@ -175,14 +192,17 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
             <input type="number" id="speedValue" min="0.1" max="8" step="0.01" aria-label="Scroll speed, exact value">
         </span>
     </div>
-    <label class="row">Your name for teammates <input type="text" id="name" maxlength="32" placeholder="Your iRacing name" autocomplete="off" spellcheck="false"></label>
-    <div class="row last"><button type="button" id="exit">Exit Slide Guide</button> <span class="update"><span class="secondary" id="version"></span><span class="unseen" id="versionSpoken" role="status"></span> <button type="button" id="update" class="small" hidden>Update</button></span></div>
+    <div class="row"><label for="name">Your name for teammates</label> <input type="text" id="name" maxlength="32" placeholder="Your iRacing name" autocomplete="off" spellcheck="false"></div>
+    <div class="row last"><button type="button" id="exit" class="small">Exit Slide Guide</button> <span class="update"><span class="secondary" id="version"></span><span class="unseen" id="versionSpoken" role="status"></span> <button type="button" id="update" class="small" hidden>Update</button></span></div>
 </footer>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
 const app = window.chrome && window.chrome.webview;
+const MAX_PANELS = 5, MAX_STACKS = 4;  // as in Layout.h
 let state = null;
+let appState = null;  // the last one from the app; `state` is ahead of it for a moment after a drag
+let drag = null;
 
 const STATUS = {
     disconnected: ["iRacing isn't running", "Start iRacing and your overlay appears when you're on track"],
@@ -192,6 +212,52 @@ const STATUS = {
 
 const GRAPHS = [["slip", "Slip angle"], ["inputs", "Inputs"], ["throttle", "Throttle"], ["brake", "Brake"], ["steering", "Steering"],
     ["speed", "Speed"], ["g", "G-forces"], ["delta", "Lap delta"], ["yaw", "Yaw rate"]];
+
+// The same few corners in every graph, as on a real lap. Values are 0 (bottom) to 1 (top), like graphValues() in Rows.h.
+const CORNERS = [[70, 1], [150, -0.8], [205, 0.7], [320, -1], [440, 0.9]];  // position, direction and sharpness
+const bump = (x, at, before, after) => Math.exp(-(((x - at) / (x < at ? before : after)) ** 2));
+const corners = f => x => CORNERS.reduce((sum, [at, turn]) => sum + f(x, at, turn), 0);
+const clamp = v => Math.min(1, Math.max(0, v));
+const wobble = x => 0.02 * Math.sin(x / 5) + 0.015 * Math.sin(x / 2.3);
+const SAMPLE = {
+    turn: x => 0.5 + 0.38 * corners((x, at, turn) => turn * bump(x, at, 20, 24))(x),
+    front: x => 0.5 + 0.46 * corners((x, at, turn) => turn * bump(x, at - 4, 17, 22))(x) + wobble(x),
+    rear: x => 0.5 + 0.38 * corners((x, at, turn) => turn * bump(x, at + 7, 18, 20))(x) + wobble(x + 40),
+    throttle: x => clamp(1 - 1.5 * corners((x, at, turn) => Math.abs(turn) * bump(x, at - 8, 20, 17))(x)),
+    brake: x => clamp(corners((x, at, turn) => Math.abs(turn) * bump(x, at - 20, 5, 13))(x) - 0.04),
+    speed: x => clamp(0.92 - 0.6 * corners((x, at, turn) => Math.abs(turn) * bump(x, at, 17, 34))(x)),
+    forward: x => 0.55 - 0.42 * corners((x, at, turn) => Math.abs(turn) * bump(x, at - 20, 8, 13))(x) + wobble(x),
+    delta: x => 0.42 + 0.0005 * x + 0.1 * Math.sin(x / 60)
+};
+// Class (its color) and values of each line, in drawing order
+const LINES = {
+    slip: [["rear", "rear"], ["front", "front"]],
+    inputs: [["area", "brake"], ["throttle", "throttle"], ["brake", "brake"], ["steering", "turn"]],
+    throttle: [["throttle", "throttle"]],
+    brake: [["brake", "brake"]],
+    steering: [["steering", "turn"]],
+    speed: [["front", "speed"]],
+    g: [["front", "turn"], ["rear", "forward"]],
+    delta: [["front", "delta"]],
+    yaw: [["front", "rear"]]
+};
+const NO_CENTER = ["throttle", "brake", "speed"];
+
+function drawPlot(svg, graph) {
+    const line = (name, d) => {
+        const path = document.createElementNS(svg.namespaceURI, "path");
+        path.setAttribute("class", name);
+        path.setAttribute("d", d);
+        return path;
+    };
+    const paths = NO_CENTER.includes(graph) ? [] : [line("center", "M0 22H512")];
+    for (const [name, values] of LINES[graph]) {
+        let d = "";
+        for (let x = 0; x <= 512; x += 2) d += (x ? "L" : "M") + x + " " + (41 - 38 * SAMPLE[values](x)).toFixed(1);
+        paths.push(line(name, name === "area" ? d + "V41H0Z" : d));
+    }
+    svg.replaceChildren(...paths);
+}
 
 // Writing only on change keeps screen readers from repeating the status
 function setText(id, text) {
@@ -273,10 +339,14 @@ function createStack(id) {
     el.className = "stack";
     el.setAttribute("role", "group");
     // The first or last panel as of the click
-    const add = (name, text, at, index) => addButton(el, name + "-" + id, text, () => {
-        const stack = state.stacks.find(s => s.id === id);
-        return stack && { cmd: "addPanel", at, panel: stack.panels.at(index).id };
-    }).className = "small";
+    const add = (name, text, at, index) => {
+        const button = addButton(el, name + "-" + id, "+", () => {
+            const stack = state.stacks.find(s => s.id === id);
+            return stack && { cmd: "addPanel", at, panel: stack.panels.at(index).id };
+        });
+        button.className = "add";
+        button.title = text;
+    };
     add("addAbove", "Add above", "above", 0);
     el.appendChild(document.createElement("div")).className = "panels";
     add("addBelow", "Add below", "below", -1);
@@ -287,8 +357,16 @@ function createPanel(id) {
     const row = document.createElement("div");
     row.id = "panel-" + id;
     row.className = "panel";
+    const bar = row.appendChild(document.createElement("div"));
+    bar.className = "bar";
+    const plot = row.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "svg"));
+    plot.setAttribute("class", "plot");
+    plot.setAttribute("viewBox", "0 0 512 44");
+    plot.setAttribute("preserveAspectRatio", "none");
+    plot.setAttribute("aria-hidden", "true");
+    row.addEventListener("pointerdown", e => startDrag(e, row, id));
     const addSelect = kind => {
-        const select = row.appendChild(document.createElement("select"));
+        const select = bar.appendChild(document.createElement("select"));
         select.id = kind + "-" + id;
         renderOnBlur(select);
         return select;
@@ -297,13 +375,14 @@ function createPanel(id) {
     const graph = addSelect("graph");
     setOptions(graph, GRAPHS);
     const command = () => {
+        row.heldUntil = performance.now() + 900;
         const at = driver.value.indexOf(":");
         return { cmd: "setPanel", panel: id, graph: graph.value, who: driver.value.slice(0, at), name: driver.value.slice(at + 1) };
     };
     sendOnChange(driver, command);
     sendOnChange(graph, command);
 
-    const lineUp = row.appendChild(document.createElement("label"));
+    const lineUp = bar.appendChild(document.createElement("label"));
     lineUp.className = "lineup";
     const box = lineUp.appendChild(document.createElement("input"));
     box.type = "checkbox";
@@ -312,7 +391,7 @@ function createPanel(id) {
     lineUp.append("Lined up");
     sendOnChange(box, () => ({ cmd: "lineUp", panel: id, on: box.checked }));
 
-    const icons = row.appendChild(document.createElement("span"));
+    const icons = bar.appendChild(document.createElement("span"));
     icons.className = "icons";
     addButton(icons, "up-" + id, "\u2191", () => ({ cmd: "movePanel", panel: id, up: true }));
     addButton(icons, "down-" + id, "\u2193", () => ({ cmd: "movePanel", panel: id, up: false }));
@@ -342,8 +421,16 @@ function renderPanel(p, at, first, last, only, options, key) {
         driver.dataset.options = key;
         setOptions(driver, options);
     }
-    setValue(driver, driverValue(p));
-    setValue($("graph-" + p.id), p.graph);
+    // Both are sent together. A state from before a change would put the other one back, and the next change would send that.
+    if (!(performance.now() < $("panel-" + p.id).heldUntil)) {
+        setValue(driver, driverValue(p));
+        setValue($("graph-" + p.id), p.graph);
+    }
+    const plot = $("panel-" + p.id).querySelector(".plot");
+    if (plot.dataset.graph !== p.graph) {
+        plot.dataset.graph = p.graph;
+        drawPlot(plot, p.graph);
+    }
     const box = $("linedUp-" + p.id);
     box.checked = p.linedUp === true;
     box.parentNode.hidden = p.linedUp === undefined;  // only for teammates
@@ -367,6 +454,8 @@ function renderStacks(s) {
         setLabel(el.id, "Stack " + (n + 1));
         arrange(el.querySelector(".panels"), stack.panels.map(p => $("panel-" + p.id) || createPanel(p.id)));
         stack.panels.forEach((p, i) => renderPanel(p, "stack " + (n + 1) + ", panel " + (i + 1), i === 0, i === stack.panels.length - 1, panelsOf(s).length === 1, options, key));
+        setLabel("addAbove-" + stack.id, "Add above, stack " + (n + 1));
+        setLabel("addBelow-" + stack.id, "Add below, stack " + (n + 1));
         $("addAbove-" + stack.id).disabled = $("addBelow-" + stack.id).disabled = !stack.canAdd;
     });
     $("addStack").disabled = !s.canAddStack;
@@ -374,6 +463,108 @@ function renderStacks(s) {
     setText("reference", s.reference ? "Reference lap: " + s.reference : "Finish a lap and your best one appears here");
     setText("noMates", s.teamSetUp && !s.heardFromMate ? "No teammates heard from yet" : "");  // the line above says when it isn't set up
 }
+
+// ---- Dragging a panel ----
+
+// The state after the "placePanel" command, as Layout.cpp does it
+function placed(s, id, at, next) {
+    const moved = panelsOf(s).find(p => p.id === id);
+    let stacks = s.stacks.map(stack => ({ ...stack, panels: stack.panels.filter(p => p.id !== id) }));
+    if (at === "new") {
+        stacks.push({ id: Math.max(...s.stacks.map(stack => stack.id)) + 1, panels: [moved] });
+    } else {
+        const { panels } = stacks.find(stack => stack.panels.some(p => p.id === next));
+        panels.splice(panels.findIndex(p => p.id === next) + (at === "below" ? 1 : 0), 0, moved);
+    }
+    stacks = stacks.filter(stack => stack.panels.length);
+    for (const stack of stacks) stack.canAdd = stack.panels.length < MAX_PANELS;
+    return { ...s, stacks, canAddStack: stacks.length < MAX_STACKS };
+}
+
+// Where a panel dropped at this height goes, with `y` for the line. Null: it stays where it is.
+function dropTarget(id, y) {
+    const from = state.stacks.find(stack => stack.panels.some(p => p.id === id));
+    if (!from) return null;  // removed meanwhile
+    if (state.canAddStack && from.panels.length > 1 && y >= $("addStack").getBoundingClientRect().top) return { at: "new" };
+    let best = null, distance = Infinity;
+    for (const stack of state.stacks) {
+        if (stack !== from && !stack.canAdd) continue;
+        const own = stack.panels.findIndex(p => p.id === id);
+        const box = $("stack-" + stack.id).querySelector(".panels").getBoundingClientRect();
+        const height = box.height / stack.panels.length;
+        for (let i = 0; i <= stack.panels.length; i++) {
+            const edge = box.top + i * height;
+            if (Math.abs(y - edge) >= distance) continue;
+            distance = Math.abs(y - edge);
+            const stays = own >= 0 && (i === own || i === own + 1);
+            best = stays ? null : { at: i ? "below" : "above", next: stack.panels[i ? i - 1 : 0].id, y: edge };
+        }
+    }
+    return best;
+}
+
+function startDrag(e, row, id) {
+    if (drag || !state || e.button !== 0 || e.target.closest("select, button, label")) return;
+    const editor = $("editor"), box = row.getBoundingClientRect();
+    drag = {
+        id, row, pointer: e.pointerId, startY: e.clientY, y: e.clientY, scroll: editor.scrollTop, moving: false, target: null,
+        up: $("stacks").getBoundingClientRect().top - box.top, down: $("addStack").getBoundingClientRect().bottom - box.bottom
+    };
+    row.setPointerCapture(e.pointerId);
+}
+
+function moveDrag() {
+    if (!drag || !drag.moving) return;
+    const editor = $("editor"), box = editor.getBoundingClientRect(), edge = 32;
+    if (drag.y < box.top + edge) editor.scrollTop -= 6;
+    else if (drag.y > box.bottom - edge) editor.scrollTop += 6;
+    const by = drag.y - drag.startY + editor.scrollTop - drag.scroll;
+    drag.row.style.transform = "translateY(" + Math.min(drag.down, Math.max(drag.up, by)) + "px)";
+    drag.target = dropTarget(drag.id, drag.y);
+    const line = drag.target && drag.target.y !== undefined;
+    $("dropLine").hidden = !line;
+    if (line) $("dropLine").style.top = drag.target.y - box.top + editor.scrollTop + "px";
+    $("addStack").classList.toggle("target", !!drag.target && drag.target.at === "new");
+    requestAnimationFrame(moveDrag);  // keeps scrolling while the mouse is still
+}
+
+function endDrag(drop) {
+    if (!drag) return;
+    const { id, row, moving, pointer } = drag;
+    const target = drop && moving ? dropTarget(id, drag.y) : null;
+    drag = null;
+    if (row.hasPointerCapture(pointer)) row.releasePointerCapture(pointer);
+    row.style.transform = "";
+    row.classList.remove("dragged");
+    document.body.classList.remove("dragging");
+    $("dropLine").hidden = true;
+    $("addStack").classList.remove("target");
+    if (target) {
+        const { at, next } = target;
+        send(at === "new" ? { cmd: "placePanel", panel: id, at } : { cmd: "placePanel", panel: id, at, next });
+        state = placed(state, id, at, next);  // shown at once
+        if (app) setTimeout(() => { state = appState; render(); }, 1000);  // back to the app's if it didn't take it
+    }
+    render();
+}
+
+window.addEventListener("pointermove", e => {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    drag.y = e.clientY;
+    if (drag.moving || Math.abs(drag.y - drag.startY) < 5) return;
+    drag.moving = true;
+    drag.row.classList.add("dragged");
+    document.body.classList.add("dragging");
+    moveDrag();
+});
+window.addEventListener("pointerup", e => {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    drag.y = e.clientY;
+    endDrag(true);
+});
+window.addEventListener("pointercancel", () => endDrag(false));
+window.addEventListener("blur", () => endDrag(false));
+window.addEventListener("keydown", e => { if (e.key === "Escape") endDrag(false); });
 
 function importStatus(i) {
     if (i.status === "reading") return "Reading... " + i.percent + "%";
@@ -432,7 +623,8 @@ function render() {
     setText("outdated", outdatedLine(state));
     setText("move", state.moveResize ? "Done moving" : "Move & resize");
     setText("moveHint", state.moveResize ? "Drag an overlay to move it. Drag its bottom-right corner to resize it." : "");
-    renderStacks(state);
+    if (!drag) renderStacks(state);  // the panels stay put under a drag; its end catches up
+    document.body.classList.toggle("off", !state.overlays.OverlaySlipAngleFrontRear);
     renderImport(state.import);
     $("mine").checked = state.overlays.OverlaySlipAngleFrontRear;
     $("vr").checked = state.vr;
@@ -496,7 +688,7 @@ $("update").addEventListener("click", () => send({ cmd: "installUpdate" }));
 $("exit").addEventListener("click", () => send({ cmd: "exit" }));
 
 if (app) {
-    app.addEventListener("message", e => { state = e.data; render(); });
+    app.addEventListener("message", e => { state = appState = e.data; render(); });
 } else {
     // Opened in a normal browser: sample state for layout work
     state = {
