@@ -334,6 +334,7 @@ static void test_panel_command()
     CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":false}", c ) );
     CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleFrontRear" && !c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"exit\"}", c ) && c.type == PanelCommand::Exit );
+    CHECK( parsePanelCommand( "{\"cmd\":\"installUpdate\"}", c ) && c.type == PanelCommand::InstallUpdate );
     CHECK( parsePanelCommand( "{\"cmd\":\"moveResize\",\"on\":true}", c ) && c.type == PanelCommand::MoveResize && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"moveResize\",\"on\":false}", c ) && c.type == PanelCommand::MoveResize && !c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"vr\",\"on\":true}", c ) && c.type == PanelCommand::Vr && c.on );
@@ -2725,12 +2726,108 @@ static void test_update_source()
     CHECK( std::string( UPDATE_PUBLIC_KEY ).size() == 128 );
 }
 
+// A new folder in %TEMP%, without a \ at the end
+static std::wstring scratchFolder()
+{
+    wchar_t temp[MAX_PATH + 1] = {};
+    GetTempPathW( MAX_PATH, temp );
+    const std::wstring dir = std::wstring( temp ) + L"slide-guide-update-test-" + std::to_wstring( GetCurrentProcessId() );
+    CHECK( CreateDirectoryW( dir.c_str(), NULL ) );
+    return dir;
+}
+
+static void test_open_package()
+{
+    const std::wstring dir = scratchFolder(), path = dir + L"\\package";
+    UpdateInfo info;
+    info.size = 3;
+    info.sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";  // of "abc", from FIPS 180
+
+    std::string error = "x";
+    writeBytes( path, "abc" );
+    HANDLE h = openPackage( path, info, error );
+    CHECK( h != INVALID_HANDLE_VALUE && error.empty() );
+
+    // It can be read, which starting it needs, but neither changed nor replaced
+    const auto open = [&]( DWORD access )
+    {
+        const HANDLE other = CreateFileW( path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
+        if( other != INVALID_HANDLE_VALUE )
+            CloseHandle( other );
+        return other != INVALID_HANDLE_VALUE;
+    };
+    CHECK( open( GENERIC_READ | GENERIC_EXECUTE ) && !open( GENERIC_WRITE ) && !open( DELETE ) );
+    CHECK( !DeleteFileW( path.c_str() ) && !MoveFileW( path.c_str(), ( path + L"2" ).c_str() ) && !MoveFileW( dir.c_str(), ( dir + L"2" ).c_str() ) );
+    DWORD flags = 0;
+    CHECK( GetHandleInformation( h, &flags ) && !( flags & HANDLE_FLAG_INHERIT ) );
+    CloseHandle( h );
+
+    const auto rejects = [&]( const char* why )
+    {
+        std::string e;
+        const HANDLE bad = openPackage( path, info, e );
+        if( bad != INVALID_HANDLE_VALUE )
+            CloseHandle( bad );
+        if( e.find( why ) == std::string::npos )
+            printf( "expected '%s', got '%s'\n", why, e.c_str() );
+        return bad == INVALID_HANDLE_VALUE && e.find( why ) != std::string::npos;
+    };
+    for( const char* bad : { "abd", "ab", "abcd", "" } )
+    {
+        writeBytes( path, bad );
+        CHECK( rejects( "damaged" ) );
+    }
+    writeBytes( path, "abc" );
+    info.size = 4;
+    CHECK( rejects( "damaged" ) );
+    info.size = 3;
+    info.sha256.clear();
+    CHECK( rejects( "damaged" ) );
+    info.sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    // Somebody still writes to it
+    h = CreateFileW( path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
+    CHECK( h != INVALID_HANDLE_VALUE && rejects( "could not start (error 32)" ) );
+    CloseHandle( h );
+    CHECK( DeleteFileW( path.c_str() ) && rejects( "antivirus" ) );  // as if it had been removed
+
+    // More than one piece
+    const std::string large( 200000, 'a' );
+    uint8_t hash[32];
+    CHECK( BCRYPT_SUCCESS( BCryptHash( BCRYPT_SHA256_ALG_HANDLE, NULL, 0, (PUCHAR)large.data(), (ULONG)large.size(), hash, sizeof(hash) ) ) );
+    info.size = large.size();
+    info.sha256.clear();
+    for( const uint8_t b : hash )
+    {
+        char two[3];
+        sprintf( two, "%02x", b );
+        info.sha256 += two;
+    }
+    writeBytes( path, large );
+    h = openPackage( path, info, error );
+    CHECK( h != INVALID_HANDLE_VALUE && error.empty() );
+    CloseHandle( h );
+    writeBytes( path, large.substr( 1 ) + "b" );
+    CHECK( rejects( "damaged" ) );
+    CHECK( DeleteFileW( path.c_str() ) && RemoveDirectoryW( dir.c_str() ) );
+}
+
 static void test_update_state()
 {
-    Updater off;
+    // A start deletes an earlier package, also when it doesn't check
+    const std::wstring dir = scratchFolder(), package = dir + L"\\SlideGuideOverlaysSetup.exe";
+    writeBytes( package, "old" );
+    CHECK( exists( package ) );
+    Updater off( dir );
     off.start( UpdateSource() );
+    CHECK( !exists( package ) && !exists( dir ) );
     off.tick();
     CHECK( off.state().status == "none" && off.state().version.empty() );
+    CHECK( !off.install() && !off.startPackage( false ) && off.state().status == "none" );  // nothing to install
+
+    // Not beside config.json, whose folder is watched
+    const std::wstring folder = updateFolder(), end = L"\\SlideGuideOverlays\\update";
+    CHECK( folder.size() > end.size() && folder.substr( folder.size() - end.size() ) == end && folder.find( L"\\Local\\" ) != std::wstring::npos );
 
     PanelState s;
     s.version = "2026.12.27";
@@ -2744,6 +2841,10 @@ static void test_update_state()
     s.update.version = "2026.12.28";
     CHECK( picojson::parse( v, panelStateJson( s ) ).empty() );
     CHECK( v.get( "update" ).get( "status" ).get<std::string>() == "available" && v.get( "update" ).get( "version" ).get<std::string>() == "2026.12.28" );
+    s.update.percent = 45;
+    s.update.error = "it's \"damaged\"";
+    CHECK( picojson::parse( v, panelStateJson( s ) ).empty() );
+    CHECK( v.get( "update" ).get( "percent" ).get<double>() == 45 && v.get( "update" ).get( "error" ).get<std::string>() == s.update.error );
 }
 
 int wmain( int argc, wchar_t** argv )
@@ -2824,6 +2925,7 @@ int wmain( int argc, wchar_t** argv )
     test_versions();
     test_signed_update();
     test_update_source();
+    test_open_package();
     test_update_state();
     if( g_failures == beforeUpdate )
         printf( "suite update: ok\n" );

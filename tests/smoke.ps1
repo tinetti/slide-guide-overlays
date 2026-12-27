@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import', 'update')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import', 'update', 'updateinstall')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -635,7 +635,7 @@ public sealed class FakeRelay : IDisposable
     }
 }
 
-// The releases page: answers one address with a signed manifest, everything else with 404
+// The releases page: answers one address with a signed manifest, one with a package if there is one, everything else with 404
 public sealed class FakeUpdateServer : IDisposable
 {
     public readonly int Port;
@@ -643,7 +643,10 @@ public sealed class FakeUpdateServer : IDisposable
     readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
     readonly ECDsaCng key = new ECDsaCng(256);
     readonly object gate = new object();
-    string body = "";
+    public readonly ManualResetEvent Go = new ManualResetEvent(true);  // while it isn't set, a package stops after the first half
+    string body = "", packagePath = "";
+    byte[] package;  // null: there is none
+    int packageLength;
     int requests = 0;
     string userAgent = "";
 
@@ -663,7 +666,23 @@ public sealed class FakeUpdateServer : IDisposable
 
     public void Offer(string version, bool goodSignature)
     {
-        string json = "{\"version\":\"" + version + "\",\"size\":1234567,\"sha256\":\"" + new string('a', 64) + "\"}";
+        Sign(version, 1234567, new string('a', 64), goodSignature);
+    }
+
+    // With a package, which is sent as it is until Send()
+    public void Offer(string version, byte[] content)
+    {
+        using (var sha = SHA256.Create()) Sign(version, content.Length, Hex(sha.ComputeHash(content), 0), true);
+        lock (gate) packagePath = "/releases/download/v" + version + "/SlideGuideOverlaysSetup.exe";
+        Send(content, content.Length);
+    }
+
+    // From now on this is sent instead of the signed package. length: the size that the server announces
+    public void Send(byte[] content, int length) { lock (gate) { package = content; packageLength = length; } }
+
+    void Sign(string version, int size, string sha256, bool goodSignature)
+    {
+        string json = "{\"version\":\"" + version + "\",\"size\":" + size + ",\"sha256\":\"" + sha256 + "\"}";
         string signature = Hex(key.SignData(Encoding.ASCII.GetBytes(json)), 0);  // r, s
         if (!goodSignature) json = json.Replace("1234567", "1234568");
         lock (gate) body = signature + "\n" + json;
@@ -682,13 +701,33 @@ public sealed class FakeUpdateServer : IDisposable
                     client.ReceiveTimeout = client.SendTimeout = 5000;
                     var stream = client.GetStream();
                     var reader = new StreamReader(stream, Encoding.ASCII);
-                    string request = reader.ReadLine(), line, agent = "", answer;
+                    string request = reader.ReadLine(), line, agent = "";
                     while (!string.IsNullOrEmpty(line = reader.ReadLine()))
                         if (line.StartsWith("User-Agent: ", StringComparison.OrdinalIgnoreCase)) agent = line.Substring(12);
-                    bool found = request == "GET /releases/latest/download/update.signed HTTP/1.1";
-                    lock (gate) { requests++; userAgent = agent; answer = found ? body : ""; }
-                    byte[] reply = Encoding.ASCII.GetBytes("HTTP/1.1 " + (found ? "200 OK" : "404 Not Found") + "\r\nContent-Length: " + answer.Length + "\r\nConnection: close\r\n\r\n" + answer);
-                    stream.Write(reply, 0, reply.Length);
+                    byte[] answer = null;
+                    int length = 0, first = 0;
+                    lock (gate)
+                    {
+                        requests++;
+                        userAgent = agent;
+                        if (request == "GET /releases/latest/download/update.signed HTTP/1.1")
+                        {
+                            answer = Encoding.ASCII.GetBytes(body);
+                            length = first = answer.Length;
+                        }
+                        else if (package != null && request == "GET " + packagePath + " HTTP/1.1")
+                        {
+                            answer = package;
+                            length = packageLength;
+                            first = answer.Length / 2;
+                        }
+                    }
+                    byte[] head = Encoding.ASCII.GetBytes("HTTP/1.1 " + (answer != null ? "200 OK" : "404 Not Found") + "\r\nContent-Length: " + length + "\r\nConnection: close\r\n\r\n");
+                    stream.Write(head, 0, head.Length);
+                    if (answer == null) continue;
+                    stream.Write(answer, 0, first);
+                    if (first < answer.Length) Go.WaitOne(8000);  // less than the app's timeout
+                    stream.Write(answer, first, answer.Length - first);
                 }
             }
             catch (IOException) { }  // that client is gone
@@ -2271,6 +2310,124 @@ function Test-Update {
     finally { $server.Dispose() }
 }
 
+# The setup itself isn't run: a small program takes the package's place
+function Test-UpdateInstall {
+    $marker  = Join-Path $RunDir 'started.txt'
+    $folder  = Join-Path $env:LOCALAPPDATA 'SlideGuideOverlays\update'  # the real one: the app has no setting for it
+    $package = Join-Path $folder 'SlideGuideOverlaysSetup.exe'
+    $program = Join-Path $RunDir 'package.exe'
+    Add-Type -OutputAssembly $program -OutputType WindowsApplication -TypeDefinition @"
+public static class Package
+{
+    public static void Main() { System.IO.File.WriteAllText(@"$marker", System.Environment.GetEnvironmentVariable("SLIDE_GUIDE_UPDATE") ?? "not set"); }
+}
+"@
+    $good = New-Object byte[] (1MB)  # zeros after a program's end do no harm
+    $bytes = [IO.File]::ReadAllBytes($program)
+    [Array]::Copy($bytes, $good, $bytes.Length)
+    $changed = [byte[]]$good.Clone()
+    $changed[$changed.Length - 1] = 1
+    $short = New-Object byte[] ($good.Length - 1)
+    [Array]::Copy($good, $short, $short.Length)
+    $long = New-Object byte[] ($good.Length + 1)
+    $good.CopyTo($long, 0)
+
+    function Get-UpdateLog { return @(Get-Content $AppLog | Where-Object { $_ -like 'update: *' }) }
+    # Clicks Update, which fails with this text, and can be clicked again after it
+    function Assert-Fails([string]$what, [string]$text, [string]$logged) {
+        $lines = (Get-UpdateLog).Count
+        Click-Control 'update'
+        Wait-Until { (Get-UpdateLog).Count -eq $lines + 2 } 12 "$what`: the download starts and ends"
+        $last = (Get-UpdateLog)[-1]
+        Assert ($last -cmatch "^update: $([regex]::Escape($text))$logged`$") "the log says why ($last)"
+        Wait-Text 'version' "Version 2026.12.27 - $text" 3
+        Wait-Until { (Test-Disabled 'update') -eq $false } 3 'Update can be clicked again'
+        Assert (-not $p.HasExited -and -not (Test-Path $marker)) 'the app is still running and nothing was started'
+    }
+
+    $server = New-Object FakeUpdateServer
+    $sim = $null
+    try {
+        $vars = @{
+            SLIDE_GUIDE_TEST_VERSION = '2026.12.27'
+            SLIDE_GUIDE_TEST_UPDATE_URL = "http://127.0.0.1:$($server.Port)/releases"
+            SLIDE_GUIDE_TEST_UPDATE_KEY = $server.PublicKey
+        }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $offered = 'Version 2026.12.27 - 2026.12.28 is available'
+        $close = "$offered, close iRacing to update"
+
+        Write-Config "{`"General`":{$LapsSetting}}"
+        $server.Offer('2026.12.28', $good)
+        $p = Start-App $vars
+        Wait-Page
+        Wait-UpdateLog '^update: 2026\.12\.28 is available$'
+        Wait-Text 'version' $offered 3
+        $script:flip = [bool]$ForceFail
+        Assert ((Invoke-Page "(() => { const b = document.getElementById('update'); return b.hidden || b.disabled; })()") -eq $false) 'there is an Update button'
+
+        # iRacing starts during the download. Only one session for each start of the app, which keeps its memory open.
+        [void]$server.Go.Reset()
+        Click-Control 'update'
+        Wait-Text 'version' 'Version 2026.12.27 - downloading 2026.12.28... 50%' 5
+        Assert (Test-Disabled 'update') 'Update is disabled during the download'
+        [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'installUpdate' })")
+        Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an update command: there is nothing to install, or it is being downloaded' -Quiet } 3 'a second command is ignored'
+        $sim = New-Object FakeSim
+        Wait-Text 'status' 'On track' 5
+        [void]$server.Go.Set()
+        Wait-Text 'version' $close 5
+        Assert (Test-Disabled 'update') 'Update is disabled while iRacing runs'
+        [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'installUpdate' })")
+        Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an update command: iRacing is running' -Quiet } 3 'the command is ignored then'
+        $sim.Dispose()
+        Wait-Text 'version' $offered 5
+        Assert ((Test-Disabled 'update') -eq $false) 'and enabled again after it'
+        Assert (-not $p.HasExited -and -not (Test-Path $marker)) 'the finished download was not started'
+        Assert ($server.Requests -eq 2) "and nothing else was downloaded ($($server.Requests))"
+
+        $server.Send($null, 0)
+        Assert-Fails 'no such file' 'the download failed' ': the server answered 404'
+        $server.Send($changed, $changed.Length)
+        Assert-Fails 'one byte changed' 'the download was damaged' ''
+        $server.Send($short, $short.Length)
+        Assert-Fails 'one byte missing' 'the download was damaged' ''
+        $server.Send($short, $good.Length)
+        Assert-Fails 'cut off' 'the download was damaged' ''  # WinHTTP doesn't say that less came than announced
+        $server.Send($long, $long.Length)
+        Assert-Fails 'one byte more' 'the download was damaged' ': it is longer than signed'
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+
+        $server.Send($good, $good.Length)
+        Click-Control 'update'
+        Assert ($p.WaitForExit(10000)) 'with a good package the app exits'
+        Assert ($p.ExitCode -eq 0) 'the exit code is 0'
+        Wait-Until { (Test-Path $marker) -and [IO.File]::ReadAllText($marker) -ceq '1' } 5 'and the package was started with SLIDE_GUIDE_UPDATE=1'
+        Assert ((Get-UpdateLog)[-1] -ceq 'update: installing 2026.12.28') 'the log says so'
+        Remove-Item $marker
+        Wait-Until { -not (Get-Process -Name 'SlideGuideOverlaysSetup' -ErrorAction SilentlyContinue) } 5 'the package has ended'
+        Assert (Test-Path $package) 'its file is still there'
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+
+        # Signed, but not a program
+        $server.Offer('2026.12.28', [Text.Encoding]::ASCII.GetBytes('not a program'))
+        $p = Start-App $vars
+        Wait-Page
+        Wait-UpdateLog '^update: 2026\.12\.28 is available$'
+        Assert (-not (Test-Path $folder)) 'the next start deletes the package'
+        Wait-Text 'version' $offered 3
+        foreach ($round in 1, 2) { Assert-Fails 'not a program' 'the update could not start (error 216)' ': can''t start the package \(error 216\)' }
+        Exit-App $p
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+    }
+    finally {
+        if ($sim) { $sim.Dispose() }
+        $server.Dispose()
+        Remove-Item $package -Force -ErrorAction SilentlyContinue
+        try { [IO.Directory]::Delete($folder) } catch { }  # only if it is empty
+    }
+}
+
 # ---- Run ---------------------------------------------------------------------------------------
 
 $result = 'FAIL'
@@ -2296,6 +2453,7 @@ try {
         'vrstacks' { Test-VrStacks }
         'import' { Test-Import }
         'update' { Test-Update }
+        'updateinstall' { Test-UpdateInstall }
     }
     $result = 'PASS'
 }

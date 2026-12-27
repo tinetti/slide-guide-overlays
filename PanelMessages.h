@@ -15,7 +15,7 @@ static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, LineUp, UseLap, ImportLap, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, RemovePanel, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, LineUp, UseLap, ImportLap, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, RemovePanel, InstallUpdate, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Vr, LineUp. VrLayer: install, else remove. MovePanel: up, else down
     float       speed = 0;  // ScrollSpeed: within the limits above
@@ -47,8 +47,10 @@ struct PanelImport
 // Whether there is a newer version (Update.h)
 struct PanelUpdate
 {
-    std::string status = "none";    // or "available"
+    std::string status = "none";    // or "available", "downloading", "failed": installing it didn't work and can be tried again
     std::string version;            // the newer one
+    int         percent = 0;        // while downloading
+    std::string error;              // why it failed, for the user
 };
 
 struct PanelState
@@ -91,6 +93,7 @@ struct PanelState
 //   {"cmd":"useImported","import":1,"lap":0}      PanelImport::id, position in its laps
 //   {"cmd":"closeImport"}
 //   {"cmd":"vrLayer","install":true}
+//   {"cmd":"installUpdate"}
 //   {"cmd":"exit"}
 bool        parsePanelCommand( const std::string& json, PanelCommand& out );
 

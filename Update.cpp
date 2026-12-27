@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <bcrypt.h>
+#include <shlobj.h>
 #include <stdio.h>
 #include <string.h>
 #include <winhttp.h>
@@ -7,6 +8,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 #include "Update.h"
 #include "picojson.h"
 
@@ -14,7 +16,8 @@ const char* const UPDATE_PUBLIC_KEY =
     "0000000000000000000000000000000000000000000000000000000000000000"
     "0000000000000000000000000000000000000000000000000000000000000000";
 
-static const char* const RELEASES_URL = "https://github.com/tinetti/slide-guide-overlays/releases";
+static const char* const    RELEASES_URL = "https://github.com/tinetti/slide-guide-overlays/releases";
+static const wchar_t* const PACKAGE_FILE = L"\\SlideGuideOverlaysSetup.exe";
 
 // ---------------------------------------------------------------------------------------------
 // Pure code
@@ -73,6 +76,15 @@ static bool unhex( const std::string& hex, uint8_t* out, size_t n )
         out[i] = (uint8_t)( high << 4 | low );
     }
     return true;
+}
+
+static std::string sha256Hex( const uint8_t hash[32] )
+{
+    std::string hex;
+    for( size_t i = 0; i < 32; ++i )
+        for( const int digit : { hash[i] >> 4, hash[i] & 15 } )
+            hex += "0123456789abcdef"[digit];
+    return hex;
 }
 
 // ECDSA P-256 over the SHA-256 of the body. key: X then Y. signature: r then s.
@@ -140,9 +152,7 @@ bool parseSignedUpdate( const std::string& text, const std::string& publicKeyHex
     uint8_t hash[32];
     if( !sha256.is<std::string>() || !unhex( sha256.get<std::string>(), hash, sizeof(hash) ) )
         return fail( "the checksum isn't valid" );
-    for( const uint8_t b : hash )
-        for( const int digit : { b >> 4, b & 15 } )
-            info.sha256 += "0123456789abcdef"[digit];
+    info.sha256 = sha256Hex( hash );
 
     out = info;
     error.clear();
@@ -178,19 +188,43 @@ UpdateSource updateSource( const std::string& appVersion, const std::string& bui
 }
 
 // ---------------------------------------------------------------------------------------------
-// The check
+// Threads
 // ---------------------------------------------------------------------------------------------
 
 struct Updater::Job
 {
     std::string       url;
+    std::wstring      path;             // of the package
+    UpdateInfo        info;
     std::atomic<bool> done{ false };
-    std::string       text, error;      // the thread's until `done`
+    std::atomic<int>  percent{ 0 };
+    // The thread's until `done`
+    std::string       text, error;      // error: for the log
+    std::string       message;          // why the package can't be installed, for the user
+    HANDLE            package = INVALID_HANDLE_VALUE;   // openPackage()
+
+    ~Job() { if( package != INVALID_HANDLE_VALUE ) CloseHandle( package ); }
 };
 
-// Any thread. Fails on more than `limit` bytes. http is for tests: only an overridden address can have it, and
-// WinHTTP doesn't follow a redirect from https to http.
-static bool download( const std::string& url, size_t limit, std::string& out, std::string& error )
+static const char* const DOWNLOAD_FAILED = "the download failed";
+static const char* const DAMAGED         = "the download was damaged";
+
+static std::string withCode( const std::string& what, DWORD code )
+{
+    return what + " (error " + std::to_string( code ) + ")";
+}
+
+// For the user: why Windows didn't open or start the package
+static std::string startError( DWORD code )
+{
+    if( code == ERROR_VIRUS_INFECTED || code == ERROR_VIRUS_DELETED || code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND )
+        return "Windows blocked the update, check your antivirus software";
+    return withCode( "the update could not start", code );
+}
+
+// Any thread. Passes the answer on in pieces to `sink`, which returns false to stop, with `error` set. http is for
+// tests: only an overridden address can have it, and WinHTTP doesn't follow a redirect from https to http.
+static bool download( const std::string& url, const std::function<bool(const char*, DWORD)>& sink, std::string& error )
 {
     struct Handle
     {
@@ -200,7 +234,7 @@ static bool download( const std::string& url, size_t limit, std::string& out, st
     const auto fail = [&]( const char* what )
     {
         const DWORD code = GetLastError();  // before anything else can change it
-        error = std::string( what ) + " (error " + std::to_string( code ) + ")";
+        error = withCode( what, code );
         return false;
     };
 
@@ -231,30 +265,127 @@ static bool download( const std::string& url, size_t limit, std::string& out, st
         return false;
     }
 
-    std::string text( limit + 1, '\0' );  // one more, to notice a longer one
-    size_t have = 0;
-    while( have < text.size() )
+    std::vector<char> piece( 65536 );
+    while( true )
     {
         DWORD n = 0;
-        if( !WinHttpReadData( request.h, &text[have], (DWORD)( text.size() - have ), &n ) )
+        if( !WinHttpReadData( request.h, piece.data(), (DWORD)piece.size(), &n ) )
             return fail( "can't read the answer" );
         if( n == 0 )
-            break;
-        have += n;
+            return true;
+        if( !sink( piece.data(), n ) )
+            return false;
     }
-    if( have > limit )
+}
+
+static bool downloadText( const std::string& url, size_t limit, std::string& out, std::string& error )
+{
+    return download( url, [&]( const char* data, DWORD n )
     {
-        error = "the answer is too long";
+        if( out.size() + n > limit )
+        {
+            error = "the answer is too long";
+            return false;
+        }
+        out.append( data, n );
+        return true;
+    }, error );
+}
+
+static bool downloadFile( const std::string& url, const std::wstring& path, uint64_t size, std::atomic<int>& percent, std::string& message, std::string& error )
+{
+    message = DOWNLOAD_FAILED;
+    const std::wstring folder = path.substr( 0, path.find_last_of( L'\\' ) );
+    CreateDirectoryW( folder.substr( 0, folder.find_last_of( L'\\' ) ).c_str(), NULL );  // these fail if they are there
+    CreateDirectoryW( folder.c_str(), NULL );
+    const HANDLE file = CreateFileW( path.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+    if( file == INVALID_HANDLE_VALUE )
+    {
+        error = withCode( "can't create the file", GetLastError() );
         return false;
     }
-    text.resize( have );
-    out = text;
-    return true;
+    uint64_t have = 0;
+    const bool ok = download( url, [&]( const char* data, DWORD n )
+    {
+        have += n;
+        if( have > size )
+        {
+            message = DAMAGED;
+            error = "it is longer than signed";
+            return false;
+        }
+        DWORD written = 0;
+        if( !WriteFile( file, data, n, &written, NULL ) || written != n )
+        {
+            error = withCode( "can't write the file", GetLastError() );
+            return false;
+        }
+        percent = (int)( have * 100 / size );
+        return true;
+    }, error );
+    CloseHandle( file );  // openPackage() lets nobody have it open for writing
+    return ok;
+}
+
+// The SHA-256 of an open file from where it is, or "" if it can't be read
+static std::string hashFile( HANDLE file )
+{
+    BCRYPT_HASH_HANDLE h = NULL;
+    if( !BCRYPT_SUCCESS( BCryptCreateHash( BCRYPT_SHA256_ALG_HANDLE, &h, NULL, 0, NULL, 0, 0 ) ) )
+        return std::string();
+    std::vector<uint8_t> piece( 65536 );
+    uint8_t hash[32];
+    DWORD n = 0;
+    bool ok = true;
+    do
+        ok = ReadFile( file, piece.data(), (DWORD)piece.size(), &n, NULL ) && BCRYPT_SUCCESS( BCryptHashData( h, piece.data(), n, 0 ) );
+    while( ok && n > 0 );
+    ok = ok && BCRYPT_SUCCESS( BCryptFinishHash( h, hash, sizeof(hash), 0 ) );
+    BCryptDestroyHash( h );
+    return ok ? sha256Hex( hash ) : std::string();
+}
+
+HANDLE openPackage( const std::wstring& path, const UpdateInfo& info, std::string& error )
+{
+    const HANDLE file = CreateFileW( path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
+    if( file == INVALID_HANDLE_VALUE )
+    {
+        error = startError( GetLastError() );
+        return file;
+    }
+    LARGE_INTEGER size = {};
+    if( !GetFileSizeEx( file, &size ) || (uint64_t)size.QuadPart != info.size || hashFile( file ) != info.sha256 )
+    {
+        CloseHandle( file );
+        error = DAMAGED;
+        return INVALID_HANDLE_VALUE;
+    }
+    error.clear();
+    return file;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Main thread
+// ---------------------------------------------------------------------------------------------
+
+std::wstring updateFolder()
+{
+    std::wstring dir;
+    PWSTR local = NULL;
+    if( SUCCEEDED( SHGetKnownFolderPath( FOLDERID_LocalAppData, 0, NULL, &local ) ) )
+        dir = std::wstring( local ) + L"\\SlideGuideOverlays\\update";
+    CoTaskMemFree( local );
+    return dir;
 }
 
 void Updater::start( const UpdateSource& source )
 {
     m_source = source;
+    if( !m_folder.empty() )
+    {
+        DeleteFileW( ( m_folder + PACKAGE_FILE ).c_str() );  // fails while it still runs: then the next start does it
+        RemoveDirectoryW( m_folder.c_str() );                // nothing else is ever put there
+    }
     if( !source.enabled )
     {
         printf( "update: not checking: %s\n", source.why.c_str() );
@@ -265,14 +396,23 @@ void Updater::start( const UpdateSource& source )
     // Detached: a dead proxy or server must not keep the app from exiting
     std::thread( []( std::shared_ptr<Job> job )
     {
-        download( job->url, MAX_SIGNED_UPDATE, job->text, job->error );
+        downloadText( job->url, MAX_SIGNED_UPDATE, job->text, job->error );
         job->done = true;
     }, m_job ).detach();
 }
 
 void Updater::tick()
 {
-    if( !m_job || !m_job->done )
+    if( !m_job )
+        return;
+    if( m_state.status == "downloading" )
+    {
+        m_state.percent = m_job->percent;
+        if( m_job->done && m_job->package == INVALID_HANDLE_VALUE )
+            fail( m_job->message, m_job->error );
+        return;  // startPackage() does the rest
+    }
+    if( !m_job->done )
         return;
     const std::shared_ptr<Job> job = std::move( m_job );
     m_job.reset();
@@ -289,7 +429,75 @@ void Updater::tick()
         printf( "update: up to date\n" );
         return;
     }
+    m_info = info;
     m_state.status = "available";
     m_state.version = info.version;
     printf( "update: %s is available\n", info.version.c_str() );
+}
+
+bool Updater::install()
+{
+    if( m_state.status != "available" && m_state.status != "failed" )
+        return false;
+    m_state.status = "downloading";
+    m_state.percent = 0;
+    m_state.error.clear();
+    printf( "update: downloading %s\n", m_info.version.c_str() );
+    if( m_folder.empty() )
+    {
+        fail( DOWNLOAD_FAILED, "there is no folder for it" );
+        return true;
+    }
+
+    m_job = std::make_shared<Job>();
+    m_job->url = m_source.baseUrl + "/download/v" + m_info.version + "/SlideGuideOverlaysSetup.exe";
+    m_job->path = m_folder + PACKAGE_FILE;
+    m_job->info = m_info;
+    std::thread( []( std::shared_ptr<Job> job )  // detached, like the check
+    {
+        if( downloadFile( job->url, job->path, job->info.size, job->percent, job->message, job->error ) )
+            job->package = openPackage( job->path, job->info, job->message );
+        job->done = true;
+    }, m_job ).detach();
+    return true;
+}
+
+bool Updater::startPackage( bool simRunning )
+{
+    if( m_state.status != "downloading" || !m_job || !m_job->done )
+        return false;
+    const std::shared_ptr<Job> job = std::move( m_job );  // closes the package at the end, after the process has it
+    m_job.reset();
+    if( simRunning )
+    {
+        m_state.status = "available";
+        printf( "update: not installed, because iRacing was started\n" );
+        return false;
+    }
+
+    // The package passes no arguments on to setup.ps1, but its processes inherit this
+    std::wstring cmd = L"\"" + job->path + L"\"";
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi = {};
+    SetEnvironmentVariableW( L"SLIDE_GUIDE_UPDATE", L"1" );
+    const BOOL started = CreateProcessW( job->path.c_str(), &cmd[0], NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi );
+    const DWORD code = GetLastError();
+    SetEnvironmentVariableW( L"SLIDE_GUIDE_UPDATE", NULL );
+    if( !started )
+    {
+        fail( startError( code ), withCode( "can't start the package", code ) );
+        return false;
+    }
+    CloseHandle( pi.hThread );
+    CloseHandle( pi.hProcess );
+    printf( "update: installing %s\n", m_info.version.c_str() );
+    return true;
+}
+
+void Updater::fail( const std::string& error, const std::string& detail )
+{
+    m_state.status = "failed";
+    m_state.error = error;
+    printf( "update: %s%s%s\n", error.c_str(), detail.empty() ? "" : ": ", detail.c_str() );
+    m_job.reset();  // last: the texts can be the job's
 }

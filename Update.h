@@ -1,12 +1,13 @@
 #pragma once
 
-// Finding out whether there is a newer version: a small signed file of the latest GitHub release names it.
-// Everything but Updater is pure code. Main thread only.
+// Finding out whether there is a newer version, and installing it: a small signed file of the latest GitHub release
+// names it. The first half is pure code. Main thread only, except openPackage().
 
 #include <stdint.h>
 #include <functional>
 #include <memory>
 #include <string>
+#include <windows.h>
 #include "PanelMessages.h"
 
 // "year.month.day" or "year.month.day.n" with n from 1 to 999, no leading zeros. out[3] is 0 without an n.
@@ -32,17 +33,37 @@ struct UpdateSource { bool enabled = false; std::string version, baseUrl, public
 // SLIDE_GUIDE_TEST_UPDATE_KEY count only when the version is "dev" and all three are set.
 UpdateSource updateSource( const std::string& appVersion, const std::string& builtInKey, const std::function<std::string(const char*)>& env );
 
-// Checks once, on a thread of its own, and holds what the Slide Guide window shows about it
+// Opens a downloaded package if it is the signed one, else returns INVALID_HANDLE_VALUE and, for the user, why. While
+// the handle is open nobody can change, replace or delete the file, so what was checked is what runs. Any thread.
+HANDLE openPackage( const std::wstring& path, const UpdateInfo& info, std::string& error );
+
+// Where packages are downloaded to. Not the settings folder: every write there reloads the config. Empty if unknown.
+std::wstring updateFolder();
+
+// Checks once and downloads on request, each on a thread of its own, and holds what the Slide Guide window shows about it
 class Updater
 {
 public:
-    void start( const UpdateSource& source );   // returns at once
+    explicit Updater( const std::wstring& folder ) : m_folder( folder ) {}
+
+    void start( const UpdateSource& source );   // returns at once. Also deletes the package downloaded before
     void tick();                                // every frame
+
+    // Starts the download. False if there is nothing to install, or it is already busy.
+    bool install();
+    // Every frame after tick(). Once the checked package is ready: starts it, unless iRacing runs. True if the app
+    // should exit now, so that its files can be replaced.
+    bool startPackage( bool simRunning );
+
     const PanelUpdate& state() const { return m_state; }
 
 private:
     struct Job;
-    std::shared_ptr<Job> m_job;     // while checking; shared with the thread
+    void fail( const std::string& error, const std::string& detail );
+
+    const std::wstring   m_folder;
+    std::shared_ptr<Job> m_job;     // while checking or downloading; shared with the thread
     UpdateSource         m_source;
+    UpdateInfo           m_info;    // the newer version, if there is one
     PanelUpdate          m_state;
 };

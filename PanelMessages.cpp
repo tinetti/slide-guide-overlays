@@ -178,6 +178,10 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
     {
         c.type = cmd == "importLap" ? PanelCommand::ImportLap : PanelCommand::CloseImport;
     }
+    else if( cmd == "installUpdate" )
+    {
+        c.type = PanelCommand::InstallUpdate;
+    }
     else if( cmd == "useImported" )
     {
         c.type = PanelCommand::UseImported;
@@ -345,6 +349,8 @@ std::string panelStateJson( const PanelState& s )
     picojson::object update;
     update["status"] = picojson::value( s.update.status );
     update["version"] = picojson::value( s.update.version );
+    update["percent"] = picojson::value( (double)s.update.percent );
+    update["error"] = picojson::value( s.update.error );
 
     picojson::object o;
     o["iracing"] = picojson::value( s.iracing );

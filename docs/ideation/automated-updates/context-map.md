@@ -1,20 +1,107 @@
 # Context Map: automated-updates
 
-**Phase**: 1
+**Phase**: 2
 **Gates**: 5/5 ready
 **Verdict**: GO
 
-Read-only scout. Nothing was built or run, and the Sim PC was not contacted. Points marked (unverified) come from general knowledge of the tool or API, not from this repo.
+Phase 1 was 5/5, GO, and is implemented (commits f22b57f, 1a5b33d). Main was merged since (1ff54f6), which changed `setup.ps1`: it now asks for the team key, and the package is the same for everyone.
+
+Read-only scouts. Nothing was built or run, and the Sim PC was not contacted. Points marked (unverified) come from general knowledge of the tool or API, not from this repo. Line numbers in the Phase 2 sections are current; those in the Phase 1 sections are from before phase 1 was built.
 
 ## Gates
 
 | Gate                 | Status | Evidence |
 | -------------------- | ------ | -------- |
-| Scope clarity        | ready  | The spec names 6 new and 17 modified files. All the modified ones exist and were read in the relevant places; insertion points are listed below. |
-| Pattern familiarity  | ready  | `LapImport.h/.cpp`, `hmacSha256()` (`TeamTelemetry.cpp:20-37`), `test_hmac_vector()` (`tests/telemetry_tests.cpp:69`), `FakeRelay` (`tests/smoke.ps1:564`), `panel_setState()` (`ControlPanel.cpp:687`) were read. |
-| Dependency awareness | ready  | Consumers of every changed interface were searched with `rg`; see Dependencies. No existing code uses WinHTTP, `VERSIONINFO` or `AppVersion`. |
-| Edge case coverage   | ready  | The spec lists the bad inputs; more are listed under Edge cases. |
-| Test strategy        | ready  | `tests/sim-pc.sh build`, `unit`, `installer`, `smoke update`, `smoke window`, `smoke status`, `smoke settings`. Smoke needs John logged in at the Sim PC's desktop, with iRacing and the app closed (`tests/sim-pc.ps1:17-28`). |
+| Scope clarity        | ready  | Phase 2 names 13 modified files and no new ones. All exist, and the places to change are listed under "Phase 2: where each change goes". (Phase 1: ready) |
+| Pattern familiarity  | ready  | `Update.h/.cpp`, `LapImport.cpp:6-63`, `VrLayerSetup.cpp:54-94`, `installer/setup.ps1`, `Test-TeamKey` (`tests/sim-pc.ps1:76`), `FakeUpdateServer` (`tests/smoke.ps1:639`) and `Test-Update` (`tests/smoke.ps1:2203`) were read. (Phase 1: ready) |
+| Dependency awareness | ready  | Consumers of `Updater`, `PanelUpdate`, `PanelCommand`, `setup.ps1` and its `$Files` were searched; see "Phase 2: dependencies". (Phase 1: ready) |
+| Edge case coverage   | ready  | The spec lists failures for the download, the start and the file replacement; more are under "Phase 2: edge cases". (Phase 1: ready) |
+| Test strategy        | ready  | `tests/sim-pc.sh build`, `unit` (needs `suite update: ok`), `installer`, `smoke update`, `smoke updateinstall`, `smoke window`, `smoke settings`. Smoke needs John logged in at the Sim PC, with iRacing and the app closed. (Phase 1: ready) |
+
+## Phase 2: key patterns
+
+- `Update.cpp:184-295` - What phase 1 left. `Updater::Job` has `url`, atomic `done`, `text`, `error`. `start()` returns early if the source isn't enabled. `tick()` moves the job out once done and parses it. **The `UpdateInfo` in `tick()` is a local variable and is lost**: keep it as a member, because `install()` needs version, size and sha256.
+- `Update.cpp:193-253` - `download()` reads into a `std::string` of `limit + 1` bytes. The package can be 100 MB, so give it a sink or write to a file in chunks, and share the connection code. It already has 10 s timeouts for each step, a check for status 200 and the GetLastError-first `fail()`.
+- `Update.cpp:79-95` - One-shot `BCryptHash` with `BCRYPT_SHA256_ALG_HANDLE`. For a file use `BCryptCreateHash`, `BCryptHashData`, `BCryptFinishHash` with the same pseudo handle; destroy the hash on every path as in `TeamTelemetry.cpp:20-37`.
+- `LapImport.cpp:6-63` - Thread pattern: shared `Job`, atomics `stop`, `done`, `percent`; the result belongs to the thread until `done`; detached; `tick()` copies the percent and prints on the main thread only.
+- `VrLayerSetup.cpp:54-78` - Process pattern: `CreateProcessW` with an explicit path and quoted command line, `CloseHandle( pi.hThread )`, and `printf` of the error number.
+- `ControlPanel.cpp:119` and `ReferenceLap.cpp:385` - `SHGetKnownFolderPath( FOLDERID_LocalAppData )` plus `CoTaskMemFree`. `ReferenceLap.cpp` is already in the test project, so this links there.
+- `installer/setup.ps1:132-133` - Functions that tests load on their own by AST have no script-level dependencies. `Install-Files` and `Test-LayerEnabled` must likewise take everything as parameters.
+- `tests/sim-pc.ps1:76-151` - `Test-TeamKey`: finds functions with `FunctionDefinitionAst`, dot-sources them, uses a scratch folder in `%TEMP%` with a GUID, a `finally` that deletes it, and `throw` with a sentence for each failure.
+- `tests/smoke.ps1:2203-2271` - `Test-Update`: test variables given only to the app through `Start-App $vars`, `Wait-UpdateLog`, a stopwatch in the log.
+
+## Phase 2: where each change goes
+
+- `Update.h:36-48` - `install()`, `startPackage( bool simRunning )`, the stored `UpdateInfo`, and an update folder. A pure, testable function that opens and checks a file (path, size, sha256 in; handle and error out) covers the spec's "File check" unit test, including a missing file, which a smoke test can only hit by a race.
+- `main.cpp:607-609` - Compares the status with `"available"` before and after `tick()` to set the tray label. With more states this still works, but a return to `available` sets it again (harmless).
+- `main.cpp:523` - `vrLayer.tick( status != ConnectionStatus::DISCONNECTED )` is the `simRunning` to reuse; compute it once. It says whether a session is in shared memory, not whether `iRacingSim*` runs; `setup.ps1` checks the process too.
+- `main.cpp:465-470` - `exitApp` lambda (saves pending VR nudges, sets `quit`). Call it when `startPackage()` returns true, after `updater.tick()`.
+- `main.cpp:613-687` - Command loop. Add `InstallUpdate` beside `VrLayer` (658), before the final `else`, which saves the settings.
+- `main.cpp:355-381` - `buildPanelState()` copies `updater.state()`; new fields in `PanelUpdate` arrive by themselves.
+- `main.cpp:399-415` - Place to clear the update folder at start.
+- `PanelMessages.h:18` (enum), `48-52` (`PanelUpdate`: add percent and error), `76-95` (list of commands). `PanelMessages.cpp:177-180` (commands without fields), `345-347` (JSON).
+- `ui/panel.html:176` (footer line), `221-223` (`versionLine()`), `427` (`render()`), `469-472` (click handlers), `502` (browser sample state).
+- `installer/setup.ps1`: params 20-23, 64-bit relaunch 30-36, elevated stage 229-263 (file loop 233, layer script 256), user stage 265-338 (intro 271-274, key 276-281, waits 283-284, elevated arguments 286-287, declined prompt 290-293, exit code 294, final dialog 312-333, catch 335-338).
+- `tests/sim-pc.ps1:209-238` - `Test-Installer`: call the new tests beside `Test-TeamKey`.
+- Smoke case lists, six places as before: `tests/sim-pc.sh:3, 7, 15`, `tests/sim-pc.ps1:5`, `tests/smoke.ps1:5` and the switch near its end. `CLAUDE.md:32, 35` name them too.
+- Docs: `CLAUDE.md` "Update check" (says "There is no way to install it from the app yet"), the installer paragraph, and the VR support row (line 136: "Every install or update of the app registers the layer again, also after Remove", no longer true for one-click updates). `installer/README.txt:31-37` and `113-114`.
+
+## Phase 2: dependencies
+
+- `Updater` - consumed by `main.cpp` (355, 414, 607-610) and `test_update_state()` in `tests/telemetry_tests.cpp`. `PanelUpdate` - by `Update.h/.cpp`, `PanelMessages.cpp:345` and `ui/panel.html`.
+- `tests/telemetry_tests.cpp:473` - Checks for exactly 17 top-level keys in the state. New fields inside `update` don't change that; a new top-level key would.
+- `tests/smoke.ps1` `Test-Update` checks the exact text of `#version` (`Version 2026.12.27 - 2026.12.27.1 is available`), the exact tray menu, and through `Wait-UpdateLog` that the log has **exactly one** line starting with `update: `. Keep the button outside `#version`, and print nothing with that prefix at start, for example about clearing the folder.
+- `FakeUpdateServer.Offer( version, goodSignature )` - used by `Test-Update`, with fixed size 1234567 and a dummy hash; `goodSignature = false` works by replacing `1234567`. Add an overload for a real package and keep this one. Its replies are ASCII strings, so package bytes need a byte array path and a `Content-Length` that can differ from what is sent. Phase 4 uses this server too.
+- `setup.ps1` `$Files` - read by name by `Test-Installer` through `Get-AssignedStrings`; keep it one plain assignment.
+- `setup.ps1` functions `Read-Settings`, `Get-KeyState`, `Get-ActiveConfig`, `ConvertTo-TeamKey`, `Save-TeamKey`, `Read-TeamKey` - loaded by name in `tests/sim-pc.ps1`. `Read-TeamKey` must keep the text `[void]$form.ShowDialog()`.
+- `setup.cmd` runs `setup.ps1` without arguments, so the variable is the only signal there. No change needed.
+- Phase 3 refactors `Test-Installer` and uses its package check; phase 4 changes `PanelMessages`, `main.cpp`, `panel.html` and `smoke.ps1` again.
+
+## Phase 2: edge cases
+
+- `install()` twice, while checking or downloading, with nothing offered, or while iRacing runs: false, and a log line as for `vrLayer`.
+- iRacing starts during the download: the package must not start. The spec gives no text for this; end in a state from which a retry works, with the same `close iRacing to update` wording.
+- Server closes early (WinHTTP may report an error or a short file), sends more than signed, answers 404, or stops mid-way.
+- Folder can't be created, disk full, a leftover package that is still locked by a running setup: use a message, don't crash.
+- Failed, then retried: the old handle and file must be gone first, or the new file can't be written.
+- Exit during a download: the thread is detached; the partial file is cleared at the next start.
+- `ERROR_VIRUS_INFECTED` (225) and `ERROR_VIRUS_DELETED` (226) can come from opening the file as well as from `CreateProcessW`. A signed file that isn't an exe gives error 193 (unverified).
+- `Install-Files`: fresh folder without old files (nothing to rename back; undo must delete the new ones), a leftover `.old` that is still locked, leftover `.new`, a source file missing (must fail before any rename), the last file locked.
+- `Test-LayerEnabled`: no key, no value, value 1, value 0, a value that isn't a DWORD. The value's name is a full path with backslashes; `GetValue` and `GetValueKind` on the key avoid wildcard surprises.
+- `setup.ps1` in update mode: Cancel in `Wait-Closed`, prompt declined, elevated stage failed, exception, exe missing.
+
+## Phase 2: conventions
+
+- Main thread owns `printf`, picojson and `g_cfg`; the download thread owns only its job. Log prefix `update: `.
+- Error text on the page is short and plain and goes in with `textContent`. `setText()` writes only on change, which matters for a percent that changes often.
+- PowerShell: ASCII only, 5.1. C# in `Add-Type` is C# 5. `$ErrorActionPreference = 'Stop'` everywhere.
+- Smoke: `$script:flip = [bool]$ForceFail` before an assertion; processes that the test starts go through `Start-App`, so that cleanup knows them.
+
+## Phase 2: risks
+
+- **Clearing the folder from `Updater::start()` would hit the unit tests**: `test_update_state()` calls `start()` on the Sim PC, and `start()` returns early when checks are off, while the folder must be cleared at every start. Clear it from `main.cpp`, or pass the folder in.
+- **The error 740 check can pass falsely over SSH**: an SSH session of an administrator normally has the full token, so Windows would not refuse there (unverified). Try the real package from the smoke task, which runs with `RunLevel Limited` (`tests/sim-pc.ps1:253`). `CREATE_SUSPENDED` followed by `TerminateProcess` proves that `CreateProcessW` isn't refused without running setup. `x64\SlideGuideOverlaysSetup.exe` stays on the Sim PC after `tests/sim-pc.sh installer`, and `Sync-Tree` keeps `x64`. Also look for `requestedExecutionLevel` in the package's manifest. If it is refused, stop and report, as the spec says.
+- **Share modes**: the write handle must be closed before the file is opened again sharing only reading, and the check must go through that second handle. Keep it not inheritable, and close it only after `CreateProcessW`.
+- **Environment**: the child must get the whole environment plus `SLIDE_GUIDE_UPDATE=1`. Either build a Unicode block (`CREATE_UNICODE_ENVIRONMENT`), or set the variable on the app and remove it right after. Remove it on failure too.
+- **`exit` in helper functions**: `Wait-Closed` calls `exit 1` itself, and so do the declined prompt, the failed stage and the catch block. In update mode all of them must reach the one place that starts the app. Whether a `finally` block runs after `exit` in PowerShell 5.1 is (unverified); throwing or returning a result is safer. `uninstall.ps1` has its own copy of `Wait-Closed`, which stays as it is.
+- **Final dialog**: update mode also skips the "Start" button's code (331), so reuse that Explorer line. Start through the Start menu shortcut only if it exists; the spec's condition is that the exe exists.
+- **Read the layer state before replacing files**, and in the elevated stage, because that stage decides whether to run the script. Without `-Update` the script always runs, as today.
+- **Renames succeed on running files**: Windows lets a running exe or loaded DLL be renamed but not deleted (unverified). A stale `.old` can therefore stay locked and block the next rename. Handle that as a normal failure with rollback.
+- **`EstimatedSize`** (`setup.ps1:240`) sums every file in the folder, so remove `.old` files before it.
+- **The app's folder in the smoke test is John's real one**: `%LOCALAPPDATA%\SlideGuideOverlays\update` isn't redirected by the scratch config. The test should leave no package there, and touch nothing beside it.
+- **The stand-in exe**: it needs the run folder's path compiled in, must exit by itself, and an unsigned fresh exe may be flagged by Defender. Its file name on disk is `SlideGuideOverlaysSetup.exe`, which `Get-Process 'slide-guide-overlays*'` doesn't match.
+- **120 s limit**: the manifest is read once per start, so test the damaged, short, long and 404 answers and then the good one in one app run, by changing only the served package. Only the signed file that isn't an exe needs a second start with another manifest.
+- **iRacing in the smoke test**: start the app first, call `Wait-Page` (which expects "iRacing isn't running"), then create `FakeSim`, with `$LapsSetting` in the config or laps go to John's real folder. Dispose it before the enabled check.
+- **Window height**: the footer line gets a button and longer messages (`ControlPanel.cpp:34-35`, 560 x 884). `.last` wraps. Check in the browser with a four-part version and the longest message.
+- **Outside the file list, report rather than change**: `uninstall.ps1:84` keeps the `update` folder when the user keeps their settings, so a downloaded package can stay behind. `README.md:112` says that the installer registers the layer on every install and update.
+- **Decision log**: no contradiction in this phase's decisions. The contract's scope still speaks of per-person installers and a packaged team key; since the merge of main the package has neither and setup asks for the key. The spec for phase 2 already accounts for that; phase 3 should too.
+- **Sharing the Sim PC**: run the spec's waiting loop before every `tests/sim-pc.sh` call, and repeat a run that overlapped with another.
+
+---
+
+# Phase 1 (done)
+
+The sections below are kept from the phase 1 scout.
 
 ## Key Patterns
 
@@ -40,7 +127,7 @@ Read-only scout. Nothing was built or run, and the Sim PC was not contacted. Poi
 - `ControlPanel.cpp:40-50`: new `trayUpdate` string in `Panel`, guarded by `mutex` (update the comment on line 43). The menu is built when it opens, so storing the label under the mutex is enough; a message is only needed if something must happen at once. Never use SendMessage.
 - `iron.vcxproj:131, 150`: x64 `AdditionalDependencies`, add `winhttp.lib`. The Win32 lists (97, 115) already lack `ws2_32.lib` and `bcrypt.lib`, so leave Win32 alone. Sources at 154-172, headers 173-198, `app.rc` 199-201.
 - `iron.vcxproj.filters`: starts with a UTF-8 BOM; keep it. `ResourceCompile` is at line 66.
-- `app.rc`: two lines today, icon id 1 and `PANEL_HTML`. A `VERSIONINFO` with id 1 doesn't clash with the icon (another resource type).
+- `app.rc`: two lines before phase 1, icon id 1 and `PANEL_HTML`. A `VERSIONINFO` with id 1 doesn't clash with the icon (another resource type).
 - `tests/telemetry-tests.vcxproj:57` libraries, 78-93 sources, 94-105 headers, 107 test data.
 - `tests/sim-pc.ps1:58-61`: `Invoke-Build` gets an optional version, passed as `/p:AppVersion=...`; add nothing to the command line without one.
 - `installer/build-installer.ps1:44-59`: the date plus commit block to replace; `$version` is used again at line 130.
@@ -49,7 +136,7 @@ Read-only scout. Nothing was built or run, and the Sim PC was not contacted. Poi
 ## Dependencies
 
 - `PanelMessages.h` `PanelState` / `panelStateJson()` - consumed by `main.cpp:352-374`, `ui/panel.html` (`render()`), and tests at `tests/telemetry_tests.cpp:420-493, 1079-1084, 1709-1715`.
-- **`tests/telemetry_tests.cpp:471` checks that the state JSON has exactly 15 keys.** Adding `version` and `update` makes it 17; update that check on purpose.
+- `tests/telemetry_tests.cpp:471` checked that the state JSON has exactly 15 keys; phase 1 made it 17 (now line 473).
 - `ControlPanel.h` - consumed by `main.cpp` and the overlay code (menu button). A new function breaks nobody. `ControlPanel.cpp` is not in the test project.
 - `ControlPanel.cpp` `showTrayMenu()` - called only from `wndProc` (line 559).
 - `installer/build-installer.ps1` - called by `tests/sim-pc.ps1:101` and `installer/publish.ps1:65`.
@@ -83,19 +170,19 @@ Read-only scout. Nothing was built or run, and the Sim PC was not contacted. Poi
 
 ## Risks
 
-- **State key count**: `tests/telemetry_tests.cpp:471` fails as soon as the JSON grows. Expected; change it to 17 if the two new keys are `version` and `update`.
+- **State key count**: expected change from 15 to 17 keys (done).
 - **Which version to show**: with overrides, the smoke test needs the overridden version in the window. Use `UpdateSource::version` for the page and the comparison (phase 4 states the same), with `appVersion()` as its value otherwise.
-- **`publish.ps1` until phase 3**: it builds without `AppVersion` (line 61), so after this phase its packages say `dev` instead of date plus commit. Phase 3 adds `-Version`. Don't publish an installer in between; `publish.ps1` is not in this phase's file list.
-- **Incremental version change**: `Test-Installer` must build with `2020.1.2`, package, check, then build without a version and check for `dev`. Otherwise the versioned exe stays in `x64\Release` until the next command builds again. That the resource compiler step notices a changed `/p:` value is (unverified); this test is what proves it.
-- **Resource compiler**: stringizing a bare `2026.12.27` in `app.rc` is common practice but (unverified) here. If it fails, define a quoted string for the `ResourceCompile` item only.
-- **Automatic proxy detection**: it may add seconds, also for loopback (unverified). There are five app starts in the 120 s limit (`tests/sim-pc.ps1:130`), so measure the server-gone case early. WinHTTP timeouts apply per step, so the total can exceed 10 s.
+- **`publish.ps1` until phase 3**: it builds without `AppVersion`, so its packages say `dev`. Phase 3 adds `-Version`. Don't publish an installer in between.
+- **Incremental version change**: `Test-Installer` must build with `2020.1.2`, package, check, then build without a version and check for `dev`. Otherwise the versioned exe stays in `x64\Release` until the next command builds again. That the resource compiler step notices a changed `/p:` value was (unverified); this test is what proves it.
+- **Resource compiler**: stringizing a bare `2026.12.27` in `app.rc` is common practice but was (unverified) here. If it fails, define a quoted string for the `ResourceCompile` item only.
+- **Automatic proxy detection**: it may add seconds, also for loopback (unverified). There are five app starts in the 120 s limit, so measure the server-gone case early. WinHTTP timeouts apply per step, so the total can exceed 10 s.
 - **Redirects**: `latest/download` on GitHub redirects to another host. WinHTTP follows https to https by default and refuses https to http (unverified); don't loosen that. Check for status 200 after the redirects.
 - **Key formats**: BCrypt wants r then s, 64 bytes, and an `ECCPUBLICBLOB` of an 8-byte header plus X and Y. `ECDsaCng.SignHash` returns r then s, and `CngKey.Export( EccPublicBlob )` has the same 8-byte header (unverified). Convert only the openssl side from DER.
 - **Two openssl versions on this Mac**: `/opt/homebrew/bin/openssl` is OpenSSL 4.0.3, `/usr/bin/openssl` is LibreSSL 3.3.6. Run `sign-update.sh` and the 300-signature loop with both. Use a throwaway key in a temp folder; never create the real key and never print a private key.
 - **Test variables must not leak**: set the three `SLIDE_GUIDE_TEST_*` variables on the started process only (`StartInfo.EnvironmentVariables`), not on the smoke script, and leave `Start-App` unchanged for other cases.
-- **Tray menu in the smoke test**: no existing case opens it. `WM_PANEL_TRAY` is `WM_APP + 3` (0x8003), private to `ControlPanel.cpp:24`; `wndProc` reads the event from `LOWORD(lParam)` (`WM_CONTEXTMENU`, 0x7B) and the position from `wParam`. Post it, read with `Get-Menus` and `MenuItems`, then close the menu before the next step.
-- **`Exit-App` needs the page** (`tests/smoke.ps1:702`). After the check with the window closed, open the window again and call `Wait-Page` first. Choosing the tray entry does that and tests it too.
-- **Log checks**: `Select-String -Path $AppLog` on the running app's log is already used (for example line 1089). The log is truncated at each start, so each start sees only its own line, but wait for the new process before reading.
+- **Tray menu in the smoke test**: `WM_PANEL_TRAY` is `WM_APP + 3` (0x8003), private to `ControlPanel.cpp:24`; `wndProc` reads the event from `LOWORD(lParam)` (`WM_CONTEXTMENU`, 0x7B) and the position from `wParam`. Post it, read with `Get-Menus` and `MenuItems`, then close the menu before the next step. Phase 1 added `Open-TrayMenu` and `Assert-TrayMenu` for this.
+- **`Exit-App` needs the page**. After the check with the window closed, open the window again and call `Wait-Page` first. Choosing the tray entry does that and tests it too.
+- **Log checks**: `Select-String -Path $AppLog` on the running app's log is already used. The log is truncated at each start, so each start sees only its own line, but wait for the new process before reading.
 - **Window height**: the client area is fixed at 560 x 884 (`ControlPanel.cpp:34-35`), and one more footer line can cause scrolling. Check in the browser with `2026.12.27.999` and an available update.
-- **Decision log**: no contradiction found. bcrypt is already linked for x64 (`iron.vcxproj:131, 150`), `origin` is `tinetti/slide-guide-overlays` as in the spec's address, and a comment in `installer/publish.ps1:13` says the repo is public. Whether a release exists was not checked; "no release yet" is a handled failure.
+- **Decision log**: no contradiction found in phase 1. bcrypt is already linked for x64, `origin` is `tinetti/slide-guide-overlays` as in the spec's address, and a comment in `installer/publish.ps1:13` said the repo is public. Whether a release exists was not checked; "no release yet" is a handled failure.
 - **Sim PC availability**: all checks depend on it, and it was not contacted. If it is unreachable or nobody is logged in, smoke results can't be claimed.

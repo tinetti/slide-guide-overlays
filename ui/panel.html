@@ -110,6 +110,8 @@ input[type=text], input[type=number] {
 input[type=text]::placeholder { color: var(--text2); opacity: 1; }
 .small { padding: 3px 12px; }
 .last { flex-wrap: wrap; gap: 6px 20px; margin: 6px 0 0; }
+.update { display: flex; align-items: center; gap: 10px; }
+.update > button { flex: none; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media (forced-colors: active) {
@@ -173,7 +175,7 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
         </span>
     </div>
     <label class="row">Your name for teammates <input type="text" id="name" maxlength="32" placeholder="Your iRacing name" autocomplete="off" spellcheck="false"></label>
-    <div class="row last"><button type="button" id="exit">Exit Slide Guide</button> <span class="secondary" id="version"></span></div>
+    <div class="row last"><button type="button" id="exit">Exit Slide Guide</button> <span class="update"><span class="secondary" id="version" role="status"></span> <button type="button" id="update" class="small" hidden>Update</button></span></div>
 </footer>
 <script>
 "use strict";
@@ -218,8 +220,14 @@ function vrLayerLine({ installed, status }) {
     return "VR support: " + (installed ? "installed" : "not installed") + (status === "restart" ? ", restart iRacing" : "");
 }
 
-function versionLine({ version, update }) {
-    return "Version " + version + (update.status === "available" ? " - " + update.version + " is available" : "");
+function versionLine({ version, update, iracing }) {
+    const { status } = update;
+    return "Version " + version + (
+        status === "none" ? "" :
+        status === "downloading" ? " - downloading " + update.version + "... " + update.percent + "%" :
+        iracing !== "disconnected" ? " - " + update.version + " is available, close iRacing to update" :
+        status === "failed" ? " - " + update.error :
+        " - " + update.version + " is available");
 }
 
 // A driver's option value
@@ -425,6 +433,8 @@ function render() {
     if (!inUse($("speed"))) setValue($("speedValue"), String(state.scrollSpeed));  // it follows the slider while that is dragged
     setValue($("name"), state.teamName);
     setText("version", versionLine(state));
+    $("update").hidden = state.update.status === "none";
+    $("update").disabled = state.update.status === "downloading" || state.iracing !== "disconnected";
 }
 
 function send(command) {
@@ -469,6 +479,7 @@ $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize",
 $("vrLayerSet").addEventListener("click", () => { if (state) send({ cmd: "vrLayer", install: !state.vrLayer.installed }); });
 $("importLap").addEventListener("click", () => send({ cmd: "importLap" }));
 $("importClose").addEventListener("click", () => send({ cmd: "closeImport" }));
+$("update").addEventListener("click", () => send({ cmd: "installUpdate" }));
 $("exit").addEventListener("click", () => send({ cmd: "exit" }));
 
 if (app) {
@@ -499,7 +510,7 @@ if (app) {
         reference: "My best lap 1:47.2",
         import: { id: 1, status: "done", percent: 100, file: "sample.ibt", error: "", driver: "Jörg Müller", track: "roadamerica 2026 full",
             car: "mercedesamgevogt3", laps: ["2:09.241", "2:06.950"], fastest: 1, saved: -1, saveFailed: false },
-        version: "2026.12.27", update: { status: "available", version: "2026.12.28" }
+        version: "2026.12.27", update: { status: "available", version: "2026.12.28", percent: 0, error: "" }
     };
     render();
 }

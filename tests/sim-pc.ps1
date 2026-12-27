@@ -2,7 +2,7 @@
 # tree) to the user's home folder. Every command syncs and builds first, so a stale exe can't pass.
 param(
     [Parameter(Mandatory = $true)][ValidateSet('build', 'unit', 'installer', 'smoke')][string]$Command,
-    [ValidateSet('', 'toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import', 'update')][string]$Case = '',
+    [ValidateSet('', 'toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import', 'update', 'updateinstall')][string]$Case = '',
     [switch]$ForceFail
 )
 
@@ -195,6 +195,203 @@ function Test-KeyDialog {
     Write-Host 'Key dialog OK'
 }
 
+# Functions of setup.ps1 as text
+function Get-SetupFunctions([string[]]$names) {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root 'installer\setup.ps1'), [ref]$null, [ref]$null)
+    foreach ($name in $names) {
+        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+        if (-not $fn) { throw "No $name in setup.ps1" }
+        $fn.Extent.Text
+    }
+}
+
+# setup.ps1 replaces all files or none, in a scratch folder
+function Test-InstallFiles {
+    . ([scriptblock]::Create((Get-SetupFunctions 'Install-Files')))
+    $dir  = Join-Path $env:TEMP ('slide-guide-files-' + [Guid]::NewGuid().ToString('N'))
+    $src  = Join-Path $dir 'src'
+    $dest = Join-Path $dir 'new folder\app [1]'  # with characters that are wildcards
+    $names = 'a.exe', 'b.dll', 'c.txt'
+    function Set-Files([string]$folder, [string]$text) {
+        [void][IO.Directory]::CreateDirectory($folder)
+        foreach ($n in $names) { [IO.File]::WriteAllText((Join-Path $folder $n), "$text $n") }
+    }
+    function Assert-Files([string]$want, [string]$what) {
+        $got = @([IO.Directory]::GetFiles($dest) | Sort-Object | ForEach-Object { "$(Split-Path $_ -Leaf)=$([IO.File]::ReadAllText($_))" }) -join '|'
+        if ($got -cne $want) { throw "Install-Files, $what`: the folder has '$got', not '$want'." }
+    }
+    function Assert-Throws([string]$file, [string]$what) {
+        $message = ''
+        try { Install-Files $src $dest $names } catch { $message = $_.Exception.Message }
+        if ($message -notlike "$file could not be replaced. ?*") { throw "Install-Files, $what`: it says '$message'." }
+        if ($message -like '*could not be put back*') { throw "Install-Files, $what`: '$message'" }
+    }
+    $old = 'a.exe=old a.exe|b.dll=old b.dll|c.txt=old c.txt'
+    $new = 'a.exe=new a.exe|b.dll=new b.dll|c.txt=new c.txt'
+    try {
+        Set-Files $src 'new'
+        Install-Files $src $dest $names
+        Assert-Files $new 'fresh folder'
+
+        Set-Files $dest 'old'
+        Install-Files $src $dest $names
+        Assert-Files $new 'all replaced'
+
+        # Each of them in use, the last one too: that is after the others were replaced
+        foreach ($n in $names) {
+            Set-Files $dest 'old'
+            $lock = [IO.File]::Open((Join-Path $dest $n), 'Open', 'Read', 'Read')
+            try { Assert-Throws $n "$n in use" } finally { $lock.Dispose() }
+            Assert-Files $old "$n in use"
+        }
+        Install-Files $src $dest $names
+        Assert-Files $new 'again after a failure'
+
+        # A new file that wasn't there before is gone again
+        Set-Files $dest 'old'
+        [IO.File]::Delete((Join-Path $dest 'a.exe'))
+        $lock = [IO.File]::Open((Join-Path $dest 'c.txt'), 'Open', 'Read', 'Read')
+        try { Assert-Throws 'c.txt' 'a file is new' } finally { $lock.Dispose() }
+        Assert-Files 'b.dll=old b.dll|c.txt=old c.txt' 'a file is new'
+
+        Set-Files $dest 'old'
+        [IO.File]::Delete((Join-Path $src 'b.dll'))
+        Assert-Throws 'b.dll' 'one missing in the package'
+        Assert-Files $old 'one missing in the package'
+
+        # Left by an install that was cut off, or while something still used the old file
+        Set-Files $src 'new'
+        foreach ($rest in 'a.exe.old', 'c.txt.old', 'b.dll.new') { [IO.File]::WriteAllText((Join-Path $dest $rest), 'rest') }
+        Install-Files $src $dest $names
+        Assert-Files $new 'leftovers'
+        Set-Files $dest 'old'
+        [IO.File]::WriteAllText((Join-Path $dest 'c.txt.old'), 'rest')
+        $lock = [IO.File]::Open((Join-Path $dest 'c.txt.old'), 'Open', 'Read', 'Read')
+        try { Assert-Throws 'c.txt' 'a leftover in use' } finally { $lock.Dispose() }
+        Assert-Files "$old|c.txt.old=rest" 'a leftover in use'
+    }
+    finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    Write-Host 'Replacing files OK'
+}
+
+# Both stages of setup.ps1 as they are in the script, each in a process of its own, with functions in place of
+# everything that asks, starts or waits, and scratch folders and registry keys in place of the real ones
+function Test-SetupStages {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root 'installer\setup.ps1'), [ref]$null, [ref]$null)
+    $userStage = @($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.TryStatementAst] })
+    $elevatedStage = @($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.IfStatementAst] -and "$($_.Clauses[0].Item1)" -ceq '$Elevated' })
+    if ($userStage.Count -ne 1 -or $elevatedStage.Count -ne 1) { throw 'setup.ps1 does not have its two stages.' }
+
+    $id  = 'slide-guide-setup-' + [Guid]::NewGuid().ToString('N')
+    $dir = Join-Path $env:TEMP $id
+    $key = "HKCU:\Software\$id"
+    $common = @'
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 1  # a variable that isn't replaced here must not be used
+$AppName = 'Test'; $Version = '1'; $PsExe = 'powershell'; $slept = 0
+$Src = "$dir\src"; $Dest = "$dir\app"; $Exe = "$Dest\app.exe"; $Manifest = "$Dest\layer.json"; $Files = 'app.exe', 'install-vr-layer.ps1'
+$StartMenuLnk = "$dir\menu.lnk"; $DesktopLnk = "$dir\desktop.lnk"; $SettingsDir = "$dir\settings"
+$OldDest = "$dir\old"; $OldUninstallKey = "$key\old"; $OldShortcuts = "$dir\old1.lnk", "$dir\old2.lnk"
+$UninstallKey = "$key\uninstall"; $LayerKey = "$key\layers"
+Add-Type -AssemblyName System.Drawing
+function Log([string]$text) { [IO.File]::AppendAllText("$dir\log.txt", "$text|") }
+function Show-Msg([string]$text, [string]$buttons = 'OK', [string]$icon = 'Information') { Log "$icon after $slept ms"; return 'Cancel' }
+function Show-Dialog { Log 'dialog'; return @{ Button = $answer; Checked = $true } }
+function Read-TeamKey { Log 'key'; return '' }
+function New-Shortcut([string]$path) { Log (Split-Path $path -Leaf) }
+function Start-Sleep([int]$Milliseconds) { $script:slept += $Milliseconds }
+function Get-Process([string]$Name) {
+    if ($Name -like 'iRacing*') { return $sim }
+    if ($app -gt 0) { $script:app--; return 1 }
+}
+function Start-Process([string]$FilePath, [string]$Verb, [switch]$Wait, [switch]$PassThru, [string]$WindowStyle, $ArgumentList) {
+    if ($Verb -ne 'RunAs') { Log "start $(Split-Path "$ArgumentList".Trim('"') -Leaf)"; return }
+    Log "elevate$(($ArgumentList | Select-Object -Skip 7) -join '')"
+    if ($declined) { throw 'canceled by the user' }
+    return @{ ExitCode = $elevatedExit }
+}
+$sim = $null; $app = 0; $declined = $false; $elevatedExit = 0; $answer = ''
+'@
+    # Returns what was logged and the exit code
+    function Invoke-Stage([string]$setUp, [string]$functions, [string]$stage) {
+        $script = Join-Path $dir 'stage.ps1'
+        [IO.File]::WriteAllText((Join-Path $dir 'log.txt'), '')
+        [IO.File]::WriteAllText($script, "`$dir = '$dir'; `$key = '$key'`r`n$common`r`n$functions`r`n$setUp`r`n$stage")
+        $out = & "$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $script *>&1
+        return "$([IO.File]::ReadAllText((Join-Path $dir 'log.txt')))$LASTEXITCODE$(if ($out) { " $out" })"
+    }
+    function Assert-Stage([string]$got, [string]$want, [string]$what) {
+        if ($got -cne $want) { throw "setup.ps1, $what`: '$got', not '$want'." }
+    }
+    try {
+        foreach ($d in 'src', 'app', 'settings') { New-Item -ItemType Directory -Path (Join-Path $dir $d) | Out-Null }
+        foreach ($f in 'app\app.exe', 'menu.lnk') { [IO.File]::WriteAllText((Join-Path $dir $f), 'old') }
+
+        # The user stage. Without a team key, which only a normal install may ask for.
+        $config = Join-Path $dir 'settings\config.json'
+        [IO.File]::WriteAllText($config, '{"General":{}}')
+        $functions = (Get-SetupFunctions 'Wait-Closed', 'Read-Settings', 'Get-KeyState', 'Get-ActiveConfig', 'Save-TeamKey', 'Start-App') -join "`r`n"
+        foreach ($case in @(
+            @('', 'elevate-Elevated-Update|start menu.lnk|0', 'update'),
+            @('$app = 8', 'elevate-Elevated-Update|start menu.lnk|0', 'update, the app takes 2 s to exit'),
+            @('$app = 1000', 'Warning after 20000 ms|start menu.lnk|1', 'update, the app stays open and Cancel'),
+            @('$sim = 1', 'Warning after 0 ms|start menu.lnk|1', 'update, iRacing is running and Cancel'),
+            @('$declined = $true', 'elevate-Elevated-Update|start menu.lnk|1', 'update, the prompt is declined'),
+            @('$elevatedExit = 1', 'elevate-Elevated-Update|start menu.lnk|1', 'update, the elevated stage failed'),
+            @('function Wait-Closed { throw "x" }', 'Error after 0 ms|start menu.lnk|1', 'update, an error'),
+            @('Remove-Item $StartMenuLnk', 'elevate-Elevated-Update|start app.exe|0', 'update without the Start menu shortcut'),
+            @('[IO.File]::WriteAllText($DesktopLnk, "x")', 'elevate-Elevated-DesktopShortcut-Update|start app.exe|0', 'update with a desktop shortcut'),
+            @('Remove-Item $Exe', 'elevate-Elevated-DesktopShortcut-Update|0', 'update, the exe is missing')
+        )) {
+            $setUp, $want, $what = $case
+            Assert-Stage (Invoke-Stage "`$Update = `$true; $setUp" $functions $userStage[0].Extent.Text) $want $what
+            if ([IO.File]::ReadAllText($config) -cne '{"General":{}}') { throw "setup.ps1, $what`: config.json was changed." }
+        }
+        [IO.File]::WriteAllText((Join-Path $dir 'app\app.exe'), 'old')
+        foreach ($case in @(
+            @('$answer = "Cancel"', 'dialog|1', 'install, Cancel'),
+            @('$answer = "Install"', 'dialog|key|elevate-Elevated-DesktopShortcut|dialog|0', 'install'),
+            @('$answer = "Install"; $declined = $true', 'dialog|key|elevate-Elevated-DesktopShortcut|Warning after 0 ms|1', 'install, the prompt is declined'),
+            @('$answer = "Install"; $app = 1', 'dialog|key|Warning after 0 ms|1', 'install, the app is running and Cancel')
+        )) {
+            $setUp, $want, $what = $case
+            Assert-Stage (Invoke-Stage "`$Update = `$false; $setUp" $functions $userStage[0].Extent.Text) $want $what
+        }
+
+        # The elevated stage, in the scratch folder. Its layer script only says that it ran.
+        [IO.File]::WriteAllText((Join-Path $dir 'src\app.exe'), 'new')
+        [IO.File]::WriteAllText((Join-Path $dir 'src\install-vr-layer.ps1'), 'Log "layer script"')
+        $functions = (Get-SetupFunctions 'Install-Files', 'Test-LayerEnabled') -join "`r`n"
+        . ([scriptblock]::Create((Get-SetupFunctions 'Test-LayerEnabled')))
+        $layers = "$key\layers"; $manifest = Join-Path $dir 'app\layer.json'
+        if (Test-LayerEnabled $layers $manifest) { throw 'Test-LayerEnabled is true without the key.' }
+        New-Item -Path $layers -Force | Out-Null
+        New-ItemProperty -Path $layers -Name 'C:\other\layer.json' -PropertyType DWord -Value 0 | Out-Null
+        foreach ($case in @(@('none', $null, $false), @('DWord', 0, $true), @('DWord', 1, $false), @('String', '0', $false), @('QWord', 0, $false))) {
+            $type, $value, $on = $case
+            Remove-ItemProperty -Path $layers -Name $manifest -ErrorAction SilentlyContinue
+            if ($type -ne 'none') { New-ItemProperty -Path $layers -Name $manifest -PropertyType $type -Value $value | Out-Null }
+            if ((Test-LayerEnabled $layers $manifest) -ne $on) { throw "Test-LayerEnabled with $type $value is not $on." }
+            foreach ($update in $true, $false) {
+                [IO.File]::WriteAllText((Join-Path $dir 'app\app.exe'), 'old')
+                $got = Invoke-Stage "`$Elevated = `$true; `$DesktopShortcut = `$false; `$Update = `$$update" $functions $elevatedStage[0].Extent.Text
+                Assert-Stage $got "menu.lnk|$(if ($on -or -not $update) { 'layer script|' })0" "elevated, update $update, layer value $type $value"
+                if ([IO.File]::ReadAllText((Join-Path $dir 'app\app.exe')) -cne 'new') { throw 'The elevated stage did not replace the file.' }
+            }
+        }
+        [IO.File]::WriteAllText((Join-Path $dir 'app\app.exe'), 'old')
+        Remove-Item (Join-Path $dir 'src\install-vr-layer.ps1')
+        $got = Invoke-Stage '$Elevated = $true; $DesktopShortcut = $false; $Update = $true' $functions $elevatedStage[0].Extent.Text
+        Assert-Stage $got 'Error after 0 ms|1' 'elevated, a file is missing'
+        if ([IO.File]::ReadAllText((Join-Path $dir 'app\app.exe')) -cne 'old') { throw 'A failed update changed a file.' }
+    }
+    finally {
+        Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host 'Setup stages OK'
+}
+
 # The version is in the exe's code and in its resources
 function Assert-ExeVersion([string]$want, [string]$numbers) {
     $exe = Join-Path $Bin 'slide-guide-overlays.exe'
@@ -212,12 +409,17 @@ function Test-Installer {
     Assert-ExeVersion $TestVersion '2020.1.2.0'
     Test-TeamKey
     Test-KeyDialog
+    Test-InstallFiles
+    Test-SetupStages
     Get-AssignedStrings (Join-Path $Root 'installer\uninstall.ps1') 'AppName' | Out-Null  # parses
     $build = Join-Path $Root 'installer\build-installer.ps1'
     foreach ($p in 'TeamKeyFile', 'ConfigFile') {
         if ((Get-Command $build).Parameters.ContainsKey($p)) { throw "build-installer.ps1 has -$p`: the package must be the same for everyone, without a key." }
     }
     & $build
+    # Else Windows takes it for an installer, because of its name, and the app can't start it (error 740)
+    $package = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes((Join-Path $Root 'x64\SlideGuideOverlaysSetup.exe')))
+    if ($package -notmatch '<requestedExecutionLevel\s+level="asInvoker"') { throw 'The package does not say that it runs without administrator rights.' }
     $packaged = (Get-Content -Raw (Join-Path $Root 'x64\installer\stage\version.txt')).Trim()
     if ($packaged -cne $TestVersion) { throw "version.txt says '$packaged', not '$TestVersion'." }
     $installed = @(Get-AssignedStrings (Join-Path $Root 'installer\setup.ps1') 'Files')

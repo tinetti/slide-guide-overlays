@@ -410,7 +410,7 @@ int main()
     // Once per start: a changed setting counts from the next one
     printf( "Version %s\n", appVersion() );
     const UpdateSource updates = chooseUpdateSource();
-    Updater updater;
+    Updater updater( updateFolder() );
     updater.start( updates );
 
     // High priority used to be the default (inherited from iRon, to get time from the sim), but
@@ -519,7 +519,8 @@ int main()
         status = ir_tick();
         team_tick( status );
         laps_tick( status );
-        vrLayer.tick( status != ConnectionStatus::DISCONNECTED );
+        const bool simRunning = status != ConnectionStatus::DISCONNECTED;
+        vrLayer.tick( simRunning );
         if( status != prevStatus )
         {
             if( status == ConnectionStatus::DISCONNECTED )
@@ -607,6 +608,8 @@ int main()
         updater.tick();
         if( !updateKnown && updater.state().status == "available" )
             panel_setTrayUpdate( "Update to " + updater.state().version + "..." );
+        if( updater.startPackage( simRunning ) )
+            exitApp();  // setup replaces the exe and starts it again
 
         // Commands from the management window
         std::string json;
@@ -658,6 +661,11 @@ int main()
             {
                 if( !vrLayer.run( cmd.on ) )
                     printf( "Ignored a VR layer command: a script is still running\n" );
+            }
+            else if( cmd.type == PanelCommand::InstallUpdate )  // changes no setting
+            {
+                if( simRunning || !updater.install() )
+                    printf( "Ignored an update command: %s\n", simRunning ? "iRacing is running" : "there is nothing to install, or it is being downloaded" );
             }
             else
             {
