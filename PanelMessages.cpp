@@ -46,6 +46,21 @@ static bool getPlaceId( const picojson::object& o, std::string& out )
     return getStr( o, "place", out ) && std::find( std::begin( PLACE_IDS ), std::end( PLACE_IDS ), out ) != std::end( PLACE_IDS );
 }
 
+static bool getPanelId( const picojson::object& o, int& out )
+{
+    return getIndex( o, "panel", out ) && out > 0;
+}
+
+// "graph", "who" and "name". False unless it shows something.
+static bool getShow( const picojson::object& o, Place& out )
+{
+    std::map<std::string,std::string> section;
+    for( const char* k : { "graph", "who", "name" } )
+        getStr( o, k, section[k] );
+    out = placeFromConfig( section );
+    return !out.graph.empty();
+}
+
 static std::string trim( const std::string& s )
 {
     const size_t first = s.find_first_not_of( " \t\r\n" );
@@ -117,22 +132,50 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
     else if( cmd == "place" )
     {
         c.type = PanelCommand::SetPlace;
-        std::map<std::string,std::string> row;
-        if( !getPlaceId( o, c.place ) || !getStr( o, "graph", row["graph"] ) )
+        std::string graph;
+        if( !getPlaceId( o, c.place ) || !getStr( o, "graph", graph ) )
             return false;
-        if( row["graph"] != "off" )
-        {
-            getStr( o, "who", row["who"] );
-            getStr( o, "name", row["name"] );
-            c.row = placeFromConfig( row );
-            if( c.row.graph.empty() )
-                return false;
-        }
+        if( graph != "off" && !getShow( o, c.row ) )
+            return false;
     }
     else if( cmd == "lineUp" )
     {
         c.type = PanelCommand::LineUp;
-        if( !getPlaceId( o, c.place ) || !getBool( o, "on", c.on ) )
+        const bool hasPanel = o.count( "panel" ) > 0;
+        if( hasPanel && o.count( "place" ) > 0 )
+            return false;
+        if( !( hasPanel ? getPanelId( o, c.panel ) : getPlaceId( o, c.place ) ) || !getBool( o, "on", c.on ) )
+            return false;
+    }
+    else if( cmd == "addPanel" )
+    {
+        c.type = PanelCommand::AddPanel;
+        if( !getStr( o, "at", c.at ) )
+            return false;
+        if( c.at == "above" || c.at == "below" )
+        {
+            if( !getPanelId( o, c.panel ) )
+                return false;
+        }
+        else if( c.at != "new" )
+            return false;
+    }
+    else if( cmd == "setPanel" )
+    {
+        c.type = PanelCommand::SetPanel;
+        if( !getPanelId( o, c.panel ) || !getShow( o, c.row ) )
+            return false;
+    }
+    else if( cmd == "movePanel" )
+    {
+        c.type = PanelCommand::MovePanel;
+        if( !getPanelId( o, c.panel ) || !getBool( o, "up", c.on ) )
+            return false;
+    }
+    else if( cmd == "removePanel" )
+    {
+        c.type = PanelCommand::RemovePanel;
+        if( !getPanelId( o, c.panel ) )
             return false;
     }
     else if( cmd == "useLap" )
@@ -187,6 +230,52 @@ std::string lineUpCommandJson( const std::string& id, bool on )
     o["place"] = picojson::value( id );
     o["on"] = picojson::value( on );
     return picojson::value( o ).serialize();
+}
+
+static picojson::object panelCommand( const char* cmd, int panel )
+{
+    picojson::object o;
+    o["cmd"] = picojson::value( cmd );
+    o["panel"] = picojson::value( (double)panel );
+    return o;
+}
+
+std::string addPanelJson( const std::string& at, int panel )
+{
+    picojson::object o = panelCommand( "addPanel", panel );
+    o["at"] = picojson::value( at );
+    if( at == "new" )
+        o.erase( "panel" );
+    return picojson::value( o ).serialize();
+}
+
+std::string setPanelJson( int panel, const Place& p )
+{
+    picojson::object o = panelCommand( "setPanel", panel );
+    o["graph"] = picojson::value( p.graph );
+    o["who"] = picojson::value( p.who );
+    if( !p.name.empty() )
+        o["name"] = picojson::value( p.name );
+    return picojson::value( o ).serialize();
+}
+
+std::string lineUpPanelJson( int panel, bool on )
+{
+    picojson::object o = panelCommand( "lineUp", panel );
+    o["on"] = picojson::value( on );
+    return picojson::value( o ).serialize();
+}
+
+std::string movePanelJson( int panel, bool up )
+{
+    picojson::object o = panelCommand( "movePanel", panel );
+    o["up"] = picojson::value( up );
+    return picojson::value( o ).serialize();
+}
+
+std::string removePanelJson( int panel )
+{
+    return picojson::value( panelCommand( "removePanel", panel ) ).serialize();
 }
 
 std::string useLapCommandJson( const std::string& from, const std::string& name )

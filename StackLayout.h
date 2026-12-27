@@ -27,10 +27,11 @@ inline RowRect stackRow( RowRect window, int above, int below )
 }
 
 // Placement of the user's row -> placement of the whole panel, so that the user's row doesn't move
+// One side can be negative: the panel is then on the other side of the row, and the sum can be 0 although it has moved
 inline VrPlacement stackVr( const VrPlacement& row, float rowPxW, float rowPxH, int above, int below )
 {
     VrPlacement p = row;
-    if( above + below == 0 )
+    if( above == 0 && below == 0 )
         return p;
 
     const float rowHeight = row.heightM > 0 ? row.heightM : row.widthM * rowPxH / rowPxW;

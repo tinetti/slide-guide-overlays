@@ -16,14 +16,16 @@ static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, SetPlace, LineUp, UseLap, ImportLap, UseImported, CloseImport, VrLayer, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, SetPlace, LineUp, UseLap, ImportLap, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, RemovePanel, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
-    bool        on = false; // Toggle, MoveResize, Vr, LineUp. VrLayer: install, else remove
+    bool        on = false; // Toggle, MoveResize, Vr, LineUp. VrLayer: install, else remove. MovePanel: up, else down
     float       speed = 0;  // ScrollSpeed: within the limits above
     std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others
     std::string from;       // UseLap: "best", "mine" or "teammate"
-    std::string place;      // SetPlace, LineUp: one of PLACE_IDS
-    Place       row;        // SetPlace: what it shows, or off
+    std::string place;      // SetPlace, LineUp: one of PLACE_IDS. Empty for a LineUp with `panel`
+    Place       row;        // SetPlace: what it shows, or off. SetPanel: what it shows
+    int         panel = 0;  // SetPanel, LineUp, MovePanel, RemovePanel, AddPanel next to one: Panel::id. Whether it exists isn't checked
+    std::string at;         // AddPanel: "new" (a new stack), or "above" or "below" `panel`
     int         import = 0, lap = 0;    // UseImported: PanelImport::id and position in its laps
 };
 
@@ -73,6 +75,12 @@ struct PanelState
 //   {"cmd":"place","place":"above1","graph":"brake","who":"mate","name":"Pauly"}     name: 1 to 128 bytes, ignored for "me" and "reference"
 //   {"cmd":"place","place":"above1","graph":"off"}
 //   {"cmd":"lineUp","place":"above1","on":false}
+//   {"cmd":"addPanel","at":"new"}       a new stack
+//   {"cmd":"addPanel","at":"above","panel":3}       or "below"; panel: a whole number > 0
+//   {"cmd":"setPanel","panel":3,"graph":"brake","who":"mate","name":"Pauly"}        name: as for "place"
+//   {"cmd":"lineUp","panel":3,"on":false}           "panel" or "place", not both
+//   {"cmd":"movePanel","panel":3,"up":true}
+//   {"cmd":"removePanel","panel":3}
 //   {"cmd":"useLap","from":"best"}      or "mine": the user's last lap
 //   {"cmd":"useLap","from":"teammate","name":"Pauly"}     their last lap; name: 1 to 128 bytes
 //   {"cmd":"importLap"}                 choose an .ibt file
@@ -87,6 +95,13 @@ std::string placeCommandJson( const std::string& id, const Place& p );
 
 // The "lineUp" command above, for one of PLACE_IDS
 std::string lineUpCommandJson( const std::string& id, bool on );
+
+// The panel commands above. `panel` is ignored for a new stack.
+std::string addPanelJson( const std::string& at, int panel = 0 );
+std::string setPanelJson( int panel, const Place& p );
+std::string lineUpPanelJson( int panel, bool on );
+std::string movePanelJson( int panel, bool up );
+std::string removePanelJson( int panel );
 
 // The "useLap" command above; `name` only for "teammate"
 std::string useLapCommandJson( const std::string& from, const std::string& name = std::string() );
