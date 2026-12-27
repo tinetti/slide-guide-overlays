@@ -178,6 +178,10 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
     {
         c.type = cmd == "importLap" ? PanelCommand::ImportLap : PanelCommand::CloseImport;
     }
+    else if( cmd == "installUpdate" )
+    {
+        c.type = PanelCommand::InstallUpdate;
+    }
     else if( cmd == "useImported" )
     {
         c.type = PanelCommand::UseImported;
@@ -321,6 +325,10 @@ std::string panelStateJson( const PanelState& s )
         drivers.push_back( picojson::value( driver ) );
     }
 
+    picojson::array outdated;
+    for( const std::string& name : s.outdated )
+        outdated.push_back( picojson::value( name ) );
+
     picojson::array laps;
     for( const std::string& time : s.import.laps )
         laps.push_back( picojson::value( time ) );
@@ -342,10 +350,17 @@ std::string panelStateJson( const PanelState& s )
     vrLayer["installed"] = picojson::value( s.vrLayerInstalled );
     vrLayer["status"] = picojson::value( s.vrLayerStatus );
 
+    picojson::object update;
+    update["status"] = picojson::value( s.update.status );
+    update["version"] = picojson::value( s.update.version );
+    update["percent"] = picojson::value( (double)s.update.percent );
+    update["error"] = picojson::value( s.update.error );
+
     picojson::object o;
     o["iracing"] = picojson::value( s.iracing );
     o["teamSetUp"] = picojson::value( s.teamSetUp );
     o["teammate"] = picojson::value( s.teammate );
+    o["outdated"] = picojson::value( outdated );
     o["overlays"] = picojson::value( overlays );
     o["moveResize"] = picojson::value( s.moveResize );
     o["vr"] = picojson::value( s.vr );
@@ -358,5 +373,7 @@ std::string panelStateJson( const PanelState& s )
     o["heardFromMate"] = picojson::value( s.heardFromMate );
     o["reference"] = picojson::value( s.reference );
     o["import"] = picojson::value( import );
+    o["version"] = picojson::value( s.version );
+    o["update"] = picojson::value( update );
     return picojson::value( o ).serialize();
 }

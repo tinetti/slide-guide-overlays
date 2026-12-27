@@ -15,7 +15,7 @@ static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, LineUp, UseLap, ImportLap, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, RemovePanel, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Vr, ScrollSpeed, TeamName, LineUp, UseLap, ImportLap, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, RemovePanel, InstallUpdate, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Vr, LineUp. VrLayer: install, else remove. MovePanel: up, else down
     float       speed = 0;  // ScrollSpeed: within the limits above
@@ -44,11 +44,21 @@ struct PanelImport
     bool        saveFailed = false;
 };
 
+// Whether there is a newer version (Update.h)
+struct PanelUpdate
+{
+    std::string status = "none";    // or "available", "downloading", "failed": installing it didn't work and can be tried again
+    std::string version;            // the newer one
+    int         percent = 0;        // while downloading
+    std::string error;              // why it failed, for the user
+};
+
 struct PanelState
 {
     std::string iracing;            // "disconnected", "connected" or "driving"
     bool        teamSetUp = false;
     std::string teammate;           // UTF-8, empty when nobody is driving
+    std::vector<std::string> outdated;  // teammates with an older version than this one, UTF-8
     std::vector<std::pair<std::string,bool>> overlays;
     bool        moveResize = false;
     bool        vr = false;
@@ -61,6 +71,8 @@ struct PanelState
     bool        heardFromMate = false;
     std::string reference;          // label of the reference lap, UTF-8; empty without one
     PanelImport import;
+    std::string version;            // of this app
+    PanelUpdate update;
     std::string myName;             // not sent: only panels with someone else get a "linedUp"
 };
 
@@ -82,6 +94,7 @@ struct PanelState
 //   {"cmd":"useImported","import":1,"lap":0}      PanelImport::id, position in its laps
 //   {"cmd":"closeImport"}
 //   {"cmd":"vrLayer","install":true}
+//   {"cmd":"installUpdate"}
 //   {"cmd":"exit"}
 bool        parsePanelCommand( const std::string& json, PanelCommand& out );
 

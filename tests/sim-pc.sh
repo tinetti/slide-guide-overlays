@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 # Builds and tests this working tree on the Sim PC (Windows) over SSH.
-#   tests/sim-pc.sh build | unit | installer | smoke <toggles|status|window|settings|move|stacks|graphs|lineup|menu|choices|reference|vrlayer|vrstacks|import>
+#   tests/sim-pc.sh build | unit | installer | package <version> | smoke <toggles|status|window|settings|move|stacks|graphs|lineup|menu|choices|reference|vrlayer|vrstacks|import|update|updateinstall>
+# package builds and tests that version's installer and copies it to x64/ here.
 # SIM_PC overrides the host. SMOKE_FORCE_FAIL=1 flips one smoke assertion, to prove a failure is reported.
 set -euo pipefail
 
-usage() { echo "usage: tests/sim-pc.sh build | unit | installer | smoke <toggles|status|window|settings|move|stacks|graphs|lineup|menu|choices|reference|vrlayer|vrstacks|import>" >&2; exit 2; }
+usage() { echo "usage: tests/sim-pc.sh build | unit | installer | package <version> | smoke <toggles|status|window|settings|move|stacks|graphs|lineup|menu|choices|reference|vrlayer|vrstacks|import|update|updateinstall>" >&2; exit 2; }
 
 cmd="${1:-}"
 args=("$cmd")
 case "$cmd" in
     build|unit|installer) [ $# -eq 1 ] || usage ;;
+    package)
+        [ $# -eq 2 ] || usage
+        # Like parseVersion() in Update.cpp
+        [[ "$2" =~ ^[2-9][0-9]{3}\.([1-9]|1[0-2])\.([1-9]|[12][0-9]|3[01])(\.[1-9][0-9]{0,2})?$ ]] || { echo "sim-pc: not a version: $2" >&2; exit 2; }
+        args+=(-Version "$2") ;;
     smoke)
         [ $# -eq 2 ] || usage
-        case "$2" in toggles|status|window|settings|move|stacks|graphs|lineup|menu|choices|reference|vrlayer|vrstacks|import) ;; *) usage ;; esac
+        case "$2" in toggles|status|window|settings|move|stacks|graphs|lineup|menu|choices|reference|vrlayer|vrstacks|import|update|updateinstall) ;; *) usage ;; esac
         args+=("$2")
         if [ "${SMOKE_FORCE_FAIL:-}" = 1 ]; then args+=(-ForceFail); fi ;;
     *) usage ;;
@@ -30,6 +36,18 @@ git ls-files -coz --exclude-standard | while IFS= read -r -d '' f; do
 done > "$tmp/files"
 COPYFILE_DISABLE=1 tar --null -T "$tmp/files" -czf "$tmp/slide-guide-ci.tgz"
 cp tests/sim-pc.ps1 "$tmp/slide-guide-ci.ps1"
+package=x64/SlideGuideOverlaysSetup.exe
+if [ "$cmd" = package ]; then rm -f "$package"; fi  # so that a failure leaves no older one
 
 scp -q "${opts[@]}" "$tmp/slide-guide-ci.tgz" "$tmp/slide-guide-ci.ps1" "$host:"
-ssh "${opts[@]}" "$host" "powershell -NoProfile -ExecutionPolicy Bypass -File slide-guide-ci.ps1 ${args[*]}" < /dev/null
+ssh "${opts[@]}" "$host" "powershell -NoProfile -ExecutionPolicy Bypass -File slide-guide-ci.ps1 ${args[*]}" < /dev/null | tee "$tmp/output"
+
+if [ "$cmd" = package ]; then
+    want="$(tr -d '\r' < "$tmp/output" | sed -n 's/^SHA-256: \([0-9A-Fa-f]\{64\}\)$/\1/p' | tr 'A-F' 'a-f')"
+    scp -q "${opts[@]}" "$host:slide-guide-ci/$package" "$tmp/package"
+    got="$(shasum -a 256 < "$tmp/package" | cut -d ' ' -f 1)"
+    [ "$got" = "$want" ] || { echo "FAIL: the package that arrived isn't the one that was tested" >&2; exit 1; }
+    mkdir -p x64
+    mv "$tmp/package" "$package"
+    echo "Copied to $package"
+fi

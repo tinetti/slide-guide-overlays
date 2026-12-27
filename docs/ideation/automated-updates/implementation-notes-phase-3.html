@@ -1,0 +1,133 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 3 (phase number, twice), automated-updates, 2026-12-27, Release command —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 3</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 3</h1>
+      <p class="doc-meta">automated-updates · 2026-12-27 · Release command</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Package &mdash; tar on the Mac can list it</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec left open whether macOS <code>tar</code> can read an IExpress package.</dd>
+          <dt>Decision</dt>
+          <dd>It can: it listed all 11 files of the real package from the Sim PC. So the Mac refuses other files too, and reads <code>version.txt</code> to refuse a dev build or another version.</dd>
+          <dt>Alternative</dt>
+          <dd>If tar can't list a package, the script says so and goes on, as the spec allows.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>release.sh &mdash; signs and uploads a copy</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Another run could replace <code>x64/SlideGuideOverlaysSetup.exe</code> between the check, the signature and the upload.</dd>
+          <dt>Decision</dt>
+          <dd>The package is copied to a temporary folder first, and all steps use that copy. The tree and commit are checked again after the build, because the Sim PC builds the files and not the commit.</dd>
+          <dt>Alternative</dt>
+          <dd>Checking the hash again before each step.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>release.sh &mdash; refuses when a draft is left</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>A failed upload leaves a draft without a tag on the remote, so the next run would pick the same version.</dd>
+          <dt>Decision</dt>
+          <dd>It stops and prints the command that deletes the draft.</dd>
+          <dt>Alternative</dt>
+          <dd>Deleting it automatically. John may want to look at it first.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>release.sh &mdash; doesn't wait for other Sim PC runs</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Two runs at once share the build folder. The spec doesn't ask the release command to wait.</dd>
+          <dt>Decision</dt>
+          <dd>It doesn't wait. The Sim PC checks that the exe and the package didn't change during the tests and the scan, and the Mac compares the SHA-256.</dd>
+          <dt>Alternative</dt>
+          <dd>Building the waiting loop into the script.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>publish.ps1 &mdash; also refuses changed files</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec asks only that the tag exists and is the current commit.</dd>
+          <dt>Decision</dt>
+          <dd>A build with changed or new files is refused too, because it wouldn't be the published version. <code>-NoUpload</code> needs a published version as well.</dd>
+          <dt>Alternative</dt>
+          <dd>Only what the spec says.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>publish.ps1 &mdash; one build failure that didn't come back</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Tested in a temporary git repository on the Sim PC. The first build of one run failed with exit code 1, and its output wasn't kept.</dd>
+          <dt>Decision</dt>
+          <dd>Four later builds of the same files in empty folders passed, and so did a repeat of the whole test. The cause is unknown; another session was using the PC at the time.</dd>
+          <dt>Alternative</dt>
+          <dd>Changing the build because of it.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

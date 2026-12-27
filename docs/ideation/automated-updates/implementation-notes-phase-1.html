@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 1</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 1</h1>
+      <p class="doc-meta">automated-updates · 2026-12-27 · Version and update check</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Window and tray — no message for the tray line</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec wants <code>panel_setTrayUpdate()</code> passed on like <code>panel_setState()</code>: post, never send.</dd>
+          <dt>Decision</dt>
+          <dd>It stores the text under the mutex and posts nothing, because the tray menu is built each time it opens and reads it then. Nothing blocks.</dd>
+          <dt>Alternative</dt>
+          <dd>A posted message with no work to do.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Window — the version shares the Exit button's row</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec asks for one quiet line near the footer. The window's height is fixed and already full.</dd>
+          <dt>Decision</dt>
+          <dd>It is to the right of the Exit button and wraps below it in a narrow window, so the footer isn't taller.</dd>
+          <dt>Alternative</dt>
+          <dd>A line of its own, which would add scrolling.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Updater — http is decided by the address</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec allows plain http only for an overridden address, but <code>UpdateSource</code> has no field for it.</dd>
+          <dt>Decision</dt>
+          <dd>The built-in address is an https constant, so an http one can only be an override. WinHTTP refuses redirects from https to http by default.</dd>
+          <dt>Alternative</dt>
+          <dd>Another flag in the struct.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Versions — ranges</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec gives the format, not the ranges.</dd>
+          <dt>Decision</dt>
+          <dd>Year 2000 to 9999, month 1 to 12, day 1 to 31, n 1 to 999. <code>sign-update.sh</code> refuses the same ones. 100 MB is 104857600 bytes.</dd>
+          <dt>Alternative</dt>
+          <dd>Any numbers.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Installer — publish.ps1 packages now say dev</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd><code>build-installer.ps1</code> takes the version from the exe, and <code>publish.ps1</code> (not in this phase) builds without one.</dd>
+          <dt>Decision</dt>
+          <dd>Left as it is; phase 3 adds the version. Until then its packages show <code>dev</code> in Add/Remove Programs.</dd>
+          <dt>Alternative</dt>
+          <dd>Changing <code>publish.ps1</code> outside the spec.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

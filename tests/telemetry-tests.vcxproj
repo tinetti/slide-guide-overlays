@@ -54,7 +54,7 @@
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>ws2_32.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>ws2_32.lib;bcrypt.lib;winhttp.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -83,6 +83,7 @@
     <ClCompile Include="..\LapImport.cpp" />
     <ClCompile Include="..\ReferenceLap.cpp" />
     <ClCompile Include="..\TeamTelemetry.cpp" />
+    <ClCompile Include="..\Update.cpp" />
     <ClCompile Include="..\VrLayerSetup.cpp" />
     <!-- TeamTelemetry.cpp's runtime half reads g_cfg and irsdk vars -->
     <ClCompile Include="..\Config.cpp" />
@@ -101,10 +102,12 @@
     <ClInclude Include="..\Rows.h" />
     <ClInclude Include="..\StackLayout.h" />
     <ClInclude Include="..\TeamTelemetry.h" />
+    <ClInclude Include="..\Update.h" />
     <ClInclude Include="..\VrLayerSetup.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\testdata\hmac_vector.txt" />
+    <None Include="..\testdata\update_vector.txt" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

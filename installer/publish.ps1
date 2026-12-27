@@ -1,4 +1,4 @@
-# Builds the solution (Release|x64), builds the installer, and uploads it over the existing
+# Builds a published version (Release|x64) and its installer, and uploads it over the existing
 # SlideGuideOverlaysSetup.exe in Google Drive with rclone.
 #
 # rclone's copyto replaces the file's contents in place, so its Drive file ID (and therefore any
@@ -12,12 +12,16 @@
 #   setx SLIDEGUIDE_DRIVE_FOLDER_ID <id>   the last part of the folder's Drive URL (or pass -FolderId). Not in
 #                        this file because the repo is public. Open a new shell afterwards.
 #
+# The version must have been published with installer/release.sh, and its commit checked out. Otherwise the
+# app would be offered an "update" to other code, or none at all.
+#
 # Usage:
-#   installer\publish.ps1               build, package, upload
-#   installer\publish.ps1 -SkipBuild    package and upload the binaries already in x64\Release
-#   installer\publish.ps1 -NoUpload     build and package only
+#   installer\publish.ps1 -Version 2026.12.27              build, package, upload
+#   installer\publish.ps1 -SkipBuild                       package and upload the binaries already in x64\Release
+#   installer\publish.ps1 -Version 2026.12.27 -NoUpload    build and package only
 
 param(
+    [string]$Version = '',
     [switch]$SkipBuild,
     [switch]$NoUpload,
     [string]$Remote   = 'Google Drive',
@@ -42,6 +46,31 @@ function Find-Rclone {
     return $null
 }
 
+function Get-BuiltVersion {
+    $exe = Join-Path $root 'x64\Release\slide-guide-overlays.exe'
+    if (-not (Test-Path $exe)) { throw "Missing $exe. Leave out -SkipBuild to build it." }
+    return "$((Get-Item $exe).VersionInfo.ProductVersion)".Trim()
+}
+
+function Assert-Published([string]$v) {
+    # An annotated tag is listed twice. The second one, ending in ^{}, is the commit.
+    $tag = @(git -C $root ls-remote --tags origin "refs/tags/v$v" "refs/tags/v$v^{}") | Select-Object -Last 1
+    if ($LASTEXITCODE -ne 0) { throw "git could not read the tags of origin (exit code $LASTEXITCODE)." }
+    if (-not $tag) { throw "Version $v is not published: origin has no tag v$v. Publish it with installer/release.sh first." }
+    $commit = git -C $root rev-parse HEAD
+    if ($LASTEXITCODE -ne 0) { throw "git could not read the current commit (exit code $LASTEXITCODE)." }
+    if (($tag -split '\s')[0] -ne $commit) { throw "The current commit is not version $v. Run 'git fetch --tags' and 'git checkout v$v' first." }
+}
+
+if ($SkipBuild) {
+    $built = Get-BuiltVersion
+    if ($Version -and $Version -cne $built) { throw "x64\Release has version $built, not $Version." }
+    $Version = $built
+}
+elseif (-not $Version) { throw 'Which published version? Pass -Version, for example -Version 2026.12.27.' }
+elseif (git -C $root status --porcelain) { throw 'There are changed or new files here, so this would not build the published version.' }
+Assert-Published $Version
+
 # Check rclone before spending time on a build
 if (-not $NoUpload) {
     if (-not $FolderId) { throw "No Drive folder ID. Set SLIDEGUIDE_DRIVE_FOLDER_ID or pass -FolderId (see the top of this script)." }
@@ -58,7 +87,7 @@ if (-not $SkipBuild) {
     if (-not $msbuild) { throw "MSBuild not found." }
 
     Write-Host "Building Release|x64 with $msbuild"
-    & $msbuild (Join-Path $root 'slide-guide-overlays.sln') /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal
+    & $msbuild (Join-Path $root 'slide-guide-overlays.sln') /p:Configuration=Release /p:Platform=x64 "/p:AppVersion=$Version" /m /nologo /v:minimal
     if ($LASTEXITCODE -ne 0) { throw "Build failed (exit code $LASTEXITCODE)." }
 }
 
