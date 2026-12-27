@@ -567,7 +567,7 @@ public sealed class FakeRelay : IDisposable
     public readonly int Port;
     readonly UdpClient udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
     readonly HMACSHA256 hmac;
-    sealed class Driver { public bool Data; public string Channel; public double Swing; public double? Offset; public double Shift, Since; }
+    sealed class Driver { public bool Data; public string Channel, Version; public double Swing; public double? Offset; public double Shift, Since; }
     readonly Dictionary<string, Driver> drivers = new Dictionary<string, Driver>();
     readonly Timer timer;
     long seq = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -587,6 +587,8 @@ public sealed class FakeRelay : IDisposable
 
     // Swing 0 draws straight lines, anything else moves them up and down. Sends what older versions send.
     public void Drive(string name, double swing) { lock (drivers) drivers[name] = new Driver { Channel = "VelocityY", Swing = swing }; }
+    // Newer versions send which one they are
+    public void Drive(string name, double swing, string version) { lock (drivers) drivers[name] = new Driver { Channel = "VelocityY", Swing = swing, Version = version }; }
     // With inputs too. The channel is any key of "slip" or "inputs".
     public void DriveData(string name, string channel, double swing) { lock (drivers) drivers[name] = new Driver { Data = true, Channel = channel, Swing = swing }; }
     // The laps of Lap, this far ahead of the simulated session (in laps), with positions. The marked stretch is moved by `shift` laps.
@@ -613,7 +615,7 @@ public sealed class FakeRelay : IDisposable
                     string lap = !laps ? "" : "\"lap\":{\"pct\":" + pct.ToString("F6", CultureInfo.InvariantCulture) + ",\"track\":\"smoke track\",\"last\":" + Lap.Last(seconds, d.Value.Since, d.Value.Offset.Value).ToString("F1", CultureInfo.InvariantCulture) + ",\"pit\":false},";
                     Func<string, double, string> field = (key, middle) => "\"" + key + "\":" +
                         (middle + (key == d.Value.Channel ? d.Value.Swing * Math.Sin(seq * 0.3) : 0)).ToString("F4", CultureInfo.InvariantCulture);
-                    byte[] body = Encoding.UTF8.GetBytes("{\"v\":1,\"name\":\"" + d.Key.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\",\"driving\":true,\"seq\":" + seq + ",\"ts\":" + (long)(seconds * 1e6) + "," + lap +
+                    byte[] body = Encoding.UTF8.GetBytes("{\"v\":1,\"name\":\"" + d.Key.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\",\"driving\":true,\"seq\":" + seq + ",\"ts\":" + (long)(seconds * 1e6) + "," + (d.Value.Version == null ? "" : "\"app\":\"" + d.Value.Version + "\",") + lap +
                         "\"slip\":{" + field("VelocityX", 40) + "," + field("VelocityY", laps ? Lap.Slide(marks) : 3) + "," + field("YawRate", 0.1) + "," + field("SteeringWheelAngle", 0.2) + "}," +
                         (d.Value.Data ? "\"inputs\":{" + field("throttle", 0.5) + "," + field("brake", laps ? Lap.Brake(marks) : 0.5) + "," + field("lat", 5) + "," + field("lon", 5) + "," + field("delta", 0.5) + "}," : "") +
                         "\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}}");
@@ -1043,7 +1045,12 @@ function Test-Status {
     $relay = New-Object FakeRelay
     try {
         Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"team_name`":`"Smoke Driver`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)}}"
-        $p = Start-App
+        # My version, for comparing with the teammates'. These variables also switch the update check on: nobody answers on port 1.
+        $p = Start-App @{
+            SLIDE_GUIDE_TEST_VERSION = '2026.12.27.10'
+            SLIDE_GUIDE_TEST_UPDATE_URL = 'http://127.0.0.1:1/releases'
+            SLIDE_GUIDE_TEST_UPDATE_KEY = '1' * 128
+        }
         Wait-Page
         $script:flip = [bool]$ForceFail
         Wait-Text 'statusDetail' "Start iRacing and your overlay appears when you're on track" 2
@@ -1055,6 +1062,17 @@ function Test-Status {
         Wait-Text 'teammate' "$name is driving now" 5
         $relay.Stop($name)
         Wait-Text 'teammate' 'No teammate is driving' 3  # packets have stopped
+        Wait-Text 'outdated' "$name has an older version of Slide Guide" 2  # versions from before this field don't send one
+
+        # One at a time: only once "is driving now" names a teammate has the app heard from them
+        foreach ($mate in @(@('Same', '2026.12.27.10', "$name has"), @('Austin', '2026.12.27.9', "Austin and $name have"),
+                            @('Pauly', '2026.12.27', "Austin, Pauly and 1 more have"), @('Austin', '2026.12.27.10', "Pauly and $name have"))) {
+            $relay.Drive($mate[0], 0, $mate[1])
+            Wait-Text 'teammate' "$($mate[0]) is driving now" 5
+            Wait-Text 'outdated' "$($mate[2]) an older version of Slide Guide" 2
+            $relay.Stop($mate[0])
+            Wait-Text 'teammate' 'No teammate is driving' 3
+        }
         Exit-App $p
 
         # Without a name of my own the app uses the iRacing name, and remembers it

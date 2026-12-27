@@ -12,6 +12,8 @@ resize" there, drag the panel to where you want it and click "Done moving".
 THE WINDOW
   Shows whether iRacing is running and which teammate is driving, and has a
   switch to show your panels.
+  - If a teammate you've heard from since you started the app has an older
+    version of it than you, a line under "Panels" says who.
   - Panels: see PANELS below.
   - Move & resize: drag a stack to move it, drag its bottom-right corner to
     resize it. This works without iRacing too, with moving sample data. Click

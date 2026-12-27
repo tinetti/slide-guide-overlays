@@ -1,22 +1,98 @@
 # Context Map: automated-updates
 
-**Phase**: 3
+**Phase**: 4
 **Gates**: 5/5 ready
 **Verdict**: GO
 
-Phases 1 and 2 were each 5/5, GO, and are implemented (f22b57f, 1a5b33d, 9eddf8c). Main was merged in between (1ff54f6): the package is the same for everyone and setup asks for the team key.
+Phases 1, 2 and 3 were each 5/5, GO, and are implemented (f22b57f, 1a5b33d, 9eddf8c, a490b93). Main was merged in between (1ff54f6): the package is the same for everyone and setup asks for the team key.
 
-Read-only scouts. Nothing was built or run, and the Sim PC was not contacted. Points marked (unverified) come from general knowledge of the tool or API, not from this repo. Line numbers in the Phase 3 sections are current (9eddf8c). Those in the Phase 2 and Phase 1 sections are from before each of those phases was built.
+Read-only scouts. Nothing was built or run, and the Sim PC was not contacted. Points marked (unverified) come from general knowledge of the tool or API, not from this repo. Line numbers in the Phase 4 sections are current (a490b93). Those in the Phase 3, 2 and 1 sections are from before each of those phases was built.
 
 ## Gates
 
 | Gate                 | Status | Evidence |
 | -------------------- | ------ | -------- |
-| Scope clarity        | ready  | Phase 3 names 1 new file (`installer/release.sh`) and 6 modified ones. All six exist, and the places to change are listed under "Phase 3: where each change goes". (Phases 1, 2: ready) |
-| Pattern familiarity  | ready  | `tests/sim-pc.sh`, `tests/sim-pc.ps1` (whole), `installer/build-installer.ps1`, `publish.ps1`, `sign-update.sh` and the key and address constants in `Update.cpp` were read. (Phases 1, 2: ready) |
-| Dependency awareness | ready  | Callers of `build-installer.ps1`, `Test-Installer`, `Invoke-Build` and `sign-update.sh`, and the asset names the app downloads, were searched; see "Phase 3: dependencies". (Phases 1, 2: ready) |
-| Edge case coverage   | ready  | See "Phase 3: edge cases". (Phases 1, 2: ready) |
-| Test strategy        | ready  | `installer/release.sh --self-test` on the Mac; `tests/sim-pc.sh package 2020.1.2`, `installer`, `build` on the Sim PC, none of which needs the desktop session. `shellcheck` is installed. (Phases 1, 2: ready) |
+| Scope clarity        | ready  | Phase 4 names 10 modified files and no new ones. All exist, and the places to change are listed under "Phase 4: where each change goes". One small choice is open: how the version gets into `TeamTelemetry.cpp`; see the risks. (Phases 1, 2, 3: ready) |
+| Pattern familiarity  | ready  | `encodeBody()`, `decodePacket()`, the peer functions, `updateSource()`, `parseVersion()`, `panelStateJson()`, `buildPanelState()`, the page's `render()`, `FakeRelay`, `FakeUpdateServer` and `Test-Status` were read. (Phases 1, 2, 3: ready) |
+| Dependency awareness | ready  | Users of `Packet`, `PeerTable`, `PanelState`, `FakeRelay` and `Test-Status` were searched, and the relay's `Header` was read: it ignores unknown fields; see "Phase 4: dependencies". (Phases 1, 2, 3: ready) |
+| Edge case coverage   | ready  | See "Phase 4: edge cases". (Phases 1, 2, 3: ready) |
+| Test strategy        | ready  | `tests/sim-pc.sh unit` with `suite versions: ok`, then `smoke status` and `smoke window`; `ui/panel.html` in a browser for the text. (Phases 1, 2, 3: ready) |
+
+## Phase 4: key patterns
+
+- `TeamTelemetry.cpp:43-95` `encodeBody()` - Builds a `picojson::object`; the echo branch returns early (50-54), so a field added after it is never in an echo. `lap` is written only while driving; `app` must be written outside those `if`s.
+- `TeamTelemetry.cpp:169-258` `decodePacket()` - Optional fields: `find`, `is<T>()`, and a malformed one is left out while the packet stays valid. Everything but the header is inside `if( !p.echo )`.
+- `TeamTelemetry.cpp` `drivingPeer()`, `peerByName()` - Pure functions that take the `PeerTable` and are tested directly; the `team_*` functions at the end of the file are thin wrappers around `g_peers` and `g_myName` (`team_names()`, `team_teammateName()` at 821). `outdatedPeers()` and `team_outdated()` follow that split.
+- `Update.h:14-15` - `parseVersion( s, int[4] )` and `compareVersions( a, b )`; the latter needs two valid versions (an invalid one counts as 0.0.0.0).
+- `main.cpp:354-380, 701` - `buildPanelState()` already gets `updates.version`, which is the version from `updateSource()`: the test one in a dev build with the three variables, else `appVersion()`.
+- `ui/panel.html:199-204, 420` - `teammateLine()` plus `setText()`; one function that returns the text, one call in `render()`.
+- `tests/smoke.ps1:562-635` `FakeRelay` - `Drive`, `DriveData` and `DriveLap` each replace the `Driver` entry; `OnTick` writes the JSON by hand.
+- `tests/smoke.ps1:2242-2249` - The three test variables, passed with `Start-App $vars`.
+
+## Phase 4: where each change goes
+
+- `TeamTelemetry.h:24-35` - `std::string app` in `Packet`. Comments at 48 (what an echo carries) and 52-54 (optional fields) should mention it. Declare `outdatedPeers()` near `drivingPeer()` / `peerByName()`, `team_outdated()` near `team_names()` (113).
+- `TeamTelemetry.cpp:43` - Write `app` after the echo branch, only if it isn't empty.
+- `TeamTelemetry.cpp:169` - Read it in the non-echo part: a string that is `dev` or passes `parseVersion()`, else empty. Needs `#include "Update.h"`; that header includes `windows.h`, and `winsock2.h` is already first in this file, which must stay so.
+- `TeamTelemetry.cpp:651-661` `sendPacket()` - Set `p.app`, outside `if( driving )`.
+- `main.cpp:262, 408, 520` - Calls of `team_init()` and `team_tick()`. `updates` is made at 412, after the first `team_init()`, and before the first `team_tick()`.
+- `main.cpp:371-373` - Fill `s.outdated` beside the other team fields.
+- `PanelMessages.h:56-77` - `std::vector<std::string> outdated` (names, UTF-8). `PanelMessages.cpp`, end of `panelStateJson()` - an array of strings.
+- `ui/panel.html:150` - A `<p class="secondary">` with an id, right after `#teammate`; the text function near 200; `setText()` near 420; the sample state (488-515) needs `outdated`, or `render()` fails in the browser.
+- `tests/telemetry_tests.cpp:474` - Key count 17 becomes 18. New tests and `suite versions` beside `suite update` (2924-2931). `test_largest_packet()` (703-729) should set `in.app` to the longest version, `2026.12.27.999`.
+- `tests/smoke.ps1:571-592` - A version in `Driver` and a way to set it, for example an overload of `Drive`; the JSON at 609-613. `Test-Status` at 1042-1076.
+- `installer/README.txt:12-14` (THE WINDOW) or 70-71 (older versions). `CLAUDE.md:185` (optional packet fields), and the Updates section if useful.
+
+## Phase 4: dependencies
+
+- `Packet` - used by `TeamTelemetry.cpp` and `tests/telemetry_tests.cpp` only. Members are set by name, so a new one breaks nothing. `echoAccept()` copies the sent packet into `g_self`; harmless.
+- `PeerTable` - peers are never removed until the key changes or telemetry stops, so "heard from" means since the app started, as in `team_names()`. A teammate who has left stays listed; the spec accepts going by the latest packet.
+- Relay - `relay/src/lib.rs:13-20` `Header` has only `v`, `name`, `seq` and `ts` and doesn't deny unknown fields; the original bytes are forwarded. No change there, and `testdata/hmac_vector.txt` stays as it is.
+- Older apps - `decodePacket()` ignores unknown keys, so they accept the new packets.
+- `PanelState` / `panelStateJson()` - `main.cpp:354`, `ui/panel.html`, and tests at 425, 483, 1082, 1712 and 2832 of `tests/telemetry_tests.cpp`.
+- `FakeRelay` - used by status, stacks, graphs, lineup, menu, choices and reference. Those apps run as `dev`, so nobody is listed and their output doesn't change. Keep `Drive( name, swing )` working without a version: it stands for older versions.
+- `tests/telemetry-tests.vcxproj` - Contains `TeamTelemetry.cpp` and `Update.cpp`, but **not `Version.cpp`**.
+- Panel labels such as "needs the new version" come from `RowSource::LiveOldVersion` and `RowData::extra`. Leave both alone.
+
+## Phase 4: edge cases
+
+- Field: missing, a number, null, an object, `""`, `"2026.1"`, `"DEV"`, trailing space, embedded NUL, very long; all read as empty and the packet stays valid. Present in an echo: ignored.
+- Encoding with an empty `app`: leave the field out.
+- Not driving: the version is still sent and read.
+- User's version: `dev`, empty or invalid gives an empty list.
+- Teammate: equal, newer, older, `dev` (never listed), none or malformed (listed), `2026.12.27` against `2026.12.27.1`, `.9` against `.10`.
+- Own name in the peer table (after a rename, or another PC with the same name): not listed. Own name still unknown (empty).
+- A teammate updates: the next accepted packet takes them off the list, because `Peer::last` is replaced.
+- Page: 0, 1, 2, 3 and 5 names; `has` for one, `have` for more; names with `<b>`, quotes and non-ASCII letters; 32 wide characters. State from the app always has the array.
+- Telemetry not set up: `g_peers` is empty, so the line is empty.
+
+## Phase 4: conventions
+
+- C++: 4 spaces, Allman braces, `if( x )`, short comments that say why. Pure half above, runtime half below in `TeamTelemetry.cpp`.
+- Page: text through `setText()` / `textContent` only. An empty `p.secondary` takes no height (margin 0), as with `#noMates`.
+- Tests: `CHECK( cond )`; write the failing test first. Suites print `suite versions: ok` exactly.
+- Smoke: ASCII only, C# 5, `$script:flip = [bool]$ForceFail` before the first assertion, `Wait-Text` for page text.
+
+## Phase 4: risks
+
+- **`appVersion()` in `TeamTelemetry.cpp` would not link in the unit tests**, because `Version.cpp` isn't in that project, and it would be the wrong version in the smoke test. Pass the version from `updateSource()` in from `main.cpp`. The spec doesn't say how: a parameter or a small setter both work. `team_init()` is also called from `handleConfigChange()` (262), which doesn't have the version, and `team_shutdown()` clears team state when the key is empty, so don't let either one lose it.
+- **The spec's 1000-character string doesn't fit**: with the smallest test body (name `A`, the `slipGeom` text at `tests/telemetry_tests.cpp:192`) the body is 1185 bytes and the limit is 1168. Such a packet is rejected for its size, not kept with an empty version. Use a shorter one for the malformed-field test, at most 983 characters with that body, and say so in the notes. Don't raise the limit.
+- **Packet size is no problem**: the worst case in `test_largest_packet()` has a body of about 790 of 1168 bytes by calculation, and `app` adds at most 23.
+- **Key count check**: `tests/telemetry_tests.cpp:474` fails until it is 18.
+- **Smoke test variables**: all three are needed, and the key must not be only zeros, or the check is off (the version still counts). The app reads them only as `dev`, which is what `Invoke-Build` makes for `smoke`. With an address that refuses, the check fails on its own thread and only logs a line; don't use `Wait-UpdateLog` there without need. Give the variables only to the first app start, so that the second half of `Test-Status` stays as it is.
+- **`Test-Status` with a versioned user**: the existing `$relay.Drive($name, 0)` sends no version, so that teammate is now listed, and stays listed after `Stop`. This also tests markup in a name. For the same-version teammate use another name, and wait until they are heard from (`<name> is driving now`) before asserting that they aren't named, or the check can pass too early.
+- **120 s limit** for each smoke case (`tests/sim-pc.ps1:507`): `Test-Status` already starts the app three times. Add checks to the first start rather than another one.
+- **Window height**: the client area is 560 x 884 (`ControlPanel.cpp:34-35`). The new line shows only when someone is behind, and can wrap to two lines with long names. Check in the browser. `smoke window` is in the validation commands for this reason.
+- **Text for more than two** is only partly given ("the first two and `and 3 more`"); `Austin, Pauly and 3 more have an older version of Slide Guide` is the plain reading. The first two are the first by name, because `PeerTable` is a sorted map.
+- **Outside the file list**: `README.md:101` describes the window but needs no change. `docs/ideation/team-telemetry-relay/spec-phase-1.md` has the original wire format; `CLAUDE.md` is where later fields are documented.
+- **Decision log**: no contradiction. Only dev builds accept the overrides (`Update.cpp:168-181`), and the user's version comes from `updateSource()` as the spec says.
+- **Sharing the Sim PC**: run the spec's waiting loop before every `tests/sim-pc.sh` call, and repeat a run that overlapped with another.
+
+---
+
+# Phase 3 (done)
+
+The sections below are kept from the phase 3 scout. What was built differs in places; see `implementation-notes-phase-3.html`.
 
 ## Phase 3: key patterns
 

@@ -358,6 +358,7 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.iracing = status == ConnectionStatus::DRIVING ? "driving" : status == ConnectionStatus::CONNECTED ? "connected" : "disconnected";
     s.teamSetUp = team_isSetUp();
     s.teammate = team_teammateName();
+    s.outdated = team_outdated( version );
     s.overlays.push_back( std::make_pair( "OverlaySlipAngleFrontRear", g_cfg.getBool( "OverlaySlipAngleFrontRear", "enabled", true ) ) );
     s.moveResize = uiEdit;
     s.vr = g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );
@@ -517,7 +518,7 @@ int main()
 
         // Refresh connection and session info
         status = ir_tick();
-        team_tick( status );
+        team_tick( status, updates.version );
         laps_tick( status );
         const bool simRunning = status != ConnectionStatus::DISCONNECTED;
         vrLayer.tick( simRunning );

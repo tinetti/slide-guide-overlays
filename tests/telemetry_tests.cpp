@@ -426,6 +426,7 @@ static void test_panel_state()
     s.iracing = "driving";
     s.teamSetUp = true;
     s.teammate = "J\xc3\xb6rg \"<b>\\";
+    s.outdated = { "Ann", s.teammate };
     s.moveResize = true;
     s.vr = true;
     s.vrLayerInstalled = true;
@@ -443,6 +444,12 @@ static void test_panel_state()
     CHECK( v.get( "iracing" ).get<std::string>() == "driving" );
     CHECK( v.get( "teamSetUp" ).get<bool>() );
     CHECK( v.get( "teammate" ).get<std::string>() == s.teammate );
+    CHECK( v.contains( "outdated" ) && v.get( "outdated" ).is<picojson::array>() );
+    if( v.contains( "outdated" ) )
+    {
+        const picojson::array outdated = v.get( "outdated" ).get<picojson::array>();
+        CHECK( outdated.size() == 2 && outdated[0].get<std::string>() == "Ann" && outdated[1].get<std::string>() == s.teammate );
+    }
     CHECK( v.get( "moveResize" ).get<bool>() );
     CHECK( v.get( "vr" ).get<bool>() );
     CHECK( v.contains( "vrLayer" ) && v.get( "vrLayer" ).contains( "installed" ) && v.get( "vrLayer" ).get( "installed" ).get<bool>() );
@@ -471,7 +478,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 17 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 18 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -714,19 +721,20 @@ static void test_largest_packet()
     in.data.throttle = in.data.brake = in.data.lat = in.data.lon = in.data.delta = worst;
     in.lap.pct = 1.23456789e-30f; in.lap.lastLap = 1.23456789e+30f; in.lap.onPit = false;
     in.lap.track = std::string( 64, '"' );  // each takes two bytes
+    in.app = "2026.12.27.999";
 
     std::vector<std::string> dropped;
     Packet out;
     std::string d = encodePacket( in, KEY, &dropped );
     CHECK( d.size() <= TEAM_MAX_DATAGRAM && dropped.empty() );
-    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.lap.valid && out.name == in.name && out.lap.track == in.lap.track );
+    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.lap.valid && out.name == in.name && out.lap.track == in.lap.track && out.app == in.app );
 
     // Only the extra vars are dropped to make it fit
     for( int i = 0; i < 100; ++i )
         in.vars.push_back( std::make_pair( "SomeLongTelemetryVarName" + std::to_string(i), -1234.5 ) );
     d = encodePacket( in, KEY, &dropped );
     CHECK( d.size() <= TEAM_MAX_DATAGRAM && !dropped.empty() );
-    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.lap.valid && out.vars.size() + dropped.size() == 100 );
+    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.lap.valid && out.app == in.app && out.vars.size() + dropped.size() == 100 );
 }
 
 static void test_sample_slip()
@@ -2727,6 +2735,82 @@ static void test_update_source()
 }
 
 // A new folder in %TEMP%, without a \ at the end
+static void test_packet_version()
+{
+    // Sent whether driving or not
+    for( const char* version : { "2026.12.27", "2026.12.27.1", "dev", "" } )
+        for( bool driving : { true, false } )
+        {
+            Packet in = sample(), out;
+            in.app = version;
+            in.driving = driving;
+            const std::string d = encodePacket( in, KEY, NULL );
+            CHECK( decodeStr( d, KEY, out ) && out.app == version && out.driving == driving );
+            CHECK( ( d.find( "\"app\"" ) != std::string::npos ) == !in.app.empty() );
+        }
+
+    Packet echo = sample(), out;
+    echo.echo = true;
+    echo.app = "2026.12.27";
+    CHECK( encodePacket( echo, KEY, NULL ).find( "\"app\"" ) == std::string::npos );
+    CHECK( decodeStr( signedBody( "{\"v\":1,\"echo\":true,\"name\":\"A\",\"seq\":5,\"app\":\"2026.12.27\"}" ), KEY, out ) && out.app.empty() );
+
+    // Anything malformed counts as not sent, and the packet stays valid
+    const auto with = [&]( const std::string& app )
+    {
+        out = Packet();
+        return decodeStr( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":1" + app +
+            ",\"slip\":{\"VelocityX\":1,\"VelocityY\":0,\"YawRate\":0,\"SteeringWheelAngle\":0}"
+            ",\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}}" ), KEY, out );
+    };
+    CHECK( with( ",\"app\":\"2026.12.27.1\"" ) && out.app == "2026.12.27.1" );
+    CHECK( with( "" ) && out.app.empty() );
+    const std::string tooLong = "\"" + std::string( 900, '1' ) + "\"";  // about as long as fits in a packet
+    for( const std::string& bad : { std::string( "7" ), std::string( "2026.12" ), std::string( "null" ), std::string( "true" ), std::string( "{}" ), std::string( "[\"dev\"]" ),
+                                    std::string( "\"\"" ), std::string( "\"2026.1\"" ), std::string( "\"DEV\"" ), std::string( "\"dev \"" ), std::string( "\"2026.12.27 \"" ),
+                                    std::string( "\"2026.12.27\\u0000\"" ), std::string( "\"<b>\"" ), tooLong } )
+        CHECK( with( ",\"app\":" + bad ) && out.app.empty() );
+}
+
+static void test_outdated_peers()
+{
+    PeerTable peers;
+    uint64_t seq = 0;
+    const auto hear = [&]( const char* name, const char* version )
+    {
+        Packet p = sample();
+        p.name = name;
+        p.app = version;
+        p.driving = false;
+        p.seq = ++seq;
+        CHECK( peerAccept( peers, p, (double)seq ) );
+    };
+    const auto outdated = [&]( const char* myName, const char* myVersion )
+    {
+        std::string text;
+        for( const std::string& name : outdatedPeers( peers, myName, myVersion ) )
+            text += name + " ";
+        return text;
+    };
+    CHECK( outdated( "Me", "2026.12.27.10" ).empty() );
+
+    hear( "Same", "2026.12.27.10" );
+    hear( "Newer", "2026.12.28" );
+    hear( "Older", "2026.12.27.9" );
+    hear( "Day", "2026.12.27" );
+    hear( "Dev", "dev" );
+    hear( "Before", "" );       // a version from before this field
+    hear( "Me", "2020.1.1" );   // another PC with my name, or from before I changed it
+    CHECK( outdated( "Me", "2026.12.27.10" ) == "Before Day Older " );
+    CHECK( outdated( "", "2026.12.27.10" ) == "Before Day Me Older " );     // my name isn't known yet
+    CHECK( outdated( "Me", "2026.12.27" ) == "Before " );
+    for( const char* unknown : { "dev", "", "2026.1" } )
+        CHECK( outdated( "Me", unknown ).empty() );
+
+    hear( "Older", "2026.12.27.10" );   // they updated
+    CHECK( outdated( "Me", "2026.12.27.10" ) == "Before Day " );
+}
+
 static std::wstring scratchFolder()
 {
     wchar_t temp[MAX_PATH + 1] = {};
@@ -2929,6 +3013,12 @@ int wmain( int argc, wchar_t** argv )
     test_update_state();
     if( g_failures == beforeUpdate )
         printf( "suite update: ok\n" );
+
+    const int beforeVersions = g_failures;
+    test_packet_version();
+    test_outdated_peers();
+    if( g_failures == beforeVersions )
+        printf( "suite versions: ok\n" );
 
     if( g_failures )
         printf( "%d check(s) failed\n", g_failures );

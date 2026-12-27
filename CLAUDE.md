@@ -183,6 +183,7 @@ Sends this PC's slip inputs to a UDP relay (`relay/`, Rust; wire format in `docs
 - `General.team_vars` (string array, default empty): extra irsdk vars to send (`Name` or `Name[i]`); unknown ones and ones that don't fit in 1200 bytes are reported once in the log
 - Every 30 s while DRIVING: `team: hz=... sent=... echoes=... p95_ms=... peers=...` in the log, also appended to `telemetry-latency.log` (working directory) when there were echoes. p95 is the relay echo round trip
 - Packets have two optional objects, only while driving: `inputs` (`throttle`, `brake`, `lat`, `lon`, and `delta` when iRacing has a valid one) and `lap` (`pct`, `track`, `last`, `pit`). Older versions don't send them: `RowData::extra` and `LapPos::valid` are then false. A malformed one is ignored and the packet stays valid. `lap` is what teammates' rows are lined up by
+- `app` is the sender's version or `dev`, in every packet that isn't an echo, driving or not. Anything else is read as not sent (`Packet::app` empty), like older versions, which don't send it. `outdatedPeers()` compares it with the version from `updateSource()`, and the window names the teammates who are behind. A `dev` build lists nobody and is never listed
 
 Note that this repo's `picojson.h` is patched to write non-integral numbers with 2 decimals (`picojson::fractional_format()`); `encodeBody` switches it to `%.9g` while serializing a packet so slip inputs keep full float precision.
 

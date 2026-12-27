@@ -58,6 +58,7 @@ struct PanelState
     std::string iracing;            // "disconnected", "connected" or "driving"
     bool        teamSetUp = false;
     std::string teammate;           // UTF-8, empty when nobody is driving
+    std::vector<std::string> outdated;  // teammates with an older version than this one, UTF-8
     std::vector<std::pair<std::string,bool>> overlays;
     bool        moveResize = false;
     bool        vr = false;

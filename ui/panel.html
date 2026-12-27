@@ -148,6 +148,7 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
     <section class="graphs" aria-labelledby="graphsName">
         <h2 class="name" id="graphsName">Panels</h2>
         <p class="secondary" id="teammate">&nbsp;</p>
+        <p class="secondary" id="outdated"></p>
         <div id="stacks"></div>
         <button type="button" id="addStack" class="small" disabled>New panel somewhere else</button>
         <p class="secondary" id="noMates"></p>
@@ -201,6 +202,15 @@ function teammateLine(s) {
     if (!s.teamSetUp) return "Team sharing isn't set up on this PC";
     if (s.teammate) return s.teammate + " is driving now";
     return "No teammate is driving";
+}
+
+function outdatedLine({ outdated }) {
+    const n = outdated.length;
+    if (!n) return "";
+    const who = n === 1 ? outdated[0] :
+        n === 2 ? outdated[0] + " and " + outdated[1] :
+        outdated[0] + ", " + outdated[1] + " and " + (n - 2) + " more";
+    return who + (n === 1 ? " has" : " have") + " an older version of Slide Guide";
 }
 
 function panelsOf(s) {
@@ -418,6 +428,7 @@ function render() {
     setText("status", STATUS[state.iracing][0]);
     setText("statusDetail", statusDetail(state));
     setText("teammate", teammateLine(state));
+    setText("outdated", outdatedLine(state));
     setText("move", state.moveResize ? "Done moving" : "Move & resize");
     setText("moveHint", state.moveResize ? "Drag an overlay to move it. Drag its bottom-right corner to resize it." : "");
     renderStacks(state);
@@ -487,7 +498,7 @@ if (app) {
 } else {
     // Opened in a normal browser: sample state for layout work
     state = {
-        iracing: "driving", teamSetUp: true, teammate: "Jörg Müller",
+        iracing: "driving", teamSetUp: true, teammate: "Jörg Müller", outdated: ["Austin"],
         overlays: { OverlaySlipAngleFrontRear: true },
         moveResize: false, vr: true, vrLayer: { installed: true, status: "idle" }, scrollSpeed: 0.35, teamName: "",
         stacks: [

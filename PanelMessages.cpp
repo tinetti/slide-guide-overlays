@@ -325,6 +325,10 @@ std::string panelStateJson( const PanelState& s )
         drivers.push_back( picojson::value( driver ) );
     }
 
+    picojson::array outdated;
+    for( const std::string& name : s.outdated )
+        outdated.push_back( picojson::value( name ) );
+
     picojson::array laps;
     for( const std::string& time : s.import.laps )
         laps.push_back( picojson::value( time ) );
@@ -356,6 +360,7 @@ std::string panelStateJson( const PanelState& s )
     o["iracing"] = picojson::value( s.iracing );
     o["teamSetUp"] = picojson::value( s.teamSetUp );
     o["teammate"] = picojson::value( s.teammate );
+    o["outdated"] = picojson::value( outdated );
     o["overlays"] = picojson::value( overlays );
     o["moveResize"] = picojson::value( s.moveResize );
     o["vr"] = picojson::value( s.vr );
