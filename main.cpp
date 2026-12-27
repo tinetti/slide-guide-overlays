@@ -265,14 +265,17 @@ static void handleConfigChange( std::vector<Overlay*>& overlays, ConnectionStatu
     ir_handleConfigChange();
     team_init();
 
+    const bool somewhere = g_cfg.getBool( "OverlaySlipAngleFrontRear", "monitor_enabled", true ) || g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );
     for( Overlay* o : overlays )
     {
+        const bool shows = somewhere || !dynamic_cast<OverlaySlipAngleFrontRear*>( o );
         o->enable( g_cfg.getBool(o->getName(),"enabled",true) && (
             uiEdit ||
-            status == ConnectionStatus::DRIVING ||
-            status == ConnectionStatus::CONNECTED && o->canEnableWhileNotDriving() ||
-            status == ConnectionStatus::DISCONNECTED && o->canEnableWhileDisconnected()
-            ));
+            shows && (
+                status == ConnectionStatus::DRIVING ||
+                status == ConnectionStatus::CONNECTED && o->canEnableWhileNotDriving() ||
+                status == ConnectionStatus::DISCONNECTED && o->canEnableWhileDisconnected()
+            )));
         o->configChanged();
     }
 
@@ -365,6 +368,7 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.outdated = team_outdated( version );
     s.overlays.push_back( std::make_pair( "OverlaySlipAngleFrontRear", g_cfg.getBool( "OverlaySlipAngleFrontRear", "enabled", true ) ) );
     s.moveResize = uiEdit;
+    s.monitors = g_cfg.getBool( "OverlaySlipAngleFrontRear", "monitor_enabled", true );
     s.vr = g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );
     s.vrLayerInstalled = vrLayer.installed();
     s.vrLayerStatus = vrLayer.status();
@@ -676,6 +680,10 @@ int main()
                 case PanelCommand::Toggle:
                     g_cfg.getBool( cmd.overlay, "enabled", true );
                     g_cfg.setBool( cmd.overlay, "enabled", cmd.on );
+                    break;
+                case PanelCommand::Monitors:
+                    g_cfg.getBool( "OverlaySlipAngleFrontRear", "monitor_enabled", true );
+                    g_cfg.setBool( "OverlaySlipAngleFrontRear", "monitor_enabled", cmd.on );
                     break;
                 case PanelCommand::Vr:
                     g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );

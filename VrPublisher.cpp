@@ -136,7 +136,7 @@ void VrPublisher::publish( ID3D11Device* device, ID3D11Texture2D* src, int w, in
     device->GetImmediateContext( &ctx );
     m_statCalls++;
 
-    // Publish last frame's copy once the GPU has finished it (never blocks; Present flushed it)
+    // Publish last frame's copy once the GPU has finished it (never blocks; Overlay::update() flushed it)
     if( m_pending >= 0 )
     {
         if( ctx->GetData( m_copyDone.Get(), NULL, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH ) == S_OK )

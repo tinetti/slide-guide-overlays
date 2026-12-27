@@ -99,9 +99,9 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         if( c.overlay != "OverlaySlipAngleFrontRear" )
             return false;
     }
-    else if( cmd == "moveResize" || cmd == "vr" )
+    else if( cmd == "moveResize" || cmd == "monitors" || cmd == "vr" )
     {
-        c.type = cmd == "vr" ? PanelCommand::Vr : PanelCommand::MoveResize;
+        c.type = cmd == "vr" ? PanelCommand::Vr : cmd == "monitors" ? PanelCommand::Monitors : PanelCommand::MoveResize;
         if( !getBool( o, "on", c.on ) )
             return false;
     }
@@ -380,6 +380,7 @@ std::string panelStateJson( const PanelState& s )
     o["outdated"] = picojson::value( outdated );
     o["overlays"] = picojson::value( overlays );
     o["moveResize"] = picojson::value( s.moveResize );
+    o["monitors"] = picojson::value( s.monitors );
     o["vr"] = picojson::value( s.vr );
     o["vrLayer"] = picojson::value( vrLayer );
     o["scrollSpeed"] = picojson::value( (double)s.scrollSpeed );

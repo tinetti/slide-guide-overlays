@@ -31,7 +31,7 @@ This is a modified version of iRon. For the original iRon releases, visit [https
 
 For this fork, download `SlideGuideOverlaysSetup.exe` from the [latest release](https://github.com/tinetti/slide-guide-overlays/releases/latest) and run it. Windows warns about an unknown publisher the first time, because the app isn't signed with a paid certificate: click "More info", then "Run anyway". Setup asks for the team key if you don't have one yet. You only need it to see your teammates' data.
 
-After that, the app looks for a newer release each time it starts. When there is one, the Slide Guide window has an Update button.
+After that, the app looks for a newer release each time it starts. When there is one, the Slide Guide window has an Update button on the "Settings" tab, which then has an orange dot.
 
 You can also build it yourself (see "Building from source" below).
 
@@ -46,11 +46,11 @@ Shows the front and rear axle slip angles separately, so you can see which end o
 A panel shows one graph for one driver. Panels directly above each other form a stack, which moves and resizes as one. You can have up to 4 stacks of up to 5 panels each, anywhere on the screen.
 
 1. To begin with there is one panel: your own slip angle. Click "Move & resize" in the Slide Guide window, drag the panel to where you want it, drag its bottom-right corner to resize it, and click "Done moving".
-2. Under "Panels" the window draws your stacks as they look on the screen, with sample curves instead of live ones. Choose the driver and the graph in a panel's label.
+2. On the "Panels" tab the window draws your stacks as they look on the screen, with sample curves instead of live ones. Choose the driver and the graph in a panel's label.
 3. To put more panels in the same stack, click the + at the top or bottom of the stack ("Add above" and "Add below"). For a panel in another spot, click "New panel somewhere else", which starts a new stack and turns "Move & resize" on.
 4. Drag a panel to change the order, to put it in another stack, or onto "New panel somewhere else" to give it a stack of its own. Escape cancels the drag. The arrows move a panel within its stack.
 
-While a panel is on screen you can do the same with the mouse, without the window: click the three lines in its lower left corner. The menu that opens is for that panel. It has its driver and graph, "Lined up", "Add above" and "Add below", "Move up" and "Move down", "New panel somewhere else", the reference lap (see below) and "Remove". What isn't possible is gray, for example adding a sixth panel to a stack, or removing the only panel you have. To hide that one too, use the switch in the window or shift-ctrl-s. The menu can't be used inside the headset.
+While a panel is on screen you can do the same with the mouse, without the window: click the three lines in its lower left corner. The menu that opens is for that panel. It has its driver and graph, "Lined up", "Add above" and "Add below", "Move up" and "Move down", "New panel somewhere else", the reference lap (see below) and "Remove". What isn't possible is gray, for example adding a sixth panel to a stack, or removing the only panel you have. To hide that one too, click "Hide panels" in the window or press shift-ctrl-s. The menu can't be used inside the headset.
 
 Every change is saved right away.
 
@@ -89,7 +89,7 @@ Choose "Reference lap" as the driver of a panel to compare with a whole lap, als
 
 The app does not require installation. Just copy `slide-guide-overlays.exe` and `WebView2Loader.dll` to the same folder of your choice. Make sure the folder is not write protected, as the application will attempt to save its configuration file in the working directory.
 
-To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. The Slide Guide window opens. It says whether iRacing is running and which teammate is driving, and has a switch to show your panels, the panels themselves, a "Move & resize" button, and settings for VR, scroll speed and the name your teammates see. Closing the window only hides it: the overlays keep running, and the Slide Guide icon near the clock opens it again. To quit, click "Exit Slide Guide" in the window, right-click the icon and choose Exit, or press ctrl-shift-w. Messages go to `%TEMP%\slide-guide-overlays.log`. Once you're in the car in iRacing, your panels show up, and you can configure things to your liking. We recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but this hasn't been extensively tested.
+To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. The Slide Guide window opens. It says whether iRacing is running and which teammate is driving, and has a "Move & resize" button and two tabs: "Panels" with your panels, a button to hide or show them and the reference lap, and "Settings" for where they show, VR support, scroll speed and the name your teammates see. Closing the window only hides it: the overlays keep running, and the Slide Guide icon near the clock opens it again. To quit, click "Exit Slide Guide" in the window, right-click the icon and choose Exit, or press ctrl-shift-w. Messages go to `%TEMP%\slide-guide-overlays.log`. Once you're in the car in iRacing, your panels show up, and you can configure things to your liking. We recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but this hasn't been extensively tested.
 
 ---
 
@@ -97,7 +97,7 @@ To use it, simply run the executable. It doesn't matter whether you do this befo
 
 To place and resize your panels, click "Move & resize" in the Slide Guide window or press ctrl-shift-m. This will enter a mode in which you can move each stack around with the mouse and resize it by dragging its bottom-right corner. It also works without iRacing: panels that have nothing to show draw moving sample data. Click "Done moving" or press ctrl-shift-m again to go back to normal mode.
 
-All panels can be shown and hidden at runtime with "Show on monitors" in the Slide Guide window or with shift-ctrl-s. Hiding them also hides them in VR. All hotkeys are configurable.
+All panels can be shown and hidden at runtime with "Hide panels" and "Show panels" in the Slide Guide window or with shift-ctrl-s, on your monitors and in VR at once. On the "Settings" tab, "Show on monitors" and "Show in VR headset" choose where they show. With only the second one on, they are in the headset and not on your desktop, except during "Move & resize". Change them in the Slide Guide window then, because the menu on the panels is out of reach. All hotkeys are configurable.
 
 The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "Scroll speed" (for all graphs, like the scroll hotkeys; drag the slider or type a value from 0.1 to 8) and "Your name for teammates" (leave it empty to use your iRacing name).
 
@@ -114,9 +114,9 @@ _Note that currently, the config file will be created only after you change some
 Your panels can also be shown inside the headset: every stack, each in its own place there. This works through an OpenXR API layer (`slide-guide-xr-layer.dll`) that the OpenXR loader puts into iRacing, so it works with any OpenXR runtime: SteamVR, Oculus/Meta (Quest Link, Air Link, Rift), Windows Mixed Reality, Pimax, Varjo and others.
 
 1. Build the solution. The exe, `slide-guide-xr-layer.dll`, `XR_APILAYER_slideguide_overlay.json` and the install scripts all end up in `x64\Release`.
-2. Run `slide-guide-overlays.exe` and choose Install next to "VR support" in the Slide Guide window. Windows asks for administrator rights, and the layer is registered machine-wide. Remove undoes it. If you move the folder, choose Install again. If another copy is already registered, such as the installed one, choose Remove first and then Install. The buttons run `install-vr-layer.ps1` and `uninstall-vr-layer.ps1` in that folder, which you can also run yourself. The installer registers the layer too, each time you run it, also if you removed it before. The Update button leaves it as it is.
+2. Run `slide-guide-overlays.exe` and choose Install next to "VR support" on the "Settings" tab of the Slide Guide window. Windows asks for administrator rights, and the layer is registered machine-wide. Remove undoes it. If you move the folder, choose Install again. If another copy is already registered, such as the installed one, choose Remove first and then Install. The buttons run `install-vr-layer.ps1` and `uninstall-vr-layer.ps1` in that folder, which you can also run yourself. The installer registers the layer too, each time you run it, also if you removed it before. The Update button leaves it as it is.
 3. Start iRacing in **OpenXR** mode (iRacing's native Oculus and OpenVR modes are not supported). For Oculus/Meta headsets, set Meta Quest Link (Oculus) as the active OpenXR runtime, or use SteamVR's.
-4. A stack appears in VR whenever it's showing on the desktop.
+4. A stack appears in VR whenever it's showing on the desktop, or would be if "Show on monitors" weren't off.
 
 After an update of this app, start iRacing again: a layer from before this version shows only one stack.
 
