@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 2</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 2</h1>
+      <p class="doc-meta">automated-updates · 2026-12-27 · One-click install</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Start — two assumptions checked on the Sim PC</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec says to stop if Windows refuses to start the package without administrator rights (error 740), and relies on the IExpress package passing the environment on.</dd>
+          <dt>Decision</dt>
+          <dd>Checked once in the desktop session, without an elevated token: <code>CreateProcessW</code> accepts the real package (created suspended, then ended), and a harmless IExpress package passed <code>SLIDE_GUIDE_UPDATE=1</code> on to its command. The installer test now also checks that the package's manifest says <code>asInvoker</code>.</dd>
+          <dt>Alternative</dt>
+          <dd>Only the manifest check.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Start — iRacing started during the download</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec has a check right before starting, but no text for it.</dd>
+          <dt>Decision</dt>
+          <dd>The package isn't started, and the state goes back to <code>available</code>. The window then says <code>close iRacing to update</code>, and the button works again after that.</dd>
+          <dt>Alternative</dt>
+          <dd>A failure message, which would still show after iRacing is closed.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Download — cut short counts as damaged</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>WinHTTP reports a normal end when the server closes the connection early.</dd>
+          <dt>Decision</dt>
+          <dd>The size check finds it and the message is <code>the download was damaged</code>. <code>the download failed</code> is for errors that WinHTTP or the server reports.</dd>
+          <dt>Alternative</dt>
+          <dd>Telling the two apart by the announced length. The user would do the same thing.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Download — clearing the folder</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The folder must be cleared at each start.</dd>
+          <dt>Decision</dt>
+          <dd><code>Updater::start()</code> deletes the package and then the folder, which holds nothing else. If anything else is there, it stays. The folder is passed to the constructor, so the unit tests use another one.</dd>
+          <dt>Alternative</dt>
+          <dd>Deleting everything in the folder.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Start — the variable is set on the app for a moment</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The package needs the environment plus one variable.</dd>
+          <dt>Decision</dt>
+          <dd>Set before <code>CreateProcessW</code> and removed right after it, also on failure.</dd>
+          <dt>Alternative</dt>
+          <dd>Building an environment block, which is more code for the same result.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>setup.ps1 — update mode skips the move from the old per-user install</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>After the elevated stage, setup moves settings from a per-user install of an older version and removes that install. Update mode must never write config.json.</dd>
+          <dt>Decision</dt>
+          <dd>Update mode ends before that. A version with an Update button was installed by a setup that has already done it.</dd>
+          <dt>Alternative</dt>
+          <dd>Removing the old install without moving its settings, which would lose them.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>setup.ps1 — one place starts the app</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Several places end the script early with <code>exit 1</code>.</dd>
+          <dt>Decision</dt>
+          <dd>A <code>finally</code> at the end of the user stage. The installer test shows on Windows PowerShell 5.1 that it runs after each of them, and that the exit code stays.</dd>
+          <dt>Alternative</dt>
+          <dd>Changing every <code>exit</code> into an exception.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Installer test — runs the stages instead of only reading them</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec asks to assert from the parsed script that update mode shows no dialog before the elevated stage.</dd>
+          <dt>Decision</dt>
+          <dd>The test takes both stages out of the parsed script and runs them with stand-ins for dialogs, processes, folders and registry keys. It checks the whole sequence for each outcome, so also that the app starts again.</dd>
+          <dt>Alternative</dt>
+          <dd>Searching the script for calls, which can't tell which ones run in update mode.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

@@ -81,7 +81,7 @@ try {
         if ((Show-Msg "$msg`n`nAlso delete your settings and saved laps?`n$($kept -join "`n")" 'YesNo' 'Question') -eq 'Yes') {
             Remove-Item -Path $SettingsDir, $BrowserDir -Recurse -Force -ErrorAction SilentlyContinue
         } else {
-            Remove-Item -Path (Join-Path $BrowserDir 'WebView2') -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -Path (Join-Path $BrowserDir 'WebView2'), (Join-Path $BrowserDir 'update') -Recurse -Force -ErrorAction SilentlyContinue
         }
     } else {
         Remove-Item -Path $BrowserDir -Recurse -Force -ErrorAction SilentlyContinue

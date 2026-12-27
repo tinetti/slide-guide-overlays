@@ -16,13 +16,21 @@
 # The app keeps config.json in %APPDATA%\SlideGuideOverlays, because Program Files isn't writable
 # (it falls back there whenever its working directory isn't writable). Re-running setup upgrades
 # in place and keeps the settings.
+#
+# Update mode: the app's Update button starts the package with the environment variable
+# SLIDE_GUIDE_UPDATE=1, which the elevated stage doesn't inherit and gets as -Update. Setup then asks
+# nothing but the UAC prompt, never touches config.json, leaves the VR layer unregistered if it was, and
+# starts the app again, whatever happened.
 
 param(
     [switch]$Elevated,
-    [switch]$DesktopShortcut
+    [switch]$DesktopShortcut,
+    [switch]$Update
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($env:SLIDE_GUIDE_UPDATE -eq '1') { $Update = $true }
 
 $PsExe = Join-Path $env:windir 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
@@ -31,6 +39,7 @@ if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProces
     $fwd = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $PSCommandPath)
     if ($Elevated) { $fwd += '-Elevated' }
     if ($DesktopShortcut) { $fwd += '-DesktopShortcut' }
+    if ($Update) { $fwd += '-Update' }
     & "$env:windir\Sysnative\WindowsPowerShell\v1.0\powershell.exe" @fwd
     exit $LASTEXITCODE
 }
@@ -226,11 +235,54 @@ function Read-TeamKey {
     return [string]$form.Tag
 }
 
+# Replaces these files in $dest, all or none. tests/sim-pc.ps1 loads and tests this and the next function on their own.
+function Install-Files([string]$src, [string]$dest, [string[]]$files) {
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    $undo = @()  # what was renamed, as @(from, to)
+    try {
+        foreach ($f in $files) { Copy-Item -LiteralPath (Join-Path $src $f) -Destination (Join-Path $dest "$f.new") -Force }
+        foreach ($f in $files) {
+            $path = Join-Path $dest $f
+            if (Test-Path -LiteralPath "$path.old") { Remove-Item -LiteralPath "$path.old" -Force }  # left by an earlier install
+            if (Test-Path -LiteralPath $path) {
+                [IO.File]::Move($path, "$path.old")
+                $undo += , @($path, "$path.old")
+            }
+            [IO.File]::Move("$path.new", $path)
+            $undo += , @("$path.new", $path)
+        }
+    }
+    catch {
+        $why = "$f could not be replaced. $($_.Exception.GetBaseException().Message)"
+        $stuck = @()
+        for ($i = $undo.Count - 1; $i -ge 0; $i--) {
+            $from, $to = $undo[$i]
+            try { [IO.File]::Move($to, $from) } catch { $stuck += $to }
+        }
+        foreach ($f in $files) { Remove-Item -LiteralPath (Join-Path $dest "$f.new") -Force -ErrorAction SilentlyContinue }
+        if ($stuck) { $why += "`n`nThese files could not be put back, so run the installer again:`n$($stuck -join "`n")" }
+        throw $why
+    }
+    foreach ($f in $files) { Remove-Item -LiteralPath (Join-Path $dest "$f.old") -Force -ErrorAction SilentlyContinue }
+}
+
+# Whether the OpenXR loader uses the layer with this manifest: its value is there, and 0
+function Test-LayerEnabled([string]$key, [string]$manifest) {
+    $k = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
+    return $null -ne $k -and $k.GetValueNames() -contains $manifest -and $k.GetValueKind($manifest) -eq 'DWord' -and $k.GetValue($manifest) -eq 0
+}
+
+# Through Explorer, so the app starts un-elevated and as a normal desktop launch
+function Start-App {
+    $path = if (Test-Path -LiteralPath $StartMenuLnk) { $StartMenuLnk } else { $Exe }
+    Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList "`"$path`""
+}
+
 # ---- Elevated stage: everything machine-wide -------------------------------------------------
 if ($Elevated) {
     try {
-        New-Item -ItemType Directory -Force -Path $Dest | Out-Null
-        foreach ($f in $Files) { Copy-Item -Path (Join-Path $Src $f) -Destination $Dest -Force }
+        $layerWasOn = Test-LayerEnabled $LayerKey $Manifest  # before anything changes
+        Install-Files $Src $Dest $Files
 
         New-Shortcut $StartMenuLnk
         if ($DesktopShortcut) { New-Shortcut $DesktopLnk }
@@ -252,8 +304,8 @@ if ($Elevated) {
         New-ItemProperty -Path $UninstallKey -Name 'EstimatedSize' -Value $sizeKb -PropertyType DWord -Force | Out-Null
 
         # VR layer: the included script registers the manifest in the install folder and removes
-        # registrations from other folders (e.g. an older per-user install)
-        & (Join-Path $Dest 'install-vr-layer.ps1')
+        # registrations from other folders (e.g. an older per-user install). An update keeps it as the user left it.
+        if ($layerWasOn -or -not $Update) { & (Join-Path $Dest 'install-vr-layer.ps1') }
         exit 0
     }
     catch {
@@ -268,30 +320,39 @@ try {
     if (Test-Path $Exe) { $wantDesktop = Test-Path $DesktopLnk }
     elseif (Test-Path $OldUninstallKey) { $wantDesktop = Test-Path $OldShortcuts[1] }
     else { $wantDesktop = $true }
-    $intro = "Install $AppName $Version?`n`nFolder: $Dest`n`n" +
-             'Windows will ask for administrator rights, to install to Program Files and register the VR overlay with OpenXR.'
-    $r = Show-Dialog $intro ([System.Drawing.SystemIcons]::Question) @(@('Install', 'Install'), @('Cancel', 'Cancel')) 'Create a desktop shortcut' $wantDesktop
-    if ($r.Button -ne 'Install') { exit 1 }
+    if (-not $Update) {
+        $intro = "Install $AppName $Version?`n`nFolder: $Dest`n`n" +
+                 'Windows will ask for administrator rights, to install to Program Files and register the VR overlay with OpenXR.'
+        $r = Show-Dialog $intro ([System.Drawing.SystemIcons]::Question) @(@('Install', 'Install'), @('Cancel', 'Cancel')) 'Create a desktop shortcut' $wantDesktop
+        if ($r.Button -ne 'Install') { exit 1 }
+        $wantDesktop = $r.Checked
+    }
 
     # Ask for the team key only if there is none yet. An existing one is never changed.
     $oldConfig = Join-Path $OldDest 'config.json'
     $newConfig = Join-Path $SettingsDir 'config.json'
     $keyState = Get-KeyState (Get-ActiveConfig $newConfig $oldConfig)
     $teamKey = ''
-    if ($keyState -eq 'missing') { $teamKey = Read-TeamKey }
+    if ($keyState -eq 'missing' -and -not $Update) { $teamKey = Read-TeamKey }
+
+    # The app exits by itself after starting an update
+    for ($i = 0; $Update -and $i -lt 80 -and (Get-Process -Name 'slide-guide-overlays' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
 
     Wait-Closed 'iRacingSim*' 'iRacing' 'It keeps the VR layer file locked while it runs.'
     Wait-Closed 'slide-guide-overlays' $AppName 'Its files can''t be replaced while it runs.' 'Right-click the Slide Guide icon near the clock and choose Exit'
 
     $args2 = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$PSCommandPath`"", '-Elevated')
-    if ($r.Checked) { $args2 += '-DesktopShortcut' }
+    if ($wantDesktop) { $args2 += '-DesktopShortcut' }
+    if ($Update) { $args2 += '-Update' }
     try {
         $p = Start-Process -FilePath $PsExe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList $args2
     } catch {
+        if ($Update) { exit 1 }  # declined: nothing has changed
         Show-Msg "$AppName was not installed: administrator rights are needed to install to Program Files." 'OK' 'Warning' | Out-Null
         exit 1
     }
     if ($p.ExitCode -ne 0) { exit 1 }  # the elevated stage already said why
+    if ($Update) { exit 0 }
 
     # Move settings from an older per-user install, then remove it (its VR layer registration
     # was already replaced by install-vr-layer.ps1)
@@ -311,7 +372,7 @@ try {
 
     $layerOk = @((Get-Item $LayerKey -ErrorAction SilentlyContinue).Property) -contains $Manifest
     $where = 'the Start menu'
-    if ($r.Checked) { $where += ' or the desktop shortcut' }
+    if ($wantDesktop) { $where += ' or the desktop shortcut' }
     $msg = "$AppName is installed in:`n$Dest`n`n" +
            "Start it from $where. Your settings (config.json) are saved in:`n$SettingsDir`n`n"
     if ($layerOk) {
@@ -326,13 +387,16 @@ try {
     }
     $icon = if ($layerOk -and $keyState -ne 'unreadable') { [System.Drawing.SystemIcons]::Information } else { [System.Drawing.SystemIcons]::Warning }
     $f = Show-Dialog $msg $icon @(@('Start', "Start $AppName"), @('Folder', 'Open install folder'), @('Close', 'Close'))
-    # Through Explorer, so the app starts un-elevated and as a normal desktop launch
     switch ($f.Button) {
-        'Start'  { Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList "`"$StartMenuLnk`"" }
+        'Start'  { Start-App }
         'Folder' { Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList "`"$Dest`"" }
     }
 }
 catch {
     Show-Msg "Setup failed:`n`n$($_.Exception.Message)" 'OK' 'Error' | Out-Null
     exit 1
+}
+finally {
+    # Also runs after every exit above: whatever happened, the app that started the update comes back
+    if ($Update -and (Test-Path -LiteralPath $Exe)) { Start-App }
 }

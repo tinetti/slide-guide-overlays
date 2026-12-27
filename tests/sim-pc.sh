@@ -1,22 +1,42 @@
 #!/usr/bin/env bash
 # Builds and tests this working tree on the Sim PC (Windows) over SSH.
-#   tests/sim-pc.sh build | unit | installer | smoke <toggles|status|window|settings|move|stacks|graphs|lineup|menu|choices|reference|vrlayer|vrstacks|import>
+#   tests/sim-pc.sh build | unit | installer | package <version> | smoke all | smoke <case>...
+# package builds and tests that version's installer and copies it to x64/ here.
+# Runs from any worktree on this Mac take turns, because they share one folder and one desktop there.
 # SIM_PC overrides the host. SMOKE_FORCE_FAIL=1 flips one smoke assertion, to prove a failure is reported.
 set -euo pipefail
 
-usage() { echo "usage: tests/sim-pc.sh build | unit | installer | smoke <toggles|status|window|settings|move|stacks|graphs|lineup|menu|choices|reference|vrlayer|vrstacks|import>" >&2; exit 2; }
+smoke_cases=(toggles status window settings move stacks graphs lineup menu choices reference vrlayer vrstacks import update updateinstall)
+
+usage() { echo "usage: tests/sim-pc.sh build | unit | installer | package <version> | smoke all | smoke <case>..., of: ${smoke_cases[*]}" >&2; exit 2; }
 
 cmd="${1:-}"
 args=("$cmd")
 case "$cmd" in
     build|unit|installer) [ $# -eq 1 ] || usage ;;
-    smoke)
+    package)
         [ $# -eq 2 ] || usage
-        case "$2" in toggles|status|window|settings|move|stacks|graphs|lineup|menu|choices|reference|vrlayer|vrstacks|import) ;; *) usage ;; esac
-        args+=("$2")
+        # Like parseVersion() in Update.cpp
+        [[ "$2" =~ ^[2-9][0-9]{3}\.([1-9]|1[0-2])\.([1-9]|[12][0-9]|3[01])(\.[1-9][0-9]{0,2})?$ ]] || { echo "sim-pc: not a version: $2" >&2; exit 2; }
+        args+=(-Version "$2") ;;
+    smoke)
+        [ $# -ge 2 ] || usage
+        cases=("${@:2}")
+        if [ "${cases[*]}" = all ]; then cases=("${smoke_cases[@]}"); fi
+        for c in "${cases[@]}"; do
+            case " ${smoke_cases[*]} " in *" $c "*) ;; *) usage ;; esac
+        done
+        args+=("$(IFS=+; echo "${cases[*]}")")  # PowerShell would split at a comma
         if [ "${SMOKE_FORCE_FAIL:-}" = 1 ]; then args+=(-ForceFail); fi ;;
     *) usage ;;
 esac
+
+# lockf holds the lock until this script ends, however it ends
+if [ -z "${SIM_PC_LOCKED:-}" ]; then
+    lock="${SIM_PC_LOCK:-$HOME/Library/Caches/slide-guide-sim-pc.lock}"
+    lockf -s -k -t 0 "$lock" true || echo "sim-pc: waiting for another run to finish" >&2
+    SIM_PC_LOCKED=1 exec lockf -k "$lock" "$0" "$@"
+fi
 
 cd "$(dirname "$0")/.."
 host="${SIM_PC:-john@skytech.local}"
@@ -30,6 +50,18 @@ git ls-files -coz --exclude-standard | while IFS= read -r -d '' f; do
 done > "$tmp/files"
 COPYFILE_DISABLE=1 tar --null -T "$tmp/files" -czf "$tmp/slide-guide-ci.tgz"
 cp tests/sim-pc.ps1 "$tmp/slide-guide-ci.ps1"
+package=x64/SlideGuideOverlaysSetup.exe
+if [ "$cmd" = package ]; then rm -f "$package"; fi  # so that a failure leaves no older one
 
 scp -q "${opts[@]}" "$tmp/slide-guide-ci.tgz" "$tmp/slide-guide-ci.ps1" "$host:"
-ssh "${opts[@]}" "$host" "powershell -NoProfile -ExecutionPolicy Bypass -File slide-guide-ci.ps1 ${args[*]}" < /dev/null
+ssh "${opts[@]}" "$host" "powershell -NoProfile -ExecutionPolicy Bypass -File slide-guide-ci.ps1 ${args[*]}" < /dev/null | tee "$tmp/output"
+
+if [ "$cmd" = package ]; then
+    want="$(tr -d '\r' < "$tmp/output" | sed -n 's/^SHA-256: \([0-9A-Fa-f]\{64\}\)$/\1/p' | tr 'A-F' 'a-f')"
+    scp -q "${opts[@]}" "$host:slide-guide-ci/$package" "$tmp/package"
+    got="$(shasum -a 256 < "$tmp/package" | cut -d ' ' -f 1)"
+    [ "$got" = "$want" ] || { echo "FAIL: the package that arrived isn't the one that was tested" >&2; exit 1; }
+    mkdir -p x64
+    mv "$tmp/package" "$package"
+    echo "Copied to $package"
+fi

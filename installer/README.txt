@@ -12,6 +12,8 @@ resize" there, drag the panel to where you want it and click "Done moving".
 THE WINDOW
   Shows whether iRacing is running and which teammate is driving, and has a
   switch to show your panels.
+  - If a teammate you've heard from since you started the app has an older
+    version of it than you, a line under "Panels" says who.
   - Panels: see PANELS below.
   - Move & resize: drag a stack to move it, drag its bottom-right corner to
     resize it. This works without iRacing too, with moving sample data. Click
@@ -27,6 +29,19 @@ THE WINDOW
   most Windows 10 PCs. Without it you get a message with a download link; the
   overlays and hotkeys still work.
   Troubleshooting log: %TEMP%\slide-guide-overlays.log
+
+NEW VERSIONS
+  The bottom of the window shows which version you have. Each time the app
+  starts, it looks on GitHub for a newer one. If there is one, that line and the
+  menu of the icon near the clock say so. Nothing is installed by itself, and
+  nothing about you or your PC is sent along.
+  To install it, close iRacing and click Update next to that line. The app
+  downloads the new version, checks it and exits, Windows asks for administrator
+  rights, and the app starts again. Your settings, laps, team key and VR support
+  stay as they are. If you say no, or something goes wrong, you keep the version
+  you have and can click Update again.
+  To switch this off, exit the app and set "check_updates" to false in the
+  "General" part of config.json (see FILES).
 
 PANELS
   A panel shows one graph for one driver: slip angle, inputs, throttle, brake,
@@ -102,8 +117,8 @@ VR
   To turn VR off, use "Show in VR headset" in the window.
   "VR support" in the window shows whether the layer is registered. Remove
   unregisters it and Install registers it again; both ask for administrator
-  rights. Restart iRacing afterwards. Installing a newer version of Slide Guide
-  Overlays also registers it again.
+  rights. Restart iRacing afterwards. Running the installer also registers it
+  again; the Update button leaves it as it is.
   Troubleshooting log: %TEMP%\slide-guide-xr-layer.log
 
 FILES

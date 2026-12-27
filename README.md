@@ -29,7 +29,11 @@ The original iRon project provided the foundation overlay system, iRacing SDK in
 
 This is a modified version of iRon. For the original iRon releases, visit [https://github.com/lespalt/iRon/releases](https://github.com/lespalt/iRon/releases).
 
-To use this fork, you'll need to build from source (see "Building from source" below).
+For this fork, download `SlideGuideOverlaysSetup.exe` from the [latest release](https://github.com/tinetti/slide-guide-overlays/releases/latest) and run it. Windows warns about an unknown publisher the first time, because the app isn't signed with a paid certificate: click "More info", then "Run anyway". Setup asks for the team key if you don't have one yet. You only need it to see your teammates' data.
+
+After that, the app looks for a newer release each time it starts. When there is one, the Slide Guide window has an Update button.
+
+You can also build it yourself (see "Building from source" below).
 
 ## Overlays
 
@@ -109,7 +113,7 @@ _Note that currently, the config file will be created only after you change some
 Your panels can also be shown inside the headset: every stack, each in its own place there. This works through an OpenXR API layer (`slide-guide-xr-layer.dll`) that the OpenXR loader puts into iRacing, so it works with any OpenXR runtime: SteamVR, Oculus/Meta (Quest Link, Air Link, Rift), Windows Mixed Reality, Pimax, Varjo and others.
 
 1. Build the solution. The exe, `slide-guide-xr-layer.dll`, `XR_APILAYER_slideguide_overlay.json` and the install scripts all end up in `x64\Release`.
-2. Run `slide-guide-overlays.exe` and choose Install next to "VR support" in the Slide Guide window. Windows asks for administrator rights, and the layer is registered machine-wide. Remove undoes it. If you move the folder, choose Install again. If another copy is already registered, such as the installed one, choose Remove first and then Install. The buttons run `install-vr-layer.ps1` and `uninstall-vr-layer.ps1` in that folder, which you can also run yourself. The installer registers the layer too, on every install and update, also if you removed it before.
+2. Run `slide-guide-overlays.exe` and choose Install next to "VR support" in the Slide Guide window. Windows asks for administrator rights, and the layer is registered machine-wide. Remove undoes it. If you move the folder, choose Install again. If another copy is already registered, such as the installed one, choose Remove first and then Install. The buttons run `install-vr-layer.ps1` and `uninstall-vr-layer.ps1` in that folder, which you can also run yourself. The installer registers the layer too, each time you run it, also if you removed it before. The Update button leaves it as it is.
 3. Start iRacing in **OpenXR** mode (iRacing's native Oculus and OpenVR modes are not supported). For Oculus/Meta headsets, set Meta Quest Link (Oculus) as the active OpenXR runtime, or use SteamVR's.
 4. A stack appears in VR whenever it's showing on the desktop.
 

@@ -40,11 +40,12 @@ namespace
     struct Panel
     {
         std::thread             thread;
-        std::mutex              mutex;           // guards state, commands, stackMenu and picked
+        std::mutex              mutex;           // guards state, commands, stackMenu, picked and trayUpdate
         std::string             state;
         std::deque<std::string> commands;
         std::vector<MenuEntry>  stackMenu;
         std::wstring            picked;          // file chosen in the picker
+        std::string             trayUpdate;      // line in the tray menu, empty = none
         HWND                    hwnd = NULL;     // set before panel_start() returns
         std::atomic<bool>       menuOpen = false;
         std::atomic<ULONGLONG>  menuClosedAt = 0;    // GetTickCount64()
@@ -377,10 +378,17 @@ static void showTrayMenu( int x, int y )
         return;
     HMENU menu = CreatePopupMenu();
     AppendMenuA( menu, MF_STRING, 1, "Open Slide Guide" );
+    std::string update;
+    {
+        std::lock_guard<std::mutex> lock( g_panel->mutex );
+        update = g_panel->trayUpdate;
+    }
+    if( !update.empty() )
+        AppendMenuW( menu, MF_STRING, 3, utf8ToWide( update ).c_str() );
     AppendMenuA( menu, MF_STRING, 2, "Exit" );
     SetMenuDefaultItem( menu, 1, FALSE );
     const int cmd = trackMenu( g_panel->hwnd, menu, x, y );
-    if( cmd == 1 )
+    if( cmd == 1 || cmd == 3 )
         showWindow();
     else if( cmd == 2 )
         queueCommand( "{\"cmd\":\"exit\"}" );
@@ -691,6 +699,13 @@ void panel_setState( const std::string& json )
     }
     if( g_panel->hwnd )
         PostMessageA( g_panel->hwnd, WM_PANEL_STATE, 0, 0 );
+}
+
+void panel_setTrayUpdate( const std::string& label )
+{
+    // No message: the menu is built each time it opens
+    std::lock_guard<std::mutex> lock( g_panel->mutex );
+    g_panel->trayUpdate = label;
 }
 
 void panel_showStackMenu( const std::vector<MenuEntry>& menu )

@@ -109,7 +109,9 @@ input[type=text], input[type=number] {
 }
 input[type=text]::placeholder { color: var(--text2); opacity: 1; }
 .small { padding: 3px 12px; }
-#exit { margin-top: 6px; }
+.last { flex-wrap: wrap; gap: 6px 20px; margin: 6px 0 0; }
+.update { display: flex; align-items: center; gap: 10px; }
+.update > button { flex: none; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media (forced-colors: active) {
@@ -146,6 +148,7 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
     <section class="graphs" aria-labelledby="graphsName">
         <h2 class="name" id="graphsName">Panels</h2>
         <p class="secondary" id="teammate">&nbsp;</p>
+        <p class="secondary" id="outdated"></p>
         <div id="stacks"></div>
         <button type="button" id="addStack" class="small" disabled>New panel somewhere else</button>
         <p class="secondary" id="noMates"></p>
@@ -173,7 +176,7 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
         </span>
     </div>
     <label class="row">Your name for teammates <input type="text" id="name" maxlength="32" placeholder="Your iRacing name" autocomplete="off" spellcheck="false"></label>
-    <button type="button" id="exit">Exit Slide Guide</button>
+    <div class="row last"><button type="button" id="exit">Exit Slide Guide</button> <span class="update"><span class="secondary" id="version"></span><span class="unseen" id="versionSpoken" role="status"></span> <button type="button" id="update" class="small" hidden>Update</button></span></div>
 </footer>
 <script>
 "use strict";
@@ -201,6 +204,15 @@ function teammateLine(s) {
     return "No teammate is driving";
 }
 
+function outdatedLine({ outdated }) {
+    const n = outdated.length;
+    if (!n) return "";
+    const who = n === 1 ? outdated[0] :
+        n === 2 ? outdated[0] + " and " + outdated[1] :
+        outdated[0] + ", " + outdated[1] + " and " + (n - 2) + " more";
+    return who + (n === 1 ? " has" : " have") + " an older version of Slide Guide";
+}
+
 function panelsOf(s) {
     return s.stacks.flatMap(stack => stack.panels);
 }
@@ -216,6 +228,17 @@ function vrLayerLine({ installed, status }) {
     if (status === "running") return "VR support: waiting for Windows...";
     if (status === "unchanged") return "VR support: not changed";
     return "VR support: " + (installed ? "installed" : "not installed") + (status === "restart" ? ", restart iRacing" : "");
+}
+
+// `spoken` for screen readers, which would announce every percent
+function versionLine({ version, update, iracing }, spoken) {
+    const { status } = update;
+    return "Version " + version + (
+        status === "none" ? "" :
+        status === "downloading" ? " - downloading " + update.version + "..." + (spoken ? "" : " " + update.percent + "%") :
+        iracing !== "disconnected" ? " - " + update.version + " is available, close iRacing to update" :
+        status === "failed" ? " - " + update.error :
+        " - " + update.version + " is available");
 }
 
 // A driver's option value
@@ -406,6 +429,7 @@ function render() {
     setText("status", STATUS[state.iracing][0]);
     setText("statusDetail", statusDetail(state));
     setText("teammate", teammateLine(state));
+    setText("outdated", outdatedLine(state));
     setText("move", state.moveResize ? "Done moving" : "Move & resize");
     setText("moveHint", state.moveResize ? "Drag an overlay to move it. Drag its bottom-right corner to resize it." : "");
     renderStacks(state);
@@ -420,6 +444,10 @@ function render() {
     setValue($("speed"), String(state.scrollSpeed));
     if (!inUse($("speed"))) setValue($("speedValue"), String(state.scrollSpeed));  // it follows the slider while that is dragged
     setValue($("name"), state.teamName);
+    setText("version", versionLine(state));
+    setText("versionSpoken", versionLine(state, true));
+    $("update").hidden = state.update.status === "none";
+    $("update").disabled = state.update.status === "downloading" || state.iracing !== "disconnected";
 }
 
 function send(command) {
@@ -464,6 +492,7 @@ $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize",
 $("vrLayerSet").addEventListener("click", () => { if (state) send({ cmd: "vrLayer", install: !state.vrLayer.installed }); });
 $("importLap").addEventListener("click", () => send({ cmd: "importLap" }));
 $("importClose").addEventListener("click", () => send({ cmd: "closeImport" }));
+$("update").addEventListener("click", () => send({ cmd: "installUpdate" }));
 $("exit").addEventListener("click", () => send({ cmd: "exit" }));
 
 if (app) {
@@ -471,7 +500,7 @@ if (app) {
 } else {
     // Opened in a normal browser: sample state for layout work
     state = {
-        iracing: "driving", teamSetUp: true, teammate: "Jörg Müller",
+        iracing: "driving", teamSetUp: true, teammate: "Jörg Müller", outdated: ["Austin"],
         overlays: { OverlaySlipAngleFrontRear: true },
         moveResize: false, vr: true, vrLayer: { installed: true, status: "idle" }, scrollSpeed: 0.35, teamName: "",
         stacks: [
@@ -493,7 +522,8 @@ if (app) {
         heardFromMate: true,
         reference: "My best lap 1:47.2",
         import: { id: 1, status: "done", percent: 100, file: "sample.ibt", error: "", driver: "Jörg Müller", track: "roadamerica 2026 full",
-            car: "mercedesamgevogt3", laps: ["2:09.241", "2:06.950"], fastest: 1, saved: -1, saveFailed: false }
+            car: "mercedesamgevogt3", laps: ["2:09.241", "2:06.950"], fastest: 1, saved: -1, saveFailed: false },
+        version: "2026.12.27", update: { status: "available", version: "2026.12.28", percent: 0, error: "" }
     };
     render();
 }

@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import', 'update', 'updateinstall')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -567,7 +567,7 @@ public sealed class FakeRelay : IDisposable
     public readonly int Port;
     readonly UdpClient udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
     readonly HMACSHA256 hmac;
-    sealed class Driver { public bool Data; public string Channel; public double Swing; public double? Offset; public double Shift, Since; }
+    sealed class Driver { public bool Data; public string Channel, Version; public double Swing; public double? Offset; public double Shift, Since; }
     readonly Dictionary<string, Driver> drivers = new Dictionary<string, Driver>();
     readonly Timer timer;
     long seq = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -587,6 +587,8 @@ public sealed class FakeRelay : IDisposable
 
     // Swing 0 draws straight lines, anything else moves them up and down. Sends what older versions send.
     public void Drive(string name, double swing) { lock (drivers) drivers[name] = new Driver { Channel = "VelocityY", Swing = swing }; }
+    // Newer versions send which one they are
+    public void Drive(string name, double swing, string version) { lock (drivers) drivers[name] = new Driver { Channel = "VelocityY", Swing = swing, Version = version }; }
     // With inputs too. The channel is any key of "slip" or "inputs".
     public void DriveData(string name, string channel, double swing) { lock (drivers) drivers[name] = new Driver { Data = true, Channel = channel, Swing = swing }; }
     // The laps of Lap, this far ahead of the simulated session (in laps), with positions. The marked stretch is moved by `shift` laps.
@@ -613,7 +615,7 @@ public sealed class FakeRelay : IDisposable
                     string lap = !laps ? "" : "\"lap\":{\"pct\":" + pct.ToString("F6", CultureInfo.InvariantCulture) + ",\"track\":\"smoke track\",\"last\":" + Lap.Last(seconds, d.Value.Since, d.Value.Offset.Value).ToString("F1", CultureInfo.InvariantCulture) + ",\"pit\":false},";
                     Func<string, double, string> field = (key, middle) => "\"" + key + "\":" +
                         (middle + (key == d.Value.Channel ? d.Value.Swing * Math.Sin(seq * 0.3) : 0)).ToString("F4", CultureInfo.InvariantCulture);
-                    byte[] body = Encoding.UTF8.GetBytes("{\"v\":1,\"name\":\"" + d.Key.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\",\"driving\":true,\"seq\":" + seq + ",\"ts\":" + (long)(seconds * 1e6) + "," + lap +
+                    byte[] body = Encoding.UTF8.GetBytes("{\"v\":1,\"name\":\"" + d.Key.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\",\"driving\":true,\"seq\":" + seq + ",\"ts\":" + (long)(seconds * 1e6) + "," + (d.Value.Version == null ? "" : "\"app\":\"" + d.Value.Version + "\",") + lap +
                         "\"slip\":{" + field("VelocityX", 40) + "," + field("VelocityY", laps ? Lap.Slide(marks) : 3) + "," + field("YawRate", 0.1) + "," + field("SteeringWheelAngle", 0.2) + "}," +
                         (d.Value.Data ? "\"inputs\":{" + field("throttle", 0.5) + "," + field("brake", laps ? Lap.Brake(marks) : 0.5) + "," + field("lat", 5) + "," + field("lon", 5) + "," + field("delta", 0.5) + "}," : "") +
                         "\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}}");
@@ -634,17 +636,123 @@ public sealed class FakeRelay : IDisposable
         timer.Dispose();
     }
 }
+
+// The releases page: answers one address with a signed manifest, one with a package if there is one, everything else with 404
+public sealed class FakeUpdateServer : IDisposable
+{
+    public readonly int Port;
+    public readonly string PublicKey;  // of a key for this run only
+    readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+    readonly ECDsaCng key = new ECDsaCng(256);
+    readonly object gate = new object();
+    public readonly ManualResetEvent Go = new ManualResetEvent(true);  // while it isn't set, a package stops after the first half
+    string body = "", packagePath = "";
+    byte[] package;  // null: there is none
+    int packageLength;
+    int requests = 0;
+    string userAgent = "";
+
+    public FakeUpdateServer()
+    {
+        key.HashAlgorithm = CngAlgorithm.Sha256;
+        PublicKey = Hex(key.Key.Export(CngKeyBlobFormat.EccPublicBlob), 8);  // after the magic and the length: X, Y
+        listener.Start();
+        Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var thread = new Thread(Serve);
+        thread.IsBackground = true;
+        thread.Start();
+    }
+
+    public int Requests { get { lock (gate) return requests; } }
+    public string UserAgent { get { lock (gate) return userAgent; } }
+
+    public void Offer(string version, bool goodSignature)
+    {
+        Sign(version, 1234567, new string('a', 64), goodSignature);
+    }
+
+    // With a package, which is sent as it is until Send()
+    public void Offer(string version, byte[] content)
+    {
+        using (var sha = SHA256.Create()) Sign(version, content.Length, Hex(sha.ComputeHash(content), 0), true);
+        lock (gate) packagePath = "/releases/download/v" + version + "/SlideGuideOverlaysSetup.exe";
+        Send(content, content.Length);
+    }
+
+    // From now on this is sent instead of the signed package. length: the size that the server announces
+    public void Send(byte[] content, int length) { lock (gate) { package = content; packageLength = length; } }
+
+    void Sign(string version, int size, string sha256, bool goodSignature)
+    {
+        string json = "{\"version\":\"" + version + "\",\"size\":" + size + ",\"sha256\":\"" + sha256 + "\"}";
+        string signature = Hex(key.SignData(Encoding.ASCII.GetBytes(json)), 0);  // r, s
+        if (!goodSignature) json = json.Replace("1234567", "1234568");
+        lock (gate) body = signature + "\n" + json;
+    }
+
+    static string Hex(byte[] b, int from) { return BitConverter.ToString(b, from).Replace("-", "").ToLowerInvariant(); }
+
+    void Serve()
+    {
+        while (true)
+        {
+            try
+            {
+                using (var client = listener.AcceptTcpClient())
+                {
+                    client.ReceiveTimeout = client.SendTimeout = 5000;
+                    var stream = client.GetStream();
+                    var reader = new StreamReader(stream, Encoding.ASCII);
+                    string request = reader.ReadLine(), line, agent = "";
+                    while (!string.IsNullOrEmpty(line = reader.ReadLine()))
+                        if (line.StartsWith("User-Agent: ", StringComparison.OrdinalIgnoreCase)) agent = line.Substring(12);
+                    byte[] answer = null;
+                    int length = 0, first = 0;
+                    lock (gate)
+                    {
+                        requests++;
+                        userAgent = agent;
+                        if (request == "GET /releases/latest/download/update.signed HTTP/1.1")
+                        {
+                            answer = Encoding.ASCII.GetBytes(body);
+                            length = first = answer.Length;
+                        }
+                        else if (package != null && request == "GET " + packagePath + " HTTP/1.1")
+                        {
+                            answer = package;
+                            length = packageLength;
+                            first = answer.Length / 2;
+                        }
+                    }
+                    byte[] head = Encoding.ASCII.GetBytes("HTTP/1.1 " + (answer != null ? "200 OK" : "404 Not Found") + "\r\nContent-Length: " + length + "\r\nConnection: close\r\n\r\n");
+                    stream.Write(head, 0, head.Length);
+                    if (answer == null) continue;
+                    stream.Write(answer, 0, first);
+                    if (first < answer.Length) Go.WaitOne(8000);  // less than the app's timeout
+                    stream.Write(answer, first, answer.Length - first);
+                }
+            }
+            catch (IOException) { }  // that client is gone
+            catch (SocketException) { return; }  // stopped
+            catch (InvalidOperationException) { return; }  // stopped between two clients, or disposed
+        }
+    }
+
+    public void Dispose() { listener.Stop(); key.Dispose(); }
+}
 '@
 
 # ---- The app -----------------------------------------------------------------------------------
 
 function Write-Config([string]$json) { [IO.File]::WriteAllText($Config, $json, (New-Object Text.UTF8Encoding($false))) }
 
-function Start-App {
+# vars: environment variables for the app only
+function Start-App([hashtable]$vars = @{}) {
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo.FileName = $Exe
     $p.StartInfo.WorkingDirectory = $Work
     $p.StartInfo.UseShellExecute = $false  # inherits the environment set below
+    foreach ($name in $vars.Keys) { $p.StartInfo.EnvironmentVariables[$name] = $vars[$name] }
     [void]$p.Start()
     $script:started += $p
     Add-Content -Path (Join-Path $RunDir 'pids.txt') -Value $p.Id
@@ -946,7 +1054,12 @@ function Test-Status {
     $relay = New-Object FakeRelay
     try {
         Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"team_name`":`"Smoke Driver`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)}}"
-        $p = Start-App
+        # My version, for comparing with the teammates'. These variables also switch the update check on: nobody answers on port 1.
+        $p = Start-App @{
+            SLIDE_GUIDE_TEST_VERSION = '2026.12.27.10'
+            SLIDE_GUIDE_TEST_UPDATE_URL = 'http://127.0.0.1:1/releases'
+            SLIDE_GUIDE_TEST_UPDATE_KEY = '1' * 128
+        }
         Wait-Page
         $script:flip = [bool]$ForceFail
         Wait-Text 'statusDetail' "Start iRacing and your overlay appears when you're on track" 2
@@ -958,6 +1071,17 @@ function Test-Status {
         Wait-Text 'teammate' "$name is driving now" 5
         $relay.Stop($name)
         Wait-Text 'teammate' 'No teammate is driving' 3  # packets have stopped
+        Wait-Text 'outdated' "$name has an older version of Slide Guide" 2  # versions from before this field don't send one
+
+        # One at a time: only once "is driving now" names a teammate has the app heard from them
+        foreach ($mate in @(@('Same', '2026.12.27.10', "$name has"), @('Austin', '2026.12.27.9', "Austin and $name have"),
+                            @('Pauly', '2026.12.27', "Austin, Pauly and 1 more have"), @('Austin', '2026.12.27.10', "Pauly and $name have"))) {
+            $relay.Drive($mate[0], 0, $mate[1])
+            Wait-Text 'teammate' "$($mate[0]) is driving now" 5
+            Wait-Text 'outdated' "$($mate[2]) an older version of Slide Guide" 2
+            $relay.Stop($mate[0])
+            Wait-Text 'teammate' 'No teammate is driving' 3
+        }
         Exit-App $p
 
         # Without a name of my own the app uses the iRacing name, and remembers it
@@ -2119,6 +2243,216 @@ function Test-VrStacks {
     Exit-App $p
 }
 
+# The tray icon's menu, opened as Windows does on a right-click
+function Open-TrayMenu($p) {
+    [void][Win]::PostMessage((Get-Panel $p), 0x8003, [IntPtr](300 * 65536 + 300), [IntPtr]0x7B)  # WM_PANEL_TRAY, at x and y, WM_CONTEXTMENU
+    Wait-Until { (Get-Menus $p).Count -eq 1 } 3 'the tray menu opens'
+    return (Get-Menus $p)[0]
+}
+
+function Assert-TrayMenu($p, [string]$want) {
+    $text = [Win]::MenuItems((Open-TrayMenu $p)) -join '|'
+    [Win]::Escape()
+    Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'Esc closes it'
+    Assert ($text -ceq $want) "it has $want ($text)"
+}
+
+# The one line in the log about the check. Only after Wait-Page: until then the log can be the previous start's.
+function Wait-UpdateLog([string]$pattern) {
+    Wait-Until { Select-String -Path $AppLog -Pattern '^update: ' -Quiet } 15 'the check ends'
+    $lines = @(Get-Content $AppLog | Where-Object { $_ -like 'update: *' })
+    Assert ($lines.Count -eq 1 -and $lines[0] -cmatch $pattern) "the log says $pattern ($($lines -join '; '))"
+}
+
+function Test-Update {
+    $server = New-Object FakeUpdateServer
+    try {
+        $vars = @{
+            SLIDE_GUIDE_TEST_VERSION = '2026.12.27'
+            SLIDE_GUIDE_TEST_UPDATE_URL = "http://127.0.0.1:$($server.Port)/releases"
+            SLIDE_GUIDE_TEST_UPDATE_KEY = $server.PublicKey
+        }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+
+        Write-Config '{}'
+        $server.Offer('2026.12.27.1', $true)
+        $p = Start-App $vars
+        Wait-Page
+        Wait-UpdateLog '^update: 2026\.12\.27\.1 is available$'
+        $script:flip = [bool]$ForceFail
+        Wait-Text 'version' 'Version 2026.12.27 - 2026.12.27.1 is available' 3
+        Assert ($server.Requests -eq 1) "the app asked once ($($server.Requests))"
+        Assert ($server.UserAgent -ceq 'slide-guide-overlays') "and says only its name ($($server.UserAgent))"
+        $menu = 'Open Slide Guide|Update to 2026.12.27.1...|Exit'
+        Assert-TrayMenu $p $menu
+        [void][Win]::PostMessage((Get-Panel $p), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)  # WM_CLOSE
+        Wait-Until { -not (Test-PanelVisible $p) } 3 'the window is closed'
+        Assert-TrayMenu $p $menu
+        [Win]::ClickMenuItem((Open-TrayMenu $p), 1)
+        Wait-Until { Test-PanelVisible $p } 5 'choosing the update opens the window'
+        Wait-Page
+        Wait-Text 'version' 'Version 2026.12.27 - 2026.12.27.1 is available' 3
+        Exit-App $p
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+
+        $nothing = {
+            Start-Sleep -Milliseconds 500  # the window gets its state 4 times a second
+            Wait-Text 'version' 'Version 2026.12.27' 3
+            Assert-TrayMenu $p 'Open Slide Guide|Exit'
+            Exit-App $p
+            Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+        }
+
+        $server.Offer('2026.12.27', $true)
+        $p = Start-App $vars
+        Wait-Page
+        Wait-UpdateLog '^update: up to date$'
+        . $nothing
+
+        $server.Offer('2026.12.28', $false)
+        $p = Start-App $vars
+        Wait-Page
+        Wait-UpdateLog '^update: check failed: the signature doesn''t match$'
+        . $nothing
+        Assert ($server.Requests -eq 3) "one request for each start ($($server.Requests))"
+
+        # Switched off, with an update that would be offered
+        $server.Offer('2026.12.28', $true)
+        Write-Config '{"General":{"check_updates":false}}'
+        $p = Start-App $vars
+        Wait-Page
+        Wait-UpdateLog '^update: not checking: check_updates is off in config\.json$'
+        . $nothing
+        Assert ($server.Requests -eq 3) 'the server got no request'
+
+        $server.Dispose()
+        Write-Config '{}'
+        $p = Start-App $vars
+        Wait-Page
+        Wait-UpdateLog '^update: check failed: can''t reach the server \(error \d+\)$'
+        . $nothing
+    }
+    finally { $server.Dispose() }
+}
+
+# The setup itself isn't run: a small program takes the package's place
+function Test-UpdateInstall {
+    $marker  = Join-Path $RunDir 'started.txt'
+    $folder  = Join-Path $env:LOCALAPPDATA 'SlideGuideOverlays\update'  # the real one: the app has no setting for it
+    $package = Join-Path $folder 'SlideGuideOverlaysSetup.exe'
+    $program = Join-Path $RunDir 'package.exe'
+    Add-Type -OutputAssembly $program -OutputType WindowsApplication -TypeDefinition @"
+public static class Package
+{
+    public static void Main() { System.IO.File.WriteAllText(@"$marker", System.Environment.GetEnvironmentVariable("SLIDE_GUIDE_UPDATE") ?? "not set"); }
+}
+"@
+    $good = New-Object byte[] (1MB)  # zeros after a program's end do no harm
+    $bytes = [IO.File]::ReadAllBytes($program)
+    [Array]::Copy($bytes, $good, $bytes.Length)
+    $changed = [byte[]]$good.Clone()
+    $changed[$changed.Length - 1] = 1
+    $short = New-Object byte[] ($good.Length - 1)
+    [Array]::Copy($good, $short, $short.Length)
+    $long = New-Object byte[] ($good.Length + 1)
+    $good.CopyTo($long, 0)
+
+    function Get-UpdateLog { return @(Get-Content $AppLog | Where-Object { $_ -like 'update: *' }) }
+    # Clicks Update, which fails with this text, and can be clicked again after it
+    function Assert-Fails([string]$what, [string]$text, [string]$logged) {
+        $lines = (Get-UpdateLog).Count
+        Click-Control 'update'
+        Wait-Until { (Get-UpdateLog).Count -eq $lines + 2 } 12 "$what`: the download starts and ends"
+        $last = (Get-UpdateLog)[-1]
+        Assert ($last -cmatch "^update: $([regex]::Escape($text))$logged`$") "the log says why ($last)"
+        Wait-Text 'version' "Version 2026.12.27 - $text" 3
+        Wait-Until { (Test-Disabled 'update') -eq $false } 3 'Update can be clicked again'
+        Assert (-not $p.HasExited -and -not (Test-Path $marker)) 'the app is still running and nothing was started'
+    }
+
+    $server = New-Object FakeUpdateServer
+    $sim = $null
+    try {
+        $vars = @{
+            SLIDE_GUIDE_TEST_VERSION = '2026.12.27'
+            SLIDE_GUIDE_TEST_UPDATE_URL = "http://127.0.0.1:$($server.Port)/releases"
+            SLIDE_GUIDE_TEST_UPDATE_KEY = $server.PublicKey
+        }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $offered = 'Version 2026.12.27 - 2026.12.28 is available'
+        $close = "$offered, close iRacing to update"
+
+        Write-Config "{`"General`":{$LapsSetting}}"
+        $server.Offer('2026.12.28', $good)
+        $p = Start-App $vars
+        Wait-Page
+        Wait-UpdateLog '^update: 2026\.12\.28 is available$'
+        Wait-Text 'version' $offered 3
+        $script:flip = [bool]$ForceFail
+        Assert ((Invoke-Page "(() => { const b = document.getElementById('update'); return b.hidden || b.disabled; })()") -eq $false) 'there is an Update button'
+
+        # iRacing starts during the download. Only one session for each start of the app, which keeps its memory open.
+        [void]$server.Go.Reset()
+        Click-Control 'update'
+        Wait-Text 'version' 'Version 2026.12.27 - downloading 2026.12.28... 50%' 5
+        Assert (Test-Disabled 'update') 'Update is disabled during the download'
+        [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'installUpdate' })")
+        Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an update command: there is nothing to install, or it is being downloaded' -Quiet } 3 'a second command is ignored'
+        $sim = New-Object FakeSim
+        Wait-Text 'status' 'On track' 5
+        [void]$server.Go.Set()
+        Wait-Text 'version' $close 5
+        Assert (Test-Disabled 'update') 'Update is disabled while iRacing runs'
+        [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'installUpdate' })")
+        Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an update command: iRacing is running' -Quiet } 3 'the command is ignored then'
+        $sim.Dispose()
+        Wait-Text 'version' $offered 5
+        Assert ((Test-Disabled 'update') -eq $false) 'and enabled again after it'
+        Assert (-not $p.HasExited -and -not (Test-Path $marker)) 'the finished download was not started'
+        Assert ($server.Requests -eq 2) "and nothing else was downloaded ($($server.Requests))"
+
+        $server.Send($null, 0)
+        Assert-Fails 'no such file' 'the download failed' ': the server answered 404'
+        $server.Send($changed, $changed.Length)
+        Assert-Fails 'one byte changed' 'the download was damaged' ': its checksum is wrong'
+        $server.Send($short, $short.Length)
+        Assert-Fails 'one byte missing' 'the download was damaged' ': it has \d+ bytes, not \d+'
+        $server.Send($short, $good.Length)
+        Assert-Fails 'cut off' 'the download was damaged' ': it has \d+ bytes, not \d+'  # WinHTTP doesn't say that less came than announced
+        $server.Send($long, $long.Length)
+        Assert-Fails 'one byte more' 'the download was damaged' ': it is longer than signed'
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+
+        $server.Send($good, $good.Length)
+        Click-Control 'update'
+        Assert ($p.WaitForExit(10000)) 'with a good package the app exits'
+        Assert ($p.ExitCode -eq 0) 'the exit code is 0'
+        Wait-Until { (Test-Path $marker) -and [IO.File]::ReadAllText($marker) -ceq '1' } 5 'and the package was started with SLIDE_GUIDE_UPDATE=1'
+        Assert ((Get-UpdateLog)[-1] -ceq 'update: installing 2026.12.28') 'the log says so'
+        Remove-Item $marker
+        Wait-Until { -not (Get-Process -Name 'SlideGuideOverlaysSetup' -ErrorAction SilentlyContinue) } 5 'the package has ended'
+        Assert (Test-Path $package) 'its file is still there'
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+
+        # Signed, but not a program
+        $server.Offer('2026.12.28', [Text.Encoding]::ASCII.GetBytes('not a program'))
+        $p = Start-App $vars
+        Wait-Page
+        Wait-UpdateLog '^update: 2026\.12\.28 is available$'
+        Assert (-not (Test-Path $folder)) 'the next start deletes the package'
+        Wait-Text 'version' $offered 3
+        foreach ($round in 1, 2) { Assert-Fails 'not a program' 'the update could not start (error 216)' ': can''t start the package \(error 216\)' }
+        Exit-App $p
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+    }
+    finally {
+        if ($sim) { $sim.Dispose() }
+        $server.Dispose()
+        Remove-Item $package -Force -ErrorAction SilentlyContinue
+        try { [IO.Directory]::Delete($folder) } catch { }  # only if it is empty
+    }
+}
+
 # ---- Run ---------------------------------------------------------------------------------------
 
 $result = 'FAIL'
@@ -2143,6 +2477,8 @@ try {
         'vrlayer' { Test-VrLayer }
         'vrstacks' { Test-VrStacks }
         'import' { Test-Import }
+        'update' { Test-Update }
+        'updateinstall' { Test-UpdateInstall }
     }
     $result = 'PASS'
 }

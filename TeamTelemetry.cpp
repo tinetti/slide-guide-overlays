@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include "TeamTelemetry.h"
 #include "Config.h"
+#include "Update.h"
 #include "iracing.h"
 
 // ---------------------------------------------------------------------------------------------
@@ -53,6 +54,8 @@ static std::string encodeBody( const Packet& p, size_t nvars )
         return picojson::value( o ).serialize();
     }
     o["driving"] = picojson::value( p.driving );
+    if( !p.app.empty() )
+        o["app"] = picojson::value( p.app );
 
     picojson::object slip, geom, vars;
     slip["VelocityX"] = num( p.data.slip.vx );
@@ -224,6 +227,15 @@ bool decodePacket( const uint8_t* buf, size_t len, const std::string& key, Packe
         picojson::object::const_iterator driving = o.find( "driving" );
         p.driving = driving != o.end() && driving->second.is<bool>() && driving->second.get<bool>();
 
+        const picojson::object::const_iterator app = o.find( "app" );
+        if( app != o.end() && app->second.is<std::string>() )
+        {
+            const std::string version = app->second.get<std::string>();
+            int numbers[4];
+            if( version == "dev" || parseVersion( version, numbers ) )
+                p.app = version;
+        }
+
         const picojson::object* slip = getObj( o, "slip" );
         const picojson::object* geom = getObj( o, "geom" );
         if( !slip || !geom ||
@@ -363,6 +375,21 @@ const Peer* peerByName( const PeerTable& peers, const Peer& self, const std::str
         p = &it->second;
     }
     return isDriving( *p, now ) ? p : NULL;
+}
+
+std::vector<std::string> outdatedPeers( const PeerTable& peers, const std::string& myName, const std::string& myVersion )
+{
+    std::vector<std::string> names;
+    int numbers[4];
+    if( !parseVersion( myVersion, numbers ) )
+        return names;
+    for( const auto& kv : peers )
+    {
+        const std::string& app = kv.second.last.app;
+        if( kv.first != myName && app != "dev" && ( app.empty() || compareVersions( app, myVersion ) < 0 ) )
+            names.push_back( kv.first );
+    }
+    return names;
 }
 
 RowSource rowSource( const Peer* p, const LapPos& mine, bool linedUp, RowData& data, SlipGeom& geom )
@@ -648,7 +675,7 @@ LapPos team_myLapPos()
     return makeLapPos( ir_LapDistPct.getFloat(), ir_session.trackName, ir_LapLastLapTime.getFloat(), ir_OnPitRoad.getBool() );
 }
 
-static void sendPacket( bool driving )
+static void sendPacket( bool driving, const std::string& version )
 {
     if( !g_resolved || g_myName.empty() )
         return;
@@ -656,6 +683,7 @@ static void sendPacket( bool driving )
     Packet p;
     p.driving = driving;
     p.name = g_myName;
+    p.app = version;
     p.seq = ++g_seq;
     p.ts = nowUs();
     p.geom = readSlipGeom( "OverlaySlipAngleFrontRear" );  // this PC's tuning for the car being driven
@@ -740,7 +768,7 @@ static void printStats( bool driving, double now )
     g_rttMs.clear();
 }
 
-void team_tick( ConnectionStatus status )
+void team_tick( ConnectionStatus status, const std::string& version )
 {
     if( g_sock == INVALID_SOCKET )
         return;
@@ -767,13 +795,13 @@ void team_tick( ConnectionStatus status )
             g_nextSend = now;
         if( now >= g_nextSend )
         {
-            sendPacket( true );
+            sendPacket( true, version );
             g_nextSend += 0.05;
         }
     }
     else if( now >= g_nextKeepalive )
     {
-        sendPacket( false );  // clears our DRIVING flag on viewers and keeps the relay's NAT mapping, so we can receive
+        sendPacket( false, version );  // clears our DRIVING flag on viewers and keeps the relay's NAT mapping, so we can receive
         g_nextKeepalive = now + 1.0;
     }
 
@@ -805,6 +833,11 @@ std::vector<std::string> team_names()
     if( !g_myName.empty() )
         names.insert( g_myName );
     return std::vector<std::string>( names.begin(), names.end() );
+}
+
+std::vector<std::string> team_outdated( const std::string& version )
+{
+    return outdatedPeers( g_peers, g_myName, version );
 }
 
 std::string team_myName()
