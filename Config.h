@@ -71,6 +71,7 @@ class Config
         std::atomic<bool>   m_hasChanged = false;
         std::thread         m_configWatchThread;
         std::string         m_filename = "config.json";
+        std::string         m_fileText;  // as last loaded or saved
 };
 
 extern Config        g_cfg;

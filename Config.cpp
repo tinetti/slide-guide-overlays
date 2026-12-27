@@ -59,6 +59,14 @@ bool Config::load()
         return false;
     }
 
+    // Another file in the folder was written, or we saved: keep what is set but not saved yet, like a VR panel
+    // being moved
+    if( !m_fileText.empty() && json == m_fileText )
+    {
+        m_hasChanged = false;
+        return true;
+    }
+
     picojson::value pjval;
     std::string parseError = picojson::parse( pjval, json );
     if( !parseError.empty() )
@@ -68,6 +76,7 @@ bool Config::load()
     }
 
     m_pj = pjval.get<picojson::object>();
+    m_fileText = json;
     m_hasChanged = false;
     return true;
 }
@@ -77,7 +86,9 @@ bool Config::save()
     const picojson::value value = picojson::value( m_pj );
     const std::string json = value.serialize(true);
     const bool ok = saveFile( m_filename, json );
-    if( !ok ) {
+    if( ok )
+        m_fileText = json;
+    else {
         char s[1024];
         GetCurrentDirectory( sizeof(s), s );
         printf("Could not save config file! Please make sure the application is started from a directory for which it has write permissions. The current directory is: %s.\n", s);
