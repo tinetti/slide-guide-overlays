@@ -337,6 +337,8 @@ static void test_panel_command()
     CHECK( parsePanelCommand( "{\"cmd\":\"installUpdate\"}", c ) && c.type == PanelCommand::InstallUpdate );
     CHECK( parsePanelCommand( "{\"cmd\":\"moveResize\",\"on\":true}", c ) && c.type == PanelCommand::MoveResize && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"moveResize\",\"on\":false}", c ) && c.type == PanelCommand::MoveResize && !c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"monitors\",\"on\":true}", c ) && c.type == PanelCommand::Monitors && c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"monitors\",\"on\":false}", c ) && c.type == PanelCommand::Monitors && !c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"vr\",\"on\":true}", c ) && c.type == PanelCommand::Vr && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"vr\",\"on\":false}", c ) && c.type == PanelCommand::Vr && !c.on );
 
@@ -356,6 +358,8 @@ static void test_panel_command()
         "{\"cmd\":7}",
         "{\"cmd\":\"format\"}",
         "{\"cmd\":\"toggle\"}",
+        "{\"cmd\":\"monitors\"}",
+        "{\"cmd\":\"monitors\",\"on\":1}",
         "{\"cmd\":\"toggle\",\"on\":true}",
         "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\"}",
         "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":\"yes\"}",
@@ -429,6 +433,7 @@ static void test_panel_state()
     s.outdated = { "Ann", s.teammate };
     s.moveResize = true;
     s.vr = true;
+    s.monitors = false;
     s.vrLayerInstalled = true;
     s.vrLayerStatus = "restart";
     s.scrollSpeed = 0.35f;
@@ -452,6 +457,7 @@ static void test_panel_state()
     }
     CHECK( v.get( "moveResize" ).get<bool>() );
     CHECK( v.get( "vr" ).get<bool>() );
+    CHECK( v.contains( "monitors" ) && !v.get( "monitors" ).get<bool>() );
     CHECK( v.contains( "vrLayer" ) && v.get( "vrLayer" ).contains( "installed" ) && v.get( "vrLayer" ).get( "installed" ).get<bool>() );
     CHECK( v.contains( "vrLayer" ) && v.get( "vrLayer" ).contains( "status" ) && v.get( "vrLayer" ).get( "status" ).get<std::string>() == "restart" );
     CHECK( fabs( v.get( "scrollSpeed" ).get<double>() - 0.35 ) < 1e-6 );
@@ -478,7 +484,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 18 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 19 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be

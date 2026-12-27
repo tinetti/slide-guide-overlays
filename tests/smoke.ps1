@@ -805,7 +805,7 @@ function Wait-Text([string]$id, [string]$text, [double]$seconds) {
 
 function Wait-Page { Wait-Text 'status' "iRacing isn't running" 20 }
 
-function Get-Switch([string]$overlay) { return Invoke-Page "document.querySelector('[data-overlay=$overlay]').checked" }
+function Get-Switch([string]$overlay) { return (Invoke-Page "document.querySelector('[data-overlay=$overlay]').textContent") -ceq 'Hide panels' }
 
 function Exit-App($p) {
     [void](Invoke-Page "document.getElementById('exit').click()")
@@ -1043,6 +1043,40 @@ function Test-Toggles {
                 Start-Sleep -Milliseconds 500  # the save reloads the settings
             }
         }
+
+        # Only in VR: the windows hide, the headset still gets frames
+        function Wait-Showing([int]$n, [string]$text) { Wait-Until { [VrSlot]::Showing().Count -eq $n } 3 $text }
+        function Measure-Frames {
+            $before = [VrSlot]::Showing()
+            Start-Sleep -Milliseconds 1500
+            $after = [VrSlot]::Showing()
+            foreach ($i in 0, 1) { $after[$i].Frame - $before[$i].Frame }
+        }
+        Wait-Showing 2 'both are in VR'
+        $both = Measure-Frames
+        Click-Control 'monitors'
+        Wait-Rects $p @() 'off the monitors both are gone'
+        Wait-Until { (Get-Setting $Mine 'monitor_enabled') -eq $false } 3 'which is saved'
+        Wait-Text 'statusDetail' $(if (Invoke-Page 'state.vrLayer.installed') { 'Your overlay is showing in VR only' } else { 'Your overlay is switched off for monitors and VR' }) 2
+        Start-Sleep -Milliseconds 1500  # a stale heartbeat would hide them by now
+        Wait-Showing 2 'they stay in VR'
+        $only = Measure-Frames
+        Assert (($only | Measure-Object -Minimum).Minimum -ge 0.8 * ($both | Measure-Object -Minimum).Minimum) "with as many frames ($only, before $both in 1.5 s)"
+        [Win]::PressCtrlShift(0x53)
+        Wait-Showing 0 'the hotkey hides them there too'
+        [Win]::PressCtrlShift(0x53)
+        Wait-Showing 2 'and shows them again'
+        Assert ((Get-VisibleOverlays $p).Count -eq 0) 'but not on the monitors'
+        Switch-Move 'Done moving'
+        Wait-Rects $p @($one, $two) 'Move & resize shows them on the monitors'
+        Switch-Move 'Move & resize'
+        Wait-Rects $p @() 'only while it is on'
+        Wait-Showing 2 'they are still in VR'
+        Switch-Vr
+        Wait-Showing 0 'without VR they are nowhere'
+        Click-Control 'monitors'
+        Wait-Rects $p @($one, $two) 'back on the monitors'
+        Assert ([VrSlot]::Showing().Count -eq 0) 'and only there'
     }
     finally { $sim.Dispose() }
 
