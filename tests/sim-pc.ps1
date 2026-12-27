@@ -2,7 +2,7 @@
 # tree) to the user's home folder. Every command syncs and builds first, so a stale exe can't pass.
 param(
     [Parameter(Mandatory = $true)][ValidateSet('build', 'unit', 'installer', 'package', 'smoke')][string]$Command,
-    [ValidateSet('', 'toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import', 'update', 'updateinstall')][string]$Case = '',
+    [string]$Case = '',  # smoke cases, with + between them. tests/sim-pc.sh checks the names.
     [string]$Version = '',
     [switch]$ForceFail
 )
@@ -492,7 +492,7 @@ function Invoke-Package {
 }
 
 # SSH processes run outside the desktop session, so the UI test runs there as a scheduled task
-function Invoke-Smoke {
+function Invoke-Smoke([string]$Case) {
     Assert-DesktopFree
     $run = Join-Path $env:TEMP ('slide-guide-smoke-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $run | Out-Null
@@ -539,7 +539,16 @@ switch ($Command) {
     'unit'      { Test-Unit }
     'installer' { Test-Installer }
     'package'   { Invoke-Package }
-    'smoke'     { Invoke-Smoke }
+    'smoke' {
+        $failed = @()
+        foreach ($c in $Case.Split('+')) {
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $how = 'PASS'
+            try { Invoke-Smoke $c } catch { Write-Host "FAIL: $_"; $how = 'FAIL'; $failed += $c }
+            Write-Host "== $how $c ($([Math]::Round($clock.Elapsed.TotalSeconds)) s)"
+        }
+        if ($failed) { throw "smoke $failed" }
+    }
 }
 Write-Host "PASS: $Command $Case$Version"
 exit 0

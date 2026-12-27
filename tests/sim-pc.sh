@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Builds and tests this working tree on the Sim PC (Windows) over SSH.
-#   tests/sim-pc.sh build | unit | installer | package <version> | smoke <toggles|status|window|settings|move|stacks|graphs|lineup|menu|choices|reference|vrlayer|vrstacks|import|update|updateinstall>
+#   tests/sim-pc.sh build | unit | installer | package <version> | smoke all | smoke <case>...
 # package builds and tests that version's installer and copies it to x64/ here.
 # Runs from any worktree on this Mac take turns, because they share one folder and one desktop there.
 # SIM_PC overrides the host. SMOKE_FORCE_FAIL=1 flips one smoke assertion, to prove a failure is reported.
 set -euo pipefail
 
-usage() { echo "usage: tests/sim-pc.sh build | unit | installer | package <version> | smoke <toggles|status|window|settings|move|stacks|graphs|lineup|menu|choices|reference|vrlayer|vrstacks|import|update|updateinstall>" >&2; exit 2; }
+smoke_cases=(toggles status window settings move stacks graphs lineup menu choices reference vrlayer vrstacks import update updateinstall)
+
+usage() { echo "usage: tests/sim-pc.sh build | unit | installer | package <version> | smoke all | smoke <case>..., of: ${smoke_cases[*]}" >&2; exit 2; }
 
 cmd="${1:-}"
 args=("$cmd")
@@ -18,9 +20,13 @@ case "$cmd" in
         [[ "$2" =~ ^[2-9][0-9]{3}\.([1-9]|1[0-2])\.([1-9]|[12][0-9]|3[01])(\.[1-9][0-9]{0,2})?$ ]] || { echo "sim-pc: not a version: $2" >&2; exit 2; }
         args+=(-Version "$2") ;;
     smoke)
-        [ $# -eq 2 ] || usage
-        case "$2" in toggles|status|window|settings|move|stacks|graphs|lineup|menu|choices|reference|vrlayer|vrstacks|import|update|updateinstall) ;; *) usage ;; esac
-        args+=("$2")
+        [ $# -ge 2 ] || usage
+        cases=("${@:2}")
+        if [ "${cases[*]}" = all ]; then cases=("${smoke_cases[@]}"); fi
+        for c in "${cases[@]}"; do
+            case " ${smoke_cases[*]} " in *" $c "*) ;; *) usage ;; esac
+        done
+        args+=("$(IFS=+; echo "${cases[*]}")")  # PowerShell would split at a comma
         if [ "${SMOKE_FORCE_FAIL:-}" = 1 ]; then args+=(-ForceFail); fi ;;
     *) usage ;;
 esac
