@@ -59,7 +59,10 @@
       }
     ]
   },
-  "verify": null,
+  "verify": {
+    "line": "VERIFY automated-updates: commits=4/4 pass=10 fail=0 judgment=1",
+    "exitCode": 0
+  },
   "notesFiles": [
     "implementation-notes-phase-1.html",
     "implementation-notes-phase-2.html",
