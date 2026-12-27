@@ -4,10 +4,12 @@
 #
 # The package extracts to a temp folder and runs setup.cmd -> setup.ps1, which does the actual
 # install (see setup.ps1). It is the same for everyone and holds no team key: setup asks for that.
+# A dev build is refused, because such an app never looks for updates. -AllowDev is for trying things out.
 # The exe is unsigned, so SmartScreen will warn about an unknown publisher.
 
 param(
-    [string]$Configuration = 'Release'
+    [string]$Configuration = 'Release',
+    [switch]$AllowDev
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,6 +29,13 @@ foreach ($f in $binFiles) {
     if (-not (Test-Path (Join-Path $bin $f))) { throw "Missing $bin\$f. Build the solution ($Configuration|x64) first." }
 }
 
+# Version shown in the installer and in Add/Remove Programs: the one built into the exe
+$version = "$((Get-Item (Join-Path $bin 'slide-guide-overlays.exe')).VersionInfo.ProductVersion)".Trim()
+if (-not $version) { throw "$bin\slide-guide-overlays.exe has no version. Build the solution again." }
+if ($version -ceq 'dev' -and -not $AllowDev) {
+    throw "$bin\slide-guide-overlays.exe is a dev build, which never updates. Build with /p:AppVersion=<version>, or pass -AllowDev."
+}
+
 # Stage everything in one folder
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
@@ -34,10 +43,6 @@ foreach ($f in $binFiles) { Copy-Item (Join-Path $bin $f) $stage }
 foreach ($f in $ownFiles) { Copy-Item (Join-Path $PSScriptRoot $f) $stage }
 # cmd wants CRLF line endings, whatever git checked out
 (Get-Content (Join-Path $PSScriptRoot 'setup.cmd')) -join "`r`n" | Set-Content -Path (Join-Path $stage 'setup.cmd') -Encoding Ascii
-
-# Version shown in the installer and in Add/Remove Programs: the one built into the exe
-$version = "$((Get-Item (Join-Path $bin 'slide-guide-overlays.exe')).VersionInfo.ProductVersion)".Trim()
-if (-not $version) { throw "$bin\slide-guide-overlays.exe has no version. Build the solution again." }
 Set-Content -Path (Join-Path $stage 'version.txt') -Value $version -Encoding Ascii
 
 # IExpress directive file

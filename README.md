@@ -29,7 +29,11 @@ The original iRon project provided the foundation overlay system, iRacing SDK in
 
 This is a modified version of iRon. For the original iRon releases, visit [https://github.com/lespalt/iRon/releases](https://github.com/lespalt/iRon/releases).
 
-To use this fork, you'll need to build from source (see "Building from source" below).
+For this fork, download `SlideGuideOverlaysSetup.exe` from the [latest release](https://github.com/tinetti/slide-guide-overlays/releases/latest) and run it. Windows warns about an unknown publisher the first time, because the app isn't signed with a paid certificate: click "More info", then "Run anyway". Setup asks for the team key if you don't have one yet. You only need it to see your teammates' data.
+
+After that, the app looks for a newer release each time it starts. When there is one, the Slide Guide window has an Update button.
+
+You can also build it yourself (see "Building from source" below).
 
 ## Overlays
 

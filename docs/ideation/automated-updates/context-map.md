@@ -1,22 +1,97 @@
 # Context Map: automated-updates
 
-**Phase**: 2
+**Phase**: 3
 **Gates**: 5/5 ready
 **Verdict**: GO
 
-Phase 1 was 5/5, GO, and is implemented (commits f22b57f, 1a5b33d). Main was merged since (1ff54f6), which changed `setup.ps1`: it now asks for the team key, and the package is the same for everyone.
+Phases 1 and 2 were each 5/5, GO, and are implemented (f22b57f, 1a5b33d, 9eddf8c). Main was merged in between (1ff54f6): the package is the same for everyone and setup asks for the team key.
 
-Read-only scouts. Nothing was built or run, and the Sim PC was not contacted. Points marked (unverified) come from general knowledge of the tool or API, not from this repo. Line numbers in the Phase 2 sections are current; those in the Phase 1 sections are from before phase 1 was built.
+Read-only scouts. Nothing was built or run, and the Sim PC was not contacted. Points marked (unverified) come from general knowledge of the tool or API, not from this repo. Line numbers in the Phase 3 sections are current (9eddf8c). Those in the Phase 2 and Phase 1 sections are from before each of those phases was built.
 
 ## Gates
 
 | Gate                 | Status | Evidence |
 | -------------------- | ------ | -------- |
-| Scope clarity        | ready  | Phase 2 names 13 modified files and no new ones. All exist, and the places to change are listed under "Phase 2: where each change goes". (Phase 1: ready) |
-| Pattern familiarity  | ready  | `Update.h/.cpp`, `LapImport.cpp:6-63`, `VrLayerSetup.cpp:54-94`, `installer/setup.ps1`, `Test-TeamKey` (`tests/sim-pc.ps1:76`), `FakeUpdateServer` (`tests/smoke.ps1:639`) and `Test-Update` (`tests/smoke.ps1:2203`) were read. (Phase 1: ready) |
-| Dependency awareness | ready  | Consumers of `Updater`, `PanelUpdate`, `PanelCommand`, `setup.ps1` and its `$Files` were searched; see "Phase 2: dependencies". (Phase 1: ready) |
-| Edge case coverage   | ready  | The spec lists failures for the download, the start and the file replacement; more are under "Phase 2: edge cases". (Phase 1: ready) |
-| Test strategy        | ready  | `tests/sim-pc.sh build`, `unit` (needs `suite update: ok`), `installer`, `smoke update`, `smoke updateinstall`, `smoke window`, `smoke settings`. Smoke needs John logged in at the Sim PC, with iRacing and the app closed. (Phase 1: ready) |
+| Scope clarity        | ready  | Phase 3 names 1 new file (`installer/release.sh`) and 6 modified ones. All six exist, and the places to change are listed under "Phase 3: where each change goes". (Phases 1, 2: ready) |
+| Pattern familiarity  | ready  | `tests/sim-pc.sh`, `tests/sim-pc.ps1` (whole), `installer/build-installer.ps1`, `publish.ps1`, `sign-update.sh` and the key and address constants in `Update.cpp` were read. (Phases 1, 2: ready) |
+| Dependency awareness | ready  | Callers of `build-installer.ps1`, `Test-Installer`, `Invoke-Build` and `sign-update.sh`, and the asset names the app downloads, were searched; see "Phase 3: dependencies". (Phases 1, 2: ready) |
+| Edge case coverage   | ready  | See "Phase 3: edge cases". (Phases 1, 2: ready) |
+| Test strategy        | ready  | `installer/release.sh --self-test` on the Mac; `tests/sim-pc.sh package 2020.1.2`, `installer`, `build` on the Sim PC, none of which needs the desktop session. `shellcheck` is installed. (Phases 1, 2: ready) |
+
+## Phase 3: key patterns
+
+- `installer/sign-update.sh` - Shell style to follow: header comment with usage, `set -euo pipefail`, `usage()` exits 2, `fail()` prints `<script>: <reason>` to stderr and exits 1, `OPENSSL` chooses the binary, `mktemp -d` with an EXIT trap. Version regex at line 33; the same rule is in `Update.cpp` `parseVersion()` and in the `CheckAppVersion` target of `iron.vcxproj`. Output: 128 hex characters (r then s), a newline, then the JSON body without a final newline. `--public-key` prints X then Y as 128 lowercase hex characters.
+- `tests/sim-pc.sh:9-35` - Checks all arguments before any work; `opts` array for ssh and scp; relative remote paths; the ssh call is the last line, with `< /dev/null`.
+- `tests/sim-pc.ps1:11` - A global `trap` prints `FAIL: ...` and exits 1, so helpers just `throw` a sentence. Ends with `PASS: ...`.
+- `tests/sim-pc.ps1:59-63` - `Invoke-Build([string]$version)` already passes `/p:AppVersion`.
+- `tests/sim-pc.ps1:396-404` - `Assert-ExeVersion $want $numbers` checks `ProductVersion`, the four numbers and the text in the code. It reads `$TestVersion` from the caller's scope.
+- `tests/sim-pc.ps1:406-440` - `Test-Installer`: builds 2020.1.2, checks setup functions, packages, checks the manifest (`asInvoker`), `version.txt` and both file lists, then builds without a version and checks for `dev`.
+
+## Phase 3: where each change goes
+
+- `tests/sim-pc.sh:3, 7` usage texts; `11-19` a `package)` case with exactly 2 arguments and the version regex, before `git ls-files`; `35` keep the output of ssh (for example with `tee` into `$tmp`) to read the printed SHA-256, then scp `$host:slide-guide-ci/x64/SlideGuideOverlaysSetup.exe`, `mkdir -p x64` (it does not exist on the Mac) and compare. Copy to a temporary name and rename once the hash matches, so that a bad copy never has the real name.
+- `tests/sim-pc.ps1:4` ValidateSet, a new `-Version` parameter; `484` builds without a version for every command: for `package` build with the version there instead; `485-492` the new case.
+- `tests/sim-pc.ps1:406-440` - Split: setup function tests and package checks for a given version, without building, used by both `installer` and `package`; the two builds and the `dev` check stay in `installer`. Keep `$TestVersion` visible to `Assert-ExeVersion`, or make it a parameter. Numbers are the version plus `.0` for three parts, unchanged for four.
+- Exact file list: setup.ps1's `$Files` (56-57, 8 names) plus `setup.ps1`, `setup.cmd`, `version.txt` = 11 names. The loops at 428-433 already compare both ways.
+- `installer/build-installer.ps1:9-11` new `[switch]$AllowDev`; after `39-40` throw when `$version -ceq 'dev'`. Move the version check before staging if that keeps it simple. Header comment 1-7.
+- `installer/publish.ps1:15-18` usage, `20-26` `-Version`, `45-52` early checks (check the version and tag here too, before the build), `61` `/p:AppVersion=$Version`, `65` package.
+- `installer/release.sh` new, mode 755 like `sign-update.sh`.
+- `README.md:28-32` "Where to Download" says that this fork must be built from source; `85` says that the app needs no installation, which stays true for a copied exe.
+- `CLAUDE.md:28-34` sim-pc commands, `44` installer, `46` Version ("a package of a dev build says dev" becomes a refusal), `157` signing. The docs for John belong near 157.
+- Key constant: `Update.cpp:15-17`, two string literals of 64 characters on two lines, ended by `;`. Join them, and fail unless the result is exactly 128 hex characters. All zeros is the placeholder.
+
+## Phase 3: dependencies
+
+- `build-installer.ps1` - called by `tests/sim-pc.ps1:419` (after a versioned build, so no `-AllowDev` needed) and `installer/publish.ps1:65`. `Test-Installer` (416-418) refuses the parameters `TeamKeyFile` and `ConfigFile`; `AllowDev` is fine.
+- `Test-Installer` - called only at `tests/sim-pc.ps1:490`. `Invoke-Build` - at 408, 437, 484.
+- `sign-update.sh` - called by people only so far; its public key and vector are checked in `tests/telemetry_tests.cpp` through `testdata/update_vector.txt`.
+- What the app downloads, so names that must match exactly: `/latest/download/update.signed` (`Update.cpp:395`) and `/download/v<version>/SlideGuideOverlaysSetup.exe` (`Update.cpp:453`), so the tag is `v<version>`. Drafts and prereleases are not "latest".
+- `tests/telemetry_tests.cpp:2726` - checks that `UPDATE_PUBLIC_KEY` has 128 characters. Don't change the constant in this phase.
+- Phase 4 changes other files (except `CLAUDE.md`), so there is no conflict.
+
+## Phase 3: edge cases
+
+- No release yet: at the time of scouting the repo (public, default branch `main`) had no releases and no tags. `gh release view` then exits 1 with `release not found`, but `gh release list --json tagName,isDraft,isLatest` prints `[]` and exits 0. Use the latter, so that "none" and "gh failed" differ.
+- Versions: `.10` is higher than `.9`; `2026.12.27` is lower than `2026.12.27.1`; more than 999 on one day; a tag of another form as the latest release; a local tag that isn't on the remote. `git ls-remote --tags` lists annotated tags twice (`^{}`); match the whole ref name.
+- A draft left by a failed upload has no tag on the remote, so the next run picks the same version. Detect a draft with that tag and stop with the delete command, or two drafts share a name.
+- `HEAD` ahead of, behind or diverged from `origin/main`; detached `HEAD`; fetch fails; changed, staged and untracked files. Check again after the build, before publishing: it takes minutes, and `sim-pc.sh` sends the working tree, not the commit.
+- Key: missing, a folder, not readable, not P-256, readable by group or others (a warning only), another key than in `Update.cpp`, placeholder in `Update.cpp`.
+- Answer other than `y`, or end of input: stop with nothing created.
+- Package on the Mac: extra file, missing file, `version.txt` with `dev` or another version, listing not possible (say so and go on, as the spec allows).
+- Verification must use the public key from `Update.cpp`, not the private key, and compare version, size and SHA-256 with the package.
+- Upload fails after the draft was created, and publishing fails after a complete upload: both leave a draft. `gh release delete v<version> --yes` removes it.
+- `sim-pc.sh package` with no version, `2020.01.02`, or a third argument: exit 2 before anything is copied.
+- `publish.ps1`: `-Version` missing without `-SkipBuild`; tag not on the remote; tag on another commit; `-SkipBuild` with a dev exe. The spec doesn't say whether `-NoUpload` also needs a published version; the plain reading is yes.
+
+## Phase 3: conventions
+
+- bash 3.2 (`/bin/bash` is the only one): no associative arrays, no `mapfile`, no `${x,,}`, and expanding an empty array under `set -u` is an error. macOS tools: `/usr/bin/stat` (`-f %Lp`), `/bin/date` (`+%Y.%-m.%-d`), `/usr/bin/tar` is bsdtar 3.5.3. `shasum` and `/sbin/sha256sum` exist.
+- PowerShell: ASCII only, Windows PowerShell 5.1, `$ErrorActionPreference = 'Stop'`. A native command that writes to stderr is fatal there if stderr is redirected (see `quser` at `tests/sim-pc.ps1:21`); this applies to `git` and `MpCmdRun` too.
+- Tests: plain checks, no framework, one clear sentence for each failure.
+
+## Phase 3: risks
+
+- **Never publish, tag or create the real key.** `gh` is logged in on this Mac with full rights to the real repo, so a self-test that reaches the real `gh` could publish. Replace `gh` and the Sim PC step before anything else runs in the self-test, and use only temporary repositories with a local bare `origin`. `~/.config/slide-guide` does not exist; leave it so.
+- **Stand-ins only from the self-test**: no environment variable or option may choose them. Shell functions that the self-test redefines in a subshell do this. Fixed dates for the version cases need the same treatment.
+- **`set -e` is off inside a function called from `if`, `&&`, `||` or `!`**. A self-test that calls the release steps that way would run on after a failing command, and test something else than the real run. Run each case in a subshell with its own `set -e` and read `$?` afterwards, or end every step with an explicit `|| fail`.
+- **Command substitutions** in `local x="$(cmd)"` hide failures; declare first, as `sign-update.sh:15-16` does.
+- **The self-test must not depend on John's setup**: unset `SLIDE_GUIDE_UPDATE_KEY` and `GIT_*`, and set a name, e-mail and an empty global git config for the temporary repositories.
+- **Other sessions use the Sim PC**: one was running a series of smoke tests during this scout, so expect waits. A sync by another run between build, test and package can swap sources or the exe. Comparing the hash of the exe before the tests with the staged one afterwards would show it for the exe; the SHA-256 comparison only covers the copy to the Mac. The spec's waiting loop looks for `^bash tests/sim-pc.sh`, so `release.sh` should `cd` to the root and call it by that relative path, or other sessions won't see it. The spec doesn't ask `release.sh` to wait by itself.
+- **SHA-256 from the PC**: Windows output has CR line endings and uppercase hex from `Get-FileHash`. Print it on a line of its own with a fixed prefix; strip CR and change the case.
+- **Defender**: the path is `%ProgramFiles%\Windows Defender\MpCmdRun.exe`, newer copies are under `%ProgramData%\Microsoft\Windows Defender\Platform\` (unverified). Exit code 2 means a threat or an error (unverified). If the program is missing, that must fail too. The unsigned exe has been flagged before (`Sabsik.FL.A!ml`, `CLAUDE.md`), so a failure can be real: report it, don't work around it.
+- **Reading the package with macOS `tar`**: libarchive can find a cabinet inside an exe, but may only search its beginning (unverified). No package was on this Mac to try. Try it on the file that `package 2020.1.2` returns. In the self-test, any archive that bsdtar reads can stand in for the package.
+- **Dev exe on the Mac**: the contract wants the self-test to refuse a package with a dev exe. The PC side does it with `build-installer.ps1` and `Assert-ExeVersion`; on the Mac `version.txt` from the package is the only easy evidence. Together with the file list this covers all three contract cases (team key, settings, dev exe).
+- **Verifying with openssl**: it wants the public key and the signature in DER. The key is the prefix in `sign-update.sh:18` plus the 128 characters; r and s need leading zeros removed and a `00` in front when the first bit is set. Two versions are installed, `/opt/homebrew/bin/openssl` (OpenSSL 4.0.3) and `/usr/bin/openssl` (LibreSSL 3.3.6): try both through `OPENSSL`, with enough signatures to hit short numbers.
+- **`gh release create` asks questions in a terminal** when title or notes are missing: pass `--title` and `--notes`. `--target` takes a branch or the full commit SHA. The tag appears only when the draft is published (unverified).
+- **`publish.ps1` builds again**, so the Drive copy has the released version and commit but not the same bytes, and it isn't the tested file. The spec accepts that. It must run in a real git clone: `slide-guide-ci` on the Sim PC is only an extracted archive.
+- **Decision log**: no contradiction with this phase's decisions. `tests/sim-pc.sh` still can't return a file or pass on a version; only `Invoke-Build` can already take one. The contract's scope item on per-person installers that carry the team key no longer applies since #21; don't bring back `-TeamKeyFile` or `-ConfigFile`.
+- **After `package`**, `x64\Release` holds a versioned exe until the next command builds without a version. Every command does that first (line 484).
+
+---
+
+# Phase 2 (done)
+
+The sections below are kept from the phase 2 scout. What was built differs in places; see `implementation-notes-phase-2.html`.
 
 ## Phase 2: key patterns
 
@@ -44,12 +119,12 @@ Read-only scouts. Nothing was built or run, and the Sim PC was not contacted. Po
 - `installer/setup.ps1`: params 20-23, 64-bit relaunch 30-36, elevated stage 229-263 (file loop 233, layer script 256), user stage 265-338 (intro 271-274, key 276-281, waits 283-284, elevated arguments 286-287, declined prompt 290-293, exit code 294, final dialog 312-333, catch 335-338).
 - `tests/sim-pc.ps1:209-238` - `Test-Installer`: call the new tests beside `Test-TeamKey`.
 - Smoke case lists, six places as before: `tests/sim-pc.sh:3, 7, 15`, `tests/sim-pc.ps1:5`, `tests/smoke.ps1:5` and the switch near its end. `CLAUDE.md:32, 35` name them too.
-- Docs: `CLAUDE.md` "Update check" (says "There is no way to install it from the app yet"), the installer paragraph, and the VR support row (line 136: "Every install or update of the app registers the layer again, also after Remove", no longer true for one-click updates). `installer/README.txt:31-37` and `113-114`.
+- Docs: `CLAUDE.md` "Update check", the installer paragraph, and the VR support row. `installer/README.txt:31-37` and `113-114`.
 
 ## Phase 2: dependencies
 
 - `Updater` - consumed by `main.cpp` (355, 414, 607-610) and `test_update_state()` in `tests/telemetry_tests.cpp`. `PanelUpdate` - by `Update.h/.cpp`, `PanelMessages.cpp:345` and `ui/panel.html`.
-- `tests/telemetry_tests.cpp:473` - Checks for exactly 17 top-level keys in the state. New fields inside `update` don't change that; a new top-level key would.
+- `tests/telemetry_tests.cpp:473` - Checks for exactly 17 top-level keys in the state. New fields inside `update` don't change that; a new top-level key would (phase 4 adds one).
 - `tests/smoke.ps1` `Test-Update` checks the exact text of `#version` (`Version 2026.12.27 - 2026.12.27.1 is available`), the exact tray menu, and through `Wait-UpdateLog` that the log has **exactly one** line starting with `update: `. Keep the button outside `#version`, and print nothing with that prefix at start, for example about clearing the folder.
 - `FakeUpdateServer.Offer( version, goodSignature )` - used by `Test-Update`, with fixed size 1234567 and a dummy hash; `goodSignature = false` works by replacing `1234567`. Add an overload for a real package and keep this one. Its replies are ASCII strings, so package bytes need a byte array path and a `Content-Length` that can differ from what is sent. Phase 4 uses this server too.
 - `setup.ps1` `$Files` - read by name by `Test-Installer` through `Get-AssignedStrings`; keep it one plain assignment.
@@ -79,11 +154,11 @@ Read-only scouts. Nothing was built or run, and the Sim PC was not contacted. Po
 
 ## Phase 2: risks
 
-- **Clearing the folder from `Updater::start()` would hit the unit tests**: `test_update_state()` calls `start()` on the Sim PC, and `start()` returns early when checks are off, while the folder must be cleared at every start. Clear it from `main.cpp`, or pass the folder in.
-- **The error 740 check can pass falsely over SSH**: an SSH session of an administrator normally has the full token, so Windows would not refuse there (unverified). Try the real package from the smoke task, which runs with `RunLevel Limited` (`tests/sim-pc.ps1:253`). `CREATE_SUSPENDED` followed by `TerminateProcess` proves that `CreateProcessW` isn't refused without running setup. `x64\SlideGuideOverlaysSetup.exe` stays on the Sim PC after `tests/sim-pc.sh installer`, and `Sync-Tree` keeps `x64`. Also look for `requestedExecutionLevel` in the package's manifest. If it is refused, stop and report, as the spec says.
+- **Clearing the folder from `Updater::start()` would hit the unit tests**: `test_update_state()` calls `start()` on the Sim PC, and `start()` returns early when checks are off, while the folder must be cleared at every start. (Solved: the folder is passed to the constructor.)
+- **The error 740 check can pass falsely over SSH**: an SSH session of an administrator normally has the full token (unverified). (Solved: checked once in the desktop session; `Test-Installer` also checks for `asInvoker` in the package's manifest.)
 - **Share modes**: the write handle must be closed before the file is opened again sharing only reading, and the check must go through that second handle. Keep it not inheritable, and close it only after `CreateProcessW`.
-- **Environment**: the child must get the whole environment plus `SLIDE_GUIDE_UPDATE=1`. Either build a Unicode block (`CREATE_UNICODE_ENVIRONMENT`), or set the variable on the app and remove it right after. Remove it on failure too.
-- **`exit` in helper functions**: `Wait-Closed` calls `exit 1` itself, and so do the declined prompt, the failed stage and the catch block. In update mode all of them must reach the one place that starts the app. Whether a `finally` block runs after `exit` in PowerShell 5.1 is (unverified); throwing or returning a result is safer. `uninstall.ps1` has its own copy of `Wait-Closed`, which stays as it is.
+- **Environment**: the child must get the whole environment plus `SLIDE_GUIDE_UPDATE=1`. Remove the variable from the app right after, on failure too.
+- **`exit` in helper functions**: `Wait-Closed` calls `exit 1` itself, and so do the declined prompt, the failed stage and the catch block. In update mode all of them must reach the one place that starts the app. (Solved: a `finally`, which the installer test shows to run after `exit` in 5.1.) `uninstall.ps1` has its own copy of `Wait-Closed`, which stays as it is.
 - **Final dialog**: update mode also skips the "Start" button's code (331), so reuse that Explorer line. Start through the Start menu shortcut only if it exists; the spec's condition is that the exe exists.
 - **Read the layer state before replacing files**, and in the elevated stage, because that stage decides whether to run the script. Without `-Update` the script always runs, as today.
 - **Renames succeed on running files**: Windows lets a running exe or loaded DLL be renamed but not deleted (unverified). A stale `.old` can therefore stay locked and block the next rename. Handle that as a normal failure with rollback.
@@ -94,7 +169,7 @@ Read-only scouts. Nothing was built or run, and the Sim PC was not contacted. Po
 - **iRacing in the smoke test**: start the app first, call `Wait-Page` (which expects "iRacing isn't running"), then create `FakeSim`, with `$LapsSetting` in the config or laps go to John's real folder. Dispose it before the enabled check.
 - **Window height**: the footer line gets a button and longer messages (`ControlPanel.cpp:34-35`, 560 x 884). `.last` wraps. Check in the browser with a four-part version and the longest message.
 - **Outside the file list, report rather than change**: `uninstall.ps1:84` keeps the `update` folder when the user keeps their settings, so a downloaded package can stay behind. `README.md:112` says that the installer registers the layer on every install and update.
-- **Decision log**: no contradiction in this phase's decisions. The contract's scope still speaks of per-person installers and a packaged team key; since the merge of main the package has neither and setup asks for the key. The spec for phase 2 already accounts for that; phase 3 should too.
+- **Decision log**: no contradiction in this phase's decisions. The contract's scope still speaks of per-person installers and a packaged team key; since the merge of main the package has neither and setup asks for the key.
 - **Sharing the Sim PC**: run the spec's waiting loop before every `tests/sim-pc.sh` call, and repeat a run that overlapped with another.
 
 ---
@@ -184,5 +259,5 @@ The sections below are kept from the phase 1 scout.
 - **`Exit-App` needs the page**. After the check with the window closed, open the window again and call `Wait-Page` first. Choosing the tray entry does that and tests it too.
 - **Log checks**: `Select-String -Path $AppLog` on the running app's log is already used. The log is truncated at each start, so each start sees only its own line, but wait for the new process before reading.
 - **Window height**: the client area is fixed at 560 x 884 (`ControlPanel.cpp:34-35`), and one more footer line can cause scrolling. Check in the browser with `2026.12.27.999` and an available update.
-- **Decision log**: no contradiction found in phase 1. bcrypt is already linked for x64, `origin` is `tinetti/slide-guide-overlays` as in the spec's address, and a comment in `installer/publish.ps1:13` said the repo is public. Whether a release exists was not checked; "no release yet" is a handled failure.
+- **Decision log**: no contradiction found in phase 1. bcrypt is already linked for x64, `origin` is `tinetti/slide-guide-overlays` as in the spec's address, and a comment in `installer/publish.ps1:13` said the repo is public. "No release yet" is a handled failure.
 - **Sim PC availability**: all checks depend on it, and it was not contacted. If it is unreachable or nobody is logged in, smoke results can't be claimed.

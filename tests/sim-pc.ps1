@@ -1,8 +1,9 @@
 # Windows side of tests/sim-pc.sh, which copies this script and slide-guide-ci.tgz (the working
 # tree) to the user's home folder. Every command syncs and builds first, so a stale exe can't pass.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('build', 'unit', 'installer', 'smoke')][string]$Command,
+    [Parameter(Mandatory = $true)][ValidateSet('build', 'unit', 'installer', 'package', 'smoke')][string]$Command,
     [ValidateSet('', 'toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import', 'update', 'updateinstall')][string]$Case = '',
+    [string]$Version = '',
     [switch]$ForceFail
 )
 
@@ -392,26 +393,30 @@ $sim = $null; $app = 0; $declined = $false; $elevatedExit = 0; $answer = ''
     Write-Host 'Setup stages OK'
 }
 
-# The version is in the exe's code and in its resources
-function Assert-ExeVersion([string]$want, [string]$numbers) {
+# The version is in the exe's code and in its resources. $inCode is the version to look for in the
+# code: $want itself, or for a dev build one that must be gone.
+function Assert-ExeVersion([string]$want, [string]$numbers, [string]$inCode) {
     $exe = Join-Path $Bin 'slide-guide-overlays.exe'
     $info = (Get-Item $exe).VersionInfo
     $found = "$($info.ProductVersion) $($info.ProductMajorPart).$($info.ProductMinorPart).$($info.ProductBuildPart).$($info.ProductPrivatePart)"
     if ($found -cne "$want $numbers") { throw "The exe's version is '$found', not '$want $numbers'." }
     # As appVersion() returns it: resources are UTF-16
-    $code = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($exe)).Contains("`0$TestVersion`0")
-    if ($code -ne ($want -ceq $TestVersion)) { throw "The exe's code has another version than '$want'." }
+    $code = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($exe)).Contains("`0$inCode`0")
+    if ($code -ne ($want -ceq $inCode)) { throw "The exe's code has another version than '$want'." }
 }
 
-function Test-Installer {
-    $TestVersion = '2020.1.2'
-    Invoke-Build $TestVersion
-    Assert-ExeVersion $TestVersion '2020.1.2.0'
+function Test-Setup {
     Test-TeamKey
     Test-KeyDialog
     Test-InstallFiles
     Test-SetupStages
     Get-AssignedStrings (Join-Path $Root 'installer\uninstall.ps1') 'AppName' | Out-Null  # parses
+}
+
+# Packages the binaries that Invoke-Build built with this version, and checks the package
+function Test-Package([string]$version) {
+    $numbers = if ($version.Split('.').Count -eq 3) { "$version.0" } else { $version }
+    Assert-ExeVersion $version $numbers $version
     $build = Join-Path $Root 'installer\build-installer.ps1'
     foreach ($p in 'TeamKeyFile', 'ConfigFile') {
         if ((Get-Command $build).Parameters.ContainsKey($p)) { throw "build-installer.ps1 has -$p`: the package must be the same for everyone, without a key." }
@@ -421,22 +426,66 @@ function Test-Installer {
     $package = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes((Join-Path $Root 'x64\SlideGuideOverlaysSetup.exe')))
     if ($package -notmatch '<requestedExecutionLevel\s+level="asInvoker"') { throw 'The package does not say that it runs without administrator rights.' }
     $packaged = (Get-Content -Raw (Join-Path $Root 'x64\installer\stage\version.txt')).Trim()
-    if ($packaged -cne $TestVersion) { throw "version.txt says '$packaged', not '$TestVersion'." }
+    if ($packaged -cne $version) { throw "version.txt says '$packaged', not '$version'." }
     $installed = @(Get-AssignedStrings (Join-Path $Root 'installer\setup.ps1') 'Files')
     $staged = @(Get-ChildItem (Join-Path $Root 'x64\installer\stage') -File | ForEach-Object { $_.Name })
     if ($staged -notcontains 'WebView2Loader.dll') { throw 'The package does not contain WebView2Loader.dll.' }
-    foreach ($f in $staged | Where-Object { $_ -notin 'setup.ps1', 'setup.cmd', 'version.txt' }) {
-        if ($installed -notcontains $f) { throw "$f is packaged, but setup.ps1 does not install it." }
+    # The package is public: nothing else may be in it, such as a key or settings
+    $own = 'setup.ps1', 'setup.cmd', 'version.txt'
+    foreach ($f in $staged) {
+        if ($own + $installed -notcontains $f) { throw "$f is packaged, but setup.ps1 does not install it." }
     }
-    foreach ($f in $installed) {
-        if ($staged -notcontains $f) { throw "setup.ps1 installs $f, but it is not packaged." }
+    foreach ($f in $own + $installed) {
+        if ($staged -notcontains $f) { throw "$f is not packaged." }
     }
-    Write-Host "Installer OK: $($installed -join ', ')"
+    Write-Host "Package OK: $($staged -join ', ')"
+}
+
+function Test-Installer {
+    $testVersion = '2020.1.2'
+    Invoke-Build $testVersion
+    Test-Setup
+    Test-Package $testVersion
 
     # An incremental build must notice that the version is gone
     Invoke-Build
-    Assert-ExeVersion 'dev' '0.0.0.0'
-    Write-Host "Version OK: $TestVersion, then dev"
+    Assert-ExeVersion 'dev' '0.0.0.0' $testVersion
+    Write-Host "Version OK: $testVersion, then dev"
+
+    $build = Join-Path $Root 'installer\build-installer.ps1'
+    $refused = $false
+    try { & $build } catch { $refused = "$_" -match '-AllowDev' }
+    if (-not $refused) { throw 'build-installer.ps1 packages a dev build without -AllowDev.' }
+    & $build -AllowDev
+}
+
+function Test-Unit {
+    & (Join-Path $Bin 'telemetry-tests.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed.' }
+}
+
+# Only reports: a finding must stop the release, not disappear
+function Invoke-DefenderScan([string]$file) {
+    $scanner = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+    if (-not (Test-Path $scanner)) { throw "Can't scan the package: no $scanner." }
+    & $scanner -Scan -ScanType 3 -File $file -DisableRemediation
+    if ($LASTEXITCODE -ne 0) { throw "The Defender scan of the package failed or found something (exit code $LASTEXITCODE)." }
+}
+
+# Tests the binaries just built and packages those same ones. tests/sim-pc.sh reads the SHA-256.
+function Invoke-Package {
+    $exe = (Get-FileHash (Join-Path $Bin 'slide-guide-overlays.exe')).Hash
+    Test-Unit
+    Test-Setup
+    Test-Package $Version
+    if ((Get-FileHash (Join-Path $Root 'x64\installer\stage\slide-guide-overlays.exe')).Hash -ne $exe) {
+        throw 'The exe changed during the tests. Is another run using the Sim PC?'
+    }
+    $package = Join-Path $Root 'x64\SlideGuideOverlaysSetup.exe'
+    $hash = (Get-FileHash $package).Hash
+    Invoke-DefenderScan $package
+    if ((Get-FileHash $package).Hash -ne $hash) { throw 'The package changed during the scan. Is another run using the Sim PC?' }
+    Write-Host "SHA-256: $hash"
 }
 
 # SSH processes run outside the desktop session, so the UI test runs there as a scheduled task
@@ -480,15 +529,14 @@ if ($Command -eq 'smoke') {
     if (-not $Case) { throw 'smoke needs a case.' }
     Assert-DesktopFree
 }
+if (($Command -eq 'package') -ne [bool]$Version) { throw 'package needs a version, and only package takes one.' }
 Sync-Tree
-Invoke-Build
+Invoke-Build $Version
 switch ($Command) {
-    'unit' {
-        & (Join-Path $Bin 'telemetry-tests.exe')
-        if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed.' }
-    }
+    'unit'      { Test-Unit }
     'installer' { Test-Installer }
+    'package'   { Invoke-Package }
     'smoke'     { Invoke-Smoke }
 }
-Write-Host "PASS: $Command $Case"
+Write-Host "PASS: $Command $Case$Version"
 exit 0
