@@ -107,8 +107,8 @@ VR
 
 FILES
   Installed to C:\Program Files\Slide Guide Overlays. Settings are saved in
-  %APPDATA%\SlideGuideOverlays\config.json (created the first time you change
-  a setting). Laps are saved in %LOCALAPPDATA%\SlideGuideOverlays\laps.
+  %APPDATA%\SlideGuideOverlays\config.json (created when you enter the team key or first
+  change a setting). Laps are saved in %LOCALAPPDATA%\SlideGuideOverlays\laps.
   Installing a newer version keeps both.
 
 UNINSTALL

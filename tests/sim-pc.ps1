@@ -148,8 +148,54 @@ function Test-TeamKey {
     Write-Host 'Team key OK'
 }
 
+# The real key dialog, with keys and clicks in place of showing it. SSH sessions have their own
+# clipboard, so John's isn't touched.
+function Test-KeyDialog {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root 'installer\setup.ps1'), [ref]$null, [ref]$null)
+    foreach ($name in 'ConvertTo-TeamKey', 'Read-TeamKey') {
+        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+        $text = $fn.Extent.Text
+        if ($name -eq 'Read-TeamKey') {
+            if (-not $text.Contains('[void]$form.ShowDialog()')) { throw 'Read-TeamKey does not show its dialog as expected.' }
+            $text = $text.Replace('[void]$form.ShowDialog()', '. $UseDialog')
+        }
+        . ([scriptblock]::Create($text))
+    }
+    function Invoke-Event($control, [string]$method, $e) {
+        $m = [System.Windows.Forms.Control].GetMethod($method, [Reflection.BindingFlags]'Instance, NonPublic')
+        [void]$m.Invoke($control, [object[]]@($e.PSObject.BaseObject))
+    }
+
+    $AppName = 'Test'
+    $key = '0123456789abcdef' * 4  # made up
+    foreach ($text in $key, "`r`n$key", "  $key `r`n") {
+        foreach ($how in 'Control, V', 'Shift, Insert', 'menu') {
+            [System.Windows.Forms.Clipboard]::SetText($text)
+            $UseDialog = {
+                [void]$box.Handle
+                if ($how -eq 'menu') {
+                    if ($box.ContextMenuStrip) { $box.ContextMenuStrip.Items[0].PerformClick() } else { $box.Paste() }
+                } else {
+                    $e = New-Object System.Windows.Forms.KeyEventArgs ([System.Windows.Forms.Keys]$how)
+                    Invoke-Event $box 'OnKeyDown' $e
+                    if (-not $e.SuppressKeyPress) { $box.Paste() }  # what Windows does with the key
+                }
+                if ((ConvertTo-TeamKey $box.Text) -cne $key) { throw "Pasting the key with '$how' put $($box.Text.Length) characters in the box." }
+                Invoke-Event $ok 'OnClick' ([EventArgs]::Empty)
+            }
+            if ((Read-TeamKey) -cne $key) { throw 'Continue does not return the key.' }
+        }
+    }
+    $UseDialog = { $box.Text = $key; Invoke-Event $skip 'OnClick' ([EventArgs]::Empty) }
+    if ((Read-TeamKey) -cne '') { throw 'Skip returns a key.' }
+    [System.Windows.Forms.Clipboard]::Clear()
+    Write-Host 'Key dialog OK'
+}
+
 function Test-Installer {
     Test-TeamKey
+    Test-KeyDialog
     Get-AssignedStrings (Join-Path $Root 'installer\uninstall.ps1') 'AppName' | Out-Null  # parses
     $build = Join-Path $Root 'installer\build-installer.ps1'
     foreach ($p in 'TeamKeyFile', 'ConfigFile') {

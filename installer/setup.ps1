@@ -190,6 +190,15 @@ function Read-TeamKey {
     $box = New-Object System.Windows.Forms.TextBox -Property @{
         Width = 460; UseSystemPasswordChar = $true; AccessibleName = 'Team key'; Margin = New-Object System.Windows.Forms.Padding(3, 12, 3, 0)
     }
+    # A text box stops pasting at the first line break, so with one before the key nothing would arrive
+    $paste = { try { $box.Text = [System.Windows.Forms.Clipboard]::GetText().Trim() } catch { } }
+    $box.Add_KeyDown({
+        param($s, $e)
+        if ("$($e.KeyData)" -in 'V, Control', 'Insert, Shift') { . $paste; $e.SuppressKeyPress = $true }
+    })
+    $menu = New-Object System.Windows.Forms.ContextMenuStrip
+    [void]$menu.Items.Add('Paste', $null, $paste)
+    $box.ContextMenuStrip = $menu
     $buttons = New-Object System.Windows.Forms.FlowLayoutPanel -Property @{
         AutoSize = $true; FlowDirection = 'RightToLeft'; Dock = 'Fill'; Margin = New-Object System.Windows.Forms.Padding(0, 16, 0, 0)
     }
@@ -311,7 +320,7 @@ try {
         $msg += 'The VR layer was not registered. To add it later, run install-vr-layer.ps1 in the install folder.'
     }
     if ($keyState -eq 'unreadable') {
-        $msg += "`n`nYour settings file could not be read or changed, so setup left it alone. Team sharing may not work."
+        $msg += "`n`nYour settings file could not be read or changed, so setup left it alone. Repair or rename config.json before you start $AppName, which may overwrite it, then run this installer again."
     } elseif ($keyState -eq 'missing' -and -not $teamKey) {
         $msg += "`n`nTeam sharing is off. To turn it on, run this installer again and paste the team key."
     }
