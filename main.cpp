@@ -589,6 +589,11 @@ int main()
             {
                 exitApp();
             }
+            else if( cmd.type == PanelCommand::LoadSettings )  // a damaged file changes nothing
+            {
+                if( g_cfg.load() )
+                    handleConfigChange( overlays, status, uiEdit );
+            }
             else if( cmd.type == PanelCommand::MoveResize )
             {
                 setUiEdit( cmd.on );

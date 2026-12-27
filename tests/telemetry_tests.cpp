@@ -1716,6 +1716,7 @@ static void test_lap_import()
     PanelCommand c;
     CHECK( parsePanelCommand( "{\"cmd\":\"importLap\"}", c ) && c.type == PanelCommand::ImportLap );
     CHECK( parsePanelCommand( "{\"cmd\":\"closeImport\"}", c ) && c.type == PanelCommand::CloseImport );
+    CHECK( parsePanelCommand( "{\"cmd\":\"loadSettings\"}", c ) && c.type == PanelCommand::LoadSettings );
     CHECK( parsePanelCommand( "{\"cmd\":\"useImported\",\"import\":12,\"lap\":3}", c ) && c.type == PanelCommand::UseImported && c.import == 12 && c.lap == 3 );
 
     // Another file: the old list's buttons do nothing

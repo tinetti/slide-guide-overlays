@@ -758,12 +758,16 @@ function New-Stack([int]$id, [string]$rect, [string[]]$panels, [int]$top = 0) {
 
 function Get-LayoutJson([object[]]$stacks) { return ConvertTo-Json -InputObject @{ stacks = @($stacks) } -Depth 8 -Compress }
 
-# Replaces the layout in the settings
+# The app reads its settings only when it starts, or when it gets this
+function Load-Settings { [void](Invoke-Page "send({ cmd: 'loadSettings' })") }
+
+# Replaces the layout in the settings, also in the app if it is running
 function Set-Layout([object[]]$stacks) {
     $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
     $c.PSObject.Properties.Remove('Layout')
     $c | Add-Member Layout (Get-LayoutJson $stacks | ConvertFrom-Json)
     Write-Config ($c | ConvertTo-Json -Depth 32)
+    if ($script:started | Where-Object { -not $_.HasExited }) { Load-Settings }
 }
 
 # The saved panels as in New-Stack, | between them and / between stacks. Null while the file is being written.
@@ -895,22 +899,28 @@ function Test-Toggles {
         Assert ((Get-Switch $Mine) -eq $want) "the switch stays at $want"
     }
 
+    # The app doesn't watch its settings: it overwrites a change made to the file meanwhile
     $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
-    $want = -not $c.$Mine.enabled
-    $c.$Mine.enabled = $want
+    $speed = Get-Value 'speed'
+    $c.$Mine | Add-Member scroll_speed 5 -Force
     Write-Config ($c | ConvertTo-Json -Depth 32)
-    Wait-Until { (Get-Switch $Mine) -eq $want } 5 "editing config.json sets the switch to $want"
-    # A broken config.json must not flood the log
-    $good = Get-Content -Raw -Encoding UTF8 -Path $Config
+    Start-Sleep -Milliseconds 300  # a watcher would have loaded it by now
     $want = -not (Get-Switch $Mine)
-    Write-Config '{ broken'
-    Start-Sleep -Seconds 3
-    $errors = @(Get-Content $AppLog | Where-Object { $_ -like '*not valid JSON*' }).Count
-    Assert ($errors -ge 1 -and $errors -le 4) "a broken config.json is reported about once a second ($errors times in 3 s)"
-    $c = $good | ConvertFrom-Json
-    $c.$Mine.enabled = $want
+    Click-Control 'mine'
+    Wait-Until { (Get-Enabled $Mine) -eq $want } 3 'the switch still saves'
+    Assert ((Get-Setting $Mine 'scroll_speed') -ne 5) 'and overwrites an edit made while the app runs'
+    Assert ((Get-Value 'speed') -ceq $speed) 'which was never loaded'
+
+    # What Set-Layout and other cases use
+    $c.$Mine.enabled = -not $want
     Write-Config ($c | ConvertTo-Json -Depth 32)
-    Wait-Until { (Get-Switch $Mine) -eq $want } 5 'a repaired config.json is loaded'
+    Load-Settings
+    Wait-Until { (Get-Switch $Mine) -eq (-not $want) } 3 'the settings can be loaded again'
+    Write-Config '{ broken'
+    Load-Settings
+    Wait-Until { Select-String -Path $AppLog -SimpleMatch 'not valid JSON' -Quiet } 3 'a damaged file is reported'
+    Assert ((Get-Switch $Mine) -eq (-not $want)) 'and changes nothing'
+    $want = -not $want
 
     # The switch and the real hotkey act on every stack
     $sim = New-Object FakeSim
@@ -922,7 +932,6 @@ function Test-Toggles {
                 if ($how -eq 'the switch') { Click-Control 'mine' } else { [Win]::PressCtrlShift(0x53) }  # ctrl-shift-s
                 Wait-Rects $p $rects "$how $(if ($rects) { 'brings both back in place' } else { 'hides both' })"
                 Wait-Until { (Get-Enabled $Mine) -eq [bool]$rects } 3 'and saves it'
-                Start-Sleep -Milliseconds 500  # the save reloads the settings
             }
         }
     }
@@ -1174,10 +1183,8 @@ function Test-Move {
     $other = Get-StackText 2
     Assert ([Win]::Place($hwnd, 210, 130, 620, 310)) 'it is moved and resized'
     Wait-Until { (Get-SavedRect 1) -eq '210 130 620 155' } 3 'the place of its anchor row is saved'
-    Start-Sleep -Milliseconds 1000  # the save reloads the settings
-    Assert ([Win]::IsWindowVisible($hwnd)) 'it stays visible after the reload'
-    Assert ((Get-StackText 2) -ceq $other) "nothing else about the layout changed ($other)"
     Wait-Rects $p '210 130 620 310', '1100 300 300 150' 'the other stack stayed'
+    Assert ((Get-StackText 2) -ceq $other) "nothing else about the layout changed ($other)"
 
     $first = Get-StackText 1
     Assert ([Win]::Place((Get-Overlay $p '1100 300 300 150'), 900, 500, 320, 170)) 'the other stack is moved and resized'
@@ -1223,6 +1230,7 @@ function Test-Stacks {
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
  "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1]}}
 "@
+        Load-Settings
         $relay.Drive($a, 0)
         $relay.Drive($b, 0)
         Wait-Until { (Get-Text 'teammate') -like '* is driving now' } 5 'the settings are loaded'
@@ -1612,8 +1620,11 @@ function Test-Menu {
 
         # Any change to the settings places the overlays again, which must not put them over an open menu
         $menu = Open-Menu $p $three 0
-        [IO.File]::SetLastWriteTime($Config, [DateTime]::Now)
-        Start-Sleep -Milliseconds 700
+        $c = $saved | ConvertFrom-Json
+        $c.$Mine.scroll_speed = 7
+        Write-Config ($c | ConvertTo-Json -Depth 32)
+        Load-Settings
+        Wait-Until { (Get-Value 'speed') -eq '7' } 3 'the settings are loaded while a menu is open'
         Select-Path $p $menu 'Graph', 'Throttle'
         Wait-Layout 'throttle mate Smoke Driver|slip me|slip me/speed me' 'a menu stays on top when the settings are loaded again'
 
@@ -1630,10 +1641,8 @@ function Test-Menu {
         Wait-Text 'move' 'Done moving' 3
         Wait-Layout 'slip me/speed me/slip me' 'a panel somewhere else is a new stack'
         Wait-Rects $p '600 200 200 120', $two, (Get-SavedRect 3) 'with its own window'
-        Start-Sleep -Milliseconds 500  # the reload after the save would put it back
         [void][Win]::Place((Get-Overlay $p (Get-SavedRect 3)), 900, 340, 200, 120)
         Wait-Until { (Get-SavedRect 3) -eq '900 340 200 120' } 3 'which can be moved'
-        Start-Sleep -Milliseconds 500
         Select-Path $p (Open-Menu $p '900 340 200 120' 0) 'Add below'
         Wait-Rects $p '600 200 200 120', $two, '900 340 200 240' 'the menu works in Move & resize too'
         Select-Path $p (Open-Menu $p '900 340 200 240' 1) 'Add below'
@@ -1641,10 +1650,8 @@ function Test-Menu {
         Select-Path $p (Open-Menu $p '900 340 200 360' 1) 'New panel somewhere else'
         Wait-Layout 'slip me/speed me/slip me|slip me|slip me/slip me' "a middle panel's button doesn't start a drag, and adds a fourth stack"
         Wait-Rects $p '600 200 200 120', $two, '900 340 200 360', (Get-SavedRect 4) 'which gets its window'
-        Start-Sleep -Milliseconds 500
         [void][Win]::Place((Get-Overlay $p (Get-SavedRect 4)), 600, 340, 200, 120)
         Wait-Until { (Get-SavedRect 4) -eq '600 340 200 120' } 3 'it is moved'
-        Start-Sleep -Milliseconds 500
         $items = Get-MenuText $p '600 340 200 120' 0
         Assert ($items -clike '*|Add above|Add below|Move up-|Move down-|New panel somewhere else-|*') "there is no room for a fifth stack ($items)"
         Select-Path $p (Open-Menu $p '600 340 200 120' 0) 'Remove'
@@ -1708,6 +1715,7 @@ function Test-Choices {
         $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
         $c.General | Add-Member team_name 'Smoke Driver' -Force  # saved as empty by now
         Write-Config ($c | ConvertTo-Json -Depth 32)
+        Load-Settings
         Wait-Until { (Get-Drivers) -ceq 'Me|My relayed data|Reference lap' } 5 'my relayed data is listed once my name is known'
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me'), (New-Stack 2 '900 300 200 120' 'slip mate Never Heard')
         Wait-Until { (Get-Drivers) -ceq 'Me|Never Heard|My relayed data|Reference lap' } 5 'so is a saved teammate, from any stack'
@@ -2083,7 +2091,6 @@ function Test-VrStacks {
     $before = Get-VrTextures
     Click-Control 'remove-21'
     Wait-VrPlaces '0:-0.39 -0.09 -0.50; 2:0.41 -0.29 -0.70' 'removing it hides only its slot'
-    Start-Sleep -Milliseconds 500  # the save reloads the settings
     Assert (((Get-VrTextures) -join '; ') -ceq "$($before[0]); $($before[2])") 'the others keep their textures'
     Wait-Until { (Get-Marked) -ceq $rects[0] } 2 'the first stack is marked'
 

@@ -90,7 +90,7 @@ magick $t/{16,20,24,32,40,48,64,128,256}.png icon/app.ico
 
 **Configuration System (`Config.cpp/h`)**
 - JSON-based configuration stored in `config.json` (created on first use)
-- Read once, at startup: editing the file while the app runs has no effect, and the next save overwrites the edit. Code that changes a setting applies it with `handleConfigChange()`. A moved or resized overlay is saved by its window procedure; the main loop then calls `applySavedPos()`, which snaps it to whole rows and gives its history the new length
+- Read once, at startup: editing the file while the app runs has no effect, and the next save overwrites the edit. The smoke tests change settings in a running app with the page command `loadSettings` (`Load-Settings`, `Set-Layout`). Code that changes a setting applies it with `handleConfigChange()`. A moved or resized overlay is saved by its window procedure; the main loop then calls `applySavedPos()`, which snaps it to whole rows and gives its history the new length
 - Hierarchical structure: component name → key → value
 - Supports bool, int, float, float4 (RGBA colors), string, and string arrays
 - Global instance: `g_cfg`

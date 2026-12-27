@@ -178,6 +178,10 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
     {
         c.type = cmd == "importLap" ? PanelCommand::ImportLap : PanelCommand::CloseImport;
     }
+    else if( cmd == "loadSettings" )
+    {
+        c.type = PanelCommand::LoadSettings;
+    }
     else if( cmd == "useImported" )
     {
         c.type = PanelCommand::UseImported;
