@@ -19,6 +19,9 @@ THE WINDOW
     resize it. This works without iRacing too, with moving sample data. Click
     "Done moving" when you're finished.
   - Show in VR headset: turns your panels in VR on or off.
+  - Show throttle and brake only from 2 to 98%: on to begin with. The Throttle
+    and Brake graphs then have no line while the pedal is released or fully
+    pressed. The Inputs graph always shows everything.
   - Scroll speed: how fast the graphs move. Drag the slider, or type a number
     from 0.1 to 8.
   - Your name for teammates: leave it empty to use your iRacing name.

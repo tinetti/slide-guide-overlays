@@ -346,6 +346,8 @@ static void test_panel_command()
     CHECK( parsePanelCommand( "{\"cmd\":\"vr\",\"on\":true}", c ) && c.type == PanelCommand::Vr && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"vr\",\"on\":false}", c ) && c.type == PanelCommand::Vr && !c.on );
 
+    CHECK( parsePanelCommand( "{\"cmd\":\"changingPedals\",\"on\":true}", c ) && c.type == PanelCommand::ChangingPedals && c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"changingPedals\",\"on\":false}", c ) && c.type == PanelCommand::ChangingPedals && !c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"vrLayer\",\"install\":true}", c ) && c.type == PanelCommand::VrLayer && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"vrLayer\",\"install\":false}", c ) && c.type == PanelCommand::VrLayer && !c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"scrollSpeed\",\"value\":0.35}", c ) && c.type == PanelCommand::ScrollSpeed && c.speed == 0.35f );
@@ -377,6 +379,8 @@ static void test_panel_command()
         "{\"cmd\":\"format\"}",
         "{\"cmd\":\"toggle\"}",
         "{\"cmd\":\"monitors\"}",
+        "{\"cmd\":\"changingPedals\"}",
+        "{\"cmd\":\"changingPedals\",\"on\":1}",
         "{\"cmd\":\"monitors\",\"on\":1}",
         "{\"cmd\":\"toggle\",\"on\":true}",
         "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\"}",
@@ -454,6 +458,7 @@ static void test_panel_state()
     s.moveResize = true;
     s.vr = true;
     s.monitors = false;
+    s.changingPedals = false;
     s.vrLayerInstalled = true;
     s.vrLayerStatus = "restart";
     s.scrollSpeed = 0.35f;
@@ -480,6 +485,7 @@ static void test_panel_state()
     CHECK( v.contains( "monitors" ) && !v.get( "monitors" ).get<bool>() );
     CHECK( v.contains( "vrLayer" ) && v.get( "vrLayer" ).contains( "installed" ) && v.get( "vrLayer" ).get( "installed" ).get<bool>() );
     CHECK( v.contains( "vrLayer" ) && v.get( "vrLayer" ).contains( "status" ) && v.get( "vrLayer" ).get( "status" ).get<std::string>() == "restart" );
+    CHECK( v.contains( "changingPedals" ) && !v.get( "changingPedals" ).get<bool>() );
     CHECK( fabs( v.get( "scrollSpeed" ).get<double>() - 0.35 ) < 1e-6 );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
@@ -504,7 +510,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 19 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 20 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -615,6 +621,11 @@ static void test_graph_values()
     CHECK( graphValues( "inputs", d, v ) == 3 && near1( v[0], 0.25f ) && near1( v[1], 0.75f ) && near1( v[2], 0.75f ) );
 
     CHECK( graphNeedsExtra( "brake" ) && graphNeedsExtra( "delta" ) && !graphNeedsExtra( "slip" ) && !graphNeedsExtra( "speed" ) && !graphNeedsExtra( "steering" ) && !graphNeedsExtra( "yaw" ) );
+
+    for( const float shown : { 0.02f, 0.021f, 0.5f, 0.979f, 0.98f } )
+        CHECK( pedalIsChanging( shown ) );
+    for( const float hidden : { 0.0f, 0.019f, 0.981f, 1.0f, NAN } )
+        CHECK( !pedalIsChanging( hidden ) );
 
     // The made-up driving moves every graph and stays on it
     for( const Graph& g : GRAPHS )
