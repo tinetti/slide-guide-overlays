@@ -10,6 +10,7 @@
     --ground: #2a303b; --recessed: #222731; --plot: #11141a;
     --text: #f4f6f8; --text2: #b9c2cf; --border: #7b8697; --line: #3b4351;
     --front: #ff8000; --rear: #3d8bff; --throttle: #61e84f; --brake: #ed0821;  /* the overlay's defaults */
+    --speed: #ffd84a; --side: #c39bff; --forward: #ff7ac6; --delta: #35dcd5; --yaw: #c49a6c;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -61,6 +62,11 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 .plot .throttle { stroke: var(--throttle); }
 .plot .brake { stroke: var(--brake); }
 .plot .steering { stroke: #fff; opacity: .6; }
+.plot .speed { stroke: var(--speed); }
+.plot .side { stroke: var(--side); }
+.plot .forward { stroke: var(--forward); }
+.plot .delta { stroke: var(--delta); }
+.plot .yaw { stroke: var(--yaw); }
 .plot .area { stroke: none; fill: var(--brake); opacity: .3; }
 
 .panel select {
@@ -69,10 +75,7 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
     background: var(--plot); border-color: transparent; border-radius: 4px;
 }
 .panel select:hover { border-color: var(--border); }
-.lineup { flex: none; display: flex; align-items: center; gap: 6px; margin-left: auto; padding: 0 8px; font-size: 14px; }
-.lineup input { margin: 0; accent-color: #fff; }
-.lineup[hidden] { visibility: hidden; }  /* keeps the columns in place */
-.icons { flex: none; display: flex; }
+.icons { flex: none; display: flex; margin-left: auto; }
 .icons button { width: 26px; height: 26px; padding: 0; line-height: 1; color: var(--text2); border-color: transparent; }
 .stack button:hover:enabled { color: var(--text); background: var(--ground); }
 .add {
@@ -185,7 +188,6 @@ input[type=text], input[type=password], input[type=number] {
     <div id="stacks"></div>
     <button type="button" id="addStack" class="small" disabled>New panel somewhere else</button>
     <p class="secondary" id="noMates"></p>
-    <p class="secondary" id="lineUpHelp"></p>
     <div id="dropLine" hidden></div>
 </div>
 <footer>
@@ -245,8 +247,8 @@ const STATUS = {
     driving: ["On track", "Your overlay is showing"]
 };
 
-const GRAPHS = [["slip", "Slip angle"], ["inputs", "Inputs"], ["throttle", "Throttle"], ["brake", "Brake"], ["steering", "Steering"],
-    ["speed", "Speed"], ["g", "G-forces"], ["delta", "Lap delta"], ["yaw", "Yaw rate"]];
+const GRAPHS = [["slip", "Slip Angle"], ["inputs", "Inputs"], ["throttle", "Throttle"], ["brake", "Brake"], ["steering", "Steering"],
+    ["speed", "Speed"], ["g", "G-Forces"], ["delta", "Lap Delta"], ["yaw", "Yaw Rate"]];
 
 // The same few corners in every graph, as on a real lap. Values are 0 (bottom) to 1 (top), like graphValues() in Rows.h.
 const CORNERS = [[70, 1], [150, -0.8], [205, 0.7], [320, -1], [440, 0.9]];  // position, direction and sharpness
@@ -271,10 +273,10 @@ const LINES = {
     throttle: [["throttle", "throttle"]],
     brake: [["brake", "brake"]],
     steering: [["steering", "turn"]],
-    speed: [["front", "speed"]],
-    g: [["front", "turn"], ["rear", "forward"]],
-    delta: [["front", "delta"]],
-    yaw: [["front", "rear"]]
+    speed: [["speed", "speed"]],
+    g: [["side", "turn"], ["forward", "forward"]],
+    delta: [["delta", "delta"]],
+    yaw: [["yaw", "rear"]]
 };
 const NO_CENTER = ["throttle", "brake", "speed"];
 
@@ -318,12 +320,17 @@ function panelsOf(s) {
     return s.stacks.flatMap(stack => stack.panels);
 }
 
+// Whether a panel shows someone who can drive while the user doesn't
+function showsPerson(s, p) {
+    return [...p.front, ...p.back].some(({ who }) => s.mates[["mate1", "mate2"].indexOf(who)]);
+}
+
 function statusDetail(s) {
     const on = s.overlays.OverlaySlipAngleFrontRear;
     const vr = s.vr && s.vrLayer.installed;
     if (s.iracing === "driving" && !on) return "Your panels are hidden";
     if (s.iracing === "driving" && !s.monitors) return vr ? "Your overlay is showing in VR only" : "Your overlay is switched off for monitors and VR";
-    if (s.iracing === "connected" && on && (s.monitors || vr) && panelsOf(s).some(p => p.who === "mate")) return "Your overlay is showing so you can watch your teammates";
+    if (s.iracing === "connected" && on && (s.monitors || vr) && panelsOf(s).some(p => showsPerson(s, p))) return "Your overlay is showing so you can watch your teammates";
     return STATUS[s.iracing][1];
 }
 
@@ -414,19 +421,11 @@ function createPanel(id) {
     const command = () => {
         row.heldUntil = performance.now() + 900;
         const at = driver.value.indexOf(":");
+        if (at < 0) return null;  // a teammate who isn't set yet is in no list
         return { cmd: "setPanel", panel: id, graph: graph.value, who: driver.value.slice(0, at), name: driver.value.slice(at + 1) };
     };
     sendOnChange(driver, command);
     sendOnChange(graph, command);
-
-    const lineUp = bar.appendChild(document.createElement("label"));
-    lineUp.className = "lineup";
-    const box = lineUp.appendChild(document.createElement("input"));
-    box.type = "checkbox";
-    box.id = "linedUp-" + id;
-    box.setAttribute("aria-describedby", "lineUpHelp");
-    lineUp.append("Lined up");
-    sendOnChange(box, () => ({ cmd: "lineUp", panel: id, on: box.checked }));
 
     const icons = bar.appendChild(document.createElement("span"));
     icons.className = "icons";
@@ -468,15 +467,11 @@ function renderPanel(p, at, first, last, only, options, key) {
         plot.dataset.graph = p.graph;
         drawPlot(plot, p.graph);
     }
-    const box = $("linedUp-" + p.id);
-    box.checked = p.linedUp === true;
-    box.parentNode.hidden = p.linedUp === undefined;  // only for teammates
     $("up-" + p.id).disabled = first;
     $("down-" + p.id).disabled = last;
     $("remove-" + p.id).disabled = only;
     setLabel("driver-" + p.id, at + ", driver");
     setLabel("graph-" + p.id, at + ", graph");
-    setLabel("linedUp-" + p.id, "Lined up, " + at);
     setLabel("up-" + p.id, "Move up, " + at);
     setLabel("down-" + p.id, "Move down, " + at);
     setLabel("remove-" + p.id, "Remove, " + at);
@@ -496,7 +491,6 @@ function renderStacks(s) {
         $("addAbove-" + stack.id).disabled = $("addBelow-" + stack.id).disabled = !stack.canAdd;
     });
     $("addStack").disabled = !s.canAddStack;
-    setText("lineUpHelp", panelsOf(s).some(p => p.linedUp !== undefined) ? "Lined up shows what they did at the spot on track where you are now" : "");
     setText("reference", s.reference ? "Reference lap: " + s.reference : "Finish a lap and your best one appears here");
     setText("noMates", s.teamSetUp && !s.heardFromMate ? "No teammates heard from yet" : "");  // the line above says when it isn't set up
 }
@@ -541,7 +535,7 @@ function dropTarget(id, y) {
 }
 
 function startDrag(e, row, id) {
-    if (drag || !state || e.button !== 0 || e.target.closest("select, button, label")) return;
+    if (drag || !state || e.button !== 0 || e.target.closest("select, button")) return;
     const editor = $("editor"), box = row.getBoundingClientRect();
     drag = {
         id, row, pointer: e.pointerId, startY: e.clientY, y: e.clientY, scroll: editor.scrollTop, moving: false, target: null,
@@ -716,7 +710,8 @@ function send(command) {
 // "change", not "input": every command saves and reloads the settings
 function sendOnChange(el, command) {
     el.addEventListener("change", () => {
-        send(command());
+        const c = command();
+        if (c) send(c);
         if (app) setTimeout(render, 1000);  // back to the app's value if it didn't take the change
     });
 }
@@ -804,12 +799,14 @@ if (app) {
         moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, scrollSpeed: 0.35, teamName: "",
         stacks: [
             { id: 1, canAdd: true, panels: [
-                { id: 1, graph: "slip", who: "me", name: "" },
-                { id: 2, graph: "slip", who: "mate", name: "Austin", linedUp: true },
-                { id: 3, graph: "brake", who: "mate", name: "Jörg Müller", linedUp: false }
+                { id: 1, front: [{ graph: "slip", who: "me" }], back: [{ graph: "slip", who: "reference" }], graph: "slip", who: "me", name: "" },
+                { id: 2, front: [{ graph: "slip", who: "mate1" }], back: [], graph: "slip", who: "mate", name: "Austin" },
+                { id: 3, front: [{ graph: "brake", who: "mate2" }], back: [], graph: "brake", who: "mate", name: "Jörg Müller" }
             ] },
-            { id: 2, canAdd: true, panels: [{ id: 4, graph: "speed", who: "reference", name: "" }] }
+            { id: 2, canAdd: true, panels: [{ id: 4, front: [{ graph: "speed", who: "reference" }], back: [], graph: "speed", who: "reference", name: "" }] }
         ],
+        mates: ["Austin", "Jörg Müller"],
+        people: [{ name: "Austin", label: "Austin" }, { name: "Jörg Müller", label: "Jörg Müller" }, { name: "John", label: "John (relay)" }],
         canAddStack: true,
         drivers: [
             { who: "me", name: "", label: "Me" },

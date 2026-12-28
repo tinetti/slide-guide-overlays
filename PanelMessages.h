@@ -13,23 +13,34 @@
 static constexpr float PANEL_MIN_SCROLL_SPEED = 0.1f;
 static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
+// A panel's first foreground metric in the form of the page's driver and graph lists, until those are gone.
+// who: "me", "reference" or "mate". name: only for "mate", empty for a slot that isn't set.
+struct PanelShow { std::string graph, who, name; };
+
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ScrollSpeed, TeamName, TeamKey, LineUp, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, InstallUpdate, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ScrollSpeed, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, InstallUpdate, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
-    bool        on = false; // Toggle, MoveResize, Monitors, Vr, LineUp. VrLayer: install, else remove. MovePanel: up, else down
+    bool        on = false; // Toggle, MoveResize, Monitors, Vr. VrLayer: install, else remove. MovePanel: up, else down
     float       speed = 0;  // ScrollSpeed: within the limits above
-    std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. TeamKey: 64 hex characters, never print it
+    std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. SetMate: the teammate, empty = nobody. TeamKey: 64 hex characters, never print it
     std::string from;       // UseLap: "best", "mine" or "teammate"
-    Place       row;        // SetPanel: what it shows
-    int         panel = 0;  // SetPanel, LineUp, MovePanel, PlacePanel, RemovePanel, AddPanel next to one: Panel::id. Whether it exists isn't checked
+    PanelShow   show;       // SetPanel
+    Metric      metric;     // DropMetric
+    DropAt      dropAt = DropAt::Front; // DropMetric
+    int         panel = 0;  // SetPanel, MovePanel, PlacePanel, RemovePanel, AddPanel next to one, DropMetric unless `at` is "new" or "remove": Panel::id. Whether it exists isn't checked
+    int         source = 0; // DropMetric: the panel it is dragged out of, 0 = a new metric
     int         next = 0;   // PlacePanel, unless `at` is "new": the Panel::id it goes above or below
-    std::string at;         // AddPanel: "new" (a new stack), or "above" or "below" `panel`. PlacePanel: the same, but `next`
+    std::string at;         // AddPanel: "new" (a new stack), or "above" or "below" `panel`. PlacePanel: the same, but `next`. DropMetric: as sent, "new" is a new stack here too
+    int         slot = 0;   // SetMate: position in Layout::mates
     int         import = 0, lap = 0;    // UseImported: PanelImport::id and position in its laps
     std::string session;    // UseImported: PanelImport::session that was shown, empty if not sent
 };
 
-// Someone whose data a panel can show: Place::who and Place::name, and what the user sees. UTF-8.
+// Someone who can be a teammate, and what the user sees. UTF-8.
+struct PersonEntry { std::string name, label; };
+
+// Someone in the page's driver lists: PanelShow::who and PanelShow::name, and what the user sees. UTF-8.
 struct DriverEntry { std::string who, name, label; };
 
 // The laps of an .ibt or Garage 61 file (LapImport.h)
@@ -76,13 +87,13 @@ struct PanelState
     float       scrollSpeed = 0;    // finite
     std::string teamName;           // as set by the user, UTF-8
     Layout      layout;
+    std::vector<PersonEntry> people;
     std::vector<DriverEntry> drivers;
     bool        heardFromMate = false;
     std::string reference;          // label of the reference lap, UTF-8; empty without one
     PanelImport import;
     std::string version;            // of this app
     PanelUpdate update;
-    std::string myName;             // not sent: only panels with someone else get a "linedUp"
 };
 
 // False on anything but these:
@@ -96,11 +107,14 @@ struct PanelState
 //   {"cmd":"addPanel","at":"new"}       a new stack
 //   {"cmd":"addPanel","at":"above","panel":3}       or "below"; panel: a whole number > 0
 //   {"cmd":"setPanel","panel":3,"graph":"brake","who":"mate","name":"Pauly"}        name: 1 to 128 bytes, ignored for "me" and "reference"
-//   {"cmd":"lineUp","panel":3,"on":false}
 //   {"cmd":"movePanel","panel":3,"up":true}
 //   {"cmd":"placePanel","panel":3,"at":"above","next":4}      or "below"; next: any other panel, also in another stack
 //   {"cmd":"placePanel","panel":3,"at":"new"}       to a stack of its own
 //   {"cmd":"removePanel","panel":3}
+//   {"cmd":"dropMetric","graph":"slip","who":"mate1","from":3,"at":"front","panel":4}
+//       from: the panel it is dragged out of; without it, a new metric. at: "front", "back", "above" or "below" (with panel),
+//       "new" (a new stack) or "remove"
+//   {"cmd":"setMate","slot":1,"name":"Austin"}      slot: 1 or 2; name: up to 128 bytes, empty = nobody
 //   {"cmd":"useLap","from":"best"}      or "mine": the user's last lap
 //   {"cmd":"useLap","from":"teammate","name":"Pauly"}     their last lap; name: 1 to 128 bytes
 //   {"cmd":"importLap"}                 choose an .ibt file
@@ -118,10 +132,11 @@ std::string loggedCommand( const std::string& json );
 
 // The panel commands above. `panel` is ignored for a new stack.
 std::string addPanelJson( const std::string& at, int panel = 0 );
-std::string setPanelJson( int panel, const Place& p );
-std::string lineUpPanelJson( int panel, bool on );
+std::string setPanelJson( int panel, const PanelShow& show );
 std::string movePanelJson( int panel, bool up );
 std::string removePanelJson( int panel );
+std::string dropMetricJson( const Metric& m, int from, const std::string& at, int panel = 0 );  // from: 0 = a new metric
+std::string setMateJson( int slot, const std::string& name );   // slot: position in Layout::mates
 
 // The "useLap" command above; `name` only for "teammate"
 std::string useLapCommandJson( const std::string& from, const std::string& name = std::string() );
@@ -131,9 +146,15 @@ bool        heardFromMate( const std::vector<std::string>& names, const std::str
 
 std::string panelStateJson( const PanelState& s );
 
-// What the panels of all stacks show
-std::vector<Place> shownPlaces( const Layout& l );
+// Everyone who can be a teammate: the names heard from and those in the slots, sorted, then the user as echoed by the
+// relay, if their name is known. Leaves out names that the command would reject.
+std::vector<PersonEntry> peopleEntries( const std::vector<std::string>& names, const Layout& l, const std::string& myName );
 
-// Everyone a panel can show: the user, then the names heard from and those already shown sorted by name,
-// then the user as echoed by the relay, if their name is known, then the reference lap. Leaves out names that the command would reject.
-std::vector<DriverEntry> driverEntries( const std::vector<std::string>& names, const std::vector<Place>& shown, const std::string& myName );
+// For the page's driver lists: the user, everyone who can be a teammate, then the reference lap
+std::vector<DriverEntry> driverEntries( const std::vector<PersonEntry>& people, const std::string& myName );
+
+// What a panel's first foreground metric shows, and the change that "setPanel" asks for. A teammate gets the slot they have,
+// else an empty one, else the first, also in every other panel. False, without a change, if the panel is gone, has that
+// metric already, or if it clashes with another one in the foreground.
+PanelShow   panelShow( const Layout& l, const Panel& p );
+bool        setPanelShow( Layout& l, int panelId, const PanelShow& show );

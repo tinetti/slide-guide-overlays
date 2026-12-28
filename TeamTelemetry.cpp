@@ -813,9 +813,11 @@ void team_tick( ConnectionStatus status, const std::string& version )
     printStats( driving, now );
 }
 
-RowSource team_row( const std::string& name, const LapPos& mine, bool linedUp, RowData& data, SlipGeom& geom )
+RowSource team_row( const std::string& name, const LapPos& mine, RowData& data, SlipGeom& geom )
 {
-    return rowSource( peerByName( g_peers, g_self, g_myName, name, nowSec() ), mine, linedUp && name != g_myName, data, geom );
+    if( name.empty() )  // also while my own name is unknown
+        return RowSource::None;
+    return rowSource( peerByName( g_peers, g_self, g_myName, name, nowSec() ), mine, name != g_myName, data, geom );
 }
 
 std::vector<std::pair<std::string,const Lap*>> team_lastLaps( const std::string& track )

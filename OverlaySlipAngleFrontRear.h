@@ -68,13 +68,14 @@ public:
 
     static Layout readLayout()
     {
-        return orStartLayout( layoutFromJson( g_cfg.getValue( "Layout", "stacks" ) ) );
+        return orStartLayout( layoutFromJson( g_cfg.getValue( "Layout", "stacks" ), g_cfg.getValue( "Layout", "mates" ) ) );
     }
 
     // In memory only: callers save
     static void writeLayout( const Layout& l )
     {
         g_cfg.setValue( "Layout", "stacks", layoutToJson( l ) );
+        g_cfg.setValue( "Layout", "mates", matesToJson( l ) );
     }
 
     // To watch teammates. Reads the config, because this is asked before onConfigChanged() and while the overlay is disabled.
@@ -82,7 +83,11 @@ public:
     {
         const Layout layout = readLayout();
         const Stack* stack = findStack( layout, m_stackId );
-        return stack && std::any_of( stack->panels.begin(), stack->panels.end(), []( const Panel& p ) { return p.show.who == "mate"; } );
+        const auto isPerson = [&]( const Metric& m ) { return mateSlot( m.who ) >= 0 && !layout.mates[mateSlot( m.who )].empty(); };
+        return stack && std::any_of( stack->panels.begin(), stack->panels.end(), [&]( const Panel& p )
+        {
+            return std::any_of( p.front.begin(), p.front.end(), isPerson ) || std::any_of( p.back.begin(), p.back.end(), isPerson );
+        } );
     }
 
     virtual bool isButton( int x, int y ) const { return buttonAt( x, y ) != 0; }
@@ -134,20 +139,22 @@ protected:
         return e;
     }
 
-    static MenuEntry choice( const std::string& label, int panelId, const Place& p, bool checked )
+    // A teammate who isn't set yet can't be sent
+    static MenuEntry choice( const std::string& label, int panelId, const PanelShow& show, bool checked )
     {
-        MenuEntry e = entry( label, setPanelJson( panelId, p ) );
+        MenuEntry e = entry( label, show.who == "mate" && show.name.empty() ? "" : setPanelJson( panelId, show ) );
         e.checked = checked;
         e.radio = true;
         return e;
     }
 
+    // These two change the first foreground metric
     static MenuEntry driverMenu( const Layout& layout, const Panel& panel, const std::string& myName )
     {
-        const Place& show = panel.show;
+        const PanelShow show = panelShow( layout, panel );
         const std::vector<std::string> names = team_names();
         MenuEntry menu = entry( "Driver", "" );
-        for( const DriverEntry& d : driverEntries( names, shownPlaces( layout ), myName ) )
+        for( const DriverEntry& d : driverEntries( peopleEntries( names, layout, myName ), myName ) )
             menu.children.push_back( choice( d.label, panel.id, { show.graph, d.who, d.name }, d.who == show.who && d.name == show.name ) );
         if( !team_isSetUp() )
             menu.children.push_back( entry( "Team sharing isn't set up on this PC", "" ) );
@@ -156,9 +163,9 @@ protected:
         return menu;
     }
 
-    static MenuEntry graphMenu( const Panel& panel )
+    static MenuEntry graphMenu( const Layout& layout, const Panel& panel )
     {
-        const Place& show = panel.show;
+        const PanelShow show = panelShow( layout, panel );
         MenuEntry menu = entry( "Graph", "" );
         for( const Graph& g : GRAPHS )
             menu.children.push_back( choice( g.label, panel.id, { g.id, show.who, show.name }, show.graph == g.id ) );
@@ -172,18 +179,12 @@ protected:
         const Panel* panel = findPanel( layout, panelId, &stack );
         if( !panel )
             return;
-        const std::string myName = team_myName();
         const bool canAdd = stack->panels.size() < MAX_PANELS;
         const bool first = stack->panels.front().id == panelId;
         const bool last = stack->panels.back().id == panelId;
         const bool only = layout.stacks.size() == 1 && first && last;
 
-        std::vector<MenuEntry> menu = { driverMenu( layout, *panel, myName ), graphMenu( *panel ) };
-        if( canLineUp( panel->show, myName ) )
-        {
-            menu.push_back( entry( "Lined up", lineUpPanelJson( panelId, !panel->show.linedUp ) ) );
-            menu.back().checked = panel->show.linedUp;
-        }
+        std::vector<MenuEntry> menu = { driverMenu( layout, *panel, team_myName() ), graphMenu( layout, *panel ) };
         menu.push_back( entry( "Add above", canAdd ? addPanelJson( "above", panelId ) : "" ) );
         menu.back().separatorBefore = true;
         menu.push_back( entry( "Add below", canAdd ? addPanelJson( "below", panelId ) : "" ) );
@@ -260,40 +261,6 @@ protected:
         }
     }
 
-    // What this row shows, for teammates after a network icon (three linked nodes), so it can't be mistaken
-    // for the user's own. Returns the height used.
-    float drawRowHeader( IDWriteTextFormat* fmt, const std::string& label, float opacity, bool network )
-    {
-        // On one line, with the background as wide as the name needs
-        wchar_t text[256];
-        const int len = MultiByteToWideChar( CP_UTF8, 0, label.c_str(), -1, text, 256 );
-        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-        DWRITE_TEXT_METRICS metrics = {};
-        if( len > 1 && SUCCEEDED( m_dwriteFactory->CreateTextLayout( text, len - 1, fmt, 210, 20, &layout ) ) )
-        {
-            layout->SetWordWrapping( DWRITE_WORD_WRAPPING_NO_WRAP );
-            layout->GetMetrics( &metrics );
-        }
-
-        const float textX = network ? 40.0f : 15.0f;
-        m_brush->SetColor( COLOR_TEXT_BACKGROUND );
-        m_renderTarget->FillRectangle( D2D1::RectF( 5, 5, std::max( 255.0f, textX + 5 + metrics.width ), 33 ), m_brush.Get() );
-
-        m_brush->SetColor( float4(1, 1, 1, opacity) );
-        if( network )
-        {
-            const float2 top(19, 12), left(12, 26), right(26, 26);
-            m_renderTarget->DrawLine( top, left, m_brush.Get(), 1.5f );
-            m_renderTarget->DrawLine( top, right, m_brush.Get(), 1.5f );
-            for( const float2& node : { top, left, right } )
-                m_renderTarget->FillEllipse( D2D1::Ellipse( node, 3.5f, 3.5f ), m_brush.Get() );
-        }
-
-        if( layout )
-            m_renderTarget->DrawTextLayout( float2(textX, 9), layout.Get(), m_brush.Get() );
-        return 28.0f;
-    }
-
     // Color constants
     float4 COLOR_FRONT_SLIP = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
     float4 COLOR_REAR_SLIP = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
@@ -303,11 +270,26 @@ protected:
     float4 COLOR_NEUTRAL = float4(0.3f, 0.3f, 1.0f, 0.9f);       // Blue
     float4 COLOR_UNDERSTEER = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
     float4 COLOR_OVERSTEER = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
-    static constexpr float BALANCE_FILL_OPACITY = 0.5f;
-    float4 COLOR_THROTTLE = float4(0.38f, 0.91f, 0.31f, 0.9f);   // Green
-    float4 COLOR_BRAKE = float4(0.93f, 0.03f, 0.13f, 0.9f);      // Red
-    float4 COLOR_BRAKE_FILL = float4(0.93f, 0.03f, 0.13f, 0.3f); // Red fill
-    float4 COLOR_STEERING = float4(1.0f, 1.0f, 1.0f, 0.6f);      // White
+    static constexpr float BALANCE_FILL_OPACITY = 0.75f;
+
+    // The lines of a graph other than slip angles, in the order of graphValues()
+    static std::array<float4, 3> lineColors(const std::string& graph, bool back)
+    {
+        const float opacity = back ? 0.45f : 0.9f;
+        const float4 throttle = back ? D2D1::ColorF(0x85df78, opacity) : D2D1::ColorF(0x61e84f, opacity);
+        const float4 brake = back ? D2D1::ColorF(0xe34a5b, opacity) : D2D1::ColorF(0xed0821, opacity);
+        const float4 steering = back ? D2D1::ColorF(0xeaecee, opacity) : D2D1::ColorF(0xffffff, 0.6f);
+        if (graph == "inputs")
+            return { throttle, brake, steering };
+        const float4 only = graph == "throttle" ? throttle
+                          : graph == "brake"    ? brake
+                          : graph == "steering" ? steering
+                          : graph == "speed"    ? float4(D2D1::ColorF(0xffd84a, opacity))
+                          : graph == "g"        ? float4(D2D1::ColorF(0xc39bff, opacity))
+                          : graph == "delta"    ? float4(D2D1::ColorF(0x35dcd5, opacity))
+                          :                       float4(D2D1::ColorF(0xc49a6c, opacity));  // yaw rate
+        return { only, float4(D2D1::ColorF(0xff7ac6, opacity)), only };  // the second is G forward
+    }
 
     virtual void onConfigChanged()
     {
@@ -317,21 +299,29 @@ protected:
         // Enough samples to span the window width at the current spacing
         const int n = std::max(2, (int)ceilf(float(m_width - 1) / m_scrollSpeed) + 1);
 
-        // Panels that stay keep their curves, wherever they are in the stack now
+        // Metrics that stay in their panel keep their curves, wherever they are in it and in the stack now
         const Layout layout = readLayout();
         const Stack* stack = findStack(layout, m_stackId);
         const std::vector<Panel> panels = stack ? stack->panels : std::vector<Panel>();
-        std::map<int, Trace> traces;
+        std::map<std::string, Trace> traces;
         for (const Panel& p : panels)
         {
-            const bool same = std::any_of(m_panels.begin(), m_panels.end(), [&](const Panel& old) { return old.id == p.id && old.show == p.show; });
-            Trace& t = traces[p.id];
-            if (same)  // never an old curve under a new label
-                t = std::move(m_traces[p.id]);
-            resizeHistory(t, n);
+            for (const std::vector<Metric>* metrics : { &p.front, &p.back })
+            {
+                for (const Metric& m : *metrics)
+                {
+                    const std::string key = traceKey(p, m);
+                    const int slot = mateSlot(m.who);
+                    Trace& t = traces[key];
+                    if (slot < 0 || layout.mates[slot] == m_mates[slot])  // never an old curve under a new name
+                        t = std::move(m_traces[key]);
+                    resizeHistory(t, n);
+                }
+            }
         }
         m_traces.swap(traces);
         m_panels = panels;
+        std::copy(layout.mates, layout.mates + 2, m_mates);
     }
 
 public:
@@ -342,7 +332,7 @@ public:
 
 protected:
 
-    // One row's sample history and latest values
+    // The history of one metric in one panel, and its latest values
     struct Trace
     {
         std::vector<float> frontSlip; // Absolute slip angle on the graph's scale, 0 = top, 1 = bottom (0 degrees)
@@ -350,10 +340,28 @@ protected:
         std::array<std::vector<float>, 3> values; // The lines of the other graphs, like y above; NAN = no value
         float lastFrontSlip = 0.0f;
         float lastRearSlip = 0.0f;
+        float lastForwardSpeed = 0.0f;
         bool showingSample = false; // The history holds made-up driving
         unsigned lapVersion = 0; // laps_version() of the reference lap in the history
         bool linedUp = false; // The history is a teammate's at the user's spots, not what they did at the time
     };
+
+    static std::string traceKey(const Panel& p, const Metric& m)
+    {
+        return std::to_string(p.id) + " " + m.graph + " " + m.who;
+    }
+
+    // The user's own data in this frame
+    struct Own
+    {
+        bool onTrack = false;
+        RowData data;
+        SlipGeom geom;
+        LapPos spot;
+    };
+
+    // For a panel's title
+    struct MetricView { std::string label; bool live; };
 
     // Resize the sample history, keeping the newest samples (right side) and padding older ones with neutral values
     void resizeHistory(Trace& t, int n)
@@ -389,17 +397,20 @@ protected:
         const int rowH = stackRow({ 0, 0, m_width, m_height }, 0, rows - 1).h;
 
         if (!m_textFormat)
+        {
             HRCHECK(m_dwriteFactory->CreateTextFormat(L"Consolas", NULL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL, 16.0f, L"en-us", &m_textFormat));
+            HRCHECK(m_dwriteFactory->CreateEllipsisTrimmingSign(m_textFormat.Get(), &m_ellipsis));
+        }
 
         m_renderTarget->BeginDraw();
 
-        RowData mine;
-        const bool onTrack = localRowData(mine);
-        const LapPos spot = onTrack ? team_myLapPos() : LapPos();
-        const SlipGeom geom = readSlipGeom(m_name);  // can be tuned per car for accuracy
+        Own own;
+        own.onTrack = localRowData(own.data);
+        own.spot = own.onTrack ? team_myLapPos() : LapPos();
+        own.geom = readSlipGeom(m_name);  // can be tuned per car for accuracy
         for (int i = 0; i < rows; ++i)
-            drawPanel(m_panels[i].show, m_traces[m_panels[i].id], onTrack, mine, geom, spot, i * rowH, rowH);
+            drawPanel(m_panels[i], own, i * rowH, rowH);
 
         m_brush->SetColor(g_cfg.getFloat4(m_name, "centerline_col", COLOR_CENTERLINE));
         for (int i = 1; i < rows; ++i)
@@ -427,25 +438,71 @@ protected:
         }
     }
 
-    // Why a row doesn't show what its driver did at the user's spot
+    // Why a metric doesn't show what its driver did at the user's spot
     static const char* sourceNote(RowSource source)
     {
-        return source == RowSource::NotHereYet     ? " (not here yet)"
-             : source == RowSource::LiveNoSpot     ? " (live)"
-             : source == RowSource::LiveOtherTrack ? " (live, other track)"
-             : source == RowSource::LiveOldVersion ? " (live, needs the new version)"
+        return source == RowSource::NotHereYet     ? "not here yet"
+             : source == RowSource::LiveNoSpot     ? "live"
+             : source == RowSource::LiveOtherTrack ? "live, other track"
+             : source == RowSource::LiveOldVersion ? "live, needs the new version"
              : "";
     }
 
-    // `data`, `geom` and `spot` are the user's own
-    void drawPanel(const Place& p, Trace& t, bool live, RowData data, SlipGeom geom, const LapPos& spot, int top, int height)
+    void drawPanel(const Panel& p, const Own& own, int top, int height)
     {
-        const bool mate = p.who == "mate";
+        const float h = (float)height;
+
+        // First the new samples: the title needs to know about all of them
+        const bool alone = p.front.size() + p.back.size() == 1;
+        std::vector<MetricView> front, back;
+        for (const Metric& m : p.front)
+            front.push_back(sampleMetric(m, m_traces[traceKey(p, m)], own, alone));
+        for (const Metric& m : p.back)
+            back.push_back(sampleMetric(m, m_traces[traceKey(p, m)], own, alone));
+
+        // Everything below draws in row coordinates and can't leave the row
+        m_renderTarget->SetTransform(D2D1::Matrix3x2F::Translation(0, (float)top));
+        m_renderTarget->PushAxisAlignedClip(D2D1::RectF(0, 0, (float)m_width, h), D2D1_ANTIALIAS_MODE_ALIASED);
+
+        // The first of each row ends up on top
+        drawGuides(p, h);
+        for (size_t i = p.back.size(); i-- > 0; )
+            drawMetric(p.back[i], m_traces[traceKey(p, p.back[i])], true, h);
+        for (size_t i = p.front.size(); i-- > 0; )
+            drawMetric(p.front[i], m_traces[traceKey(p, p.front[i])], false, h);
+        drawTitle(front, back);
+
+        // Not the old "show_current_values" key: existing config.json files have its former default (true) saved.
+        const auto slip = std::find_if(p.front.begin(), p.front.end(), [](const Metric& m) { return m.graph == "slip"; });
+        if (slip != p.front.end() && g_cfg.getBool(m_name, "show_readout", false))
+            drawReadout(m_traces[traceKey(p, *slip)]);
+
+        m_renderTarget->PopAxisAlignedClip();
+        m_renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
+    }
+
+    // Adds this frame's sample to the trace. Without live data that is a resting car, or made-up driving while the
+    // overlay is being placed. alone: the panel has no other metric, so the title has room for the scale.
+    MetricView sampleMetric(const Metric& m, Trace& t, const Own& own, bool alone)
+    {
+        bool live = own.onTrack;
+        RowData data = own.data;
+        SlipGeom geom = own.geom;
+        std::string note;
+        const auto addNote = [&](const std::string& text) {
+            if (!text.empty())
+                note += (note.empty() ? "" : ", ") + text;
+        };
+
+        const int slot = mateSlot(m.who);
         RowSource source = RowSource::Live;
-        if (mate)
+        if (slot >= 0)
         {
-            source = team_row(p.name, spot, p.linedUp, data, geom);
+            const std::string& name = m_mates[slot];
+            source = team_row(name, own.spot, data, geom);
             live = source != RowSource::None;
+            if (!name.empty() && name == team_myName())
+                addNote("relay");
 
             // Never lined-up curves beside live ones. A short dropout keeps the history.
             const bool linedUp = source == RowSource::LinedUp || source == RowSource::NotHereYet;
@@ -457,16 +514,17 @@ protected:
         }
 
         // The reference lap at the user's spot, also on pit road. A resting car where it has no data.
-        const bool reference = p.who == "reference";
-        const Lap* lap = reference ? laps_reference() : NULL;
         bool known = true;
-        if (reference)
+        if (m.who == "reference")
         {
-            known = lap && spot.valid && lap->trace.at(spot.pct, data);
+            const Lap* lap = laps_reference();
+            known = lap && own.spot.valid && lap->trace.at(own.spot.pct, data);
             if (!known)
                 data = RowData();
             if (lap)
                 geom = lap->geom;
+            else
+                addNote("none yet");
             live = live && lap;
             if (live && t.lapVersion != laps_version())  // never two laps in one curve
             {
@@ -475,35 +533,49 @@ protected:
             }
         }
 
-        std::string label = reference ? laps_referenceLabel() : !mate ? "Me" : p.name == team_myName() ? p.name + " (relay)" : p.name;
-        label += " - ";
-        if (reference && !lap)
-            label = "Reference lap: none yet";
-        else if (p.graph == "speed")
-            label += ir_DisplayUnits.getInt() == 0 ? "Speed 0-200 mph" : "Speed 0-320 km/h";
-        else if (p.graph == "g")
-            label += "G +/-3, side orange, forward blue";
-        else
-            label += graphLabel(p.graph);
-
-        if (source == RowSource::NotHereYet)
-            label += sourceNote(source);  // the sample is neutral, which says nothing about the teammate's version
-        else if (live && known && !data.extra && graphNeedsExtra(p.graph))
+        // A sample from before a teammate gets here is neutral, which says nothing about their version
+        if (live && known && source != RowSource::NotHereYet && !data.extra && graphNeedsExtra(m.graph))
         {
-            label += " (needs the new version)";
+            addNote("needs the new version");
             data = RowData();
         }
         else
         {
-            label += sourceNote(source);
-            if (live && known && p.graph == "delta" && std::isnan(data.delta))
-                label += " (no best lap yet)";
+            addNote(sourceNote(source));
+            if (live && known && source != RowSource::NotHereYet && m.graph == "delta" && std::isnan(data.delta))
+                addNote("no best lap yet");
         }
 
-        if (p.graph == "slip")
-            drawRow(t, live, data.slip, geom, top, height, label, mate);
+        const bool showSample = !live && m_uiEditEnabled;
+        if (!live)
+        {
+            data = showSample ? sampleRowData(GetTickCount64() / 1000.0) : RowData();
+            geom = SlipGeom();
+        }
+        separateSamples(t, showSample);
+        if (m.graph == "slip")
+            addSlip(t, data.slip, geom);
         else
-            drawGraphRow(t, p.graph, live, data, top, height, label, mate);
+        {
+            float sample[3];
+            const int lines = graphValues(m.graph, data, sample);
+            for (int k = 0; k < lines; ++k)
+                addValue(t.values[k], 1.0f - sample[k]);  // 0 = top
+        }
+
+        std::string scale;
+        if (alone && m.graph == "speed")
+            scale = ir_DisplayUnits.getInt() == 0 ? "0-200 mph" : "0-320 km/h";
+        else if (alone && m.graph == "g")
+            scale = "+/-3, side purple, forward pink";
+        return { metricName(m, m_mates, note, scale), live };
+    }
+
+    // A new sample pushes out the oldest
+    static void addValue(std::vector<float>& values, float v)
+    {
+        values.erase(values.begin());
+        values.push_back(v);
     }
 
     // Empties the history, but keeps its length
@@ -523,60 +595,127 @@ protected:
         t.showingSample = showSample;
     }
 
-    // Adds a sample to the trace and draws a row with any graph but slip angles. Without live data that is a
-    // resting car, or made-up driving while the overlay is being placed.
-    void drawGraphRow(Trace& t, const std::string& graph, bool live, RowData data, int top, int height, const std::string& label, bool network)
+    // The lines that the metrics are read against, behind all of them
+    void drawGuides(const Panel& p, float h)
     {
         const float w = (float)m_width;
-        const float h = (float)height;
+        const bool slip = std::any_of(p.front.begin(), p.front.end(), [](const Metric& m) { return m.graph == "slip"; });
+        const auto centered = [](const Metric& m) { return graphHasCenter(m.graph); };
 
-        const bool showSample = !live && m_uiEditEnabled;
-        if (!live)
-            data = showSample ? sampleRowData(GetTickCount64() / 1000.0) : RowData();
-        separateSamples(t, showSample);
-
-        float sample[3];
-        const int lines = graphValues(graph, data, sample);
-        for (int k = 0; k < lines; ++k)
+        // The target zone (optimal slip angles) as a horizontal band. Not the old "target_zone_*_deg" keys,
+        // for the same reason as the scale.
+        if (slip && g_cfg.getBool(m_name, "show_target_zones", true))
         {
-            std::vector<float>& v = t.values[k];
-            v.erase(v.begin());
-            v.push_back(1.0f - sample[k]);  // 0 = top
+            const float bottom = slipToY(g_cfg.getFloat(m_name, "green_zone_min_deg", 3.0f), h);
+            const float topEdge = slipToY(g_cfg.getFloat(m_name, "green_zone_max_deg", 8.0f), h);
+            m_brush->SetColor(g_cfg.getFloat4(m_name, "target_zone_col", COLOR_TARGET_ZONE));
+            m_renderTarget->FillRectangle(D2D1::RectF(0, topEdge, w, bottom), m_brush.Get());
         }
 
-        const float thickness = g_cfg.getFloat(m_name, "line_thickness", 2.0f);
-
-        // Everything below draws in row coordinates and can't leave the row
-        m_renderTarget->SetTransform(D2D1::Matrix3x2F::Translation(0, (float)top));
-        m_renderTarget->PushAxisAlignedClip(D2D1::RectF(0, 0, w, h), D2D1_ANTIALIAS_MODE_ALIASED);
-
-        if (graphHasCenter(graph))
-        {
-            m_brush->SetColor(g_cfg.getFloat4(m_name, "centerline_col", COLOR_CENTERLINE));
+        m_brush->SetColor(g_cfg.getFloat4(m_name, "centerline_col", COLOR_CENTERLINE));
+        if (slip)  // 0 degrees, at the bottom
+            m_renderTarget->DrawLine(float2(0, slipToY(0, h)), float2(w, slipToY(0, h)), m_brush.Get(), 1.5f);
+        if (std::any_of(p.front.begin(), p.front.end(), centered) || std::any_of(p.back.begin(), p.back.end(), centered))
             m_renderTarget->DrawLine(float2(0, 0.5f * h), float2(w, 0.5f * h), m_brush.Get(), 1.5f);
-        }
+    }
 
-        if (graph == "inputs")
+    // First its area, then its lines
+    void drawMetric(const Metric& m, const Trace& t, bool back, float h)
+    {
+        if (m.graph == "slip")
         {
-            m_brush->SetColor(COLOR_BRAKE_FILL);  // tells brake and throttle apart by more than color
-            m_renderTarget->FillGeometry(createValuePath(t.values[1], h, thickness, true).Get(), m_brush.Get());
+            drawSlip(t, back, h);
+            return;
         }
+        const float thickness = lineThickness();
+        const std::array<float4, 3> colors = lineColors(m.graph, back);
+        const int lines = m.graph == "inputs" ? 3 : m.graph == "g" ? 2 : 1;
 
-        const float4 colors[3] = {
-            graph == "inputs" || graph == "throttle" ? COLOR_THROTTLE : graph == "brake" ? COLOR_BRAKE : graph == "steering" ? COLOR_STEERING : COLOR_FRONT_SLIP,
-            graph == "inputs" ? COLOR_BRAKE : COLOR_REAR_SLIP,
-            COLOR_STEERING
-        };
+        // Under the brake, which tells it and the throttle apart by more than color
+        if (m.graph == "inputs" || back && m.graph == "brake")
+        {
+            const int k = m.graph == "inputs" ? 1 : 0;
+            m_brush->SetColor(float4(colors[k].r, colors[k].g, colors[k].b, back ? 0.15f : 0.3f));
+            m_renderTarget->FillGeometry(createValuePath(t.values[k], h, thickness, true).Get(), m_brush.Get());
+        }
         for (int k = 0; k < lines; ++k)
         {
             m_brush->SetColor(colors[k]);
-            m_renderTarget->DrawGeometry(createValuePath(t.values[k], h, thickness, false).Get(), m_brush.Get(), thickness);
+            m_renderTarget->DrawGeometry(createValuePath(t.values[k], h, thickness, false).Get(), m_brush.Get(), back ? 1.5f : thickness);
         }
+    }
 
-        drawRowHeader(m_textFormat.Get(), label, live ? 0.9f : 0.4f, network);
+    // The gap between the lines in the color of the axle that slips more, understeer or oversteer. In the background
+    // nothing else, whatever the settings say.
+    void drawSlip(const Trace& t, bool back, float h)
+    {
+        const float thickness = lineThickness();
+        const std::vector<float> front = smoothed(t.frontSlip);
+        const std::vector<float> rear = smoothed(t.rearSlip);
+        const float4 frontCol = back ? float4(D2D1::ColorF(0xf09a45)) : g_cfg.getFloat4(m_name, "front_slip_col", COLOR_FRONT_SLIP);
+        const float4 rearCol = back ? float4(D2D1::ColorF(0x6398ee)) : g_cfg.getFloat4(m_name, "rear_slip_col", COLOR_REAR_SLIP);
 
-        m_renderTarget->PopAxisAlignedClip();
-        m_renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
+        if (back || g_cfg.getBool(m_name, "show_balance_fill", true))
+        {
+            const float opacity = back ? 0.25f : BALANCE_FILL_OPACITY;
+            m_brush->SetColor(float4(frontCol.r, frontCol.g, frontCol.b, opacity));
+            m_renderTarget->FillGeometry(createGapPath(gapAreas(front, rear), front.size(), h, thickness).Get(), m_brush.Get());
+            m_brush->SetColor(float4(rearCol.r, rearCol.g, rearCol.b, opacity));
+            m_renderTarget->FillGeometry(createGapPath(gapAreas(rear, front), rear.size(), h, thickness).Get(), m_brush.Get());
+        }
+        if (back)
+            return;
+
+        m_brush->SetColor(frontCol);
+        m_renderTarget->DrawGeometry(createValuePath(front, h, thickness, false).Get(), m_brush.Get(), thickness);
+        m_brush->SetColor(rearCol);
+        m_renderTarget->DrawGeometry(createValuePath(rear, h, thickness, false).Get(), m_brush.Get(), thickness);
+    }
+
+    static constexpr float TITLE_HEIGHT = 28.0f;
+
+    // The names of all metrics on one line, "Speed, Brake / Speed (Reference)", with the background as wide as they
+    // need. The ones behind are fainter, and so are the ones without data. Cut with an ellipsis at the panel's edge.
+    void drawTitle(const std::vector<MetricView>& front, const std::vector<MetricView>& back)
+    {
+        std::wstring text;
+        std::vector<std::pair<DWRITE_TEXT_RANGE, float>> parts;  // with their opacity
+        const auto add = [&](const std::string& utf8, float opacity) {
+            const int len = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), NULL, 0);
+            const UINT32 start = (UINT32)text.size();
+            text.resize(start + len);
+            MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), &text[start], len);
+            parts.push_back({ { start, (UINT32)len }, opacity });
+        };
+        for (size_t i = 0; i < front.size(); ++i)
+            add(front[i].label + (i + 1 < front.size() ? ", " : ""), front[i].live ? 0.9f : 0.4f);
+        for (size_t i = 0; i < back.size(); ++i)
+            add((i == 0 ? " / " : "") + back[i].label + (i + 1 < back.size() ? ", " : ""), 0.55f * (back[i].live ? 0.9f : 0.4f));
+
+        const float textX = 15.0f;
+        const float right = (float)m_width - 5.0f;
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        if (FAILED(m_dwriteFactory->CreateTextLayout(text.data(), (UINT32)text.size(), m_textFormat.Get(), std::max(1.0f, right - 5.0f - textX), 20, &layout)))
+            return;
+        const DWRITE_TRIMMING trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+        layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        layout->SetTrimming(&trimming, m_ellipsis.Get());
+        DWRITE_TEXT_METRICS metrics = {};
+        layout->GetMetrics(&metrics);
+
+        m_brush->SetColor(COLOR_TEXT_BACKGROUND);
+        m_renderTarget->FillRectangle(D2D1::RectF(5, 5, std::min(right, std::max(255.0f, textX + 5 + metrics.width)), 5 + TITLE_HEIGHT), m_brush.Get());
+
+        m_brush->SetColor(float4(1, 1, 1, parts[0].second));
+        for (const auto& part : parts)
+        {
+            if (part.second == parts[0].second)
+                continue;
+            Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+            if (SUCCEEDED(m_renderTarget->CreateSolidColorBrush(float4(1, 1, 1, part.second), &brush)))
+                layout->SetDrawingEffect(brush.Get(), part.first);
+        }
+        m_renderTarget->DrawTextLayout(float2(textX, 9), layout.Get(), m_brush.Get());
     }
 
     // The line through the values, newest at the right edge and with a gap where there are none, or the area under it
@@ -613,22 +752,24 @@ protected:
         return path;
     }
 
-    // Adds a sample to the trace and draws the row. Without live data that is a neutral (0 degree) sample,
-    // or made-up driving while the overlay is being placed.
-    void drawRow(Trace& t, bool live, SlipInputs in, SlipGeom geom, int top, int height, const std::string& label, bool network)
+    float lineThickness() const { return g_cfg.getFloat(m_name, "line_thickness", 2.0f); }
+
+    // Absolute slip angle to 0-1: 1.0 = zero slip (bottom), 0.0 = max slip (top)
+    float normalizedSlip(float deg) const
     {
-        const float w = (float)m_width;
-        const float h = (float)height;
+        // The top of the graph. Not the old "max_angle_deg" key: existing config.json files have its former default (15) saved.
+        const float maxAngle = std::max(1.0f, g_cfg.getFloat(m_name, "slip_scale_deg", 8.0f));
+        return std::min(1.0f, std::max(0.0f, 1.0f - fabsf(deg) / maxAngle));
+    }
 
-        const bool showSample = !live && m_uiEditEnabled;
-        if (!live)
-        {
-            in = showSample ? sampleSlipInputs(GetTickCount64() / 1000.0) : SlipInputs();
-            geom = SlipGeom();
-        }
+    float slipToY(float deg, float h) const
+    {
+        const float thickness = lineThickness();
+        return 0.5f * thickness + normalizedSlip(deg) * (h - thickness);
+    }
 
-        separateSamples(t, showSample);
-
+    void addSlip(Trace& t, const SlipInputs& in, const SlipGeom& geom)
+    {
         float vx = in.vx;
         float vy = in.vy;
         float yawRate = in.yawRate;
@@ -671,134 +812,65 @@ protected:
         // Store raw values for display
         t.lastFrontSlip = frontSlipAngleDeg;
         t.lastRearSlip = rearSlipAngleDeg;
+        t.lastForwardSpeed = vx;
 
-        // The top of the graph. Not the old "max_angle_deg" key: existing config.json files have its former default (15) saved.
-        const float maxAngle = std::max(1.0f, g_cfg.getFloat(m_name, "slip_scale_deg", 8.0f));
+        addValue(t.frontSlip, normalizedSlip(frontSlipAngleDeg));
+        addValue(t.rearSlip, normalizedSlip(rearSlipAngleDeg));
+    }
 
-        // Normalize to 0-1 range using absolute values
-        // 1.0 = zero slip (bottom), 0.0 = max slip (top)
-        float normFront = 1.0f - (fabs(frontSlipAngleDeg) / maxAngle);
-        float normRear = 1.0f - (fabs(rearSlipAngleDeg) / maxAngle);
-        normFront = std::min(1.0f, std::max(0.0f, normFront));
-        normRear = std::min(1.0f, std::max(0.0f, normRear));
+    // Labels and values of the latest slip angles (compact, below the title)
+    void drawReadout(const Trace& t)
+    {
+        // Calculate balance for display
+        float balance = fabs(t.lastFrontSlip) - fabs(t.lastRearSlip);
+        const char* balanceStr = "Neutral";
+        float4 balanceCol = COLOR_NEUTRAL;
+        const bool showBalance = g_cfg.getBool(m_name, "show_balance_indicator", true) && fabs(t.lastForwardSpeed) > 5.0f; // Only show when moving
 
-        t.frontSlip.erase(t.frontSlip.begin());
-        t.frontSlip.push_back(normFront);
-        t.rearSlip.erase(t.rearSlip.begin());
-        t.rearSlip.push_back(normRear);
-
-        const float thickness = g_cfg.getFloat(m_name, "line_thickness", 2.0f);
-
-        // Helper function to convert absolute slip angle in degrees to screen Y coordinate
-        auto angleToScreenY = [&](float absAngleDeg) -> float {
-            float normalized = 1.0f - (absAngleDeg / maxAngle);
-            normalized = std::min(1.0f, std::max(0.0f, normalized));
-            return 0.5f * thickness + normalized * (h - thickness);
-            };
-
-        const std::vector<float> front = smoothed(t.frontSlip);
-        const std::vector<float> rear = smoothed(t.rearSlip);
-
-        // Everything below draws in row coordinates and can't leave the row
-        m_renderTarget->SetTransform(D2D1::Matrix3x2F::Translation(0, (float)top));
-        m_renderTarget->PushAxisAlignedClip(D2D1::RectF(0, 0, w, h), D2D1_ANTIALIAS_MODE_ALIASED);
-
-        // Draw the target zone (optimal slip angles) as a horizontal band. Not the old "target_zone_*_deg" keys,
-        // for the same reason as the scale.
-        if (g_cfg.getBool(m_name, "show_target_zones", true))
+        if (balance > 1.5f)
         {
-            const float bottom = angleToScreenY(g_cfg.getFloat(m_name, "green_zone_min_deg", 3.0f));
-            const float topEdge = angleToScreenY(g_cfg.getFloat(m_name, "green_zone_max_deg", 8.0f));
-
-            m_brush->SetColor(g_cfg.getFloat4(m_name, "target_zone_col", COLOR_TARGET_ZONE));
-            m_renderTarget->FillRectangle(D2D1::RectF(0, topEdge, w, bottom), m_brush.Get());
+            balanceStr = "Understeer";
+            balanceCol = COLOR_UNDERSTEER;
+        }
+        else if (balance < -1.5f)
+        {
+            balanceStr = "Oversteer";
+            balanceCol = COLOR_OVERSTEER;
         }
 
-        // Draw zero line (0 degrees) - at bottom
-        float zeroY = angleToScreenY(0.0f);
-        m_brush->SetColor(g_cfg.getFloat4(m_name, "centerline_col", COLOR_CENTERLINE));
-        m_renderTarget->DrawLine(float2(0, zeroY), float2(w, zeroY), m_brush.Get(), 1.5f);
+        float bgWidth = 250.0f;
+        float lineHeight = 22.0f;
+        m_brush->SetColor(COLOR_TEXT_BACKGROUND);
+        m_renderTarget->FillRectangle(D2D1::RectF(5, 5 + TITLE_HEIGHT, 5 + bgWidth, 55 + TITLE_HEIGHT), m_brush.Get());
 
-        const float4 frontCol = g_cfg.getFloat4(m_name, "front_slip_col", COLOR_FRONT_SLIP);
-        const float4 rearCol = g_cfg.getFloat4(m_name, "rear_slip_col", COLOR_REAR_SLIP);
+        float textX = 15.0f;
+        float textY = 10.0f + TITLE_HEIGHT;
 
-        // The gap between the lines in the color of the axle that slips more: understeer or oversteer
-        if (g_cfg.getBool(m_name, "show_balance_fill", true))
+        // Front slip (red) - show with sign and absolute value
+        char buf[64];
+        sprintf(buf, "F: %+.1f° |%.1f°|", t.lastFrontSlip, fabs(t.lastFrontSlip));
+        m_brush->SetColor(g_cfg.getFloat4(m_name, "front_slip_col", COLOR_FRONT_SLIP));
+        drawText(buf, m_textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
+        textY += lineHeight;
+
+        // Rear slip (green) - show with sign and absolute value
+        sprintf(buf, "R: %+.1f° |%.1f°|", t.lastRearSlip, fabs(t.lastRearSlip));
+        m_brush->SetColor(g_cfg.getFloat4(m_name, "rear_slip_col", COLOR_REAR_SLIP));
+        drawText(buf, m_textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
+        textY += lineHeight;
+
+        // Balance indicator
+        if (showBalance)
         {
-            m_brush->SetColor(float4(frontCol.r, frontCol.g, frontCol.b, BALANCE_FILL_OPACITY));
-            m_renderTarget->FillGeometry(createGapPath(gapAreas(front, rear), front.size(), h, thickness).Get(), m_brush.Get());
-            m_brush->SetColor(float4(rearCol.r, rearCol.g, rearCol.b, BALANCE_FILL_OPACITY));
-            m_renderTarget->FillGeometry(createGapPath(gapAreas(rear, front), rear.size(), h, thickness).Get(), m_brush.Get());
-        }
+            textY += 5; // Small gap
+            m_brush->SetColor(balanceCol);
+            drawText(balanceStr, m_textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
 
-        m_brush->SetColor(frontCol);
-        m_renderTarget->DrawGeometry(createValuePath(front, h, thickness, false).Get(), m_brush.Get(), thickness);
-        m_brush->SetColor(rearCol);
-        m_renderTarget->DrawGeometry(createValuePath(rear, h, thickness, false).Get(), m_brush.Get(), thickness);
-
-        const float headerHeight = drawRowHeader(m_textFormat.Get(), label, live ? 0.9f : 0.4f, network);
-
-        // Draw labels and values (compact upper left corner).
-        // Not the old "show_current_values" key: existing config.json files have its former default (true) saved.
-        bool showValues = g_cfg.getBool(m_name, "show_readout", false);
-        if (showValues)
-        {
-            // Calculate balance for display
-            float balance = fabs(t.lastFrontSlip) - fabs(t.lastRearSlip);
-            const char* balanceStr = "Neutral";
-            float4 balanceCol = COLOR_NEUTRAL;
-            bool showBalance = g_cfg.getBool(m_name, "show_balance_indicator", true);
-
-            if (showBalance && fabs(vx) > 5.0f) // Only show when moving
-            {
-                if (balance > 1.5f) {
-                    balanceStr = "Understeer";
-                    balanceCol = COLOR_UNDERSTEER;
-                }
-                else if (balance < -1.5f) {
-                    balanceStr = "Oversteer";
-                    balanceCol = COLOR_OVERSTEER;
-                }
-            }
-
-            // Compact background in upper left corner (wider and shorter)
-            float bgWidth = 250.0f;
-            float lineHeight = 22.0f;
-            m_brush->SetColor(COLOR_TEXT_BACKGROUND);
-            m_renderTarget->FillRectangle(D2D1::RectF(5, 5 + headerHeight, 5 + bgWidth, 55 + headerHeight), m_brush.Get());
-
-            float textX = 15.0f;
-            float textY = 10.0f + headerHeight;
-
-            // Front slip (red) - show with sign and absolute value
-            char buf[64];
-            sprintf(buf, "F: %+.1f° |%.1f°|", t.lastFrontSlip, fabs(t.lastFrontSlip));
-            m_brush->SetColor(g_cfg.getFloat4(m_name, "front_slip_col", COLOR_FRONT_SLIP));
-            drawText(buf, m_textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
+            // Show balance value
             textY += lineHeight;
-
-            // Rear slip (green) - show with sign and absolute value
-            sprintf(buf, "R: %+.1f° |%.1f°|", t.lastRearSlip, fabs(t.lastRearSlip));
-            m_brush->SetColor(g_cfg.getFloat4(m_name, "rear_slip_col", COLOR_REAR_SLIP));
+            sprintf(buf, "Δ: %.1f°", balance);
             drawText(buf, m_textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
-            textY += lineHeight;
-
-            // Balance indicator
-            if (showBalance && fabs(vx) > 5.0f)
-            {
-                textY += 5; // Small gap
-                m_brush->SetColor(balanceCol);
-                drawText(balanceStr, m_textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
-
-                // Show balance value
-                textY += lineHeight;
-                sprintf(buf, "Δ: %.1f°", balance);
-                drawText(buf, m_textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
-            }
         }
-
-        m_renderTarget->PopAxisAlignedClip();
-        m_renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
     }
 
 protected:
@@ -809,9 +881,11 @@ protected:
     const int m_vrSlot;
     OverlayPlacement m_placement; // The last known
     std::vector<Panel> m_panels; // As of onConfigChanged()
-    std::map<int, Trace> m_traces; // By Panel::id
+    std::string m_mates[2]; // The same
+    std::map<std::string, Trace> m_traces; // By traceKey()
     int m_pressedPanel = 0; // Panel::id whose button the mouse was pressed on, 0 = none
     Microsoft::WRL::ComPtr<IDWriteTextFormat> m_textFormat;
+    Microsoft::WRL::ComPtr<IDWriteInlineObject> m_ellipsis;
     float m_scrollSpeed = DEFAULT_SCROLL_SPEED; // Pixels per frame
 
     // The areas of gapAreas(), in the same place as the lines of createValuePath() with `count` values

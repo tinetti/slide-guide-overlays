@@ -154,20 +154,14 @@ static bool changeLayout( const PanelCommand& cmd )
     {
     case PanelCommand::AddPanel:
     {
-        const Place show = { "slip", "me", "" };
-        ok = cmd.at == "new" ? addStack( layout, show, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) )
-                             : addPanel( layout, cmd.panel, cmd.at == "above", show );
+        const Metric m = { "slip", "me" };
+        ok = cmd.at == "new" ? addStack( layout, m, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) )
+                             : addPanel( layout, cmd.panel, cmd.at == "above", m );
         break;
     }
     case PanelCommand::SetPanel:
-        ok = setPanel( layout, cmd.panel, cmd.row );
+        ok = setPanelShow( layout, cmd.panel, cmd.show );
         break;
-    case PanelCommand::LineUp:
-    {
-        const Panel* panel = findPanel( layout, cmd.panel );
-        ok = panel && canLineUp( panel->show, team_myName() ) && setLinedUp( layout, cmd.panel, cmd.on );
-        break;
-    }
     case PanelCommand::MovePanel:
         ok = movePanel( layout, cmd.panel, cmd.on );
         break;
@@ -178,6 +172,15 @@ static bool changeLayout( const PanelCommand& cmd )
     case PanelCommand::RemovePanel:
         ok = removePanel( layout, cmd.panel );
         break;
+    case PanelCommand::DropMetric:
+    {
+        const DropResult r = dropMetric( layout, cmd.metric, cmd.source, cmd.dropAt, cmd.panel, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
+        ok = r == DropResult::Done || r == DropResult::WentToBack || r == DropResult::Promoted;
+        break;
+    }
+    case PanelCommand::SetMate:
+        ok = setMate( layout, cmd.slot, cmd.text );
+        break;
     }
     if( ok )
         OverlaySlipAngleFrontRear::writeLayout( layout );
@@ -186,8 +189,26 @@ static bool changeLayout( const PanelCommand& cmd )
 
 static bool isLayoutCommand( const PanelCommand& cmd )
 {
-    return cmd.type == PanelCommand::AddPanel || cmd.type == PanelCommand::SetPanel || cmd.type == PanelCommand::LineUp ||
-           cmd.type == PanelCommand::MovePanel || cmd.type == PanelCommand::PlacePanel || cmd.type == PanelCommand::RemovePanel;
+    return cmd.type == PanelCommand::AddPanel || cmd.type == PanelCommand::SetPanel ||
+           cmd.type == PanelCommand::MovePanel || cmd.type == PanelCommand::PlacePanel || cmd.type == PanelCommand::RemovePanel ||
+           cmd.type == PanelCommand::DropMetric || cmd.type == PanelCommand::SetMate;
+}
+
+// Settings from before a panel could have several metrics. Must run before anything reads the layout, because old panels
+// count as invalid there.
+static void convertLayout()
+{
+    const std::string myName = teamMyName( g_cfg.getString( "General", "team_name", "" ), "", g_cfg.getString( "General", "iracing_name", "" ), 0 );
+    Layout layout;
+    std::vector<std::string> leftOut;
+    if( !convertOldLayout( g_cfg.getValue( "Layout", "stacks" ), myName, layout, leftOut ) )
+        return;
+    OverlaySlipAngleFrontRear::writeLayout( layout );
+    g_cfg.save();
+    std::string names;
+    for( const std::string& name : leftOut )
+        names += ( names.empty() ? "" : ", " ) + name;
+    printf( "layout: converted%s%s\n", names.empty() ? "" : ", left out panels for ", names.c_str() );
 }
 
 // One overlay for each stack in the layout. Returns the new ones. Not from a window procedure: a drag runs
@@ -378,10 +399,10 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
         g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED ) ) );
     s.teamName = g_cfg.getString( "General", "team_name", "" );
     s.layout = OverlaySlipAngleFrontRear::readLayout();
-    s.myName = team_myName();
     const std::vector<std::string> names = team_names();
-    s.drivers = driverEntries( names, shownPlaces( s.layout ), s.myName );
-    s.heardFromMate = heardFromMate( names, s.myName );
+    s.people = peopleEntries( names, s.layout, team_myName() );
+    s.drivers = driverEntries( s.people, team_myName() );
+    s.heardFromMate = heardFromMate( names, team_myName() );
     s.reference = laps_referenceLabel();
     s.import = lapImport.state();
     if( s.import.garage61 )
@@ -424,6 +445,7 @@ int main()
     chooseConfigFolder();
 
     g_cfg.load();
+    convertLayout();
     team_init();
 
     // Once per start: a changed setting counts from the next one
@@ -554,19 +576,8 @@ int main()
         const std::string newName = team_myName();
         if( !newName.empty() && newName != myName )
         {
-            bool moved = false;
             Layout layout = OverlaySlipAngleFrontRear::readLayout();
-            for( const Stack& stack : layout.stacks )
-            {
-                for( const Panel& panel : stack.panels )
-                {
-                    if( myName.empty() || panel.show.name != myName )
-                        continue;
-                    const Place show = { panel.show.graph, panel.show.who, newName };
-                    moved = setPanel( layout, panel.id, show ) || moved;
-                }
-            }
-            if( moved )
+            if( renameMate( layout, myName, newName ) )
             {
                 OverlaySlipAngleFrontRear::writeLayout( layout );
                 g_cfg.save();
@@ -648,7 +659,10 @@ int main()
             else if( cmd.type == PanelCommand::LoadSettings )  // a damaged file changes nothing
             {
                 if( g_cfg.load() )
+                {
+                    convertLayout();
                     handleConfigChange( overlays, status, uiEdit );
+                }
             }
             else if( cmd.type == PanelCommand::MoveResize )
             {

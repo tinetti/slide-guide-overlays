@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <map>
 #include <math.h>
 #include <string>
 #include "Layout.h"
@@ -31,11 +30,66 @@ static void putNumber( picojson::object& o, const char* k, double v )
         o[k] = picojson::value( v );
 }
 
-Layout layoutFromJson( const picojson::value& v )
+static bool contains( const std::vector<Metric>& metrics, const Metric& m )
+{
+    return std::find( metrics.begin(), metrics.end(), m ) != metrics.end();
+}
+
+static bool clashes( const std::vector<Metric>& front, const Metric& m )
+{
+    return std::any_of( front.begin(), front.end(), [&]( const Metric& other ) { return metricsClash( other, m ); } );
+}
+
+// The first background metric moves to the foreground
+static void promote( Panel& p )
+{
+    p.front.push_back( p.back.front() );
+    p.back.erase( p.back.begin() );
+}
+
+static std::string getText( const picojson::object& o, const char* k )
+{
+    const auto it = o.find( k );
+    return it != o.end() && it->second.is<std::string>() ? it->second.get<std::string>() : std::string();
+}
+
+static std::vector<Metric> getMetrics( const picojson::object& o, const char* k )
+{
+    std::vector<Metric> metrics;
+    const auto it = o.find( k );
+    if( it == o.end() || !it->second.is<picojson::array>() )
+        return metrics;
+    for( const picojson::value& v : it->second.get<picojson::array>() )
+    {
+        if( !v.is<picojson::object>() )
+            continue;
+        const Metric m = { getText( v.get<picojson::object>(), "graph" ), getText( v.get<picojson::object>(), "who" ) };
+        if( validMetric( m ) )
+            metrics.push_back( m );
+    }
+    return metrics;
+}
+
+// Without its id. False if it shows nothing.
+static bool readPanel( const picojson::object& o, Panel& out )
+{
+    for( const Metric& m : getMetrics( o, "front" ) )
+        if( out.front.size() < MAX_FRONT && !clashes( out.front, m ) )  // the same metric clashes too
+            out.front.push_back( m );
+    for( const Metric& m : getMetrics( o, "back" ) )
+        if( out.back.size() < MAX_BACK && !contains( out.front, m ) && !contains( out.back, m ) )
+            out.back.push_back( m );
+    if( out.front.empty() && !out.back.empty() )
+        promote( out );
+    return !out.front.empty();
+}
+
+template<typename Read>
+static std::vector<Stack> readStacks( const picojson::value& v, const Read& read )
 {
     Layout l;
     if( !v.is<picojson::array>() )
-        return l;
+        return l.stacks;
     for( const picojson::value& entry : v.get<picojson::array>() )
     {
         if( l.stacks.size() == MAX_STACKS )
@@ -55,15 +109,10 @@ Layout layoutFromJson( const picojson::value& v )
                 break;
             if( !p.is<picojson::object>() )
                 continue;
-            std::map<std::string,std::string> section;
-            for( const auto& kv : p.get<picojson::object>() )
-                if( kv.second.is<std::string>() )
-                    section[kv.first] = kv.second.get<std::string>();
             Panel panel;
             panel.id = getId( p.get<picojson::object>() );
-            panel.show = placeFromConfig( section );
             const bool used = findPanel( l, panel.id ) || std::any_of( s.panels.begin(), s.panels.end(), [&]( const Panel& other ) { return other.id == panel.id; } );
-            if( panel.id && !used && !panel.show.graph.empty() )
+            if( panel.id && !used && read( p.get<picojson::object>(), panel ) )
                 s.panels.push_back( panel );
         }
         if( s.panels.empty() )
@@ -84,7 +133,100 @@ Layout layoutFromJson( const picojson::value& v )
         s.vr.heightM = (float)getNumber( o, "vr_height", s.vr.heightM, 0, 1000 );
         l.stacks.push_back( s );
     }
+    return l.stacks;
+}
+
+Layout layoutFromJson( const picojson::value& stacks, const picojson::value& mates )
+{
+    Layout l;
+    l.stacks = readStacks( stacks, readPanel );
+    if( mates.is<picojson::array>() )
+    {
+        const picojson::array& names = mates.get<picojson::array>();
+        for( int slot = 0; slot < 2 && slot < (int)names.size(); ++slot )
+            if( names[slot].is<std::string>() )
+                setMate( l, slot, names[slot].get<std::string>() );
+    }
     return l;
+}
+
+picojson::value metricsToJson( const std::vector<Metric>& metrics )
+{
+    picojson::array list;
+    for( const Metric& m : metrics )
+    {
+        picojson::object o;
+        o["graph"] = picojson::value( m.graph );
+        o["who"] = picojson::value( m.who );
+        list.push_back( picojson::value( o ) );
+    }
+    return picojson::value( list );
+}
+
+picojson::value matesToJson( const Layout& l )
+{
+    picojson::array names;
+    for( const std::string& name : l.mates )
+        names.push_back( picojson::value( name ) );
+    return picojson::value( names );
+}
+
+bool convertOldLayout( const picojson::value& stacks, const std::string& myName, Layout& out, std::vector<std::string>& leftOut )
+{
+    // Until the slots are known, `who` of a teammate is "=" and the name
+    bool old = false;
+    Layout l;
+    l.stacks = readStacks( stacks, [&]( const picojson::object& o, Panel& panel )
+    {
+        if( o.count( "front" ) || o.count( "back" ) )
+            return readPanel( o, panel );
+        Metric m = { getText( o, "graph" ), getText( o, "who" ) };
+        const std::string name = getText( o, "name" );
+        if( !graphLabel( m.graph ) || m.who != "me" && m.who != "reference" && !( m.who == "mate" && validDriverName( name ) ) )
+            return false;
+        if( m.who == "mate" )
+            m.who = "=" + name;
+        panel.front.push_back( m );
+        old = true;
+        return true;
+    } );
+    if( !old )
+        return false;
+
+    std::vector<std::string> names;     // in reading order
+    for( const Stack& s : l.stacks )
+        for( const Panel& p : s.panels )
+            if( p.front[0].who[0] == '=' && std::find( names.begin(), names.end(), p.front[0].who.substr( 1 ) ) == names.end() )
+                names.push_back( p.front[0].who.substr( 1 ) );
+    std::stable_partition( names.begin(), names.end(), [&]( const std::string& name ) { return name != myName; } );
+    for( size_t i = 0; i < names.size() && i < 2; ++i )
+        l.mates[i] = names[i];
+
+    for( Stack& s : l.stacks )
+    {
+        std::vector<Panel> panels;
+        for( Panel& p : s.panels )
+        {
+            std::string& who = p.front[0].who;
+            if( who[0] == '=' )
+            {
+                const std::string name = who.substr( 1 );
+                if( name != l.mates[0] && name != l.mates[1] )
+                {
+                    if( panels.empty() )
+                        s.top++;    // the others stay where they are, as in removePanel()
+                    continue;
+                }
+                who = name == l.mates[0] ? "mate1" : "mate2";
+            }
+            panels.push_back( p );
+        }
+        s.panels = panels;
+    }
+    l.stacks.erase( std::remove_if( l.stacks.begin(), l.stacks.end(), []( const Stack& s ) { return s.panels.empty(); } ), l.stacks.end() );
+    leftOut.assign( names.begin() + std::min<size_t>( 2, names.size() ), names.end() );
+    out = l;
+    return true;
 }
 
 picojson::value layoutToJson( const Layout& l )
@@ -97,12 +239,8 @@ picojson::value layoutToJson( const Layout& l )
         {
             picojson::object panel;
             panel["id"] = picojson::value( (double)p.id );
-            panel["graph"] = picojson::value( p.show.graph );
-            panel["who"] = picojson::value( p.show.who );
-            if( !p.show.name.empty() )
-                panel["name"] = picojson::value( p.show.name );
-            if( !p.show.linedUp )
-                panel["lined_up"] = picojson::value( "off" );
+            panel["front"] = metricsToJson( p.front );
+            panel["back"] = metricsToJson( p.back );
             panels.push_back( picojson::value( panel ) );
         }
 
@@ -170,7 +308,7 @@ static int nextId( int largest, const Used& used )
     return id;
 }
 
-static Panel newPanel( const Layout& l, const Place& show )
+static Panel newPanel( const Layout& l, const Metric& m )
 {
     int largest = 0;
     for( const Stack& s : l.stacks )
@@ -178,7 +316,7 @@ static Panel newPanel( const Layout& l, const Place& show )
             largest = std::max( largest, p.id );
     Panel panel;
     panel.id = nextId( largest, [&]( int id ) { return findPanel( l, id ) != nullptr; } );
-    panel.show = show;
+    panel.front.push_back( m );
     return panel;
 }
 
@@ -215,9 +353,9 @@ static RowRect freeSpot( const Layout& l, int screenW, int screenH )
     return r;
 }
 
-bool addStack( Layout& l, const Place& show, int screenW, int screenH )
+bool addStack( Layout& l, const Metric& m, int screenW, int screenH )
 {
-    if( l.stacks.size() >= MAX_STACKS || show.graph.empty() )
+    if( l.stacks.size() >= MAX_STACKS || !validMetric( m ) )
         return false;
     Stack s;
     int largest = 0;
@@ -235,7 +373,7 @@ bool addStack( Layout& l, const Place& show, int screenW, int screenH )
             break;
         }
     }
-    s.panels.push_back( newPanel( l, show ) );
+    s.panels.push_back( newPanel( l, m ) );
     l.stacks.push_back( s );
     return true;
 }
@@ -243,41 +381,20 @@ bool addStack( Layout& l, const Place& show, int screenW, int screenH )
 Layout orStartLayout( Layout l )
 {
     if( l.stacks.empty() )
-        addStack( l, { "slip", "me", "" }, 1920, 1080 );    // the first one goes to the same spot on any screen
+        addStack( l, { "slip", "me" }, 1920, 1080 );    // the first one goes to the same spot on any screen
     return l;
 }
 
-bool addPanel( Layout& l, int panelId, bool above, const Place& show )
+bool addPanel( Layout& l, int panelId, bool above, const Metric& m )
 {
     size_t s, p;
-    if( !locate( l, panelId, s, p ) || l.stacks[s].panels.size() >= MAX_PANELS || show.graph.empty() )
+    if( !locate( l, panelId, s, p ) || l.stacks[s].panels.size() >= MAX_PANELS || !validMetric( m ) )
         return false;
-    const Panel panel = newPanel( l, show );
+    const Panel panel = newPanel( l, m );
     Stack& stack = l.stacks[s];
     stack.panels.insert( stack.panels.begin() + p + ( above ? 0 : 1 ), panel );
     if( above )
         stack.top--;
-    return true;
-}
-
-bool setPanel( Layout& l, int panelId, const Place& show )
-{
-    size_t s, p;
-    if( !locate( l, panelId, s, p ) || show.graph.empty() )
-        return false;
-    Place& current = l.stacks[s].panels[p].show;
-    const bool linedUp = keepsLinedUp( current, show ) ? current.linedUp : true;
-    current = show;
-    current.linedUp = linedUp;
-    return true;
-}
-
-bool setLinedUp( Layout& l, int panelId, bool on )
-{
-    size_t s, p;
-    if( !locate( l, panelId, s, p ) || l.stacks[s].panels[p].show.who != "mate" )
-        return false;
-    l.stacks[s].panels[p].show.linedUp = on;
     return true;
 }
 
@@ -330,8 +447,8 @@ bool splitPanel( Layout& l, int panelId, int screenW, int screenH )
         return false;
     const Panel panel = l.stacks[s].panels[p];
     removePanel( l, panelId );
-    addStack( l, panel.show, screenW, screenH );
-    l.stacks.back().panels[0] = panel;      // keeps its id
+    addStack( l, panel.front[0], screenW, screenH );
+    l.stacks.back().panels[0] = panel;      // itself, with its id
     return true;
 }
 
@@ -349,4 +466,111 @@ bool removePanel( Layout& l, int panelId )
     if( stack.panels.empty() )
         l.stacks.erase( l.stacks.begin() + s );
     return true;
+}
+
+bool setMate( Layout& l, int slot, const std::string& name )
+{
+    if( slot != 0 && slot != 1 || !name.empty() && ( !validDriverName( name ) || name == l.mates[1 - slot] ) )
+        return false;
+    l.mates[slot] = name;
+    return true;
+}
+
+bool renameMate( Layout& l, const std::string& name, const std::string& newName )
+{
+    if( !validDriverName( newName ) )
+        return false;
+    for( int slot = 0; slot < 2; ++slot )
+    {
+        if( name.empty() || l.mates[slot] != name )
+            continue;
+        l.mates[slot] = l.mates[1 - slot] == newName ? "" : newName;    // nobody is there twice
+        return true;
+    }
+    return false;
+}
+
+DropResult dropMetric( Layout& l, const Metric& m, int from, DropAt at, int panel, int screenW, int screenH )
+{
+    Layout now = l;
+    const auto find = [&]( int id ) { return const_cast<Panel*>( findPanel( now, id ) ); };     // `now` isn't const
+    const auto has = [&]( const Panel& p ) { return contains( p.front, m ) || contains( p.back, m ); };
+    const auto take = [&]( Panel& p )
+    {
+        for( std::vector<Metric>* row : { &p.front, &p.back } )
+            row->erase( std::remove( row->begin(), row->end(), m ), row->end() );
+    };
+
+    if( !validMetric( m ) || from && !( find( from ) && has( *find( from ) ) ) )
+        return DropResult::Invalid;
+    DropResult result = DropResult::Done;
+
+    if( at == DropAt::Front || at == DropAt::Back )
+    {
+        Panel* p = find( panel );
+        if( !p )
+            return DropResult::Invalid;
+        bool back = at == DropAt::Back;
+        if( contains( back ? p->back : p->front, m ) || from && from != panel && has( *p ) )
+            return DropResult::AlreadyHere;
+        take( *p );
+        if( from )
+            take( *find( from ) );
+
+        if( !back && clashes( p->front, m ) )
+        {
+            back = true;
+            result = DropResult::WentToBack;
+        }
+        if( back && p->front.empty() )
+        {
+            if( p->back.empty() )
+                return DropResult::NeedsForeground;
+            promote( *p );
+            result = DropResult::Promoted;
+        }
+        std::vector<Metric>& row = back ? p->back : p->front;
+        if( row.size() >= ( back ? MAX_BACK : MAX_FRONT ) )
+            return result == DropResult::WentToBack ? DropResult::Clash : DropResult::Full;
+        row.push_back( m );
+    }
+    else if( at == DropAt::Remove )
+    {
+        if( !from )
+            return DropResult::Invalid;
+        take( *find( from ) );
+    }
+    else if( at == DropAt::NewStack )
+    {
+        if( !addStack( now, m, screenW, screenH ) )
+            return DropResult::TooManyStacks;
+        if( from )
+            take( *find( from ) );
+    }
+    else
+    {
+        if( !find( panel ) )
+            return DropResult::Invalid;
+        if( !addPanel( now, panel, at == DropAt::Above, m ) )
+            return DropResult::TooManyPanels;
+        if( from )
+            take( *find( from ) );
+        if( from == panel && find( from )->front.empty() && find( from )->back.empty() )
+            return DropResult::AlreadyHere;     // it would only take the place of its own panel
+    }
+
+    // The panel it left
+    if( from && find( from )->front.empty() )
+    {
+        if( !find( from )->back.empty() )
+        {
+            promote( *find( from ) );
+            if( result == DropResult::Done )
+                result = DropResult::Promoted;
+        }
+        else if( !removePanel( now, from ) )
+            return DropResult::LastMetric;
+    }
+    l = now;
+    return result;
 }
