@@ -2,6 +2,7 @@
 #include <set>
 #include <stdexcept>
 #include "PanelMessages.h"
+#include "WindowSize.h"
 #include "picojson.h"
 
 static bool getStr( const picojson::object& o, const char* k, std::string& out )
@@ -241,6 +242,12 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
     {
         c.type = PanelCommand::InstallUpdate;
     }
+    else if( cmd == "windowSize" )
+    {
+        c.type = PanelCommand::WindowSize;
+        if( !getIndex( o, "w", c.width ) || !getIndex( o, "h", c.height ) || !validWindowSide( c.width ) || !validWindowSide( c.height ) )
+            return false;
+    }
     else if( cmd == "loadSettings" )
     {
         c.type = PanelCommand::LoadSettings;
@@ -413,10 +420,6 @@ std::string panelStateJson( const PanelState& s )
             panel["id"] = picojson::value( (double)p.id );
             panel["front"] = metricsToJson( p.front );
             panel["back"] = metricsToJson( p.back );
-            const PanelShow show = panelShow( s.layout, p );
-            panel["graph"] = picojson::value( show.graph );
-            panel["who"] = picojson::value( show.who );
-            panel["name"] = picojson::value( show.name );
             panels.push_back( picojson::value( panel ) );
         }
         picojson::object o;
@@ -424,16 +427,6 @@ std::string panelStateJson( const PanelState& s )
         o["canAdd"] = picojson::value( stack.panels.size() < MAX_PANELS );
         o["panels"] = picojson::value( panels );
         stacks.push_back( picojson::value( o ) );
-    }
-
-    picojson::array drivers;
-    for( const DriverEntry& e : s.drivers )
-    {
-        picojson::object driver;
-        driver["who"] = picojson::value( e.who );
-        driver["name"] = picojson::value( e.name );
-        driver["label"] = picojson::value( e.label );
-        drivers.push_back( picojson::value( driver ) );
     }
 
     picojson::array people;
@@ -498,7 +491,6 @@ std::string panelStateJson( const PanelState& s )
     o["canAddStack"] = picojson::value( s.layout.stacks.size() < MAX_STACKS );
     o["mates"] = matesToJson( s.layout );
     o["people"] = picojson::value( people );
-    o["drivers"] = picojson::value( drivers );
     o["heardFromMate"] = picojson::value( s.heardFromMate );
     o["reference"] = picojson::value( s.reference );
     o["import"] = picojson::value( import );

@@ -6,7 +6,7 @@
 # SIM_PC overrides the host. SMOKE_FORCE_FAIL=1 flips one smoke assertion, to prove a failure is reported.
 set -euo pipefail
 
-smoke_cases=(toggles status window settings move stacks graphs metrics lineup menu choices reference vrlayer vrstacks import update updateinstall)
+smoke_cases=(toggles status window settings move palette stacks graphs metrics lineup menu choices reference vrlayer vrstacks import update updateinstall)
 
 usage() { echo "usage: tests/sim-pc.sh build | unit | installer | package <version> | smoke all | smoke <case>..., of: ${smoke_cases[*]}" >&2; exit 2; }
 

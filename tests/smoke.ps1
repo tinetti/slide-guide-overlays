@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'stacks', 'graphs', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import', 'update', 'updateinstall')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import', 'update', 'updateinstall')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -264,8 +264,8 @@ public static class Win
         }
         finally { SetThreadDpiAwarenessContext(old); }
     }
-    // Presses at one point in the window and releases at another
-    public static void DragIn(IntPtr h, int x1, int y1, int x2, int y2)
+    // Moves the mouse to a point in the window. button: 0 = nothing more, 2 = then press it, 4 = release it
+    public static void Mouse(IntPtr h, int x, int y, uint button)
     {
         int width = Rect(h)[2];
         IntPtr old = SetThreadDpiAwarenessContext((IntPtr)(-4));
@@ -274,15 +274,21 @@ public static class Win
             RECT r;
             GetWindowRect(h, out r);
             double scale = (r.r - r.l) / (double)width;
-            SetCursorPos(r.l + (int)(x1 * scale), r.t + (int)(y1 * scale));
+            SetCursorPos(r.l + (int)(x * scale), r.t + (int)(y * scale));
             Thread.Sleep(100);
-            mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+            if (button != 0) mouse_event(button, 0, 0, 0, UIntPtr.Zero);
             Thread.Sleep(50);
-            SetCursorPos(r.l + (int)(x2 * scale), r.t + (int)(y2 * scale));
-            Thread.Sleep(100);
-            mouse_event(4, 0, 0, 0, UIntPtr.Zero);
         }
         finally { SetThreadDpiAwarenessContext(old); }
+    }
+    // Presses at one point in the window and releases at another
+    public static void DragIn(IntPtr h, int x1, int y1, int x2, int y2)
+    {
+        Mouse(h, x1, y1, 2);
+        int[] at = Rect(h);
+        Mouse(h, x2, y2, 0);
+        int[] now = Rect(h);  // the window moves along if this drags or resizes it
+        Mouse(h, x2 + at[0] - now[0], y2 + at[1] - now[1], 4);
     }
     public static void Escape()
     {
@@ -1039,13 +1045,19 @@ function Send-Ignored([string]$js, [string]$text) {
 
 function Test-Disabled([string]$id) { return Invoke-Page "document.getElementById('$id').disabled" }
 
-# What the page shows, as "driver=graph", with | and / as in Get-Layout
+# What the page shows on its panels, as in Get-Layout but with names: "Slip Angle + Speed (Bert) / Brake|..."
 function Get-Choices {
-    return Invoke-Page "[...document.querySelectorAll('.stack')].map(s => [...s.querySelectorAll('.panel')].map(r => [...r.querySelectorAll('select')].map(e => e.selectedOptions[0].textContent).join('=')).join('|')).join('/')"
+    return Invoke-Page @"
+(() => {
+    const row = (p, name) => [...p.querySelectorAll('.lane.' + name + ' .chip .name')].map(e => e.textContent).join(' + ');
+    const panel = p => row(p, 'front') + (row(p, 'back') && ' / ' + row(p, 'back'));
+    return [...document.querySelectorAll('.stack')].map(s => [...s.querySelectorAll('.panel')].map(panel).join('|')).join('/');
+})()
+"@
 }
 
-# Everyone the first panel can show
-function Get-Drivers { return Invoke-Page "[...document.querySelector('.panel select').options].map(o => o.textContent).join('|')" }
+# Everyone who can be teammate 1 or 2, with a - if they can't be chosen
+function Get-People([int]$slot = 1) { return Invoke-Page "[...document.getElementById('person$slot').options].map(o => o.textContent + (o.disabled ? '-' : '')).join('|')" }
 
 # As a user does: picks the option with this text
 function Set-Choice([string]$id, [string]$text) {
@@ -1053,14 +1065,36 @@ function Set-Choice([string]$id, [string]$text) {
     [void](Invoke-Page $js)
 }
 
-# Drags a panel in the window with the real mouse, to the upper or lower edge of an element
-function Move-PanelTo($p, [int]$panel, [string]$id, [bool]$lower) {
-    $spot = (Invoke-Page "(() => { const a = document.getElementById('panel-$panel').getBoundingClientRect(), b = document.getElementById('$id').getBoundingClientRect(); return [a.left + a.width / 2, a.bottom - 20, $(if ($lower) { 'b.bottom - 4' } else { 'b.top + 4' }), innerWidth, innerHeight].map(Math.round).join(' '); })()") -split ' ' | ForEach-Object { [int]$_ }
+# Makes a panel's first metric in front another one, by the page's own functions but without the mouse
+function Set-Metric([int]$panel, [string]$graph, [string]$who) {
+    [void](Invoke-Page "(() => { const old = panelsOf(state).find(p => p.id === $panel).front[0]; drop({ graph: '$graph', who: '$who' }, 0, 'back', $panel); drop(old, $panel, 'remove'); })()")
+}
+
+# Moves the real mouse to an element of the page, by default to its middle. button: as for [Win]::Mouse
+# x and y: from its left and top, or from its right and bottom if negative
+function Move-To($p, [string]$selector, [int]$button = 0, [int]$x = 0, [int]$y = 0) {
+    $at = "(() => { const b = document.querySelector('$selector').getBoundingClientRect(), at = (d, from, to) => d > 0 ? from + d : d < 0 ? to + d : (from + to) / 2; return [at($x, b.left, b.right), at($y, b.top, b.bottom), innerWidth, innerHeight].map(Math.round).join(' '); })()"
+    $spot = (Invoke-Page $at) -split ' ' | ForEach-Object { [int]$_ }
     $hwnd = Get-Panel $p
     $r = [Win]::Rect($hwnd)
-    $border = [int](($r[2] - $spot[3]) / 2)
-    $top = $r[3] - $spot[4] - $border  # the title bar
-    [Win]::DragIn($hwnd, $spot[0] + $border, $spot[1] + $top, $spot[0] + $border, $spot[2] + $top)
+    $border = [int](($r[2] - $spot[2]) / 2)
+    $top = $r[3] - $spot[3] - $border  # the title bar
+    [Win]::Mouse($hwnd, $spot[0] + $border, $spot[1] + $top, $button)
+}
+
+# Scrolls the list until it shows these elements, as far as they fit
+function Show-Elements([string[]]$selectors) {
+    foreach ($s in $selectors) { [void](Invoke-Page "document.querySelector('$s').scrollIntoView({ block: 'nearest' })") }
+}
+
+# Drags a panel in the window with the real mouse, to the upper or lower edge of an element
+function Move-PanelTo($p, [int]$panel, [string]$id, [bool]$lower) {
+    Show-Elements "#panel-$panel"
+    Move-To $p "#panel-$panel .plot" 2
+    $toEdge = "(() => { const b = document.getElementById('$id').getBoundingClientRect(), e = document.getElementById('editor').getBoundingClientRect(), y = $(if ($lower) { 'b.bottom' } else { 'b.top' }); return '$id' === 'addStack' ? 0 : y > e.bottom - 40 ? -10 : y < e.top + 40 && document.getElementById('editor').scrollTop ? 10 : 0; })()"
+    for ($i = 0; $i -lt 20 -and ($edge = Invoke-Page $toEdge); $i++) { Move-To $p '#editor' 0 0 $edge }  # scrolls while it is there
+    Move-To $p "#$id" 0 0 $(if ($lower) { -4 } else { 4 })
+    Move-To $p "#$id" 4 0 $(if ($lower) { -4 } else { 4 })
 }
 
 # ---- The panel menu ----------------------------------------------------------------------------
@@ -1253,7 +1287,7 @@ function Test-Status {
         Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port),$LapsSetting},`"Layout`":$(Get-LayoutJson (New-Stack 1 '600 400 200 120' 'slip me'))}"
         $p = Start-App
         Wait-Page
-        Wait-Until { (Get-Drivers) -ceq 'Me|Reference lap' } 3 'my name is unknown before the first session'
+        Wait-Until { (Get-People) -ceq 'Nobody yet' } 3 'my name is unknown before the first session'
         $sim = New-Object FakeSim
         Wait-Until { (Get-Setting 'General' 'iracing_name') -ceq 'Smoke Driver' } 5 'the iRacing name is saved'
         Assert (-not (Get-Setting 'General' 'team_name')) 'and not as a name I chose'
@@ -1261,7 +1295,7 @@ function Test-Status {
         Exit-App $p
         $p = Start-App
         Wait-Page
-        Wait-Until { (Get-Drivers) -ceq 'Me|My relayed data|Reference lap' } 5 'my name is known without iRacing after a restart'
+        Wait-Until { (Get-People) -ceq 'Nobody yet|Smoke Driver (relay)' } 5 'my name is known without iRacing after a restart'
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
@@ -1283,6 +1317,29 @@ function Test-Window {
     Assert (-not [Win]::HasTrayIcon($hwnd, 77)) 'the tray icon check can fail'
     $dpr = Invoke-Page 'devicePixelRatio'
     Assert ([Math]::Abs($dpr - [Win]::GetDpiForWindow($hwnd) / 96) -lt 0.01) "the page scale matches the display ($dpr)"
+
+    # Its size: the default or what fits, then resized with the real mouse
+    function Get-PageSize { return @((Invoke-Page "innerWidth + ' ' + innerHeight") -split ' ' | ForEach-Object { [int]$_ }) }
+    # A pixel or two are lost in rounding on a scaled display
+    function Test-Size([int[]]$a, [int[]]$b) { return [Math]::Abs($a[0] - $b[0]) -le 2 -and [Math]::Abs($a[1] - $b[1]) -le 2 }
+    function Get-SavedSize { return @([int](Get-Setting 'General' 'window_w'), [int](Get-Setting 'General' 'window_h')) }
+    $size = Get-PageSize
+    $rect = [Win]::Rect($hwnd)
+    $screen = @((Invoke-Page "screen.availWidth + ' ' + screen.availHeight") -split ' ' | ForEach-Object { [int]$_ })
+    $room = @(($screen[0] - $rect[2] + $size[0]), ($screen[1] - $rect[3] + $size[1]))
+    $default = @([Math]::Min(960, $room[0]), [Math]::Min(1000, $room[1]))
+    Assert (Test-Size $size $default) "it opens at 960 x 1000 or what fits ($size, room for $room)"
+    $x = $rect[2] - 3; $y = $rect[3] - 3  # the lower right corner
+    [Win]::DragIn($hwnd, $x, $y, $x - 200, $y - 150)
+    $want = @(($default[0] - 200), ($default[1] - 150))
+    Wait-Until { Test-Size (Get-PageSize) $want } 3 "the mouse resizes it ($want)"
+    Wait-Until { Test-Size (Get-SavedSize) $want } 3 'and that is saved'
+    $size = Get-PageSize
+    $saved = Get-Content -Raw -Encoding UTF8 $Config
+    $before = [Win]::Rect($hwnd)
+    [Win]::DragIn($hwnd, 200, 15, 240, 45)
+    Wait-Until { $now = [Win]::Rect($hwnd); [Math]::Abs($now[0] - $before[0] - 40) -le 2 -and [Math]::Abs($now[1] - $before[1] - 30) -le 2 } 3 'it can be moved'
+    Assert ((Test-Size (Get-PageSize) $size) -and (Get-Content -Raw -Encoding UTF8 $Config) -ceq $saved) 'which changes no size and saves nothing'
 
     # Placing overlays doesn't need the window
     Switch-Move 'Done moving'
@@ -1308,6 +1365,7 @@ function Test-Window {
         Assert ($second.WaitForExit(5000) -and $second.ExitCode -eq 0) 'a second copy exits'
         Wait-Until { Test-PanelVisible $p } 5 'and shows the first one''s window'
         Wait-Page
+        Assert (Test-Size (Get-PageSize) $size) 'in the same size'
     }
     $second = Start-App
     Assert ($second.WaitForExit(5000) -and $second.ExitCode -eq 0) 'a second copy exits while the window is open'
@@ -1331,6 +1389,26 @@ function Test-Window {
     Assert (-not (Get-ChildItem (Split-Path $Exe) -Filter '*.WebView2')) 'there is no browser data beside the exe'
     Exit-App $p
     Wait-Until { (Get-Browsers).Count -eq 0 } 5 'no web view process is left after Exit'
+
+    # The size after a restart, and the smallest one
+    $p = Start-App
+    Wait-Page
+    Assert (Test-Size (Get-PageSize) $size) "after a restart it has its last size ($size)"
+    $hwnd = Get-Panel $p
+    $rect = [Win]::Rect($hwnd)
+    [Win]::DragIn($hwnd, $rect[2] - 3, $rect[3] - 3, 100, 100)
+    Wait-Until { Test-Size (Get-PageSize) 560, 600 } 3 'it gets no smaller than 560 x 600'
+    Wait-Until { Test-Size (Get-SavedSize) 560, 600 } 3 'which is saved'
+    Exit-App $p
+    # From a larger screen
+    $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
+    $c.General.window_w = 9000; $c.General.window_h = 9000
+    Write-Config ($c | ConvertTo-Json -Depth 32)
+    $p = Start-App
+    Wait-Page
+    Assert (Test-Size (Get-PageSize) $room) "a size that doesn't fit is cut to the screen ($(Get-PageSize))"
+    Exit-App $p
+    Log 'suite window-size: ok'
 
     # No runtime
     $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = Join-Path $RunDir 'no-runtime'
@@ -1458,8 +1536,8 @@ function Test-Move {
     Wait-Rects $p '200 300 800 400', '1100 300 300 150' 'both stacks appear'
     $fit = Invoke-Page 'document.documentElement.scrollHeight + " of " + innerHeight'
     Assert ((Invoke-Page 'document.documentElement.scrollHeight <= innerHeight') -eq $true) "the page fits the window ($fit)"
-    $fit = Invoke-Page "document.getElementById('editor').scrollHeight + ' of ' + document.getElementById('editor').clientHeight"
-    Assert ((Invoke-Page "document.getElementById('editor').scrollHeight <= document.getElementById('editor').clientHeight") -eq $true) "three panels need no scrolling ($fit)"
+    $list = Invoke-Page "(() => { const e = document.getElementById('editor'); return [e.clientHeight, e.scrollHeight].join(' of '); })()"
+    Assert ((Invoke-Page "document.getElementById('editor').clientHeight >= 230 && document.getElementById('importLap').getBoundingClientRect().bottom <= innerHeight") -eq $true) "only its list of panels scrolls ($list)"
 
     Start-Sleep -Seconds 4  # let the traces grow
     $hwnd = Get-Overlay $p '200 300 800 400'
@@ -1501,6 +1579,102 @@ function Test-Move {
     Exit-App $p
 }
 
+# Dragging metrics with the real mouse, and what the page says about it
+function Test-Palette {
+    $hint = 'Drag a metric onto a panel'
+    Write-Config "{`"$Mine`":{`"enabled`":true},`"Layout`":$(Get-LayoutJson (New-Stack 1 '600 300 200 120' 'slip me', 'brake me'), (New-Stack 2 '900 300 200 120' 'speed me') 'Bert')}"
+    $p = Start-App
+    Wait-Page
+    $script:flip = [bool]$ForceFail
+    Wait-Text 'note' $hint 2
+    $leftovers = "[!!drag, document.body.className, document.querySelectorAll('#ghost, .hit, .no, .source').length].join('|')"
+
+    # want: the layout afterwards, or empty if nothing may change
+    function Drag-Metric([string]$from, [string]$to, [string]$want, [string]$note, [string]$text) {
+        $saved = Get-Content -Raw -Encoding UTF8 $Config
+        Show-Elements $from, $to
+        Move-To $p $from 2 30
+        Move-To $p $to
+        Move-To $p $to 4
+        Assert ((Get-Text 'note') -ceq $note) "$text`: '$note'"
+        if ($want) {
+            Wait-Until { (Get-Layout) -ceq $want } 3 "which is saved ($want)"
+        } else {
+            Start-Sleep -Milliseconds 400
+            Assert ((Get-Content -Raw -Encoding UTF8 $Config) -ceq $saved) 'which changes nothing'
+        }
+        Assert ((Invoke-Page $leftovers) -ceq 'false||0') 'and nothing is left of the drag'
+    }
+
+    # From the palette
+    Drag-Metric '#new-g' '#front-11' 'slip me + g me|brake me/speed me' $hint 'to the foreground'
+    Click-Control 'who-reference'
+    Drag-Metric '#new-slip' '#front-11' 'slip me + g me / slip reference|brake me/speed me' 'Slip Angle (Reference) went to the background, because Slip Angle is already in the foreground' 'a clash'
+    Click-Control 'who-mate1'
+    Drag-Metric '#new-brake' '#back-11' 'slip me + g me / slip reference + brake mate1|brake me/speed me' $hint 'to the background'
+    Drag-Metric '#new-yaw' '#back-11' '' 'Full' 'a full background'
+    Drag-Metric '#new-brake' '#back-11' '' 'Already here' 'one that is there'
+    Click-Control 'who-me'
+    Drag-Metric '#new-inputs' '#addAbove-1' 'inputs me|slip me + g me / slip reference + brake mate1|brake me/speed me' $hint 'to a new panel above'
+    Drag-Metric '#new-delta' '#addBelow-2' 'inputs me|slip me + g me / slip reference + brake mate1|brake me/speed me|delta me' $hint 'to a new panel below'
+    Drag-Metric '#new-yaw' '#new-g' '' $hint 'back to the palette'
+    Drag-Metric '#new-yaw' '#addStack' 'inputs me|slip me + g me / slip reference + brake mate1|brake me/speed me|delta me/yaw me' $hint 'to a new stack'
+    Wait-Text 'move' 'Done moving' 2
+    Switch-Move 'Move & resize'
+
+    # Between rows and panels
+    Drag-Metric '#chip-11-g-me' '#back-12' 'inputs me|slip me / slip reference + brake mate1|brake me / g me/speed me|delta me/yaw me' $hint 'to another panel'
+    Drag-Metric '#chip-12-g-me' '#front-12' 'inputs me|slip me / slip reference + brake mate1|brake me + g me/speed me|delta me/yaw me' $hint 'to the other row'
+    Drag-Metric '#chip-11-slip-me' '#front-12' 'inputs me|slip reference / brake mate1|brake me + g me + slip me/speed me|delta me/yaw me' 'Slip Angle (Reference) moved to the foreground' 'the last one in front'
+    Drag-Metric '#chip-12-g-me' '#palette' 'inputs me|slip reference / brake mate1|brake me + slip me/speed me|delta me/yaw me' 'G-Forces removed' 'to the palette'
+    Drag-Metric '#chip-24-yaw-me' '#front-21' 'inputs me|slip reference / brake mate1|brake me + slip me/speed me + yaw me|delta me' $hint "a stack's only one"
+    $layout = Get-Layout
+    Assert ((Get-Choices) -ceq 'Inputs|Slip Angle (Reference) / Brake (Bert)|Brake + Slip Angle/Speed + Yaw Rate|Lap Delta') "the page shows the same ($(Get-Choices))"
+
+    # During a drag
+    $saved = Get-Content -Raw -Encoding UTF8 $Config
+    Show-Elements '#panel-12', '#panel-11'
+    Move-To $p '#chip-11-brake-mate1' 2 30
+    Move-To $p '#front-12'
+    Assert ((Get-Text 'note') -ceq 'Drop it on the palette to remove it') 'it says how to remove it'
+    Assert ((Invoke-Page "document.querySelector('#panel-12 .lane.back .spot').textContent") -ceq 'Drop in the background') 'and what a drop does'
+    Wait-Until { (Invoke-Page "document.getElementById('front-12').classList.contains('hit')") -eq $true } 2 'the half under the mouse is marked'
+    [Win]::Escape()
+    Wait-Until { (Invoke-Page $leftovers) -ceq 'false||0' } 2 'Escape cancels'
+    Move-To $p '#front-12' 4
+    Wait-Text 'note' $hint 1
+    Move-To $p '#chip-11-brake-mate1' 2 30
+    Move-To $p '#chip-11-brake-mate1' 4 30
+    Start-Sleep -Milliseconds 400
+    Assert ((Get-Content -Raw -Encoding UTF8 $Config) -ceq $saved) 'neither that nor a click changes anything'
+    Move-To $p '#x-chip-11-brake-mate1' 2
+    Move-To $p '#x-chip-11-brake-mate1' 4
+    $layout = $layout.Replace(' / brake mate1', '')
+    Wait-Until { (Get-Layout) -ceq $layout -and (Get-Text 'note') -ceq 'Brake (Bert) removed' } 3 'its button removes one'
+    Exit-App $p
+
+    $p = Start-App
+    Wait-Page
+    Wait-Until { (Get-Choices) -ceq 'Inputs|Slip Angle (Reference)|Brake + Slip Angle/Speed + Yaw Rate|Lap Delta' } 3 'after a restart all of it is there'
+    Assert ((Get-Layout) -ceq $layout) 'as saved'
+
+    # A list that is too long, and limits
+    $five = 'slip me', 'slip me', 'slip me', 'slip me', 'slip me'
+    Set-Layout (New-Stack 1 '100 100 200 120' $five), (New-Stack 2 '400 100 200 120' $five), (New-Stack 3 '700 100 200 120' $five), (New-Stack 4 '1000 100 200 120' 'g me')
+    Wait-Until { (Invoke-Page "document.querySelectorAll('.panel').length") -eq 16 } 3 'four stacks'
+    $full = Get-Layout
+    Drag-Metric '#new-speed' '#addAbove-1' '' 'No more than 5 panels' 'a sixth panel'
+    Drag-Metric '#new-speed' '#addStack' '' 'No more than 4 stacks' 'a fifth stack'
+    [void](Invoke-Page "document.getElementById('editor').scrollTop = 0")
+    Move-To $p '#new-speed' 2 30
+    Move-To $p '#editor' 0 0 -10
+    Wait-Until { (Invoke-Page "(() => { const e = document.getElementById('editor'); return e.scrollTop + e.clientHeight >= e.scrollHeight - 1; })()") -eq $true } 15 'the list scrolls to its end while the mouse is still'
+    Move-To $p '#back-41'
+    Move-To $p '#back-41' 4
+    Wait-Until { (Get-Layout) -ceq "$full / speed me" } 3 'and the metric is dropped there'
+    Exit-App $p
+}
+
 function Test-Stacks {
     $relay = New-Object FakeRelay
     $sim = $null
@@ -1518,7 +1692,7 @@ function Test-Stacks {
         Wait-Text 'status' 'On track' 20
         $script:flip = [bool]$ForceFail
         Wait-Rects $p '40 40 800 200' 'without settings one panel shows on track'
-        Wait-Until { (Get-Choices) -ceq 'Me=Slip Angle' } 3 'my slip angle'
+        Wait-Until { (Get-Choices) -ceq 'Slip Angle' } 3 'my slip angle'
         Assert ((Get-Text 'move') -ceq 'Move & resize') 'and Move & resize is off'
         Assert (Test-Disabled 'remove-1') "it can't be removed"
 
@@ -1544,10 +1718,12 @@ function Test-Stacks {
         Wait-Rects $p '600 280 200 360' 'and so does one below'
         Wait-Until { (Get-Layout) -ceq 'slip me|slip me|slip me' } 3 'all three are saved'
         Assert ((Get-SavedRect 1) -eq '600 400 200 120') 'the saved place is still that of the first panel'
-        Wait-Until { (Get-Choices) -ceq 'Me=Slip Angle|Me=Slip Angle|Me=Slip Angle' } 3 'the window shows them'
-        Set-Choice 'driver-2' $a
+        Wait-Until { (Get-Choices) -ceq 'Slip Angle|Slip Angle|Slip Angle' } 3 'the window shows them'
+        Set-Choice 'person1' $a
+        Set-Metric 2 'slip' 'mate1'
         Wait-Until { (Get-Layout) -ceq "slip mate1|slip me|slip me" -and (Get-Mates) -ceq "$a|" } 3 'the top one is for a teammate'
-        Set-Choice 'driver-3' $b
+        Set-Choice 'person2' $b
+        Set-Metric 3 'slip' 'mate2'
         Wait-Until { (Get-Layout) -ceq "slip mate1|slip me|slip mate2" -and (Get-Mates) -ceq "$a|$b" } 3 'the bottom one for another'
         Switch-Move 'Move & resize'
 
@@ -1645,7 +1821,7 @@ function Test-Stacks {
         $p = Start-App
         Wait-Text 'status' 'On track' 20
         Wait-Rects $p $four[3] 'also after a restart'
-        Wait-Until { (Get-Choices) -ceq 'Me=Inputs' } 3 'with its graph'
+        Wait-Until { (Get-Choices) -ceq 'Inputs' } 3 'with its graph'
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
@@ -1859,7 +2035,9 @@ function Test-Metrics {
         $px = [Win]::Capture($hwnds[1])
         $right = [Win]::TextRight($px, 200, 8, 32); $upper = [Win]::TextRight($px, 200, 8, 18)
         Assert ($right -gt 170 -and $right -lt 195 -and $upper -lt $right - 4) "the narrow one's ends in an ellipsis at the edge (columns $right, and $upper above the dots)"
-        Assert ([Win]::CountText($px, 200, 34, 100) -eq 0) 'and does not wrap'
+        # Where a line crosses another it can be gray for a few pixels; a second line of text has hundreds
+        $n = [Win]::CountText($px, 200, 34, 100); $first = [Win]::CountText($px, 200, 8, 32)
+        Assert ($n -lt $first / 5) "and does not wrap ($n gray pixels below its $first)"
 
         # A teammate leaves
         $relay.DriveData('Bert', 'brake', 0.3)
@@ -1901,8 +2079,8 @@ function Test-Metrics {
         Wait-Rects $p $places 'old settings show the panels that fit, where they were'
         Assert ((Get-Layout) -ceq $new -and (Get-Mates) -ceq "Bert|$e") "and are saved in the new form ($(Get-Layout), $(Get-Mates))"
         Assert ([bool](Select-String -Path $AppLog -SimpleMatch 'layout: converted, left out panels for Cleo, Smoke Driver' -Quiet)) 'the log says what was left out'
-        Wait-Until { (Get-Choices) -ceq "Bert=Slip Angle|Me=Speed/$e=G-Forces|Reference lap=Slip Angle" } 3 'the window shows them'
-        Set-Choice 'graph-13' 'Throttle'
+        Wait-Until { (Get-Choices) -ceq "Slip Angle (Bert)|Speed/G-Forces ($e)|Slip Angle (Reference)" } 3 'the window shows them'
+        Set-Metric 13 'throttle' 'me'
         $new = $new.Replace('speed me', 'throttle me')
         Wait-Until { (Get-Layout) -ceq $new } 3 'one is changed'
         Exit-App $p
@@ -2028,7 +2206,7 @@ function Test-Menu {
         $p = Start-App
         Wait-Text 'status' 'On track' 20
         Wait-Rects $p $three, $two 'both stacks'
-        Wait-Until { (Get-Drivers) -ceq "Me|Bert|$odd|My relayed data|Reference lap" } 5 'both teammates are heard from'
+        Wait-Until { (Get-People) -ceq "Nobody yet|Bert|$odd|Smoke Driver (relay)" } 5 'both teammates are heard from'
         $script:flip = [bool]$ForceFail
 
         # The middle panel's menu, and that nothing waits for it
@@ -2185,84 +2363,93 @@ function Test-Choices {
             Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)},`"Layout`":$layout}"
             $p = Start-App
             Wait-Page
-            Wait-Until { (Get-Choices) -ceq 'Me=Slip Angle' } 3 "a layout of $layout shows my slip angle"
+            Wait-Until { (Get-Choices) -ceq 'Slip Angle' } 3 "a layout of $layout shows my slip angle"
         }
         $script:flip = [bool]$ForceFail
+        Assert ((Get-Text 'noMates') -ceq '') 'my own metrics are in the palette first'
+        Click-Control 'who-mate1'
         Wait-Text 'noMates' 'No teammates heard from yet' 3
         Assert (Test-Disabled 'remove-1') "it can't be removed"
-        Set-Choice 'graph-1' 'Speed'
-        Wait-Until { (Get-Layout) -ceq 'speed me' } 3 'but its graph can be changed'
-        Set-Choice 'driver-1' 'Reference lap'
-        Wait-Until { (Get-Layout) -ceq 'speed reference' } 3 'and its driver'
-        Wait-Until { (Get-Choices) -ceq 'Reference lap=Speed' } 3 'as the page shows'
+        Set-Metric 1 'speed' 'me'
+        Wait-Until { (Get-Layout) -ceq 'speed me' } 3 'but its metric can be changed'
+        Set-Metric 1 'speed' 'reference'
+        Wait-Until { (Get-Layout) -ceq 'speed reference' } 3 'also to the reference lap'
+        Wait-Until { (Get-Choices) -ceq 'Speed (Reference)' } 3 'as the page shows'
         Set-Layout @()
-        Wait-Until { (Get-Choices) -ceq 'Me=Slip Angle' } 5 'without panels in the file my slip angle is back'
-        Assert ((Get-Drivers) -ceq 'Me|Reference lap') 'I can always choose myself and the reference lap'
+        Wait-Until { (Get-Choices) -ceq 'Slip Angle' } 5 'without panels in the file my slip angle is back'
+        Assert ((Get-People) -ceq 'Nobody yet') 'nobody can be a teammate yet'
         $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
         $c.General | Add-Member team_name 'Smoke Driver' -Force  # saved as empty by now
         Write-Config ($c | ConvertTo-Json -Depth 32)
         Load-Settings
-        Wait-Until { (Get-Drivers) -ceq 'Me|My relayed data|Reference lap' } 5 'my relayed data is listed once my name is known'
+        Wait-Until { (Get-People) -ceq 'Nobody yet|Smoke Driver (relay)' } 5 'my relayed data is listed once my name is known'
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me'), (New-Stack 2 '900 300 200 120' 'slip mate1') 'Never Heard'
-        Wait-Until { (Get-Drivers) -ceq 'Me|Never Heard|My relayed data|Reference lap' } 5 'so is a saved teammate'
+        Wait-Until { (Get-People) -ceq 'Nobody yet|Never Heard|Smoke Driver (relay)' } 5 'so is a saved teammate'
         Assert ((Get-Text 'noMates') -ceq 'No teammates heard from yet') 'but nobody was heard from'
 
         $odd = "Zo$([char]0xEB) `"&\ <b>"
         $relay.Drive('Bert', 0)
         $relay.Drive($odd, 0)
-        Set-Layout (New-Stack 1 '600 300 200 120' 'slip me', 'slip me'), (New-Stack 2 '900 300 200 120' 'slip me', 'slip me')
-        Wait-Until { (Get-Drivers) -ceq "Me|Bert|$odd|My relayed data|Reference lap" } 5 'everyone heard from is listed'
+        Set-Layout (New-Stack 1 '600 300 200 120' 'slip me + g mate1', 'slip me / brake mate1'), (New-Stack 2 '900 300 200 120' 'slip mate1', 'slip me')
+        Wait-Until { (Get-People) -ceq "Nobody yet|Bert|$odd|Smoke Driver (relay)" } 5 'everyone heard from is listed'
         Wait-Text 'noMates' '' 1
-        Assert ((Get-Choices) -ceq 'Me=Slip Angle|Me=Slip Angle/Me=Slip Angle|Me=Slip Angle') 'the page follows the file'
 
-        Set-Choice 'driver-11' 'Bert'
-        Wait-Until { (Get-Layout) -ceq 'slip mate1|slip me/slip me|slip me' -and (Get-Mates) -ceq 'Bert|' } 3 'a driver is saved'
-        Set-Choice 'driver-12' $odd
-        Wait-Until { (Get-Layout) -ceq 'slip mate1|slip mate2/slip me|slip me' -and (Get-Mates) -ceq "Bert|$odd" } 3 'an odd name too'
-        Set-Choice 'driver-22' 'My relayed data'
-        Wait-Until { (Get-Choices) -ceq "My relayed data=Slip Angle|$odd=Slip Angle/Me=Slip Angle|My relayed data=Slip Angle" } 3 'a third person takes the place of the first'
-        Set-Choice 'driver-11' 'Bert'
-        Wait-Until { (Get-Choices) -ceq "Bert=Slip Angle|$odd=Slip Angle/Me=Slip Angle|Bert=Slip Angle" } 3 'who can take it back, in every panel'
+        # The teammates, each in one place
+        $panels = 'Slip Angle + G-Forces (WHO)|Slip Angle / Brake (WHO)/Slip Angle (WHO)|Slip Angle'
+        $layout = Get-Layout
+        Assert ((Get-Choices) -ceq $panels.Replace('WHO', 'Teammate 1')) "the page follows the file ($(Get-Choices))"
+        Assert ((Get-Text 'who-mate1') -ceq 'Teammate 1' -and (Get-Value 'person1') -ceq '') 'nobody is teammate 1'
+        foreach ($name in 'Bert', $odd) {
+            Set-Choice 'person1' $name
+            Wait-Until { (Get-Mates) -ceq "$name|" } 3 "teammate 1 is $name"
+            Wait-Until { (Get-Choices) -ceq $panels.Replace('WHO', $name) -and (Get-Text 'who-mate1') -ceq "Teammate 1 ($name)" } 3 'on every panel, in front and behind'
+        }
+        Assert ((Invoke-Page "document.querySelectorAll('#panels b').length") -eq 0) 'and a name is never markup'
+        $picks = "['pick1','pick2'].map(id => document.getElementById(id).checkVisibility()).join('|')"
+        Assert ((Invoke-Page $picks) -ceq 'true|false') "their list is there with their metrics"
+        Click-Control 'who-mate2'
+        Assert ((Invoke-Page $picks) -ceq 'false|true') "and teammate 2's with those"
+        Wait-Until { (Get-People 2) -ceq "Nobody yet|Bert|$odd-|Smoke Driver (relay)" } 3 'where teammate 1 cannot be chosen'
+        Send-Ignored "{ cmd: 'setMate', slot: 2, name: state.mates[0] }" 'the same person twice'
+        Set-Choice 'person2' 'Bert'
+        Wait-Until { (Get-Mates) -ceq "$odd|Bert" -and (Get-People) -ceq "Nobody yet|Bert-|$odd|Smoke Driver (relay)" } 3 'teammate 2 is Bert, who now cannot be teammate 1'
+        Assert ((Get-Choices) -ceq $panels.Replace('WHO', $odd)) 'the panels still show teammate 1'
+        Set-Choice 'person1' 'Nobody yet'
+        Wait-Until { (Get-Mates) -ceq '|Bert' -and (Get-Choices) -ceq $panels.Replace('WHO', 'Teammate 1') } 3 'and nobody when that is cleared'
+        Assert ((Get-Layout) -ceq $layout) 'with the same metrics'
+        Click-Control 'who-me'
+        Assert ((Invoke-Page $picks) -ceq 'false|false') 'my own metrics have no such list'
+
         $ids = 'slip', 'inputs', 'throttle', 'brake', 'steering', 'speed', 'g', 'delta', 'yaw'
         $labels = 'Slip Angle', 'Inputs', 'Throttle', 'Brake', 'Steering', 'Speed', 'G-Forces', 'Lap Delta', 'Yaw Rate'
+        Set-Layout (New-Stack 1 '600 300 200 120' 'slip me')
         foreach ($i in 8..0) {
-            Set-Choice 'graph-12' $labels[$i]
-            Wait-Until { (Get-Layout) -ceq "slip mate1|$($ids[$i]) mate2/slip me|slip mate1" } 3 "$($labels[$i]) is saved"
+            Set-Metric 11 $ids[$i] 'me'
+            Wait-Until { (Get-Layout) -ceq "$($ids[$i]) me" } 3 "$($labels[$i]) is saved"
+            Wait-Until { (Get-Choices) -ceq $labels[$i] } 1 'and shown'
         }
-        Set-Choice 'graph-11' 'Brake'
-        Wait-Until { (Get-Layout) -clike 'brake mate1|*' } 3 'another graph keeps the driver'
-        Set-Choice 'driver-11' 'Me'
-        Wait-Until { (Get-Layout) -clike 'brake me|*' } 3 'another driver keeps the graph'
-        Set-Choice 'driver-11' 'Bert'
-        Wait-Until { (Get-Layout) -clike 'brake mate1|*' } 3 'and back'
-        Wait-Until { (Invoke-Page 'state.stacks[0].panels[0].name') -ceq 'Bert' } 2 'the page has caught up'
-        [void](Invoke-Page 'window.older = state')
-        Set-Choice 'graph-11' 'Speed'
-        [void](Invoke-Page 'state = window.older; render()')
-        Set-Choice 'driver-11' 'Me'
-        Wait-Until { (Get-Layout) -clike 'speed me|*' } 3 'an older state from the app undoes neither of two quick changes'
 
         # Adding, moving and removing
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me', 'brake me')
-        Wait-Until { (Get-Choices) -ceq 'Me=Slip Angle|Me=Brake' } 5 'one stack is left'
+        Wait-Until { (Get-Choices) -ceq 'Slip Angle|Brake' } 5 'one stack is left'
         $state = "['up-11','down-11','up-12','down-12'].map(id => document.getElementById(id).disabled).join('|')"
         Assert ((Invoke-Page $state) -ceq 'true|false|false|true') 'the first can only move down and the last only up'
         Assert (-not (Test-Disabled 'remove-11') -and -not (Test-Disabled 'remove-12')) 'either can be removed'
         Click-Control 'down-11'
         Wait-Until { (Get-Layout) -ceq 'brake me|slip me' } 3 'a panel moves down'
-        Wait-Until { (Get-Choices) -ceq 'Me=Brake|Me=Slip Angle' -and (Invoke-Page $state) -ceq 'false|true|true|false' } 3 'in the page too'
+        Wait-Until { (Get-Choices) -ceq 'Brake|Slip Angle' -and (Invoke-Page $state) -ceq 'false|true|true|false' } 3 'in the page too'
         Click-Control 'up-11'
-        Wait-Until { (Get-Layout) -ceq 'slip me|brake me' -and (Get-Choices) -ceq 'Me=Slip Angle|Me=Brake' } 3 'and up'
+        Wait-Until { (Get-Layout) -ceq 'slip me|brake me' -and (Get-Choices) -ceq 'Slip Angle|Brake' } 3 'and up'
 
         # Dragging, also to another stack and to a new one
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me', 'brake me', 'g me'), (New-Stack 2 '900 300 200 120' 'speed me')
-        Wait-Until { (Get-Choices) -ceq 'Me=Slip Angle|Me=Brake|Me=G-Forces/Me=Speed' } 5 'two stacks are shown'
+        Wait-Until { (Get-Choices) -ceq 'Slip Angle|Brake|G-Forces/Speed' } 5 'two stacks are shown'
         Move-PanelTo $p 11 'panel-13' $true
         Wait-Until { (Get-Layout) -ceq 'brake me|g me|slip me/speed me' } 3 'a panel is dragged to the end of its stack'
         Move-PanelTo $p 12 'panel-21' $false
         Wait-Until { (Get-Layout) -ceq 'g me|slip me/brake me|speed me' } 3 'and to another stack'
         Assert ((Get-Stack 2).panels[0].id -eq 12) 'as the same panel'
-        Wait-Until { (Get-Choices) -ceq 'Me=G-Forces|Me=Slip Angle/Me=Brake|Me=Speed' } 2 'in the page too'
+        Wait-Until { (Get-Choices) -ceq 'G-Forces|Slip Angle/Brake|Speed' } 2 'in the page too'
         Move-PanelTo $p 11 'addStack' $true
         Wait-Until { (Get-Layout) -ceq 'g me/brake me|speed me/slip me' } 3 'and to a new stack'
         Wait-Text 'move' 'Done moving' 2
@@ -2270,16 +2457,16 @@ function Test-Choices {
         Send-Ignored "{ cmd: 'placePanel', panel: 11, at: 'new' }" 'splitting the only panel of a stack'
         Send-Ignored "{ cmd: 'placePanel', panel: 11, at: 'above', next: 99 }" 'placing next to a panel that is gone'
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me', 'brake me')
-        Wait-Until { (Get-Choices) -ceq 'Me=Slip Angle|Me=Brake' } 5 'one stack is left again'
+        Wait-Until { (Get-Choices) -ceq 'Slip Angle|Brake' } 5 'one stack is left again'
 
         Click-Control 'addAbove-1'
         Wait-Until { (Get-Layout) -ceq 'slip me|slip me|brake me' -and (Get-Stack 1).panels[0].id -eq 13 } 3 'Add above adds at the top'
-        Wait-Until { (Get-Choices) -ceq 'Me=Slip Angle|Me=Slip Angle|Me=Brake' } 2 'in the page too'
-        Set-Choice 'graph-13' 'Speed'
+        Wait-Until { (Get-Choices) -ceq 'Slip Angle|Slip Angle|Brake' } 2 'in the page too'
+        Set-Metric 13 'speed' 'me'
         Wait-Until { (Get-Layout) -ceq 'speed me|slip me|brake me' } 3 'the new panel can be changed'
         Click-Control 'addBelow-1'
         Wait-Until { (Get-Layout) -ceq 'speed me|slip me|brake me|slip me' } 3 'Add below adds at the bottom'
-        Wait-Until { (Get-Choices) -ceq 'Me=Speed|Me=Slip Angle|Me=Brake|Me=Slip Angle' } 2 'in the page too'
+        Wait-Until { (Get-Choices) -ceq 'Speed|Slip Angle|Brake|Slip Angle' } 2 'in the page too'
         Assert ((Test-Disabled 'addBelow-1') -eq $false) 'a fifth fits'
         Click-Control 'addBelow-1'
         Wait-Until { (Get-Layout) -ceq 'speed me|slip me|brake me|slip me|slip me' } 3 'and is added'
@@ -2303,28 +2490,27 @@ function Test-Choices {
         Send-Ignored "{ cmd: 'place', place: 'above1', graph: 'slip', who: 'me' }" 'the command of an older window'
 
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me', 'g mate2', 'brake left'), (New-Stack 2 '900 300 200 120' 'brake mate1') 'Bert', 'Never Heard'
-        Wait-Until { (Get-Choices) -ceq 'Me=Slip Angle|Never Heard=G-Forces/Bert=Brake' } 5 'edits to config.json show up, without what is invalid'
-        Assert ((Get-Drivers) -ceq "Me|Bert|Never Heard|$odd|My relayed data|Reference lap") 'with a teammate never heard from'
+        Wait-Until { (Get-Choices) -ceq 'Slip Angle|G-Forces (Never Heard)/Brake (Bert)' } 5 'edits to config.json show up, without what is invalid'
+        Assert ((Get-People) -ceq "Nobody yet|Bert|Never Heard-|$odd|Smoke Driver (relay)") 'with a teammate never heard from'
 
         # New state must not touch a list that is in use
-        [void](Invoke-Page "(() => { document.hasFocus = () => true; const e = document.getElementById('driver-12'); e.focus(); e.selectedIndex = 1; window.first = e.options[0]; })()")
+        Click-Control 'who-mate1'
+        [void](Invoke-Page "(() => { document.hasFocus = () => true; const e = document.getElementById('person1'); e.focus(); e.selectedIndex = 0; window.first = e.options[0]; })()")
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me', 'g me'), (New-Stack 2 '900 300 200 120' 'speed mate1') 'Bert'
-        Wait-Until { (Get-Choices) -clike '*/Bert=Speed' -and (Get-Drivers) -ceq "Me|Bert|$odd|My relayed data|Reference lap" } 5 'a teammate never heard from is gone once nobody chose them'
-        Assert ((Invoke-Page "(() => { const e = document.getElementById('driver-12'); return document.activeElement === e && e.selectedIndex === 1 && e.options[0] === window.first; })()") -eq $true) 'the list in use is left alone'
+        Wait-Until { (Get-Choices) -clike '*/Speed (Bert)' -and (Get-People 2) -ceq "Nobody yet|Bert-|$odd|Smoke Driver (relay)" } 5 'a teammate never heard from is gone once nobody chose them'
+        Assert ((Invoke-Page "(() => { const e = document.getElementById('person1'); return document.activeElement === e && e.selectedIndex === 0 && e.options[0] === window.first; })()") -eq $true) 'the list in use is left alone'
         [void](Invoke-Page "delete document.hasFocus; document.activeElement.blur()")
-        Wait-Until { (Get-Choices) -ceq 'Me=Slip Angle|Me=G-Forces/Bert=Speed' } 3 'and follows the app again afterwards'
+        Load-Settings
+        Wait-Until { (Get-People) -ceq "Nobody yet|Bert|$odd|Smoke Driver (relay)" -and (Get-Value 'person1') -ceq 'Bert' } 3 'and follows the app again afterwards'
 
         Assert ((Get-Text 'reference') -ceq 'Finish a lap and your best one appears here') 'the window says how to get a reference lap'
-        Set-Choice 'driver-12' 'Reference lap'
-        Wait-Until { (Get-Layout) -ceq 'slip me|g reference/speed mate1' } 3 'the reference lap is saved'
-        Wait-Until { (Get-Choices) -ceq 'Me=Slip Angle|Reference lap=G-Forces/Bert=Speed' } 3 'and shown'
-        Set-Choice 'driver-12' 'My relayed data'
+        Set-Choice 'person2' 'Smoke Driver (relay)'
+        Set-Metric 12 'g' 'mate2'
         Wait-Until { (Get-Layout) -ceq 'slip me|g mate2/speed mate1' -and (Get-Mates) -ceq 'Bert|Smoke Driver' } 3 'my relayed data is saved under my name'
-        Set-Choice 'driver-21' 'My relayed data'
-        Wait-Until { (Get-Layout) -ceq 'slip me|g mate2/speed mate2' } 3 'in both stacks'
         Set-Control 'name' 'New Name'
-        Wait-Until { (Get-Layout) -ceq 'slip me|g mate2/speed mate2' -and (Get-Mates) -ceq 'Bert|New Name' } 5 'and follows my new name'
-        Wait-Until { (Get-Choices) -ceq 'Me=Slip Angle|My relayed data=G-Forces/My relayed data=Speed' -and (Get-Drivers) -ceq "Me|Bert|$odd|My relayed data|Reference lap" } 3 'which leaves nothing under the old one'
+        Wait-Until { (Get-Layout) -ceq 'slip me|g mate2/speed mate1' -and (Get-Mates) -ceq 'Bert|New Name' } 5 'and follows my new name'
+        Wait-Until { (Get-Choices) -ceq 'Slip Angle|G-Forces (New Name)/Speed (Bert)' -and (Get-People) -ceq "Nobody yet|Bert|$odd|New Name (relay)-" } 3 'which leaves nothing under the old one'
+        Log 'suite choices-teammates: ok'
         Exit-App $p
     }
     finally { $relay.Dispose() }
@@ -2925,6 +3111,7 @@ try {
         'window'  { Test-Window }
         'settings' { Test-Settings }
         'move'    { Test-Move }
+        'palette' { Test-Palette }
         'stacks'  { Test-Stacks }
         'graphs'  { Test-Graphs }
         'metrics' { Test-Metrics }

@@ -401,7 +401,6 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.layout = OverlaySlipAngleFrontRear::readLayout();
     const std::vector<std::string> names = team_names();
     s.people = peopleEntries( names, s.layout, team_myName() );
-    s.drivers = driverEntries( s.people, team_myName() );
     s.heardFromMate = heardFromMate( names, team_myName() );
     s.reference = laps_referenceLabel();
     s.import = lapImport.state();
@@ -432,6 +431,13 @@ static UpdateSource chooseUpdateSource()
         s.why = "check_updates is off in config.json";
     }
     return s;
+}
+
+// The window's saved width or height, 0 if there is none. WindowSize.h judges the number.
+static int savedWindowSide( const char* key )
+{
+    const picojson::value v = g_cfg.getValue( "General", key );
+    return v.is<double>() && v.get<double>() >= 1 && v.get<double>() <= 100000 ? (int)v.get<double>() : 0;
 }
 
 int main()
@@ -546,7 +552,7 @@ int main()
     VrLayerSetup vrLayer( vrLayerLaunch, vrLayerRegistered );
     LapImport lapImport;
 
-    panel_start();
+    panel_start( savedWindowSide( "window_w" ), savedWindowSide( "window_h" ) );
 
     std::string myName;  // last known
 
@@ -704,6 +710,12 @@ int main()
             {
                 if( !vrLayer.run( cmd.on ) )
                     printf( "Ignored a VR layer command: the last one is still running\n" );
+            }
+            else if( cmd.type == PanelCommand::WindowSize )  // nothing else follows it
+            {
+                g_cfg.setValue( "General", "window_w", picojson::value( (double)cmd.width ) );
+                g_cfg.setValue( "General", "window_h", picojson::value( (double)cmd.height ) );
+                g_cfg.save();
             }
             else if( cmd.type == PanelCommand::InstallUpdate )  // changes no setting
             {

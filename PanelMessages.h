@@ -13,13 +13,13 @@
 static constexpr float PANEL_MIN_SCROLL_SPEED = 0.1f;
 static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
-// A panel's first foreground metric in the form of the page's driver and graph lists, until those are gone.
+// A panel's first foreground metric in the form of the driver and graph lists in its menu.
 // who: "me", "reference" or "mate". name: only for "mate", empty for a slot that isn't set.
 struct PanelShow { std::string graph, who, name; };
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ScrollSpeed, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, InstallUpdate, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ScrollSpeed, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Monitors, Vr. VrLayer: install, else remove. MovePanel: up, else down
     float       speed = 0;  // ScrollSpeed: within the limits above
@@ -35,12 +35,13 @@ struct PanelCommand
     int         slot = 0;   // SetMate: position in Layout::mates
     int         import = 0, lap = 0;    // UseImported: PanelImport::id and position in its laps
     std::string session;    // UseImported: PanelImport::session that was shown, empty if not sent
+    int         width = 0, height = 0;  // WindowSize: client area at 96 dpi (WindowSize.h)
 };
 
 // Someone who can be a teammate, and what the user sees. UTF-8.
 struct PersonEntry { std::string name, label; };
 
-// Someone in the page's driver lists: PanelShow::who and PanelShow::name, and what the user sees. UTF-8.
+// Someone in the driver list of a panel's menu: PanelShow::who and PanelShow::name, and what the user sees. UTF-8.
 struct DriverEntry { std::string who, name, label; };
 
 // The laps of an .ibt or Garage 61 file (LapImport.h)
@@ -88,7 +89,6 @@ struct PanelState
     std::string teamName;           // as set by the user, UTF-8
     Layout      layout;
     std::vector<PersonEntry> people;
-    std::vector<DriverEntry> drivers;
     bool        heardFromMate = false;
     std::string reference;          // label of the reference lap, UTF-8; empty without one
     PanelImport import;
@@ -123,6 +123,7 @@ struct PanelState
 //   {"cmd":"closeImport"}
 //   {"cmd":"vrLayer","install":true}
 //   {"cmd":"installUpdate"}
+//   {"cmd":"windowSize","w":960,"h":1000}       the user resized the window; whole numbers from 100 to 10000
 //   {"cmd":"loadSettings"}              read config.json again, without saving. Only the smoke tests send it.
 //   {"cmd":"exit"}
 bool        parsePanelCommand( const std::string& json, PanelCommand& out );
@@ -150,7 +151,7 @@ std::string panelStateJson( const PanelState& s );
 // relay, if their name is known. Leaves out names that the command would reject.
 std::vector<PersonEntry> peopleEntries( const std::vector<std::string>& names, const Layout& l, const std::string& myName );
 
-// For the page's driver lists: the user, everyone who can be a teammate, then the reference lap
+// For the driver list of a panel's menu: the user, everyone who can be a teammate, then the reference lap
 std::vector<DriverEntry> driverEntries( const std::vector<PersonEntry>& people, const std::string& myName );
 
 // What a panel's first foreground metric shows, and the change that "setPanel" asks for. A teammate gets the slot they have,

@@ -29,6 +29,7 @@
 #include "../Update.h"
 #include "../VrLayerSetup.h"
 #include "../VrShared.h"
+#include "../WindowSize.h"
 #include "../irsdk/irsdk_defines.h"
 #include "../picojson.h"
 
@@ -482,7 +483,6 @@ static void test_panel_state()
     s.people = { { "Ann & \"<b>\\", "Ann & \"<b>\\" }, { "Zo\xc3\xab", "Zo\xc3\xab (relay)" } };
     s.reference = "Zo\xc3\xab \"<b>\\ 1:46.8";
     s.heardFromMate = true;
-    s.drivers = { { "me", "", "Me" }, { "mate", "Zo\xc3\xab", "My relayed data" } };
 
     picojson::value v;
     CHECK( picojson::parse( v, panelStateJson( s ) ).empty() && v.is<picojson::object>() );
@@ -521,23 +521,17 @@ static void test_panel_state()
             for( size_t k = 0; k < metrics.size() && k < want.size(); ++k )
                 CHECK( metrics[k].get( "graph" ).get<std::string>() == want[k].graph && metrics[k].get( "who" ).get<std::string>() == want[k].who );
         }
-        // The first in front, for the page's lists
-        CHECK( panels[i].get( "graph" ).get<std::string>() == ( i == 0 ? "brake" : "speed" ) );
-        CHECK( panels[i].get( "who" ).get<std::string>() == ( i == 0 ? "mate" : "me" ) );
-        CHECK( panels[i].get( "name" ).get<std::string>() == ( i == 0 ? s.layout.mates[1] : "" ) );
+        CHECK( panels[i].get<picojson::object>().size() == 3 );
     }
     CHECK( v.get( "canAddStack" ).get<bool>() );
     const picojson::array mates = v.get( "mates" ).get<picojson::array>();
     CHECK( mates.size() == 2 && mates[0].get<std::string>().empty() && mates[1].get<std::string>() == s.layout.mates[1] );
     const picojson::array people = v.get( "people" ).get<picojson::array>();
     CHECK( people.size() == 2 && people[1].get( "name" ).get<std::string>() == "Zo\xc3\xab" && people[1].get( "label" ).get<std::string>() == "Zo\xc3\xab (relay)" );
-    const picojson::array drivers = v.get( "drivers" ).get<picojson::array>();
-    CHECK( drivers.size() == 2 );
-    CHECK( drivers[1].get( "who" ).get<std::string>() == "mate" && drivers[1].get( "name" ).get<std::string>() == "Zo\xc3\xab" && drivers[1].get( "label" ).get<std::string>() == "My relayed data" );
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 21 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 20 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -591,7 +585,7 @@ static void test_driver_entries()
     CHECK( people.size() == 4 && people[3].name == "Own" && people[3].label == "Own (relay)" );
 }
 
-// The page's old lists change the first metric in front
+// The panel menu's lists change the first metric in front
 static void test_panel_show()
 {
     Layout l = panelLayout( { { { "slip", "me" }, { "brake", "mate2" } } } );
@@ -3703,6 +3697,45 @@ static void test_update_state()
     CHECK( v.get( "update" ).get( "percent" ).get<double>() == 45 && v.get( "update" ).get( "error" ).get<std::string>() == s.update.error );
 }
 
+static void test_window_size()
+{
+    const auto text = []( WindowSize s ) { return std::to_string( s.w ) + "x" + std::to_string( s.h ); };
+    const auto size = [&]( WindowSize saved, int workW, int workH, int dpi ) { return text( panelClientSize( saved, workW, workH, dpi ) ); };
+    const WindowSize none = { 0, 0 };
+    CHECK( size( none, 2560, 1400, 96 ) == "960x1000" );
+    CHECK( size( none, 3840, 2100, 144 ) == "1440x1500" );
+    CHECK( size( none, 3840, 2100, 192 ) == "1920x2000" );
+    CHECK( size( { 700, 801 }, 3840, 2100, 96 ) == "700x801" );
+    CHECK( size( { 700, 801 }, 3840, 2100, 144 ) == "1050x1202" );
+    CHECK( size( { 700, 801 }, 3840, 2100, 192 ) == "1400x1602" );
+    // Each side is cut to the screen by itself
+    CHECK( size( none, 1920, 990, 96 ) == "960x990" && size( none, 900, 1400, 96 ) == "900x1000" );
+    CHECK( size( none, 1920, 990, 144 ) == "1440x990" );
+    CHECK( size( { 5000, 5000 }, 1920, 990, 96 ) == "1920x990" && size( { 10000, 10000 }, 3840, 2100, 480 ) == "3840x2100" );
+    // Smaller than the smallest, and a screen that is smaller still
+    CHECK( size( { 100, 100 }, 1920, 990, 96 ) == "560x600" && size( { 100, 800 }, 1920, 990, 144 ) == "840x990" );
+    CHECK( size( { 100, 100 }, 500, 400, 96 ) == "500x400" && size( none, 1000, 700, 192 ) == "1000x700" );
+    // Half a size, or numbers that can't be one
+    for( const WindowSize damaged : { WindowSize{ 700, 0 }, WindowSize{ 0, 700 }, WindowSize{ -700, 700 }, WindowSize{ 99, 700 }, WindowSize{ 700, 10001 } } )
+        CHECK( size( damaged, 2560, 1400, 96 ) == "960x1000" );
+
+    // A side that wasn't dragged keeps what is saved, also if the screen cut it
+    CHECK( text( panelResized( none, { 960, 990 }, { 700, 990 }, 96 ) ) == "700x1000" );
+    CHECK( text( panelResized( { 700, 1000 }, { 700, 990 }, { 700, 650 }, 96 ) ) == "700x650" );
+    CHECK( text( panelResized( none, { 1440, 1500 }, { 1051, 1200 }, 144 ) ) == "701x800" );
+    CHECK( text( panelResized( { 700, 801 }, { 700, 801 }, { 700, 801 }, 96 ) ) == "700x801" );
+    // Saved and shown again it is the same number of pixels, give or take one
+    for( const int dpi : { 96, 120, 144, 168, 192 } )
+        for( int w = 1200; w < 1300; ++w )
+            CHECK( abs( panelClientSize( panelResized( none, { 1, 1 }, { w, w }, dpi ), 9999, 9999, dpi ).w - w ) <= 1 );
+
+    PanelCommand c;
+    CHECK( parsePanelCommand( "{\"cmd\":\"windowSize\",\"w\":960,\"h\":1000}", c ) && c.type == PanelCommand::WindowSize && c.width == 960 && c.height == 1000 );
+    CHECK( parsePanelCommand( "{\"cmd\":\"windowSize\",\"w\":100,\"h\":10000}", c ) && c.width == 100 && c.height == 10000 );
+    for( const char* bad : { "", ",\"w\":960", ",\"h\":1000", ",\"w\":99,\"h\":1000", ",\"w\":960,\"h\":10001", ",\"w\":960.5,\"h\":1000", ",\"w\":\"960\",\"h\":1000", ",\"w\":-960,\"h\":1000" } )
+        CHECK( !parsePanelCommand( std::string( "{\"cmd\":\"windowSize\"" ) + bad + "}", c ) );
+}
+
 int wmain( int argc, wchar_t** argv )
 {
     setvbuf( stdout, NULL, _IONBF, 0 );  // a crash must not hide the failures before it
@@ -3786,6 +3819,11 @@ int wmain( int argc, wchar_t** argv )
     test_panel_state();
     if( g_failures == beforeMetrics )
         printf( "suite metrics: ok\n" );  // here too
+
+    const int beforeWindowSize = g_failures;
+    test_window_size();
+    if( g_failures == beforeWindowSize )
+        printf( "suite window-size: ok\n" );  // here too
 
     const int beforeVrSlots = g_failures;
     test_vr_slot_places();
