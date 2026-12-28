@@ -349,15 +349,6 @@ static void openLog()
     setvbuf( stdout, NULL, _IONBF, 0 );
 }
 
-// The VR layer scripts are beside the exe
-static std::wstring exeFolder()
-{
-    std::vector<wchar_t> path( 32768 );  // the longest a path can be
-    const DWORD n = GetModuleFileNameW( NULL, path.data(), (DWORD)path.size() );
-    const std::wstring exe( path.data(), n );
-    return exe.substr( 0, exe.find_last_of( L'\\' ) );
-}
-
 static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const VrLayerSetup& vrLayer, const LapImport& lapImport,
                                     const std::string& version, const Updater& updater )
 {
@@ -406,6 +397,9 @@ static UpdateSource chooseUpdateSource()
 
 int main()
 {
+    int exitCode;
+    if( vrLayerCommandLine( exitCode ) )
+        return exitCode;
     if( !claimSingleInstance() )
         return 0;
     openLog();
@@ -509,7 +503,7 @@ int main()
         giveFocusToIracing();
     };
 
-    VrLayerSetup vrLayer( exeFolder(), vrLayerRegistered );
+    VrLayerSetup vrLayer( vrLayerLaunch, vrLayerRegistered );
     LapImport lapImport;
 
     panel_start();
@@ -665,7 +659,7 @@ int main()
             else if( cmd.type == PanelCommand::VrLayer )  // changes the registry, not settings
             {
                 if( !vrLayer.run( cmd.on ) )
-                    printf( "Ignored a VR layer command: a script is still running\n" );
+                    printf( "Ignored a VR layer command: the last one is still running\n" );
             }
             else if( cmd.type == PanelCommand::InstallUpdate )  // changes no setting
             {

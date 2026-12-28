@@ -1833,86 +1833,122 @@ static void test_vr_layer_entry()
     CHECK( !vrLayerEntryCounts( { L"", REG_DWORD, 0 }, any ) );
 }
 
-// Runs scripts of its own: the real ones ask for administrator rights
+// Stands in for the process that asks for administrator rights: an event that is set when it ends
 static void test_vr_layer_setup()
 {
-    wchar_t temp[MAX_PATH];
-    GetTempPathW( MAX_PATH, temp );
-    const std::wstring dir = std::wstring( temp ) + L"slide guide t\u00e4st " + std::to_wstring( GetCurrentProcessId() );
-    CreateDirectoryW( dir.c_str(), NULL );
-    const std::wstring install = dir + L"\\install-vr-layer.ps1", uninstall = dir + L"\\uninstall-vr-layer.ps1";
-    std::ofstream( install ) << "Start-Sleep -Milliseconds 300\nSet-Content (Join-Path $PSScriptRoot 'installed.txt') x\nexit 1\n";
-    std::ofstream( uninstall ) << "Set-Content (Join-Path $PSScriptRoot 'removed.txt') x\n";
-    const auto took = [&]( const wchar_t* marker ) { return DeleteFileW( (dir + L"\\" + marker).c_str() ) != 0; };
-
-    bool registered = false;
+    HANDLE process = NULL;
+    int installs = 0, removes = 0;
+    bool registered = false, canStart = true;
+    const auto launch = [&]( bool install ) -> HANDLE
     {
-        VrLayerSetup s( dir, [&]() { return registered; } );
+        if( !canStart )
+            return NULL;
+        ++(install ? installs : removes);
+        process = CreateEventW( NULL, TRUE, FALSE, NULL );
+        return process;
+    };
+    {
+        VrLayerSetup s( launch, [&]() { return registered; } );
         const auto is = [&]( const char* status ) { return strcmp( s.status(), status ) == 0; };
-        const auto finish = [&]( bool simRunning )
-        {
-            for( int i = 0; i < 300; ++i )
-            {
-                s.tick( simRunning );
-                if( !is( "running" ) )
-                    return true;
-                Sleep( 100 );
-            }
-            return false;
-        };
+        const auto finish = [&]( bool simRunning ) { SetEvent( process ); s.tick( simRunning ); };
         s.tick( false );
         CHECK( !s.installed() && is( "idle" ) );
 
         // Declined: nothing changes
         CHECK( s.run( true ) );
+        s.tick( false );
         CHECK( is( "running" ) );
         CHECK( !s.run( true ) && !s.run( false ) );
-        CHECK( finish( false ) && took( L"installed.txt" ) && !took( L"removed.txt" ) );
+        finish( false );
+        CHECK( installs == 1 && removes == 0 );
         CHECK( !s.installed() && is( "unchanged" ) );
 
-        // Only read when the script has ended
+        // Only read when the process has ended
         CHECK( s.run( true ) );
         registered = true;
+        s.tick( false );
         CHECK( !s.installed() && is( "running" ) );
-        CHECK( finish( false ) && took( L"installed.txt" ) );
-        CHECK( s.installed() && is( "idle" ) );
+        finish( false );
+        CHECK( installs == 2 && s.installed() && is( "idle" ) );
 
         // While iRacing runs
         s.tick( true );
         CHECK( is( "idle" ) );
         CHECK( s.run( false ) );
         registered = false;
-        CHECK( finish( true ) && took( L"removed.txt" ) && !took( L"installed.txt" ) );
+        finish( true );
+        CHECK( installs == 2 && removes == 1 );
         CHECK( !s.installed() && is( "restart" ) );
         s.tick( true );
         CHECK( is( "restart" ) );
         CHECK( s.run( true ) );
         registered = true;
-        CHECK( finish( true ) );
+        finish( true );
         CHECK( s.installed() && is( "idle" ) );  // as iRacing was started
         CHECK( s.run( false ) );
         registered = false;
-        CHECK( finish( true ) && is( "restart" ) );
+        finish( true );
+        CHECK( is( "restart" ) );
         s.tick( false );
         CHECK( !s.installed() && is( "idle" ) );
         s.tick( true );
         CHECK( is( "idle" ) );
 
-        DeleteFileW( install.c_str() );
+        canStart = false;
         CHECK( s.run( true ) );
-        CHECK( finish( false ) && is( "unchanged" ) );
+        s.tick( false );
+        CHECK( is( "unchanged" ) );
     }
 
     // iRacing was already running when the app started
     registered = true;
-    VrLayerSetup late( dir, [&]() { return registered; } );
+    VrLayerSetup late( launch, [&]() { return registered; } );
     late.tick( true );
     CHECK( late.installed() && strcmp( late.status(), "idle" ) == 0 );
+}
 
-    took( L"installed.txt" );
-    took( L"removed.txt" );
-    DeleteFileW( uninstall.c_str() );
-    CHECK( RemoveDirectoryW( dir.c_str() ) );
+// On a key of its own instead of HKLM and HKCU
+static void test_vr_layer_write()
+{
+    const std::wstring base = L"Software\\SlideGuideOverlaysTest" + std::to_wstring( GetCurrentProcessId() );
+    const wchar_t* layers = L"SOFTWARE\\Khronos\\OpenXR\\1\\ApiLayers\\Implicit";
+    const std::wstring ours = L"C:\\Program Files\\Slide Guide Overlays\\XR_APILAYER_slideguide_overlay.json";
+    const std::wstring old = L"D:\\old\\xr_apilayer_SLIDEGUIDE_overlay.json", other = L"C:\\Other\\XR_APILAYER_other.json";
+    HKEY machine = NULL, user = NULL;
+    CHECK( RegCreateKeyW( HKEY_CURRENT_USER, (base + L"\\machine").c_str(), &machine ) == ERROR_SUCCESS );
+    CHECK( RegCreateKeyW( HKEY_CURRENT_USER, (base + L"\\user").c_str(), &user ) == ERROR_SUCCESS );
+    const auto put = [&]( HKEY root, const std::wstring& name, DWORD v )
+    {
+        return RegSetKeyValueW( root, layers, name.c_str(), REG_DWORD, &v, sizeof(v) ) == ERROR_SUCCESS;
+    };
+    const auto get = [&]( HKEY root, const std::wstring& name ) -> int  // -1: not there
+    {
+        DWORD v = 0, size = sizeof(v);
+        return RegGetValueW( root, layers, name.c_str(), RRF_RT_REG_DWORD, NULL, &v, &size ) == ERROR_SUCCESS ? (int)v : -1;
+    };
+
+    // Removing without the keys is fine, and doesn't create them
+    HKEY k;
+    CHECK( vrLayerWrite( machine, user, ours, false ) );
+    CHECK( RegOpenKeyW( machine, layers, &k ) == ERROR_FILE_NOT_FOUND );
+
+    CHECK( vrLayerWrite( machine, user, ours, true ) );
+    CHECK( get( machine, ours ) == 0 && get( user, ours ) == -1 );
+
+    // Replaces copies in other folders and enables ours again, but leaves other layers alone
+    CHECK( put( machine, ours, 1 ) && put( machine, old, 0 ) && put( machine, other, 0 ) );
+    CHECK( vrLayerWrite( machine, user, ours, true ) );
+    CHECK( get( machine, ours ) == 0 && get( machine, old ) == -1 && get( machine, other ) == 0 );
+
+    // Removes every copy, for the machine and the user
+    CHECK( put( machine, old, 0 ) && put( user, ours, 0 ) && put( user, old, 1 ) && put( user, other, 1 ) );
+    CHECK( vrLayerWrite( machine, user, ours, false ) );
+    CHECK( get( machine, ours ) == -1 && get( machine, old ) == -1 && get( machine, other ) == 0 );
+    CHECK( get( user, ours ) == -1 && get( user, old ) == -1 && get( user, other ) == 1 );
+
+    RegCloseKey( machine );
+    RegCloseKey( user );
+    CHECK( RegDeleteTreeW( HKEY_CURRENT_USER, base.c_str() ) == ERROR_SUCCESS );
 }
 
 // ---- Layout ----
@@ -3075,6 +3111,7 @@ int wmain( int argc, wchar_t** argv )
     test_config_lists();
     test_vr_layer_entry();
     test_vr_layer_setup();
+    test_vr_layer_write();
 
     test_panel_state_limits();
     test_driver_entries();
