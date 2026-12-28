@@ -5,7 +5,7 @@ A small overlay for iRacing that shows front and rear axle slip angles, for
 understeer/oversteer analysis, on your monitor and (through OpenXR) in VR. It
 can show other graphs, your teammates and a reference lap too.
 
-Start it from the Start menu (or the desktop shortcut, if you chose one). The Slide Guide window
+Start it from the Start menu or the desktop shortcut. The Slide Guide window
 opens. Your slip angle shows up while you're driving. To place it, click "Move &
 resize" there, drag the panel to where you want it and click "Done moving".
 
@@ -22,6 +22,7 @@ THE WINDOW
   - Scroll speed: how fast the graphs move. Drag the slider, or type a number
     from 0.1 to 8.
   - Your name for teammates: leave it empty to use your iRacing name.
+  - Team key: see TEAM KEY below.
   Closing the window only hides it; the overlays keep running. Click the Slide
   Guide icon near the clock to open it again. To quit, use "Exit Slide Guide"
   in the window, or right-click the icon and choose Exit.
@@ -90,12 +91,10 @@ REFERENCE LAP
     an up-to-date version of this app.
 
 TEAM KEY
-  The installer asks for the team key once. With it you and your teammates see
-  each other's data. Installing a newer version doesn't ask again and keeps it.
-  - If you chose Skip, run the installer again to enter it.
-  - To replace the key: exit Slide Guide, open config.json (see FILES), remove
-    everything between the quotes after "team_key":, save, and run the installer
-    again.
+  With the team key you and your teammates see each other's data. Copy it and
+  paste it next to "Team key" on the "Settings" tab of the Slide Guide window. It
+  is saved at once, and the window doesn't show it again. You do this only once:
+  new versions keep it. To replace it, paste another one.
 
 HOTKEYS
   ctrl-shift-m       Move & resize mode (drag a stack; drag its bottom-right
@@ -110,15 +109,14 @@ HOTKEYS
   ctrl-shift-w       Exit
 
 VR
-  The installer registers an OpenXR API layer, so your panels appear inside
+  The first install registers an OpenXR API layer, so your panels appear inside
   iRacing when it runs in OpenXR mode (works with SteamVR, Oculus/Meta, WMR and
   other OpenXR runtimes). Every stack has its own place there; see HOTKEYS for
   how to move them. Start Slide Guide Overlays before or after iRacing.
   To turn VR off, use "Show in VR headset" in the window.
   "VR support" in the window shows whether the layer is registered. Remove
   unregisters it and Install registers it again; both ask for administrator
-  rights. Restart iRacing afterwards. Running the installer also registers it
-  again; the Update button leaves it as it is.
+  rights. Restart iRacing afterwards. New versions leave it as it is.
   Troubleshooting log: %TEMP%\slide-guide-xr-layer.log
 
 FILES
@@ -130,4 +128,5 @@ FILES
 UNINSTALL
   Settings > Apps > Installed apps > Slide Guide Overlays > Uninstall.
   Close iRacing and exit Slide Guide (right-click its icon near the clock)
-  first. You're asked whether to delete your settings and saved laps too.
+  first. Your settings and laps stay. To delete those too, delete the folders
+  %APPDATA%\SlideGuideOverlays and %LOCALAPPDATA%\SlideGuideOverlays.

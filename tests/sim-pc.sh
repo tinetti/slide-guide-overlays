@@ -50,7 +50,7 @@ git ls-files -coz --exclude-standard | while IFS= read -r -d '' f; do
 done > "$tmp/files"
 COPYFILE_DISABLE=1 tar --null -T "$tmp/files" -czf "$tmp/slide-guide-ci.tgz"
 cp tests/sim-pc.ps1 "$tmp/slide-guide-ci.ps1"
-package=x64/SlideGuideOverlaysSetup.exe
+package=x64/SlideGuideOverlays.msi
 if [ "$cmd" = package ]; then rm -f "$package"; fi  # so that a failure leaves no older one
 
 scp -q "${opts[@]}" "$tmp/slide-guide-ci.tgz" "$tmp/slide-guide-ci.ps1" "$host:"
