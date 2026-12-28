@@ -2,7 +2,7 @@
   "projectName": "Panel Layers",
   "slug": "panel-layers",
   "date": "2026-12-28",
-  "status": "Draft",
+  "status": "Approved",
   "gates": {
     "dimensions": [
       {
@@ -347,5 +347,7 @@
         "notes": "Add, move and remove metrics and set teammates in the panel's menu, its smoke steps, and the four documents."
       }
     ]
-  }
+  },
+  "approvalMode": "express",
+  "branch": "feat/metrics-palette"
 }
