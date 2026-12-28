@@ -139,36 +139,67 @@ protected:
         return e;
     }
 
-    // A teammate who isn't set yet can't be sent
-    static MenuEntry choice( const std::string& label, int panelId, const PanelShow& show, bool checked )
+    // "Me", "Reference", "Teammate 1 (Austin)" or "Teammate 2", as in the window
+    static std::string driverLabel( const Layout& layout, const std::string& who )
     {
-        MenuEntry e = entry( label, show.who == "mate" && show.name.empty() ? "" : setPanelJson( panelId, show ) );
-        e.checked = checked;
-        e.radio = true;
-        return e;
+        const int slot = mateSlot( who );
+        if( slot < 0 )
+            return who == "me" ? "Me" : "Reference";
+        return "Teammate " + std::to_string( slot + 1 ) + ( layout.mates[slot].empty() ? "" : " (" + layout.mates[slot] + ")" );
     }
 
-    // These two change the first foreground metric
-    static MenuEntry driverMenu( const Layout& layout, const Panel& panel, const std::string& myName )
+    // Without a command if it isn't possible, which trying it on a copy tells. In the foreground a clash counts too: that
+    // the metric goes to the background instead would be a surprise in a menu.
+    static MenuEntry dropEntry( const std::string& label, Layout layout, const Metric& m, int from, const std::string& at, int panelId )
     {
-        const PanelShow show = panelShow( layout, panel );
-        const std::vector<std::string> names = team_names();
-        MenuEntry menu = entry( "Driver", "" );
-        for( const DriverEntry& d : driverEntries( peopleEntries( names, layout, myName ), myName ) )
-            menu.children.push_back( choice( d.label, panel.id, { show.graph, d.who, d.name }, d.who == show.who && d.name == show.name ) );
-        if( !team_isSetUp() )
-            menu.children.push_back( entry( "Team sharing isn't set up on this PC", "" ) );
-        else if( !heardFromMate( names, myName ) )
-            menu.children.push_back( entry( "No teammates heard from yet", "" ) );
+        const DropAt dropAt = at == "front" ? DropAt::Front : at == "back" ? DropAt::Back : DropAt::Remove;
+        const DropResult r = dropMetric( layout, m, from, dropAt, panelId, 0, 0 );
+        return entry( label, r == DropResult::Done || r == DropResult::Promoted ? dropMetricJson( m, from, at, panelId ) : "" );
+    }
+
+    // One of the panel's own metrics
+    static MenuEntry metricMenu( const Layout& layout, const Metric& m, bool back, int panelId )
+    {
+        MenuEntry menu = entry( metricName( m, layout.mates ) + ( back ? ", background" : "" ), "" );
+        menu.children.push_back( dropEntry( back ? "Move to foreground" : "Move to background", layout, m, panelId, back ? "front" : "back", panelId ) );
+        menu.children.push_back( dropEntry( "Remove", layout, m, panelId, "remove", panelId ) );
         return menu;
     }
 
-    static MenuEntry graphMenu( const Layout& layout, const Panel& panel )
+    // Every graph for every driver
+    static MenuEntry addMenu( const std::string& label, const Layout& layout, const std::string& at, int panelId )
     {
-        const PanelShow show = panelShow( layout, panel );
-        MenuEntry menu = entry( "Graph", "" );
-        for( const Graph& g : GRAPHS )
-            menu.children.push_back( choice( g.label, panel.id, { g.id, show.who, show.name }, show.graph == g.id ) );
+        MenuEntry menu = entry( label, "" );
+        for( const char* who : { "me", "reference", "mate1", "mate2" } )
+        {
+            MenuEntry driver = entry( driverLabel( layout, who ), "" );
+            for( const Graph& g : GRAPHS )
+                driver.children.push_back( dropEntry( g.label, layout, { g.id, who }, 0, at, panelId ) );
+            menu.children.push_back( driver );
+        }
+        return menu;
+    }
+
+    // Who a teammate is, in all panels
+    static MenuEntry mateMenu( const Layout& layout, int slot )
+    {
+        const std::vector<std::string> names = team_names();
+        MenuEntry menu = entry( driverLabel( layout, slot == 0 ? "mate1" : "mate2" ), "" );
+        const auto add = [&]( const std::string& label, const std::string& name )
+        {
+            Layout copy = layout;
+            MenuEntry e = entry( label, setMate( copy, slot, name ) ? setMateJson( slot, name ) : "" );  // not who the other one is
+            e.checked = name == layout.mates[slot];
+            e.radio = true;
+            menu.children.push_back( e );
+        };
+        add( "Nobody yet", "" );
+        for( const PersonEntry& p : peopleEntries( names, layout, team_myName() ) )
+            add( p.label, p.name );
+        if( !team_isSetUp() )
+            menu.children.push_back( entry( "Team sharing isn't set up on this PC", "" ) );
+        else if( !heardFromMate( names, team_myName() ) )
+            menu.children.push_back( entry( "No teammates heard from yet", "" ) );
         return menu;
     }
 
@@ -184,7 +215,16 @@ protected:
         const bool last = stack->panels.back().id == panelId;
         const bool only = layout.stacks.size() == 1 && first && last;
 
-        std::vector<MenuEntry> menu = { driverMenu( layout, *panel, team_myName() ), graphMenu( layout, *panel ) };
+        std::vector<MenuEntry> menu;
+        for( const Metric& m : panel->front )
+            menu.push_back( metricMenu( layout, m, false, panelId ) );
+        for( const Metric& m : panel->back )
+            menu.push_back( metricMenu( layout, m, true, panelId ) );
+        menu.push_back( addMenu( "Add to foreground", layout, "front", panelId ) );
+        menu.push_back( addMenu( "Add to background", layout, "back", panelId ) );
+        menu.push_back( mateMenu( layout, 0 ) );
+        menu.back().separatorBefore = true;
+        menu.push_back( mateMenu( layout, 1 ) );
         menu.push_back( entry( "Add above", canAdd ? addPanelJson( "above", panelId ) : "" ) );
         menu.back().separatorBefore = true;
         menu.push_back( entry( "Add below", canAdd ? addPanelJson( "below", panelId ) : "" ) );

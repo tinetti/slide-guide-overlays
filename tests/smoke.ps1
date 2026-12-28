@@ -1109,27 +1109,39 @@ function Open-Menu($p, [string]$rect, [int]$row) {
     return (Get-Menus $p)[0]
 }
 
-# Clicks one label after the other, each in the submenu that the one before opened. $script:items has the last one's lines.
-function Select-Path($p, $menu, [string[]]$path) {
-    $open = @()
+# Clicks a line of an open menu. $script:items has its lines. A disabled one is not found, because of the - after its text.
+function Select-Item($menu, [string]$label) {
+    $script:items = [Win]::MenuItems($menu)
+    $i = [Array]::IndexOf(@($script:items | ForEach-Object { $_.TrimEnd('*') }), $label)
+    Assert ($i -ge 0) "the menu has '$label' ($($script:items -join '|'))"
+    [Win]::ClickMenuItem($menu, $i)
+}
+
+# Opens one submenu after the other, each from the one before. Returns the last one.
+function Open-Submenu($p, $menu, [string[]]$path) {
     foreach ($label in $path) {
-        $script:items = [Win]::MenuItems($menu)
-        $i = [Array]::IndexOf(@($script:items | ForEach-Object { $_.TrimEnd('*') }), $label)
-        Assert ($i -ge 0) "the menu has '$label' ($($script:items -join '|'))"
-        [Win]::ClickMenuItem($menu, $i)
-        $open += $menu
-        if ($open.Count -eq $path.Count) { break }
+        $open = Get-Menus $p
+        Select-Item $menu $label
         Wait-Until { (Get-Menus $p).Count -eq $open.Count + 1 } 3 'its submenu opens'
         $menu = Get-Menus $p | Where-Object { $open -notcontains $_ }
     }
-    Wait-Until { (Get-Menus $p).Count -eq 0 } 3 "$label closes the menu"
+    return $menu
 }
 
-# The menu's lines, without choosing one
-function Get-MenuText($p, [string]$rect, [int]$row) {
-    $text = [Win]::MenuItems((Open-Menu $p $rect $row)) -join '|'
-    [Win]::Escape()
-    Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'Esc closes the menu'
+# Chooses the last label of the path, in the submenus of the others. $script:items has its menu's lines.
+function Select-Path($p, $menu, [string[]]$path) {
+    if ($path.Count -gt 1) { $menu = Open-Submenu $p $menu $path[0..($path.Count - 2)] }
+    Select-Item $menu $path[-1]
+    Wait-Until { (Get-Menus $p).Count -eq 0 } 3 "$($path[-1]) closes the menu"
+}
+
+# The lines of a panel's menu, or of a submenu of it, without choosing one
+function Get-MenuText($p, [string]$rect, [int]$row, [string[]]$path = @()) {
+    $text = [Win]::MenuItems((Open-Submenu $p (Open-Menu $p $rect $row) $path)) -join '|'
+    for ($n = $path.Count; $n -ge 0; $n--) {
+        [Win]::Escape()
+        Wait-Until { (Get-Menus $p).Count -eq $n } 3 'Esc closes the menu'
+    }
     return $text
 }
 
@@ -2183,7 +2195,7 @@ function Test-LineUp {
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
-# Every action in the panels' menus, with the real mouse. Stack 1 has three panels, stack 2 one.
+# Every action in the panels' menus, with the real mouse, and what isn't possible there. Stack 1 has three panels, stack 2 one.
 function Test-Menu {
     $relay = New-Object FakeRelay
     $sim = $null; $iracing = $null; $other = $null
@@ -2212,7 +2224,8 @@ function Test-Menu {
         # The middle panel's menu, and that nothing waits for it
         $menu = Open-Menu $p $three 1
         $items = [Win]::MenuItems($menu) -join '|'
-        Assert ($items -ceq 'Driver|Graph|-|Add above|Add below|Move up|Move down|New panel somewhere else|-|Reference lap|-|Remove') "a teammate's panel has every action ($items)"
+        $adds = 'Add to foreground|Add to background|-'
+        Assert ($items -ceq "Slip Angle (Bert)|$adds|Teammate 1 (Bert)|Teammate 2|-|Add above|Add below|Move up|Move down|New panel somewhere else|-|Reference lap|-|Remove") "a teammate's panel has every action ($items)"
         Assert ([Win]::GetForegroundWindow() -ne (Get-Panel $p)) 'the Slide Guide window stays behind the game'
         $before = $relay.Received
         $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -2224,39 +2237,86 @@ function Test-Menu {
         Assert ($n -ge 40) "packets kept coming while it was open ($n)"
         Assert ($moving -eq '1') "and the teammate's row kept moving ($moving)"
 
-        Select-Path $p $menu 'Driver', $oddItem
-        Assert (($script:items -join '|') -ceq "Me|Bert*|$oddItem|My relayed data|Reference lap") "everyone is listed, with the current driver marked ($($script:items -join '|'))"
-        Wait-Layout 'slip me|slip mate2|g reference/speed me' 'another driver keeps the graph'
-        Assert ((Get-Mates) -ceq "Bert|$odd") "and is the second teammate ($(Get-Mates))"
+        # Who the teammates are
+        Select-Path $p $menu 'Teammate 2', $oddItem
+        Assert (($script:items -join '|') -ceq "Nobody yet*|Bert-|$oddItem|Smoke Driver (relay)") "everyone is listed, but Bert is the other one ($($script:items -join '|'))"
+        Wait-Until { (Get-Mates) -ceq "Bert|$odd" } 3 'the second teammate is set'
         Wait-Until { [Win]::GetForegroundWindow() -eq $iracing.Hwnd } 2 'iRacing gets the focus back'
-        Select-Path $p (Open-Menu $p $three 1) 'Graph', 'Brake'
-        Assert (($script:items -join '|') -ceq $graphs.Replace('Slip Angle', 'Slip Angle*')) "the current graph was marked ($($script:items -join '|'))"
-        Wait-Layout 'slip me|brake mate2|g reference/speed me' 'another graph keeps the driver'
-        Select-Path $p (Open-Menu $p $three 1) 'Driver', 'My relayed data'
-        Wait-Layout 'slip me|brake mate1|g reference/speed me' 'my relayed data can be shown'
-        Assert ((Get-Mates) -ceq "Smoke Driver|$odd") "in the first teammate's place, because there are two ($(Get-Mates))"
+
+        # The metrics of the middle panel, up to 3 in the foreground and 2 in the background
+        function Wait-Middle([string]$want, [string]$text) { Wait-Layout "slip me|$want|g reference/speed me" $text }
+        function Assert-Middle([string[]]$path, [string]$want, [string]$text) {
+            $items = Get-MenuText $p $three 1 $path
+            Assert ($items -ceq $want) "$text ($items)"
+        }
+        $none = ($graphs -split '\|' | ForEach-Object { "$_-" }) -join '|'
+        Assert-Middle 'Slip Angle (Bert)' 'Move to background-|Remove' 'the only metric has to stay in the foreground'
+        Assert-Middle 'Add to foreground' "Me|Reference|Teammate 1 (Bert)|Teammate 2 ($oddItem)" 'a metric can be for four drivers'
+        Assert-Middle ('Add to background', 'Teammate 1 (Bert)') $graphs.Replace('Slip Angle', 'Slip Angle-') 'nor can it be added to the background'
+        Select-Path $p (Open-Menu $p $three 1) 'Add to foreground', "Teammate 2 ($oddItem)", 'Brake'
+        Assert (($script:items -join '|') -ceq $graphs.Replace('Slip Angle', 'Slip Angle-')) "a graph that is in the foreground can't be added there for another driver ($($script:items -join '|'))"
+        Wait-Middle 'slip mate1 + brake mate2' 'a second metric in the foreground'
+        Assert-Middle ('Add to foreground', 'Me') $graphs.Replace('Slip Angle', 'Slip Angle-').Replace('Inputs', 'Inputs-').Replace('Brake', 'Brake-') 'Inputs has the brake too'
+        Select-Path $p (Open-Menu $p $three 1) 'Add to background', 'Me', 'Speed'
+        Assert (($script:items -join '|') -ceq $graphs) "any graph can go to the background ($($script:items -join '|'))"
+        Wait-Middle 'slip mate1 + brake mate2 / speed me' 'a metric in the background'
+        Select-Path $p (Open-Menu $p $three 1) 'Add to background', 'Reference', 'Slip Angle'
+        Wait-Middle 'slip mate1 + brake mate2 / speed me + slip reference' 'a second one there'
+        Select-Path $p (Open-Menu $p $three 1) 'Add to foreground', 'Me', 'Throttle'
+        Wait-Middle 'slip mate1 + brake mate2 + throttle me / speed me + slip reference' 'a third metric in the foreground'
+        $items = Get-MenuText $p $three 1
+        Assert ($items -clike "Slip Angle (Bert)|Brake ($oddItem)|Throttle|Speed, background|Slip Angle (Reference), background|$adds|*") "the menu begins with all five ($items)"
+        Assert-Middle ('Add to foreground', 'Teammate 1 (Bert)') $none 'there is no room for a fourth one in the foreground'
+        Assert-Middle ('Add to background', 'Reference') $none 'nor for a third one in the background'
+        Assert-Middle 'Throttle' 'Move to background-|Remove' 'also not for one from the foreground'
+        Assert-Middle 'Speed, background' 'Move to foreground-|Remove' 'or from the background'
+        Select-Path $p (Open-Menu $p $three 1) "Brake ($oddItem)", 'Remove'
+        Wait-Middle 'slip mate1 + throttle me / speed me + slip reference' 'a metric is removed'
+        Assert-Middle 'Slip Angle (Reference), background' 'Move to foreground-|Remove' "one that clashes there can't move to the foreground"
+        Select-Path $p (Open-Menu $p $three 1) 'Speed, background', 'Move to foreground'
+        Wait-Middle 'slip mate1 + throttle me + speed me / slip reference' 'a metric moves to the foreground'
+        Select-Path $p (Open-Menu $p $three 1) 'Slip Angle (Bert)', 'Move to background'
+        Wait-Middle 'throttle me + speed me / slip reference + slip mate1' 'and one to the background'
+        Select-Path $p (Open-Menu $p $three 1) 'Throttle', 'Remove'
+        Wait-Middle 'speed me / slip reference + slip mate1' 'one is left in the foreground'
+        Select-Path $p (Open-Menu $p $three 1) 'Speed', 'Remove'
+        Wait-Middle 'slip reference / slip mate1' 'without it, the first one in the background moves up'
+        Select-Path $p (Open-Menu $p $three 1) 'Slip Angle (Reference)', 'Move to background'
+        Wait-Middle 'slip mate1 / slip reference' 'and they change places'
+
+        # Teammates again: nobody, and the user as the relay sends them back
+        Select-Path $p (Open-Menu $p $three 1) "Teammate 2 ($oddItem)", 'Nobody yet'
+        Assert (($script:items -join '|') -ceq "Nobody yet|Bert-|$oddItem*|Smoke Driver (relay)") "the current one was marked ($($script:items -join '|'))"
+        Wait-Until { (Get-Mates) -ceq 'Bert|' } 3 'the second teammate is nobody again'
+        Select-Path $p (Open-Menu $p $three 1) 'Add to background', 'Teammate 2', 'Brake'
+        Wait-Middle 'slip mate1 / slip reference + brake mate2' 'metrics can be added for them all the same'
+        Select-Path $p (Open-Menu $p $three 1) 'Teammate 1 (Bert)', 'Smoke Driver (relay)'
+        Wait-Until { (Get-Mates) -ceq 'Smoke Driver|' } 3 'my relayed data can be the first teammate'
+        $items = Get-MenuText $p $three 1
+        Assert ($items -clike "Slip Angle (Smoke Driver)|Slip Angle (Reference), background|Brake (Teammate 2), background|$adds|Teammate 1 (Smoke Driver)|Teammate 2|-|*") "the menu has the names of the titles ($items)"
+        Log 'suite menu-metrics: ok'
 
         # The ends of a stack, up to five panels
         $items = Get-MenuText $p $three 0
-        Assert ($items -ceq 'Driver|Graph|-|Add above|Add below|Move up-|Move down|New panel somewhere else|-|Reference lap|-|Remove') "the first panel can't move up ($items)"
+        Assert ($items -clike '*|Teammate 2|-|Add above|Add below|Move up-|Move down|New panel somewhere else|-|Reference lap|-|Remove') "the first panel can't move up ($items)"
         $items = Get-MenuText $p $three 2
-        Assert ($items -ceq 'Driver|Graph|-|Add above|Add below|Move up|Move down-|New panel somewhere else|-|Reference lap|-|Remove') "nor the last one down ($items)"
+        Assert ($items -clike '*|Teammate 2|-|Add above|Add below|Move up|Move down-|New panel somewhere else|-|Reference lap|-|Remove') "nor the last one down ($items)"
         Select-Path $p (Open-Menu $p $three 2) 'Add below'
-        Wait-Layout 'slip me|brake mate1|g reference|slip me/speed me' 'Add below adds a panel below'
+        Wait-Layout 'slip me|slip mate1 / slip reference + brake mate2|g reference|slip me/speed me' 'Add below adds a panel below'
         Wait-Rects $p '600 200 200 480', $two 'without moving the others'
         Select-Path $p (Open-Menu $p '600 200 200 480' 0) 'Add above'
-        Wait-Layout 'slip me|slip me|brake mate1|g reference|slip me/speed me' 'Add above adds one above'
+        Wait-Layout 'slip me|slip me|slip mate1 / slip reference + brake mate2|g reference|slip me/speed me' 'Add above adds one above'
         Wait-Rects $p $five, $two 'without moving the others either'
         $items = Get-MenuText $p $five 2
         Assert ($items -clike '*|Add above-|Add below-|Move up|Move down|New panel somewhere else|*') "a stack of five is full ($items)"
         Select-Path $p (Open-Menu $p $five 2) 'Move up'
-        Wait-Layout 'slip me|brake mate1|slip me|g reference|slip me/speed me' 'Move up'
+        Wait-Layout 'slip me|slip mate1 / slip reference + brake mate2|slip me|g reference|slip me/speed me' 'Move up'
         Select-Path $p (Open-Menu $p $five 3) 'Move down'
-        Wait-Layout 'slip me|brake mate1|slip me|slip me|g reference/speed me' 'Move down'
+        Wait-Layout 'slip me|slip mate1 / slip reference + brake mate2|slip me|slip me|g reference/speed me' 'Move down'
         Select-Path $p (Open-Menu $p $five 4) 'Remove'
         Wait-Rects $p '600 80 200 480', $two 'Remove leaves the others where they are'
-        Select-Path $p (Open-Menu $p '600 80 200 480' 0) 'Remove'
-        Wait-Layout 'brake mate1|slip me|slip me/speed me' 'both are saved'
+        Select-Path $p (Open-Menu $p '600 80 200 480' 0) 'Slip Angle', 'Remove'
+        Wait-Layout 'slip mate1 / slip reference + brake mate2|slip me|slip me/speed me' 'removing the only metric of a panel removes the panel too'
         Wait-Rects $p $three, $two 'the stack is back where it began'
 
         # What closes a menu, and what doesn't open one
@@ -2289,8 +2349,8 @@ function Test-Menu {
         Write-Config ($c | ConvertTo-Json -Depth 32)
         Load-Settings
         Wait-Until { (Get-Value 'speed') -eq '7' } 3 'the settings are loaded while a menu is open'
-        Select-Path $p $menu 'Graph', 'Throttle'
-        Wait-Layout 'throttle mate1|slip me|slip me/speed me' 'a menu stays on top when the settings are loaded again'
+        Select-Path $p $menu 'Add to foreground', 'Me', 'Throttle'
+        Wait-Layout 'slip mate1 + throttle me / slip reference + brake mate2|slip me|slip me/speed me' 'a menu stays on top when the settings are loaded again'
 
         # The panel goes away while its menu is open
         $menu = Open-Menu $p $three 0  # panel 12: the new layout keeps 11
@@ -2325,21 +2385,30 @@ function Test-Menu {
         # Without the Slide Guide window
         [void][Win]::PostMessage((Get-Panel $p), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)  # WM_CLOSE
         Wait-Until { -not (Test-PanelVisible $p) } 3 'the window is closed'
-        Select-Path $p (Open-Menu $p '900 340 200 360' 2) 'Graph', 'Yaw Rate'
-        Wait-Layout 'slip me/speed me/slip me|slip me|yaw me' 'the menu works without it'
+        Select-Path $p (Open-Menu $p '900 340 200 360' 2) 'Add to background', 'Reference', 'Yaw Rate'
+        Wait-Layout 'slip me/speed me/slip me|slip me|slip me / yaw reference' 'the menu works without it'
         [void](Open-Menu $p $two 0)
         [Win]::PostHotkey((Get-Overlay $p $two), 4)  # Hotkey::Exit
         Assert ($p.WaitForExit(8000)) 'the exit hotkey works while the menu is open'
         Assert ($p.ExitCode -eq 0) 'the exit code is 0'
 
         $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = Join-Path $RunDir 'no-runtime'
-        Set-Layout (New-Stack 1 '600 200 200 120' 'slip me')
+        $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
+        $c.General.team_key = ''
+        Write-Config ($c | ConvertTo-Json -Depth 32)
+        Set-Layout (New-Stack 1 '600 200 200 120' 'slip me') 'Bert'
         $p = Start-App
         Wait-Until { [Win]::Find($p.Id, '#32770').Count -gt 0 } 10 'a missing runtime shows a message'
         Close-RuntimeMessage $p
         Wait-Rects $p '600 200 200 120' 'the overlay shows without the runtime'
-        Select-Path $p (Open-Menu $p '600 200 200 120' 0) 'Graph', 'Speed'
-        Wait-Layout 'speed me' 'the menu works without the runtime'
+        $items = Get-MenuText $p '600 200 200 120' 0 'Slip Angle'
+        Assert ($items -ceq 'Move to background-|Remove-') "the only metric of all can't be removed ($items)"
+        $items = Get-MenuText $p '600 200 200 120' 0 'Teammate 1 (Bert)'
+        Assert ($items -clike "Nobody yet|Bert[*]*|Team sharing isn't set up on this PC-") "without a team key the menu says so ($items)"
+        Select-Path $p (Open-Menu $p '600 200 200 120' 0) 'Add to foreground', 'Me', 'Speed'
+        Wait-Layout 'slip me + speed me' 'the menu works without the runtime'
+        Select-Path $p (Open-Menu $p '600 200 200 120' 0) 'Slip Angle', 'Remove'
+        Wait-Layout 'speed me' 'also to remove a metric'
         Select-Path $p (Open-Menu $p '600 200 200 120' 0) 'Add below'
         Wait-Layout 'speed me|slip me' 'also to add a panel'
         Wait-Rects $p '600 200 200 240' 'which shows'
@@ -2486,7 +2555,7 @@ function Test-Choices {
         Send-Ignored "{ cmd: 'removePanel', panel: 12 }" 'a panel that is gone'
         Send-Ignored "{ cmd: 'movePanel', panel: 13, up: true }" 'moving the first panel up'
         Send-Ignored "{ cmd: 'lineUp', panel: 11, on: false }" 'the Lined up box of an older window'
-        Send-Ignored "{ cmd: 'setPanel', panel: 11, graph: 'fuel', who: 'me' }" 'an invalid graph'
+        Send-Ignored "{ cmd: 'setPanel', panel: 11, graph: 'brake', who: 'me' }" 'the lists of an older window'
         Send-Ignored "{ cmd: 'place', place: 'above1', graph: 'slip', who: 'me' }" 'the command of an older window'
 
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me', 'g mate2', 'brake left'), (New-Stack 2 '900 300 200 120' 'brake mate1') 'Bert', 'Never Heard'

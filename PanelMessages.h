@@ -13,22 +13,17 @@
 static constexpr float PANEL_MIN_SCROLL_SPEED = 0.1f;
 static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
-// A panel's first foreground metric in the form of the driver and graph lists in its menu.
-// who: "me", "reference" or "mate". name: only for "mate", empty for a slot that isn't set.
-struct PanelShow { std::string graph, who, name; };
-
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ScrollSpeed, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ScrollSpeed, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Monitors, Vr. VrLayer: install, else remove. MovePanel: up, else down
     float       speed = 0;  // ScrollSpeed: within the limits above
     std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. SetMate: the teammate, empty = nobody. TeamKey: 64 hex characters, never print it
     std::string from;       // UseLap: "best", "mine" or "teammate"
-    PanelShow   show;       // SetPanel
     Metric      metric;     // DropMetric
     DropAt      dropAt = DropAt::Front; // DropMetric
-    int         panel = 0;  // SetPanel, MovePanel, PlacePanel, RemovePanel, AddPanel next to one, DropMetric unless `at` is "new" or "remove": Panel::id. Whether it exists isn't checked
+    int         panel = 0;  // MovePanel, PlacePanel, RemovePanel, AddPanel next to one, DropMetric unless `at` is "new" or "remove": Panel::id. Whether it exists isn't checked
     int         source = 0; // DropMetric: the panel it is dragged out of, 0 = a new metric
     int         next = 0;   // PlacePanel, unless `at` is "new": the Panel::id it goes above or below
     std::string at;         // AddPanel: "new" (a new stack), or "above" or "below" `panel`. PlacePanel: the same, but `next`. DropMetric: as sent, "new" is a new stack here too
@@ -40,9 +35,6 @@ struct PanelCommand
 
 // Someone who can be a teammate, and what the user sees. UTF-8.
 struct PersonEntry { std::string name, label; };
-
-// Someone in the driver list of a panel's menu: PanelShow::who and PanelShow::name, and what the user sees. UTF-8.
-struct DriverEntry { std::string who, name, label; };
 
 // The laps of an .ibt or Garage 61 file (LapImport.h)
 struct PanelImport
@@ -106,7 +98,6 @@ struct PanelState
 //   {"cmd":"teamKey","value":"<64 hex characters>"}      spaces and line breaks around it are ignored
 //   {"cmd":"addPanel","at":"new"}       a new stack
 //   {"cmd":"addPanel","at":"above","panel":3}       or "below"; panel: a whole number > 0
-//   {"cmd":"setPanel","panel":3,"graph":"brake","who":"mate","name":"Pauly"}        name: 1 to 128 bytes, ignored for "me" and "reference"
 //   {"cmd":"movePanel","panel":3,"up":true}
 //   {"cmd":"placePanel","panel":3,"at":"above","next":4}      or "below"; next: any other panel, also in another stack
 //   {"cmd":"placePanel","panel":3,"at":"new"}       to a stack of its own
@@ -133,7 +124,6 @@ std::string loggedCommand( const std::string& json );
 
 // The panel commands above. `panel` is ignored for a new stack.
 std::string addPanelJson( const std::string& at, int panel = 0 );
-std::string setPanelJson( int panel, const PanelShow& show );
 std::string movePanelJson( int panel, bool up );
 std::string removePanelJson( int panel );
 std::string dropMetricJson( const Metric& m, int from, const std::string& at, int panel = 0 );  // from: 0 = a new metric
@@ -150,12 +140,3 @@ std::string panelStateJson( const PanelState& s );
 // Everyone who can be a teammate: the names heard from and those in the slots, sorted, then the user as echoed by the
 // relay, if their name is known. Leaves out names that the command would reject.
 std::vector<PersonEntry> peopleEntries( const std::vector<std::string>& names, const Layout& l, const std::string& myName );
-
-// For the driver list of a panel's menu: the user, everyone who can be a teammate, then the reference lap
-std::vector<DriverEntry> driverEntries( const std::vector<PersonEntry>& people, const std::string& myName );
-
-// What a panel's first foreground metric shows, and the change that "setPanel" asks for. A teammate gets the slot they have,
-// else an empty one, else the first, also in every other panel. False, without a change, if the panel is gone, has that
-// metric already, or if it clashes with another one in the foreground.
-PanelShow   panelShow( const Layout& l, const Panel& p );
-bool        setPanelShow( Layout& l, int panelId, const PanelShow& show );

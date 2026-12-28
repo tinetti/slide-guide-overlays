@@ -159,9 +159,6 @@ static bool changeLayout( const PanelCommand& cmd )
                              : addPanel( layout, cmd.panel, cmd.at == "above", m );
         break;
     }
-    case PanelCommand::SetPanel:
-        ok = setPanelShow( layout, cmd.panel, cmd.show );
-        break;
     case PanelCommand::MovePanel:
         ok = movePanel( layout, cmd.panel, cmd.on );
         break;
@@ -189,8 +186,8 @@ static bool changeLayout( const PanelCommand& cmd )
 
 static bool isLayoutCommand( const PanelCommand& cmd )
 {
-    return cmd.type == PanelCommand::AddPanel || cmd.type == PanelCommand::SetPanel ||
-           cmd.type == PanelCommand::MovePanel || cmd.type == PanelCommand::PlacePanel || cmd.type == PanelCommand::RemovePanel ||
+    return cmd.type == PanelCommand::AddPanel || cmd.type == PanelCommand::MovePanel ||
+           cmd.type == PanelCommand::PlacePanel || cmd.type == PanelCommand::RemovePanel ||
            cmd.type == PanelCommand::DropMetric || cmd.type == PanelCommand::SetMate;
 }
 

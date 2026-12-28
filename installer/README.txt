@@ -15,6 +15,7 @@ THE WINDOW
   - If a teammate you've heard from since you started the app has an older
     version of it than you, a line under "Panels" says who.
   - Panels: see PANELS below.
+  - You can resize the window. It opens in the same size the next time.
   - Move & resize: drag a stack to move it, drag its bottom-right corner to
     resize it. This works without iRacing too, with moving sample data. Click
     "Done moving" when you're finished.
@@ -45,42 +46,52 @@ NEW VERSIONS
   "General" part of config.json (see FILES).
 
 PANELS
-  A panel shows one graph for one driver: slip angle, inputs, throttle, brake,
-  steering, speed, G-forces, lap delta or yaw rate. Panels directly above each
-  other form a stack, which moves and resizes as one. You can have up to 4
-  stacks of up to 5 panels each. To begin with there is one: your slip angle.
-  - In the window: choose each panel's driver and graph. "Add above" and "Add
-    below" put more in the same stack, and "New panel somewhere else" starts a
-    new stack.
+  A panel shows one or more metrics. A metric is a graph for one driver: "Brake"
+  is your own brake, "Brake (Austin)" is Austin's. The graphs are Slip Angle,
+  Inputs, Throttle, Brake, Steering, Speed, G-Forces, Lap Delta and Yaw Rate.
+  A panel has up to 3 metrics in the foreground and up to 2 in the background,
+  where they are fainter. Panels directly above each other form a stack, which
+  moves and resizes as one. You can have up to 4 stacks of up to 5 panels each.
+  To begin with there is one panel: your slip angle.
+  - In the window: choose whose metrics you want at the top, and drag one onto a
+    panel, onto its top half for the foreground or its bottom half for the
+    background. Drop it on "New panel above", "New panel below" or "New panel
+    somewhere else" for a new panel. Drag a metric to another place to move it,
+    or back to the top to remove it. Drag a panel by its curves to move it.
   - On a panel: click the three lines in its lower left corner. That panel's
-    menu has the same choices, also "Move up", "Move down" and "Remove". What
-    isn't possible is gray. The only panel you have can't be removed; to hide
-    it, use the switch in the window or shift-ctrl-s.
-  - You can choose yourself, everyone heard from since you started the app, the
-    reference lap (see below) and "My relayed data": your own data as the team
-    receives it, to check your connection.
+    menu has the same choices. What isn't possible is gray. The only panel you
+    have can't be removed; to hide it, use "Hide panels" in the window or
+    shift-ctrl-s.
+  - The same graph can't be in the foreground twice, not even for two drivers.
+    Neither can Inputs together with Throttle, Brake or Steering. Dropped there
+    in the window, such a metric goes to the background.
+  - Teammates: there are two, for all panels at once. Choose who they are under
+    "Teammate 1" and "Teammate 2" in the window, or in a panel's menu. You can
+    choose everyone heard from since you started the app, and yourself with
+    "(relay)" after your name: your own data as the team receives it, to check
+    your connection.
   - Steering: left goes up. Lap delta compares with that driver's own best lap,
     and faster goes up.
-  - Lined up: a teammate's panel shows what they did at the spot on track where
-    you are now, the last time they passed it. Switch it off per panel to see
-    what they are doing right now. If a panel can't be lined up, its label says
-    "live" and why: you're on pit road or out of the car, they're on another
-    track, or they need to update this app. "Not here yet" means they haven't
-    been at this spot since you started the app.
+  - A teammate's metrics show what they did at the spot on track where you are
+    now, the last time they passed it. If that isn't possible, the panel's title
+    says "live" and why: you're on pit road or out of the car, they're on
+    another track, or they need to update this app. "Not here yet" means they
+    haven't been at this spot since you started the app.
   - Adding a panel above or below another one doesn't move or resize that panel.
     Near the top of the screen, a panel added above can end up off the screen:
     add below instead, or drag the stack down.
-  - A teammate who isn't driving keeps a flat line and a dimmed label. A
-    teammate on an older version doesn't send everything; the label says so.
+  - A teammate who isn't driving keeps a flat line and a dimmed name. A teammate
+    on an older version doesn't send everything; the title says so.
   - A stack with a teammate in it also shows when you're not in the car, as long
     as iRacing is running.
   - Your panels are saved in config.json (see FILES) under "Layout". Panels from
-    versions before this one aren't carried over: add them again.
+    earlier versions are kept, but only the first two teammates in them: panels
+    for anyone else are removed.
 
 REFERENCE LAP
-  Choose "Reference lap" as the driver of a panel to compare with a whole lap,
-  also when you drive alone. It shows what was done on that lap at the spot on
-  track where you are now.
+  Add metrics from "Reference" to compare with a whole lap, also when you drive
+  alone. They show what was done on that lap at the spot on track where you are
+  now, for example your slip angle in the foreground and that lap's behind it.
   - It is your best lap for this track and car. There is none until you finish a
     complete lap with a time from iRacing while the app runs, without the pits
     or a reset. A faster lap replaces it.

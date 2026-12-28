@@ -391,6 +391,8 @@ static void test_panel_command()
         "{\"cmd\":\"lineUp\",\"place\":\"above1\",\"on\":true}",
         // Of versions with one graph in each panel
         "{\"cmd\":\"lineUp\",\"panel\":3,\"on\":true}",
+        "{\"cmd\":\"setPanel\",\"panel\":3,\"graph\":\"brake\",\"who\":\"me\"}",
+        "{\"cmd\":\"setPanel\",\"panel\":3,\"graph\":\"brake\",\"who\":\"mate\",\"name\":\"Pauly\"}",
         "{\"cmd\":\"useLap\"}",
         "{\"cmd\":\"useLap\",\"from\":\"\"}",
         "{\"cmd\":\"useLap\",\"from\":\"saved\"}",
@@ -555,59 +557,26 @@ static void test_panel_state_limits()
     CHECK( state( { { me }, { me, me, me, me, me }, { me }, { me } } ) == "-1+5-1+1+" );
 }
 
-static void test_driver_entries()
+static void test_people_entries()
 {
-    const auto text = []( const std::vector<DriverEntry>& entries )
+    const auto entries = []( const std::vector<std::string>& names, const Layout& l, const std::string& myName )
     {
         std::string s;
-        for( const DriverEntry& e : entries )
-            s += e.who + ":" + e.name + "=" + e.label + "|";
+        for( const PersonEntry& p : peopleEntries( names, l, myName ) )
+            s += p.name + "=" + p.label + "|";
         return s;
     };
-    const auto entries = [&]( const std::vector<std::string>& names, const Layout& l, const std::string& myName )
-    {
-        return text( driverEntries( peopleEntries( names, l, myName ), myName ) );
-    };
     const Layout none;
-    CHECK( entries( {}, none, "" ) == "me:=Me|reference:=Reference lap|" );
-    CHECK( entries( { "Pauly", "Austin" }, none, "" ) == "me:=Me|mate:Austin=Austin|mate:Pauly=Pauly|reference:=Reference lap|" );
+    CHECK( entries( {}, none, "" ) == "" );
+    CHECK( entries( { "Pauly", "Austin" }, none, "" ) == "Austin=Austin|Pauly=Pauly|" );
     // Heard and in a slot, only in a slot, and the user, who comes last and is in the heard names too
     Layout l;
     CHECK( setMate( l, 0, "Pauly" ) && setMate( l, 1, "Gone" ) );
-    CHECK( entries( { "Pauly", "Austin", "Own" }, l, "Own" ) == "me:=Me|mate:Austin=Austin|mate:Gone=Gone|mate:Pauly=Pauly|mate:Own=My relayed data|reference:=Reference lap|" );
+    CHECK( entries( { "Pauly", "Austin", "Own" }, l, "Own" ) == "Austin=Austin|Gone=Gone|Pauly=Pauly|Own=Own (relay)|" );
     CHECK( setMate( l, 0, "Own" ) );
-    CHECK( entries( {}, l, "Own" ) == "me:=Me|mate:Gone=Gone|mate:Own=My relayed data|reference:=Reference lap|" );
+    CHECK( entries( {}, l, "Own" ) == "Gone=Gone|Own=Own (relay)|" );
     // Names that the command would reject
-    CHECK( entries( { "", std::string( 129, 'x' ), "Pauly" }, none, "" ) == "me:=Me|mate:Pauly=Pauly|reference:=Reference lap|" );
-
-    const std::vector<PersonEntry> people = peopleEntries( { "Pauly", "Own", "Austin" }, l, "Own" );
-    CHECK( people.size() == 4 && people[0].label == "Austin" && people[1].label == "Gone" && people[2].label == "Pauly" );
-    CHECK( people.size() == 4 && people[3].name == "Own" && people[3].label == "Own (relay)" );
-}
-
-// The panel menu's lists change the first metric in front
-static void test_panel_show()
-{
-    Layout l = panelLayout( { { { "slip", "me" }, { "brake", "mate2" } } } );
-    const auto show = [&]( int panel ) { const PanelShow s = panelShow( l, *findPanel( l, panel ) ); return s.graph + ":" + s.who + ":" + s.name; };
-    CHECK( show( 1 ) == "slip:me:" && show( 2 ) == "brake:mate:" );
-    CHECK( setPanelShow( l, 1, { "slip", "reference", "" } ) && show( 1 ) == "slip:reference:" );
-
-    // Slots: an empty one, the one they have, and without room the first
-    CHECK( setPanelShow( l, 1, { "slip", "mate", "Austin" } ) && l.mates[0] == "Austin" && show( 1 ) == "slip:mate:Austin" );
-    CHECK( setPanelShow( l, 2, { "g", "mate", "Austin" } ) && l.mates[1].empty() && show( 2 ) == "g:mate:Austin" );
-    CHECK( setPanelShow( l, 2, { "g", "mate", "Pauly" } ) && l.mates[1] == "Pauly" && show( 2 ) == "g:mate:Pauly" );
-    CHECK( setPanelShow( l, 2, { "g", "mate", "Zed" } ) && l.mates[0] == "Zed" && l.mates[1] == "Pauly" && show( 1 ) == "slip:mate:Zed" && show( 2 ) == "g:mate:Zed" );
-
-    // The other metrics stay, and none is there twice or clashes in front
-    CHECK( dropMetric( l, { "speed", "me" }, 0, DropAt::Front, 1, 1920, 1080 ) == DropResult::Done );
-    CHECK( dropMetric( l, { "yaw", "me" }, 0, DropAt::Back, 1, 1920, 1080 ) == DropResult::Done );
-    const std::string text = layoutToJson( l ).serialize();
-    CHECK( !setPanelShow( l, 1, { "speed", "reference", "" } ) && !setPanelShow( l, 1, { "yaw", "me", "" } ) );
-    CHECK( !setPanelShow( l, 1, { "speed", "mate", "New" } ) && l.mates[0] == "Zed" );      // nor does the slot change
-    CHECK( !setPanelShow( l, 9, { "slip", "me", "" } ) && !setPanelShow( l, 1, { "slip", "mate", "" } ) && !setPanelShow( l, 1, { "fuel", "me", "" } ) );
-    CHECK( layoutToJson( l ).serialize() == text );
-    CHECK( setPanelShow( l, 1, { "yaw", "reference", "" } ) && metricsText( *findPanel( l, 1 ) ) == "yaw reference, speed me / yaw me" );
+    CHECK( entries( { "", std::string( 129, 'x' ), "Pauly" }, none, "" ) == "Pauly=Pauly|" );
 }
 
 static void test_graph_values()
@@ -2770,16 +2739,9 @@ static void test_layout_new_stack()
 static void test_layout_commands()
 {
     PanelCommand c;
-    const auto shows = [&]( const PanelShow& s ) { return c.show.graph == s.graph && c.show.who == s.who && c.show.name == s.name; };
     CHECK( parsePanelCommand( addPanelJson( "new" ), c ) && c.type == PanelCommand::AddPanel && c.at == "new" && c.panel == 0 );
     for( const char* at : { "above", "below" } )
         CHECK( parsePanelCommand( addPanelJson( at, 3 ), c ) && c.type == PanelCommand::AddPanel && c.at == at && c.panel == 3 );
-    for( const Graph& g : GRAPHS )
-        for( const std::string& name : { std::string( "Pauly" ), std::string( "J\xc3\xb6rg \"&\\\" <b>" ), std::string( "a\tb\n\x01" ), std::string( 128, 'x' ) } )
-            CHECK( parsePanelCommand( setPanelJson( 3, { g.id, "mate", name } ), c ) && shows( { g.id, "mate", name } ) );
-    CHECK( parsePanelCommand( "{\"cmd\":\"setPanel\",\"panel\":3,\"graph\":\"g\",\"who\":\"me\",\"name\":7}", c ) && shows( { "g", "me", "" } ) );  // for "me" the name doesn't matter
-    for( const PanelShow& s : { PanelShow{ "brake", "mate", "Pauly" }, PanelShow{ "slip", "me", "" }, PanelShow{ "g", "reference", "" } } )
-        CHECK( parsePanelCommand( setPanelJson( MAX_LAYOUT_ID, s ), c ) && c.type == PanelCommand::SetPanel && c.panel == MAX_LAYOUT_ID && shows( s ) );
     for( const bool on : { true, false } )
     {
         CHECK( parsePanelCommand( movePanelJson( 3, on ), c ) && c.type == PanelCommand::MovePanel && c.panel == 3 && c.on == on );
@@ -2800,7 +2762,6 @@ static void test_layout_commands()
     for( const char* panel : { "", ",\"panel\":0", ",\"panel\":-1", ",\"panel\":1.5", ",\"panel\":100001", ",\"panel\":\"3\"", ",\"panel\":null" } )
     {
         CHECK( rejects( std::string( "{\"cmd\":\"addPanel\",\"at\":\"above\"" ) + panel + "}" ) );
-        CHECK( rejects( std::string( "{\"cmd\":\"setPanel\",\"graph\":\"slip\",\"who\":\"me\"" ) + panel + "}" ) );
         CHECK( rejects( std::string( "{\"cmd\":\"movePanel\",\"up\":true" ) + panel + "}" ) );
         CHECK( rejects( std::string( "{\"cmd\":\"removePanel\"" ) + panel + "}" ) );
         CHECK( rejects( std::string( "{\"cmd\":\"placePanel\",\"at\":\"new\"" ) + panel + "}" ) );
@@ -2810,8 +2771,6 @@ static void test_layout_commands()
         CHECK( rejects( std::string( "{\"cmd\":\"placePanel\",\"panel\":3,\"at\":\"below\"" ) + next + "}" ) );
     CHECK( rejects( "{\"cmd\":\"placePanel\",\"panel\":3,\"next\":4}" ) && rejects( "{\"cmd\":\"placePanel\",\"panel\":3,\"next\":4,\"at\":\"left\"}" ) );
     CHECK( rejects( addPanelJson( "left", 3 ) ) && rejects( "{\"cmd\":\"addPanel\",\"panel\":3}" ) && rejects( "{\"cmd\":\"addPanel\",\"at\":7,\"panel\":3}" ) );
-    CHECK( rejects( setPanelJson( 3, { "fuel", "me", "" } ) ) && rejects( setPanelJson( 3, { "off", "me", "" } ) ) && rejects( setPanelJson( 3, PanelShow() ) ) );
-    CHECK( rejects( setPanelJson( 3, { "slip", "mate", "" } ) ) && rejects( setPanelJson( 3, { "slip", "mate", std::string( 129, 'x' ) } ) ) );
     CHECK( rejects( "{\"cmd\":\"movePanel\",\"panel\":3}" ) && rejects( "{\"cmd\":\"movePanel\",\"panel\":3,\"up\":1}" ) );
 }
 
@@ -3766,8 +3725,7 @@ int wmain( int argc, wchar_t** argv )
     test_vr_layer_write();
 
     test_panel_state_limits();
-    test_driver_entries();
-    test_panel_show();
+    test_people_entries();
     test_graph_values();
     test_packet_rows();
     test_largest_packet();

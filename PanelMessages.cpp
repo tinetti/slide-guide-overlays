@@ -46,16 +46,6 @@ static bool getPanelId( const picojson::object& o, int& out, const char* k = "pa
     return getIndex( o, k, out ) && out > 0;
 }
 
-// "graph", "who" and "name". False unless it shows something.
-static bool getShow( const picojson::object& o, PanelShow& out )
-{
-    getStr( o, "graph", out.graph );
-    getStr( o, "who", out.who );
-    if( out.who == "mate" )
-        getStr( o, "name", out.name );
-    return graphLabel( out.graph ) && ( out.who == "me" || out.who == "reference" || out.who == "mate" && validDriverName( out.name ) );
-}
-
 static bool getDropAt( const std::string& at, DropAt& out )
 {
     static const std::pair<const char*, DropAt> PLACES[] =
@@ -166,12 +156,6 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
                 return false;
         }
         else if( c.at != "new" )
-            return false;
-    }
-    else if( cmd == "setPanel" )
-    {
-        c.type = PanelCommand::SetPanel;
-        if( !getPanelId( o, c.panel ) || !getShow( o, c.show ) )
             return false;
     }
     else if( cmd == "movePanel" )
@@ -291,16 +275,6 @@ std::string addPanelJson( const std::string& at, int panel )
     return picojson::value( o ).serialize();
 }
 
-std::string setPanelJson( int panel, const PanelShow& show )
-{
-    picojson::object o = panelCommand( "setPanel", panel );
-    o["graph"] = picojson::value( show.graph );
-    o["who"] = picojson::value( show.who );
-    if( !show.name.empty() )
-        o["name"] = picojson::value( show.name );
-    return picojson::value( o ).serialize();
-}
-
 std::string movePanelJson( int panel, bool up )
 {
     picojson::object o = panelCommand( "movePanel", panel );
@@ -359,44 +333,6 @@ std::vector<PersonEntry> peopleEntries( const std::vector<std::string>& names, c
     if( validDriverName( myName ) )
         people.push_back( { myName, myName + " (relay)" } );
     return people;
-}
-
-std::vector<DriverEntry> driverEntries( const std::vector<PersonEntry>& people, const std::string& myName )
-{
-    std::vector<DriverEntry> entries = { { "me", "", "Me" } };
-    for( const PersonEntry& p : people )
-        entries.push_back( { "mate", p.name, p.name == myName ? "My relayed data" : p.label } );
-    entries.push_back( { "reference", "", "Reference lap" } );
-    return entries;
-}
-
-PanelShow panelShow( const Layout& l, const Panel& p )
-{
-    const Metric& m = p.front[0];
-    const int slot = mateSlot( m.who );
-    return slot < 0 ? PanelShow{ m.graph, m.who, "" } : PanelShow{ m.graph, "mate", l.mates[slot] };
-}
-
-bool setPanelShow( Layout& l, int panelId, const PanelShow& show )
-{
-    Layout now = l;
-    Metric m = { show.graph, show.who };
-    if( show.who == "mate" )
-    {
-        if( !validDriverName( show.name ) )
-            return false;
-        const int slot = now.mates[0] == show.name ? 0 : now.mates[1] == show.name ? 1 : now.mates[0].empty() ? 0 : now.mates[1].empty() ? 1 : 0;
-        now.mates[slot] = show.name;
-        m.who = slot == 0 ? "mate1" : "mate2";
-    }
-    Panel* p = const_cast<Panel*>( findPanel( now, panelId ) );     // `now` isn't const
-    if( !p || !validMetric( m ) || std::find( p->back.begin(), p->back.end(), m ) != p->back.end() )
-        return false;
-    if( std::any_of( p->front.begin() + 1, p->front.end(), [&]( const Metric& other ) { return metricsClash( other, m ); } ) )
-        return false;
-    p->front[0] = m;
-    l = now;
-    return true;
 }
 
 bool heardFromMate( const std::vector<std::string>& names, const std::string& myName )
