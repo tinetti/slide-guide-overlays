@@ -52,7 +52,7 @@
           <RemoveFile Id="OldLayerInstall" Name="install-vr-layer.ps1" On="install" />
           <RemoveFile Id="OldLayerUninstall" Name="uninstall-vr-layer.ps1" On="install" />
           <!-- It renamed a layer that iRacing had open -->
-          <RemoveFile Id="OldLayers" Name="slide-guide-xr-layer.dll.old-*" On="uninstall" />
+          <RemoveFile Id="OldLayers" Name="slide-guide-xr-layer.dll.old*" On="uninstall" />
         </Component>
       </Directory>
     </StandardDirectory>

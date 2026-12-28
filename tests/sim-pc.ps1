@@ -125,7 +125,7 @@ function Test-Msi([string]$version, [string]$msiVersion) {
         throw 'Uninstalling the MSI does not remove the VR layer from the registry.'
     }
     # 2 is on uninstall
-    if ($removed -cnotcontains 'slide-guide-xr-layer.dll.old-*|INSTALLFOLDER|2') { throw "Uninstalling the MSI leaves old copies of the VR layer: $($removed -join ', ')" }
+    if ($removed -cnotcontains 'slide-guide-xr-layer.dll.old*|INSTALLFOLDER|2') { throw "Uninstalling the MSI leaves old copies of the VR layer: $($removed -join ', ')" }
 
     # The package is public: nothing else may be in it, such as a key or settings
     $want = @{
