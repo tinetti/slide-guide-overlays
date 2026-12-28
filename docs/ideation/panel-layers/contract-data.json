@@ -1,52 +1,53 @@
 {
   "projectName": "Panel Layers",
   "slug": "panel-layers",
-  "date": "2026-12-27",
-  "status": "Approved",
+  "date": "2026-12-28",
+  "status": "Draft",
   "gates": {
     "dimensions": [
       {
         "key": "problem",
         "label": "Problem Clarity",
         "status": "ready",
-        "evidence": "John can't see a reference lap, a teammate or his inputs against his live slip in one graph: each panel shows one graph for one driver, so he has to compare separate rows."
+        "evidence": "Each panel shows one graph for one driver, so John compares separate rows; and choosing graphs with two lists per panel doesn't scale to several metrics per panel."
       },
       {
         "key": "goals",
         "label": "Goal Definition",
         "status": "ready",
-        "evidence": "John asked for two layers per panel, named three combinations it must allow, and chose the exact look from mockups of two of his real laps."
+        "evidence": "John set the limits (3 in front, 2 behind), confirmed F6, and shaped the window in a working try-out, saved as mockup/metrics-palette.html."
       },
       {
         "key": "criteria",
         "label": "Success Criteria",
         "status": "ready",
-        "evidence": "John agreed that automated tests on the Sim PC decide everything but the look, which he checks while driving."
+        "evidence": "Automated tests on the Sim PC decide everything but the look, the feel of dragging and the frame rate, which John checks."
       },
       {
         "key": "scope",
         "label": "Scope Boundaries",
         "status": "ready",
-        "evidence": "John agreed to leave out more than two layers, a look per layer in the window, and swapping the layers."
+        "evidence": "John chose two teammates, own colors per metric, a resizable window and no Lined up checkbox; the rest of the try-out's rules were shown to him before he agreed."
       },
       {
         "key": "consistency",
         "label": "Consistency",
         "status": "ready",
-        "evidence": "This reverses 'Two drivers on one graph' being out of scope in telemetry-rows at John's request; John decided that panel-stacks merges first."
+        "evidence": "This replaces the plan of 2026-12-27 (two layers of one graph each) at John's request. Panel Stacks, the panel editor and the window tabs it builds on are merged."
       }
     ]
   },
   "problem": [
-    "John and his teammates use Slide Guide while driving to compare their slip with a faster lap, a teammate or their own inputs. Each panel shows one graph for one driver, so the two curves sit in separate panels and the eye has to jump between them to compare the same corner.",
-    "Seeing where the live lap slips more or less than the reference lap needs both curves in the same place, on the same scale."
+    "John and his teammates use Slide Guide while driving to compare their slip with a faster lap, a teammate or their own inputs. Each panel shows one graph for one driver, so the curves sit in separate panels and the eye has to jump between them to compare the same corner.",
+    "Setting panels up is also slow: every panel has its own driver and graph lists, and the places to add a panel are thin bars. With several metrics per panel that would get worse."
   ],
   "goals": [
-    "Every panel can show a second graph (the back layer) behind its own (the front layer). Each layer is any of the graphs for the user, a teammate or the reference lap; the back layer can be off, the front layer can't. It costs iRacing no more than 3% of its frame rate.",
-    "The two layers can be told apart: the back is faded as in option F6 of mockup/back-layer-new-look.html, and the header names both.",
-    "In the back, teammates and the reference lap show the same track position as the user's car, so a column is the same spot on track in both layers.",
-    "The back layer can be set and removed in the Slide Guide window and in the panel's menu, and survives a restart.",
-    "Panels without a back layer behave as before, except that the slip fill is 75% everywhere."
+    "A panel shows 1 to 3 metrics in the foreground and 0 to 2 in the background. A metric is one of the nine graphs for Me, Reference, Teammate 1 or Teammate 2. With every panel of John's usual layout full, iRacing loses no more than 3% of its frame rate.",
+    "The metrics in a panel can be told apart: each has its own fixed color, the background is faded as in option F6 of mockup/back-layer-new-look.html, and the panel's title names them all.",
+    "Every column of a panel is the same spot on track: teammates and the reference lap always line up with the user's position when that is possible. Only the user's own data back from the relay stays live.",
+    "In the Slide Guide window, metrics are dragged from a palette to a panel or a New panel area, between foreground and background, between panels, and back to the palette to remove them, as in mockup/metrics-palette.html. The panel's menu offers the same without dragging. The window is bigger, can be resized and keeps its size.",
+    "Teammate 1 and Teammate 2 are each set to a person in one place, and every panel follows.",
+    "Layouts from before this change open with the same panels, except those for a third teammate, and everything survives a restart."
   ],
   "successCriteria": [
     {
@@ -57,145 +58,95 @@
       }
     },
     {
-      "criterion": "Unit tests for layers pass: a back layer reads back as written; a panel without one reads as before; a damaged back layer is off and leaves the front layer as it is; commands set, change and clear it and bad ones are rejected; changing the front layer keeps the back layer, and the other way round; and changing the user's own name also changes it in back layers",
+      "criterion": "Unit tests for metrics pass: a panel reads back as written; damaged metrics are left out without losing the rest; add, move and remove follow the rules (limits, no metric twice, the same graph or Inputs with its parts not twice in front, promotion from the background, the last metric stays); bad commands are rejected; an old layout becomes the new one, with its first two teammates as Teammate 1 and 2; the user's own name changes in a teammate slot too",
       "check": {
-        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite layers: ok'",
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite metrics: ok'",
         "expect": "exits 0"
       }
     },
     {
-      "criterion": "With a simulated session: slip over the reference lap's slip, slip over the user's inputs, slip over a teammate's slip, and inputs over slip each draw both layers, with the back in its own faded colors; each of the nine graphs draws in the back and changes only with its own data; back slip is only a fill, also with show_balance_fill off; the header names both layers, and only the front when the back is off; a slip panel has the same 75% fill with and without a back layer; and a teammate in the back who leaves goes flat without affecting the front",
+      "criterion": "With a simulated session: three foreground and two background metrics all draw in one panel; each of the nine graphs draws in both places in its own color and changes only with its own data; background slip is only a fill; the front slip fill is 75% on every slip panel; the title names every metric or is cut with an ellipsis; a teammate who leaves goes flat without affecting the others; a teammate only in the background keeps the panel visible off track; and the app started with an old config.json with three teammates shows the converted panels, logs what it left out, and shows the same after a change and a restart",
       "check": {
-        "cmd": "tests/sim-pc.sh smoke layers",
+        "cmd": "tests/sim-pc.sh smoke metrics",
         "expect": "exits 0"
       }
     },
     {
-      "criterion": "A teammate and the reference lap in the back line up with the user's position on track",
+      "criterion": "A teammate and the reference lap line up with the user's position, each in the foreground and the background; and the check can tell: on pit road the teammate is live and the columns are apart",
       "check": {
-        "cmd": "tests/sim-pc.sh smoke layerlineup",
+        "cmd": "out=$(tests/sim-pc.sh smoke lineup) && printf '%s\\n' \"$out\" | grep -q 'suite lineup-metrics: ok'",
         "expect": "exits 0"
       }
     },
     {
-      "criterion": "The Slide Guide window sets, changes and clears a back layer; the change is saved and still there after a restart, and changes made elsewhere show up in the window",
+      "criterion": "With the real mouse in the window: every kind of drag in goal 4 does what the page announced; refused drops change nothing; Escape cancels; the list scrolls during a drag; the result is saved and there after a restart",
       "check": {
-        "cmd": "out=$(tests/sim-pc.sh smoke choices) && printf '%s\\n' \"$out\" | grep -q 'suite choices-layers: ok'",
+        "cmd": "tests/sim-pc.sh smoke palette",
         "expect": "exits 0"
       }
     },
     {
-      "criterion": "With real mouse clicks, a panel's menu sets, changes and clears its back layer",
+      "criterion": "Setting, changing and clearing Teammate 1 changes every panel that shows them, and one person can't be both teammates",
       "check": {
-        "cmd": "out=$(tests/sim-pc.sh smoke menu) && printf '%s\\n' \"$out\" | grep -q 'suite menu-layers: ok'",
+        "cmd": "out=$(tests/sim-pc.sh smoke choices) && printf '%s\\n' \"$out\" | grep -q 'suite choices-teammates: ok'",
         "expect": "exits 0"
       }
     },
     {
-      "criterion": "Existing check still passes: stacks",
+      "criterion": "With real mouse clicks, a panel's menu adds, moves and removes metrics in the foreground and background, and works without the window",
       "check": {
-        "cmd": "tests/sim-pc.sh smoke stacks",
+        "cmd": "out=$(tests/sim-pc.sh smoke menu) && printf '%s\\n' \"$out\" | grep -q 'suite menu-metrics: ok'",
         "expect": "exits 0"
       }
     },
     {
-      "criterion": "Existing check still passes: graphs",
+      "criterion": "The window's size is right for a large screen, a small one, other scaling, and a saved size that no longer fits (unit tests)",
       "check": {
-        "cmd": "tests/sim-pc.sh smoke graphs",
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite window-size: ok'",
         "expect": "exits 0"
       }
     },
     {
-      "criterion": "Existing check still passes: lineup",
+      "criterion": "The window opens at 960 x 1000 or what fits the screen, can be resized, and opens at its last size after closing it and after a restart",
       "check": {
-        "cmd": "tests/sim-pc.sh smoke lineup",
+        "cmd": "out=$(tests/sim-pc.sh smoke window) && printf '%s\\n' \"$out\" | grep -q 'suite window-size: ok'",
         "expect": "exits 0"
       }
     },
     {
-      "criterion": "Existing check still passes: reference",
+      "criterion": "Every smoke case passes, old and new, some of them updated for the new page, menu and colors",
       "check": {
-        "cmd": "tests/sim-pc.sh smoke reference",
+        "cmd": "tests/sim-pc.sh smoke all",
         "expect": "exits 0"
       }
     },
     {
-      "criterion": "Existing check still passes: move",
-      "check": {
-        "cmd": "tests/sim-pc.sh smoke move",
-        "expect": "exits 0"
-      }
-    },
-    {
-      "criterion": "Existing check still passes: toggles",
-      "check": {
-        "cmd": "tests/sim-pc.sh smoke toggles",
-        "expect": "exits 0"
-      }
-    },
-    {
-      "criterion": "Existing check still passes: window",
-      "check": {
-        "cmd": "tests/sim-pc.sh smoke window",
-        "expect": "exits 0"
-      }
-    },
-    {
-      "criterion": "Existing check still passes: status",
-      "check": {
-        "cmd": "tests/sim-pc.sh smoke status",
-        "expect": "exits 0"
-      }
-    },
-    {
-      "criterion": "Existing check still passes: settings",
-      "check": {
-        "cmd": "tests/sim-pc.sh smoke settings",
-        "expect": "exits 0"
-      }
-    },
-    {
-      "criterion": "Existing check still passes: vrstacks",
-      "check": {
-        "cmd": "tests/sim-pc.sh smoke vrstacks",
-        "expect": "exits 0"
-      }
-    },
-    {
-      "criterion": "Existing check still passes: import",
-      "check": {
-        "cmd": "tests/sim-pc.sh smoke import",
-        "expect": "exits 0"
-      }
-    },
-    {
-      "criterion": "Existing check still passes: vrlayer",
-      "check": {
-        "cmd": "tests/sim-pc.sh smoke vrlayer",
-        "expect": "exits 0"
-      }
-    },
-    {
-      "criterion": "Existing check still passes: installer",
+      "criterion": "The installer still builds and passes its checks",
       "check": {
         "cmd": "tests/sim-pc.sh installer",
         "expect": "exits 0"
       }
     },
     {
-      "criterion": "On track, John can tell the layers apart at a glance and the look matches F6 in the mockup",
+      "criterion": "On track, John can tell the metrics apart at a glance, and the look matches F6 and the try-out",
       "check": {
-        "judgment": "John drives with slip over the reference lap's slip and slip over inputs, on the monitor and in the headset"
+        "judgment": "John drives with slip over the reference lap's slip, and with three metrics in front, on the monitor and in the headset"
       }
     },
     {
-      "criterion": "Back layers on every panel of John's usual layout lower iRacing's average frame rate by no more than 3%",
+      "criterion": "Full panels lower iRacing's average frame rate by no more than 3%",
       "check": {
-        "judgment": "John drives the same car and track in the headset with and without back layers, and compares frames/s in the stats lines of %TEMP%\\slide-guide-xr-layer.log"
+        "judgment": "John drives his usual layout on the same car and track in the headset, twice with one metric per panel and twice with five, with graphics settings that keep iRacing below the headset's refresh rate (at that rate a cost doesn't show), and compares frames/s in %TEMP%\\slide-guide-xr-layer.log"
       }
     },
     {
-      "criterion": "The docs explain the back layer, and none still describes one graph per panel",
+      "criterion": "The window works like the try-out",
+      "check": {
+        "judgment": "John sets up his usual layout by dragging and compares it with mockup/metrics-palette.html"
+      }
+    },
+    {
+      "criterion": "The docs explain metrics and the palette, and none still describes one graph per panel or Lined up as a choice",
       "check": {
         "judgment": "John reads README.md and installer/README.txt; the reviewer checks SLIP_ANGLE_FRONT_REAR.md and CLAUDE.md"
       }
@@ -204,31 +155,49 @@
   "scope": {
     "mvp": [
       {
-        "item": "An optional back layer per panel, saved with the panel in config.json",
-        "reason": "The core of the request; optional keys fit beside the panel's existing ones"
+        "item": "1 to 3 foreground and 0 to 2 background metrics per panel, saved in config.json",
+        "reason": "The core of the request"
       },
       {
-        "item": "Drawing two layers in one panel, with a header that names both",
-        "reason": "Today each graph draws its background, curves and header in one go, so these steps have to come apart"
+        "item": "Rules for metrics: no metric twice in a panel; the same graph for two drivers, or Inputs with Throttle, Brake or Steering, not together in front (the new one goes to the background); when the last front metric leaves, the first background one moves up, or the empty panel goes; the last metric of all stays",
+        "reason": "They keep every panel readable and never empty"
       },
       {
-        "item": "The F6 look: back slip as a fill only, 25%, #f09a45 and #6398ee; other graphs as 1.5 pixel lines at 45%, washed out, brake area at 15%; front slip fill at 75% on every slip panel",
-        "reason": "John's choice from the mockups"
+        "item": "Teammate 1 and Teammate 2 as slots, each set to a person or nobody; the user's own name can be picked too, to see their data as it comes back from the relay, and stays live",
+        "reason": "Changing who is driving doesn't mean rebuilding the layout"
       },
       {
-        "item": "Teammates and the reference lap in the back always lined up, live only for the reasons that apply to front layers today",
-        "reason": "Comparing the same corner is the point"
+        "item": "Old layouts are converted: each panel's graph becomes its foreground metric, and the first two teammates become Teammate 1 and 2, real teammates before the user's own relayed data; panels for a third are left out and logged",
+        "reason": "Nobody has to start over after the update"
       },
       {
-        "item": "Back layer driver and graph in the Slide Guide window",
-        "reason": "The main place to set up panels"
+        "item": "Drawing several metrics in one panel: F6 for the background (slip as a fill only, 25%, #f09a45 and #6398ee; others as 1.5 pixel lines at 45%, washed out, brake area at 15%), the front slip fill at 75%",
+        "reason": "John's choice, confirmed on 2026-12-28"
       },
       {
-        "item": "The same choices in the menu on each panel",
-        "reason": "John wants both; quicker when the overlay is on screen"
-      }
-    ],
-    "full": [
+        "item": "Own colors: Speed #ffd84a, G-Forces #c39bff and #ff7ac6, Lap Delta #35dcd5, Yaw Rate #c49a6c; Slip Angle, Throttle, Brake and Steering keep theirs",
+        "reason": "Five graphs share one orange today"
+      },
+      {
+        "item": "Metric names in Title Case with the driver in parentheses unless it is Me, for example Slip Angle (Reference), on panels, in titles, menus and messages",
+        "reason": "John's choice"
+      },
+      {
+        "item": "Teammates always line up when possible, and the Lined up choice goes from the window, the menu and the settings",
+        "reason": "Metrics in one panel only compare at the same spot"
+      },
+      {
+        "item": "The palette, the two rows per panel with Drag a metric here, borders around panels and bigger New panel areas, as in the try-out; whole panels are still dragged and moved as today",
+        "reason": "The design John approved"
+      },
+      {
+        "item": "The window at 960 x 1000, smaller if the screen is, resizable, remembering its size",
+        "reason": "The new layout needs the room, but nearly fills a 1080p screen"
+      },
+      {
+        "item": "The same changes in the menu on each panel",
+        "reason": "Works without dragging, and without the window"
+      },
       {
         "item": "Updated README, installer README, SLIP_ANGLE_FRONT_REAR.md and CLAUDE.md",
         "reason": "They describe one graph per panel"
@@ -237,39 +206,79 @@
     "stretch": [],
     "outOfScope": [
       {
-        "item": "More than two layers",
-        "reason": "Two cover all of John's examples; more would be unreadable at 128 pixels high"
+        "item": "More than two teammates at once",
+        "reason": "Two cover Austin and Pauly"
       },
       {
-        "item": "Choosing colors or strength per layer in the window",
+        "item": "Choosing colors or strength per metric in the window",
         "reason": "One look everywhere keeps panels easy to read"
       },
       {
-        "item": "Swapping front and back with one click",
-        "reason": "Setting both layers does the same"
-      },
-      {
-        "item": "A Lined up switch for the back layer",
-        "reason": "A back layer that isn't lined up can't be compared"
-      },
-      {
-        "item": "New kinds of graph or another reference lap",
+        "item": "New graphs or another reference lap",
         "reason": "The reference lap stays the saved lap, or else the best"
       },
       {
-        "item": "Changes to stacks, positions or the VR layer",
-        "reason": "Belongs to panel-stacks; layers are drawn inside the existing panel, so VR shows them without changes"
+        "item": "Dragging metrics on the overlay itself",
+        "reason": "The menu there does the same"
+      },
+      {
+        "item": "Dragging metrics with the keyboard",
+        "reason": "The menu on each panel does the same without dragging"
+      },
+      {
+        "item": "Opening a new layout in an older version",
+        "reason": "Updates only go forward"
+      },
+      {
+        "item": "Changes to the VR layer",
+        "reason": "Metrics are drawn inside the panel, so VR shows them without changes"
       }
     ],
     "future": [
-      "A Lined up switch or a look per layer, if driving shows a need"
-    ]
+      "More teammate slots, if the team grows"
+    ],
+    "full": []
   },
   "decisions": [
     {
-      "decision": "One concept: a panel has two layers, each one graph for one driver",
-      "rejected": "Several metrics per panel as a separate feature",
-      "reason": "Layers cover both of John's wishes"
+      "decision": "1 to 3 foreground and 0 to 2 background metrics",
+      "rejected": "Exactly two layers of one graph each (the plan of 2026-12-27); 2 and 1; no limit",
+      "reason": "John's choice on 2026-12-28; a limit keeps the frame rate goal testable"
+    },
+    {
+      "decision": "Driver tabs above the palette",
+      "rejected": "A driver list on each metric, or a grid of all drivers and graphs",
+      "reason": "John's choice; stays small"
+    },
+    {
+      "decision": "Own color per metric, and the same graph for two drivers not together in front",
+      "rejected": "Allowing everything in other shades, or refusing pairs that look alike",
+      "reason": "John's choice"
+    },
+    {
+      "decision": "Teammate slots, set in one place",
+      "rejected": "A person per metric, as panels have today",
+      "reason": "John's choice; every panel follows when another teammate drives"
+    },
+    {
+      "decision": "Foreground row on the top half, background row on the bottom half",
+      "rejected": "One row with the word behind between them",
+      "reason": "John's choice after trying both"
+    },
+    {
+      "decision": "No Lined up choice",
+      "rejected": "A checkbox per panel or metric",
+      "reason": "John agreed; metrics that aren't lined up can't be compared"
+    },
+    {
+      "decision": "A resizable window that remembers its size",
+      "rejected": "A fixed size",
+      "reason": "John agreed; 960 x 1000 nearly fills a 1080p screen"
+    },
+    {
+      "decision": "The menu on each panel is part of the MVP",
+      "rejected": "Only dragging in the window",
+      "reason": "It is the only way without WebView2"
     },
     {
       "decision": "Back slip as a fill only, 25%, slightly washed out",
@@ -287,55 +296,55 @@
       "reason": "The graph doesn't change when a back layer is switched on or off"
     },
     {
-      "decision": "Build after panel-stacks is merged, and write the specs from the merged code",
-      "rejected": "Layers first",
-      "reason": "John's decision; layers add a few settings to the new panel format, whose names can still change"
+      "decision": "A teammate in the background keeps the panel visible off track, as one in the foreground does",
+      "rejected": "Only the foreground decides",
+      "reason": "Otherwise a watched teammate disappears"
     },
     {
-      "decision": "The menu on each panel is part of the MVP",
-      "rejected": "Menu in the Full tier",
-      "reason": "John wants the back layer in both the window and the menu, so an MVP without it would miss a goal"
+      "decision": "The line-up check has its own result line and a case that must be apart",
+      "rejected": "Only the exit code of the existing lineup case",
+      "reason": "Critic blocker: that case passes today without a background or reference lap, and its proof used the Lined up switch, which goes"
     },
     {
-      "decision": "A teammate in the back keeps the panel visible off track, as one in the front does",
-      "rejected": "Only the front layer decides",
-      "reason": "The same rule for both layers; otherwise a watched teammate disappears"
+      "decision": "One smoke all run instead of a criterion per existing case",
+      "rejected": "Eleven separate runs",
+      "reason": "One build, and several cases change with the page anyway"
     },
     {
-      "decision": "Line-up of the back layer has its own smoke case",
-      "rejected": "One layers case for everything",
-      "reason": "Each case is stopped after 120 seconds"
+      "decision": "The phases aren't released one by one",
+      "rejected": "Keeping the old controls complete until the new ones exist",
+      "reason": "The old lists would be rewritten twice"
     }
   ],
   "execution": {
     "strategy": "Sequential",
     "phases": [
       {
-        "title": "Panel Stacks is merged",
-        "kind": "gate",
-        "risk": "low",
+        "title": "Metrics: data and drawing",
+        "risk": "high",
         "blocking": true,
-        "notes": "The layout project (feat/panel-stacks) replaces the four places. Closed when main contains it together with the slip graph of #17 (gapAreas, smoothed, slip_scale_deg; both branches change the same drawing file), its checks pass on the merged code, this work has a branch from that main, and both specs are written from it."
+        "specPath": "docs/ideation/panel-layers/spec-phase-1.md",
+        "notes": "Lists of metrics and teammate slots in Layout, their pure operations, conversion of old layouts, commands and state in PanelMessages, no lined_up. Drawing split into guides, fills, lines and title, one history per panel and metric, F6 and the new colors. Bridge, as small as possible and not released: the page's lists and the menu change the first foreground metric, picking a person fills a slot, and Lined up goes from both now; no new controls or state for it. New smoke case metrics; lineup, graphs, reference, menu and choices are adapted here. Each smoke case must finish in 120 seconds: test graphs together, as the graphs case does, or split."
       },
       {
-        "title": "Back layer: data and drawing",
+        "title": "Window: palette, teammates and size",
         "risk": "medium",
         "blocking": true,
         "prereqs": [
-          "Panel Stacks is merged"
+          "Metrics: data and drawing"
         ],
-        "specPath": "docs/ideation/panel-layers/spec-phase-1.md",
-        "notes": "The optional back layer in the panel format and commands, stored so that setPanel on the front keeps it; its teammates included in the driver lists, the rename of the user's own name and the off-track rule. Drawing split into background, layers and header, the F6 look (the back fill ignores show_balance_fill), and line-up for the back. Tests: the 75% fill must not count as a line in CountTrace and TopCenter, back colors need their own detector, and the new cases go into sim-pc.sh, sim-pc.ps1 and smoke.ps1. Set through config.json until phase 2."
+        "specPath": "docs/ideation/panel-layers/spec-phase-2.md",
+        "notes": "The try-out built into ui/panel.html. The page's copy of the drop rules is one pure function, like drop() in the try-out, tried on the same table of cases as Layout. Dragging whole panels stays. Resizable window: a pure size function, the saved size passed in at start, new sizes sent back as a command because only the main thread touches the config, stored for 96 dpi. New smoke case palette (120 seconds at most; needs separate press, move and release, and Escape). The helpers Get-Choices and Get-Drivers read the old lists, so status, stacks, menu, choices, move, settings and window change too."
       },
       {
-        "title": "Back layer: controls and docs",
+        "title": "Menu and docs",
         "risk": "low",
         "blocking": true,
         "prereqs": [
-          "Back layer: data and drawing"
+          "Window: palette, teammates and size"
         ],
-        "specPath": "docs/ideation/panel-layers/spec-phase-2.md",
-        "notes": "Driver and graph for the back layer in the window and the panel's menu, the extra steps in the choices and menu smoke cases with their own result lines, and the docs. The page may have too little room for two more selects per panel: decide how they fit from the merged page, and check the move case, which tests that the page doesn't scroll."
+        "specPath": "docs/ideation/panel-layers/spec-phase-3.md",
+        "notes": "Add, move and remove metrics and set teammates in the panel's menu, its smoke steps, and the four documents."
       }
     ]
   }
