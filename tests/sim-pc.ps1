@@ -94,6 +94,13 @@ function Test-Msi([string]$version, [string]$msiVersion) {
         $props = @(& $query 'SELECT `Property`, `Value` FROM `Property`' 2)
         $actions = @(& $query 'SELECT `Action`, `Target` FROM `CustomAction`' 2)
         $names = @(& $query 'SELECT `FileName` FROM `File`' 1 | ForEach-Object { $_.Split('|')[-1] })
+        $vrActions = @(& $query 'SELECT `Action`, `Type`, `Source`, `Target` FROM `CustomAction`' 4)
+        $sequence = @{}
+        & $query 'SELECT `Action`, `Sequence`, `Condition` FROM `InstallExecuteSequence`' 3 | ForEach-Object { $a = $_.Split('|', 3); $sequence[$a[0]] = $a }
+        $removed = @()
+        if (@(& $query 'SELECT `Name` FROM `_Tables`' 1) -ccontains 'RemoveFile') {
+            $removed = @(& $query 'SELECT `FileName`, `DirProperty`, `InstallMode` FROM `RemoveFile`' 3 | ForEach-Object { $_.Split('|')[-3..-1] -join '|' })
+        }
     }
     finally {
         # Else the file stays open
@@ -108,6 +115,17 @@ function Test-Msi([string]$version, [string]$msiVersion) {
     }
     # Scripts run by an installer are what antivirus programs look for
     if ($actions -match 'powershell|cmd(\.exe)?\s|\.ps1|\.vbs') { throw "The MSI runs a script: $actions" }
+
+    # Uninstalling must take the VR layer out of the registry, as the system (3154), while the exe is still there. An
+    # update must not.
+    $remove = $sequence['RemoveVrLayer']
+    if ($vrActions -cnotcontains 'RemoveVrLayer|3154|AppExe|--remove-vr-layer' -or -not $remove -or
+        $remove[2] -cne 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' -or
+        [int]$remove[1] -le [int]$sequence['InstallInitialize'][1] -or [int]$remove[1] -ge [int]$sequence['RemoveFiles'][1]) {
+        throw 'Uninstalling the MSI does not remove the VR layer from the registry.'
+    }
+    # 2 is on uninstall
+    if ($removed -cnotcontains 'slide-guide-xr-layer.dll.old-*|INSTALLFOLDER|2') { throw "Uninstalling the MSI leaves old copies of the VR layer: $($removed -join ', ')" }
 
     # The package is public: nothing else may be in it, such as a key or settings
     $want = @{
