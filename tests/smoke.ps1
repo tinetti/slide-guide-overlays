@@ -1166,15 +1166,15 @@ function Test-Toggles {
 
     # The app doesn't watch its settings: it overwrites a change made to the file meanwhile
     $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
-    $speed = Get-Value 'speed'
-    $c.$Mine | Add-Member scroll_speed 5 -Force
+    $duration = Get-Value 'duration'
+    $c.$Mine | Add-Member duration_s 5 -Force
     Write-Config ($c | ConvertTo-Json -Depth 32)
     Start-Sleep -Milliseconds 300  # a watcher would have loaded it by now
     $want = -not (Get-Switch $Mine)
     Click-Control 'mine'
     Wait-Until { (Get-Enabled $Mine) -eq $want } 3 'the switch still saves'
-    Assert ((Get-Setting $Mine 'scroll_speed') -ne 5) 'and overwrites an edit made while the app runs'
-    Assert ((Get-Value 'speed') -ceq $speed) 'which was never loaded'
+    Assert ((Get-Setting $Mine 'duration_s') -ne 5) 'and overwrites an edit made while the app runs'
+    Assert ((Get-Value 'duration') -ceq $duration) 'which was never loaded'
 
     # What Set-Layout and other cases use
     $c.$Mine.enabled = -not $want
@@ -1439,16 +1439,16 @@ function Test-Window {
 function Test-Settings {
     $original = @"
 {"General":{"ui_edit_hotkey":"ctrl-shift-k","exit_hotkey":"ctrl-alt-w","team_vars":["Throttle","CarIdxLap[3]"],"relay_host":"127.0.0.1","relay_port":47999,"vr_move_step":0.02,"my_note":"keep"},
- "$Mine":{"enabled":true,"scroll_speed":3.5,"front_slip_col":[0.25,0.5,0.75,1],"toggle_hotkey":"ctrl-alt-s","cg_to_front_axle_m":1.21,"cg_to_rear_axle_m":1.52,"steering_ratio":11.5,"window_pos_x":123,"window_pos_y":45},
+ "$Mine":{"enabled":true,"scroll_speed":0.175,"scroll_speed_step":0.1,"front_slip_col":[0.25,0.5,0.75,1],"toggle_hotkey":"ctrl-alt-s","cg_to_front_axle_m":1.21,"cg_to_rear_axle_m":1.52,"steering_ratio":11.5,"window_pos_x":123,"window_pos_y":45},
  "SomethingElse":{"a":[1,"two",null,true]}}
 "@
     Write-Config $original
     $p = Start-App
     Wait-Page
     $script:flip = [bool]$ForceFail
-    Wait-Until { (Get-Value 'speed') -eq '3.5' } 2 'a speed above 2 from the file is shown'
-    Assert ((Invoke-Page "document.getElementById('speed').max") -eq '3.5') 'by a longer slider'
-    Assert ((Get-Value 'speedValue') -eq '3.5') 'and as a number'
+    Wait-Until { (Get-Value 'duration') -eq '76' } 2 'the old scroll speed becomes the time the first stack showed'
+    Assert ((Invoke-Page "document.getElementById('duration').max") -eq '76') 'by a longer slider'
+    Assert ((Get-Value 'durationValue') -eq '76') 'and as a number'
     Assert ((Invoke-Page "document.getElementById('vr').checked") -eq $true) 'VR starts on'
     Assert ((Get-Value 'name') -eq '') 'the name starts empty'
 
@@ -1458,44 +1458,48 @@ function Test-Settings {
     Assert ((Invoke-Page $tabs) -ceq 'false|true') 'and the other tab shows the settings'
     Assert ((Invoke-Page 'document.documentElement.scrollHeight <= innerHeight') -eq $true) 'which fit the window'
 
-    Set-Control 'speed' '0.55'
-    Wait-Until { (Get-Setting $Mine 'scroll_speed') -eq 0.55 } 3 'the speed is saved'
-    Wait-Until { (Get-Value 'speedValue') -eq '0.55' } 3 'and shown as a number'
-    [void](Invoke-Page "(() => { const e = document.getElementById('speed'); e.value = '0.8'; e.dispatchEvent(new Event('input')); })()")
-    Assert ((Get-Value 'speedValue') -eq '0.8') 'the number follows the slider while it is dragged'
-    Assert ((Get-Setting $Mine 'scroll_speed') -eq 0.55) 'and nothing is saved until it is released'
+    Set-Control 'duration' '25'
+    Wait-Until { (Get-Setting $Mine 'duration_s') -eq 25 } 3 'the time shown is saved'
+    Wait-Until { (Get-Value 'durationValue') -eq '25' } 3 'and shown as a number'
+    foreach ($old in 'scroll_speed', 'scroll_speed_step') { Assert ($null -eq (Get-Setting $Mine $old)) "$old is gone" }
+    [void](Invoke-Page "(() => { const e = document.getElementById('duration'); e.value = '30'; e.dispatchEvent(new Event('input')); })()")
+    Assert ((Get-Value 'durationValue') -eq '30') 'the number follows the slider while it is dragged'
+    Assert ((Get-Setting $Mine 'duration_s') -eq 25) 'and nothing is saved until it is released'
 
-    # Typing a speed
-    Set-Control 'speedValue' '0.37'
-    Wait-Until { (Get-Setting $Mine 'scroll_speed') -eq 0.37 } 3 'a typed speed between two slider steps is saved'
+    # Typing a time
+    Set-Control 'durationValue' '90'
+    Wait-Until { (Get-Setting $Mine 'duration_s') -eq 90 } 3 'a typed time beyond the slider is saved'
     Start-Sleep -Milliseconds 1200
-    Assert ((Get-Value 'speedValue') -eq '0.37') 'and stays as typed'
-    Set-Control 'speedValue' '99'
-    Wait-Until { (Get-Setting $Mine 'scroll_speed') -eq 8 } 3 'a typed speed that is too high becomes the highest'
-    Assert ((Get-Value 'speedValue') -eq '8') 'and is shown'
-    Set-Control 'speedValue' '0'
-    Wait-Until { (Get-Setting $Mine 'scroll_speed') -eq 0.1 } 3 'one that is too low becomes the lowest'
-    Set-Control 'speedValue' '0.55'
-    Wait-Until { (Get-Setting $Mine 'scroll_speed') -eq 0.55 } 3 'the speed is saved again'
-    Set-Control 'speedValue' ''
-    Wait-Until { (Get-Value 'speedValue') -eq '0.55' } 3 'an empty speed goes back to the current one'
+    Assert ((Get-Value 'durationValue') -eq '90') 'and stays as typed'
+    Set-Control 'durationValue' '999'
+    Wait-Until { (Get-Setting $Mine 'duration_s') -eq 120 } 3 'a typed time that is too long becomes the longest'
+    Assert ((Get-Value 'durationValue') -eq '120') 'and is shown'
+    Set-Control 'durationValue' '0'
+    Wait-Until { (Get-Setting $Mine 'duration_s') -eq 1 } 3 'one that is too short becomes the shortest'
+    Set-Control 'durationValue' '25'
+    Wait-Until { (Get-Setting $Mine 'duration_s') -eq 25 } 3 'the time is saved again'
+    Set-Control 'durationValue' ''
+    Wait-Until { (Get-Value 'durationValue') -eq '25' } 3 'an empty time goes back to the current one'
     Assert (-not (Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command' -Quiet)) 'and sends nothing'
     Switch-Vr
     Wait-Until { (Get-Setting $Mine 'vr_enabled') -eq $false } 3 'VR off is saved'
+    Assert ((Invoke-Page "document.getElementById('changingPedals').checked") -eq $true) 'only changing pedals are shown to begin with'
+    Click-Control 'changingPedals'
+    Wait-Until { (Get-Setting $Mine 'only_changing_pedals') -eq $false } 3 'showing them all the time is saved'
     $name = "J$([char]0xF6)rg <b>"
     Set-Control 'name' "  $name "
     Wait-Until { (Get-Setting 'General' 'team_name') -ceq $name } 3 'the name is saved, trimmed'
     Wait-Until { (Get-Value 'name') -ceq $name } 3 'and shown trimmed'
 
     # A bad value changes nothing
-    [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'scrollSpeed', value: 99 })")
-    Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command' -Quiet } 3 'an out-of-range speed is logged'
-    Assert ((Get-Setting $Mine 'scroll_speed') -eq 0.55) 'and not saved'
+    [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'duration', value: 999 })")
+    Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command' -Quiet } 3 'an out-of-range time is logged'
+    Assert ((Get-Setting $Mine 'duration_s') -eq 25) 'and not saved'
 
     # The slider keeps DOM focus when the user switches to iRacing, but must still follow the app
-    [void](Invoke-Page "(() => { document.hasFocus = () => false; const e = document.getElementById('speed'); e.focus(); e.value = '1.5'; })()")
+    [void](Invoke-Page "(() => { document.hasFocus = () => false; const e = document.getElementById('duration'); e.focus(); e.value = '45'; })()")
     Switch-Vr
-    Wait-Until { (Get-Value 'speed') -eq '0.55' } 3 'the slider follows the app while another window has focus'
+    Wait-Until { (Get-Value 'duration') -eq '25' } 3 'the slider follows the app while another window has focus'
     Switch-Vr
     Wait-Until { (Get-Setting $Mine 'vr_enabled') -eq $false } 3 'VR is off again'
     [void](Invoke-Page "delete document.hasFocus")
@@ -1515,16 +1519,17 @@ function Test-Settings {
 
     $p = Start-App
     Wait-Page
-    Wait-Until { (Get-Value 'speed') -eq '0.55' } 3 'the speed is there after a restart'
-    Assert ((Get-Value 'speedValue') -eq '0.55') 'also as a number'
+    Wait-Until { (Get-Value 'duration') -eq '25' } 3 'the time shown is there after a restart'
+    Assert ((Get-Value 'durationValue') -eq '25') 'also as a number'
     Assert ((Invoke-Page "document.getElementById('vr').checked") -eq $false) 'VR is still off'
+    Assert ((Invoke-Page "document.getElementById('changingPedals').checked") -eq $false) 'pedals are still shown all the time'
     Assert ((Get-Value 'name') -ceq $name) 'the name is still there'
 
     $was = $original | ConvertFrom-Json
     $now = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
     foreach ($section in $was.PSObject.Properties) {
         foreach ($kv in $section.Value.PSObject.Properties) {
-            if ("$($section.Name).$($kv.Name)" -eq "$Mine.scroll_speed") { continue }
+            if ("$($section.Name).$($kv.Name)" -like "$Mine.scroll_speed*") { continue }
             # The app writes 0.5 as 0.50
             $a, $b = $kv.Value, $now.($section.Name).($kv.Name) | ForEach-Object { (ConvertTo-Json -Compress -InputObject $_) -replace '(\.\d*[1-9])0+(?=[,\]]|$)', '$1' }
             Assert ($a -ceq $b) "$($section.Name).$($kv.Name) is unchanged ($b)"
@@ -1708,10 +1713,10 @@ function Test-Stacks {
         Assert ((Get-Text 'move') -ceq 'Move & resize') 'and Move & resize is off'
         Assert (Test-Disabled 'remove-1') "it can't be removed"
 
-        # Small and fast, so a row's history fills in about half a second
+        # Small and fast, so a row's history fills in a second
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1]}}
+ "$Mine":{"enabled":true,"duration_s":1,"background_col":[0,0,0,1]}}
 "@
         Load-Settings
         $relay.Drive($a, 0)
@@ -1749,11 +1754,11 @@ function Test-Stacks {
         }
         Assert ((Get-MovingRows (Get-Overlay $p $rect) 3) -eq '') 'with steady data nothing moves'
         $relay.Drive($a, 2)
-        Start-Sleep -Milliseconds 1200
+        Start-Sleep -Milliseconds 1500
         Assert ((Get-MovingRows (Get-Overlay $p $rect) 3) -eq '0') "only the top row follows the first teammate's data"
         $relay.Drive($a, 0)
         $relay.Drive($b, 2)
-        Start-Sleep -Milliseconds 1200
+        Start-Sleep -Milliseconds 1500
         Assert ((Get-MovingRows (Get-Overlay $p $rect) 3) -eq '2') "only the bottom row follows the second teammate's data"
 
         # A second stack
@@ -1775,7 +1780,7 @@ function Test-Stacks {
         $second = Get-StackText 2
         Click-Control 'up-3'
         Wait-Until { (Get-Layout) -ceq 'slip mate1|slip mate2|slip me/slip me' } 3 'a panel moves up'
-        Start-Sleep -Milliseconds 1200
+        Start-Sleep -Milliseconds 1500
         Assert ((Get-MovingRows (Get-Overlay $p $rect) 3) -eq '1') 'also on screen'
         Click-Control 'remove-1'
         Wait-Rects $p '600 280 200 240', '900 300 220 100' 'removing the last panel leaves the others in place'
@@ -1879,7 +1884,7 @@ function Test-Graphs {
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1],"target_zone_col":[0,1,0,0.1]}}
+ "$Mine":{"enabled":true,"duration_s":1,"background_col":[0,0,0,1],"target_zone_col":[0,1,0,0.1]}}
 "@
         $sim = New-Object FakeSim
         $relay.DriveData('Bert', 'brake', 0)
@@ -1912,6 +1917,28 @@ function Test-Graphs {
                 $script:moving = @(Get-MovingGraphs $hwnds 'me', 'mate' | Sort-Object)
                 (@($moving | Where-Object { -not $may -or $_ -cnotlike "$may *" }) -join '|') -ceq $want
             } 5 "only $follow$(if ($may) { " (and maybe $may)" }) follow $theirs"
+        }
+
+        # A released or fully pressed pedal has no line, unless that is switched off. Inputs always has them.
+        Set-Layout (New-Stack 1 '600 280 200 120' 'throttle me', 'brake me', 'inputs me', 'steering me / brake me')
+        Wait-Rects $p '600 280 200 480' 'the pedal rows'
+        $hwnd = Get-Overlay $p '600 280 200 480'
+        # Which rows look different with the setting on and off
+        function Get-ChangedRows {
+            Start-Sleep -Milliseconds 1500  # the values before have scrolled out
+            $on = [Win]::Capture($hwnd)
+            Click-Control 'changingPedals'
+            Wait-Until { (Get-Setting $script:Mine 'only_changing_pedals') -eq $false } 3 'pedals are shown all the time'
+            Start-Sleep -Milliseconds 300
+            $off = [Win]::Capture($hwnd)
+            Click-Control 'changingPedals'
+            Wait-Until { (Get-Setting $script:Mine 'only_changing_pedals') -eq $true } 3 'and only while they change'
+            return "$(0..3 | Where-Object { [Win]::CountDifferent([Win]::Row($on, 4, $_), [Win]::Row($off, 4, $_)) -gt 0 })"
+        }
+        foreach ($case in @(1, 0, '0 1 3'), @(0.99, 0.01, '0 1 3'), @(0.97, 0.03, ''), @(0.5, 1, '1 3')) {
+            $sim.Set('Throttle', $case[0]); $sim.Set('Brake', $case[1])
+            $rows = Get-ChangedRows
+            Assert ($rows -ceq $case[2]) "throttle $($case[0]) and brake $($case[1]): the setting hides rows '$($case[2])' ('$rows')"
         }
 
         Set-Layout (New-Stack 1 '600 280 200 120' 'speed me')
@@ -1962,7 +1989,7 @@ function Test-Metrics {
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1],"show_target_zones":false}}
+ "$Mine":{"enabled":true,"duration_s":1,"background_col":[0,0,0,1],"show_target_zones":false}}
 "@
         $sim = New-Object FakeSim
         $relay.DriveData('Bert', 'brake', 0)
@@ -2065,13 +2092,13 @@ function Test-Metrics {
         Wait-Color $hwnds[0] 1 0 $front.throttle 'my throttle stays'
         Assert ((Get-MovingRows $hwnds[0] 1) -eq '0') 'and keeps moving'
 
-        # Histories, so slow that nothing scrolls out for half a minute
-        function Set-Scroll([double]$speed) {
+        # Histories, over a time in which nothing scrolls out
+        function Set-Duration([int]$seconds) {
             $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
-            $c.$Mine.scroll_speed = $speed
+            $c.$Mine.duration_s = $seconds
             Write-Config ($c | ConvertTo-Json -Depth 32)
         }
-        Set-Scroll 0.35
+        Set-Duration 60
         Set-Layout (New-Stack 1 $wide 'brake mate1') 'Bert'
         Wait-Rects $p $wide 'one panel'
         $hwnd = Get-Overlay $p $wide
@@ -2084,7 +2111,7 @@ function Test-Metrics {
         Wait-Color $hwnd 1 0 $back.brake 'with the curve it had'
         [void](Invoke-Page "send({ cmd: 'setMate', slot: 1, name: 'Cleo' })")
         Wait-Until { (Measure-Color $hwnd 1 0 $back.brake) -eq 0 } 3 'which is gone at once for another person'
-        Set-Scroll 8
+        Set-Duration 1
 
         # Off track
         $relay.DriveData('Bert', 'brake', 0.3)
@@ -2164,7 +2191,7 @@ function Test-LineUp {
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":1,"background_col":[0,0,0,1]},
+ "$Mine":{"enabled":true,"duration_s":6.65,"background_col":[0,0,0,1],"only_changing_pedals":false},
  "Layout":$(Get-LayoutJson (New-Stack 1 $MyRect 'slip me'), (New-Stack 2 $OtherRow 'slip mate1', 'slip reference', 'throttle me / brake mate1', 'throttle me / slip mate1', 'throttle me / slip reference') 'B')}
 "@
         $relay.DriveLap('B', -0.5, 0)
@@ -2230,7 +2257,7 @@ function Test-Menu {
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1]},
+ "$Mine":{"enabled":true,"duration_s":1,"background_col":[0,0,0,1]},
  "Layout":$(Get-LayoutJson (New-Stack 1 '600 200 200 120' 'slip me', 'slip mate1', 'g reference'), (New-Stack 2 $two 'speed me') 'Bert')}
 "@
         $odd = "Zo$([char]0xEB) `"&\"
@@ -2371,10 +2398,10 @@ function Test-Menu {
         # Any change to the settings places the overlays again, which must not put them over an open menu
         $menu = Open-Menu $p $three 0
         $c = $saved | ConvertFrom-Json
-        $c.$Mine.scroll_speed = 7
+        $c.$Mine.duration_s = 7
         Write-Config ($c | ConvertTo-Json -Depth 32)
         Load-Settings
-        Wait-Until { (Get-Value 'speed') -eq '7' } 3 'the settings are loaded while a menu is open'
+        Wait-Until { (Get-Value 'duration') -eq '7' } 3 'the settings are loaded while a menu is open'
         Select-Path $p $menu 'Add to foreground', 'Me', 'Throttle'
         Wait-Layout 'slip mate1 + throttle me / slip reference + brake mate2|slip me|slip me/speed me' 'a menu stays on top when the settings are loaded again'
 
@@ -2640,7 +2667,7 @@ function Test-Reference {
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":1,"background_col":[0,0,0,1]},
+ "$Mine":{"enabled":true,"duration_s":6.65,"background_col":[0,0,0,1],"only_changing_pedals":false},
  "Layout":$(Get-LayoutJson (New-Stack 1 $MyRect 'slip me'), (New-Stack 2 $OtherRow 'slip reference', 'brake reference'))}
 "@
         $relay.DriveLap('B', 0, 0.3)

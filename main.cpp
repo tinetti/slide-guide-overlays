@@ -128,22 +128,14 @@ static void registerHotkeys()
         RegisterHotKey( NULL, (int)Hotkey::Exit, mod, vk );
 }
 
-// Step the slip overlay's scroll speed (pixels per frame) up or down by a small fixed amount
-static void stepScrollSpeed( bool faster )
+// Make the graphs show less time, so they scroll faster, or more
+static void stepDuration( bool faster )
 {
-    const float step = g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed_step", 0.05f );
-    const float cur  = g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED );
-
-    float next = cur + (faster ? step : -step);
-    next = roundf( next * 1000.0f ) / 1000.0f;  // keep repeated steps from drifting (e.g. 0.9999)
-    next = std::min( OverlaySlipAngleFrontRear::MAX_SCROLL_SPEED, std::max( OverlaySlipAngleFrontRear::MIN_SCROLL_SPEED, next ) );
-
-    g_cfg.setFloat( "OverlaySlipAngleFrontRear", "scroll_speed", next );
-    printf( "Slip overlay scroll_speed: %.3f px/frame\n", next );
+    const float step = g_cfg.getFloat( "OverlaySlipAngleFrontRear", "duration_step_s", 2 );
+    const float next = OverlaySlipAngleFrontRear::readDuration() + (faster ? -step : step);
+    OverlaySlipAngleFrontRear::writeDuration( next );
+    printf( "Graphs show %.1f s\n", OverlaySlipAngleFrontRear::readDuration() );
 }
-
-static_assert( PANEL_MIN_SCROLL_SPEED == OverlaySlipAngleFrontRear::MIN_SCROLL_SPEED &&
-               PANEL_MAX_SCROLL_SPEED == OverlaySlipAngleFrontRear::MAX_SCROLL_SPEED, "The window and the overlay must agree on the scroll speed limits" );
 
 // The change that a window command asks for, in memory only. False, without a change, when it's impossible.
 static bool changeLayout( const PanelCommand& cmd )
@@ -391,9 +383,8 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.vr = g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );
     s.vrLayerInstalled = vrLayer.installed();
     s.vrLayerStatus = vrLayer.status();
-    // Limited like the overlay does, in case the file was edited by hand
-    s.scrollSpeed = std::min( PANEL_MAX_SCROLL_SPEED, std::max( PANEL_MIN_SCROLL_SPEED,
-        g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED ) ) );
+    s.changingPedals = g_cfg.getBool( "OverlaySlipAngleFrontRear", "only_changing_pedals", true );
+    s.duration = OverlaySlipAngleFrontRear::readDuration();
     s.teamName = g_cfg.getString( "General", "team_name", "" );
     s.layout = OverlaySlipAngleFrontRear::readLayout();
     const std::vector<std::string> names = team_names();
@@ -474,10 +465,10 @@ int main()
     printf("      (in this mode, select:      %s chooses which stack the next keys move in VR)\n", g_cfg.getString("General","vr_select_hotkey","ctrl-shift-n").c_str() );
     printf("      (in this mode, VR panel:    arrows move, ctrl-up/down away/closer, shift-left/right width, shift-up/down height, shift-ctrl-up/down tilt, shift-ctrl-left/right turn)\n" );
     printf("    Toggle slip F/R overlay:      %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","").c_str() );
-    printf("    Scroll slip overlay faster:   %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_faster_hotkey","").c_str() );
-    printf("    Scroll slip overlay slower:   %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_slower_hotkey","").c_str() );
+    printf("    Scroll faster (less time):    %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_faster_hotkey","").c_str() );
+    printf("    Scroll slower (more time):    %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_slower_hotkey","").c_str() );
     printf("    Exit:                         %s\n", g_cfg.getString("General","exit_hotkey","").c_str() );
-    printf("    Current slip overlay scroll_speed: %.3f px/frame\n", g_cfg.getFloat("OverlaySlipAngleFrontRear","scroll_speed",OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED) );
+    printf("    Graphs show %.1f s\n", OverlaySlipAngleFrontRear::readDuration() );
     {
         char cwd[MAX_PATH] = {};
         GetCurrentDirectoryA( MAX_PATH, cwd );
@@ -736,9 +727,12 @@ int main()
                     g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );
                     g_cfg.setBool( "OverlaySlipAngleFrontRear", "vr_enabled", cmd.on );
                     break;
-                case PanelCommand::ScrollSpeed:
-                    g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED );
-                    g_cfg.setFloat( "OverlaySlipAngleFrontRear", "scroll_speed", cmd.speed );
+                case PanelCommand::ChangingPedals:
+                    g_cfg.getBool( "OverlaySlipAngleFrontRear", "only_changing_pedals", true );
+                    g_cfg.setBool( "OverlaySlipAngleFrontRear", "only_changing_pedals", cmd.on );
+                    break;
+                case PanelCommand::Duration:
+                    OverlaySlipAngleFrontRear::writeDuration( cmd.seconds );
                     break;
                 case PanelCommand::TeamName:
                     g_cfg.setString( "General", "team_name", cmd.text );
@@ -806,10 +800,10 @@ int main()
                         g_cfg.setBool( "OverlaySlipAngleFrontRear", "enabled", !g_cfg.getBool("OverlaySlipAngleFrontRear","enabled",true) );
                         break;
                     case (int)Hotkey::ScrollFaster:
-                        stepScrollSpeed( true );
+                        stepDuration( true );
                         break;
                     case (int)Hotkey::ScrollSlower:
-                        stepScrollSpeed( false );
+                        stepDuration( false );
                         break;
                     }
 

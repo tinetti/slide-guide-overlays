@@ -35,6 +35,7 @@ SOFTWARE.
 #include <cmath>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <map>
 
 #ifndef M_PI
@@ -76,6 +77,27 @@ public:
     {
         g_cfg.setValue( "Layout", "stacks", layoutToJson( l ) );
         g_cfg.setValue( "Layout", "mates", matesToJson( l ) );
+    }
+
+    // Seconds that the graphs show, within the limits
+    static float readDuration()
+    {
+        const char* section = "OverlaySlipAngleFrontRear";
+        const picojson::value speed = g_cfg.getValue( section, "scroll_speed" );
+        if( speed.is<double>() )    // settings from before there was a duration
+        {
+            if( g_cfg.getValue( section, "duration_s" ).is<picojson::null>() )
+                writeDuration( durationFromScrollSpeed( (float)speed.get<double>(), readLayout().stacks[0].row.w ) );
+            g_cfg.remove( section, "scroll_speed" );
+            g_cfg.remove( section, "scroll_speed_step" );
+        }
+        return std::min( MAX_DURATION, std::max( MIN_DURATION, g_cfg.getFloat( section, "duration_s", DEFAULT_DURATION ) ) );
+    }
+
+    // In memory only: callers save
+    static void writeDuration( float seconds )
+    {
+        g_cfg.setFloat( "OverlaySlipAngleFrontRear", "duration_s", std::min( MAX_DURATION, std::max( MIN_DURATION, seconds ) ) );
     }
 
     // To watch teammates. Reads the config, because this is asked before onConfigChanged() and while the overlay is disabled.
@@ -333,11 +355,9 @@ protected:
 
     virtual void onConfigChanged()
     {
-        // Scroll speed in pixels per frame: one sample is added per frame, spaced this far apart
-        m_scrollSpeed = std::min(MAX_SCROLL_SPEED, std::max(MIN_SCROLL_SPEED, g_cfg.getFloat(m_name, "scroll_speed", DEFAULT_SCROLL_SPEED)));
+        m_onlyChangingPedals = g_cfg.getBool(m_name, "only_changing_pedals", true);
 
-        // Enough samples to span the window width at the current spacing
-        const int n = std::max(2, (int)ceilf(float(m_width - 1) / m_scrollSpeed) + 1);
+        const int n = durationSamples(readDuration());
 
         // Metrics that stay in their panel keep their curves, wherever they are in it and in the stack now
         const Layout layout = readLayout();
@@ -363,14 +383,6 @@ protected:
         m_panels = panels;
         std::copy(layout.mates, layout.mates + 2, m_mates);
     }
-
-public:
-
-    static constexpr float DEFAULT_SCROLL_SPEED = 0.35f; // Tuned by eye to match iRacing's own graph scroll rate
-    static constexpr float MIN_SCROLL_SPEED = 0.1f;
-    static constexpr float MAX_SCROLL_SPEED = 8.0f;
-
-protected:
 
     // The history of one metric in one panel, and its latest values
     struct Trace
@@ -435,6 +447,7 @@ protected:
             return;
         const int rows = (int)m_panels.size();
         const int rowH = stackRow({ 0, 0, m_width, m_height }, 0, rows - 1).h;
+        m_newSamples = m_sampleClock.due(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count());
 
         if (!m_textFormat)
         {
@@ -600,7 +613,7 @@ protected:
             float sample[3];
             const int lines = graphValues(m.graph, data, sample);
             for (int k = 0; k < lines; ++k)
-                addValue(t.values[k], 1.0f - sample[k]);  // 0 = top
+                addSamples(t.values[k], 1.0f - sample[k], m_newSamples);  // 0 = top
         }
 
         std::string scale;
@@ -609,13 +622,6 @@ protected:
         else if (alone && m.graph == "g")
             scale = "+/-3, side purple, forward pink";
         return { metricName(m, m_mates, note, scale), live };
-    }
-
-    // A new sample pushes out the oldest
-    static void addValue(std::vector<float>& values, float v)
-    {
-        values.erase(values.begin());
-        values.push_back(v);
     }
 
     // Empties the history, but keeps its length
@@ -671,17 +677,24 @@ protected:
         const std::array<float4, 3> colors = lineColors(m.graph, back);
         const int lines = m.graph == "inputs" ? 3 : m.graph == "g" ? 2 : 1;
 
+        // Only when drawing, so the setting also applies to what is already on screen
+        std::array<std::vector<float>, 3> shown = t.values;
+        if (m_onlyChangingPedals && (m.graph == "throttle" || m.graph == "brake"))
+            for (float& v : shown[0])
+                if (!pedalIsChanging(1.0f - v))
+                    v = NAN;
+
         // Under the brake, which tells it and the throttle apart by more than color
         if (m.graph == "inputs" || back && m.graph == "brake")
         {
             const int k = m.graph == "inputs" ? 1 : 0;
             m_brush->SetColor(float4(colors[k].r, colors[k].g, colors[k].b, back ? 0.15f : 0.3f));
-            m_renderTarget->FillGeometry(createValuePath(t.values[k], h, thickness, true).Get(), m_brush.Get());
+            m_renderTarget->FillGeometry(createValuePath(shown[k], h, thickness, true).Get(), m_brush.Get());
         }
         for (int k = 0; k < lines; ++k)
         {
             m_brush->SetColor(colors[k]);
-            m_renderTarget->DrawGeometry(createValuePath(t.values[k], h, thickness, false).Get(), m_brush.Get(), back ? 1.5f : thickness);
+            m_renderTarget->DrawGeometry(createValuePath(shown[k], h, thickness, false).Get(), m_brush.Get(), back ? 1.5f : thickness);
         }
     }
 
@@ -758,12 +771,18 @@ protected:
         m_renderTarget->DrawTextLayout(float2(textX, 9), layout.Get(), m_brush.Get());
     }
 
+    // Where a sample is, counted from the oldest of `count`, which is at the left edge. The newest is at the right one.
+    float sampleX(float i, size_t count) const
+    {
+        return 0.5f + i * (m_width - 1) / (count - 1);
+    }
+
     // The line through the values, newest at the right edge and with a gap where there are none, or the area under it
     Microsoft::WRL::ComPtr<ID2D1PathGeometry1> createValuePath(const std::vector<float>& values, float h, float thickness, bool fill)
     {
         const int newest = (int)values.size() - 1;
         const auto coord = [&](int i, float y) {
-            return float2((float)m_width - 0.5f - (newest - i) * m_scrollSpeed, 0.5f * thickness + y * (h - thickness));
+            return float2(sampleX((float)i, values.size()), 0.5f * thickness + y * (h - thickness));
         };
 
         Microsoft::WRL::ComPtr<ID2D1PathGeometry1> path;
@@ -854,8 +873,8 @@ protected:
         t.lastRearSlip = rearSlipAngleDeg;
         t.lastForwardSpeed = vx;
 
-        addValue(t.frontSlip, normalizedSlip(frontSlipAngleDeg));
-        addValue(t.rearSlip, normalizedSlip(rearSlipAngleDeg));
+        addSamples(t.frontSlip, normalizedSlip(frontSlipAngleDeg), m_newSamples);
+        addSamples(t.rearSlip, normalizedSlip(rearSlipAngleDeg), m_newSamples);
     }
 
     // Labels and values of the latest slip angles (compact, below the title)
@@ -926,13 +945,15 @@ protected:
     int m_pressedPanel = 0; // Panel::id whose button the mouse was pressed on, 0 = none
     Microsoft::WRL::ComPtr<IDWriteTextFormat> m_textFormat;
     Microsoft::WRL::ComPtr<IDWriteInlineObject> m_ellipsis;
-    float m_scrollSpeed = DEFAULT_SCROLL_SPEED; // Pixels per frame
+    SampleClock m_sampleClock;
+    int m_newSamples = 1; // To add to each history in this update
+    bool m_onlyChangingPedals = true; // Throttle and brake graphs have a gap where the pedal is released or fully pressed
 
     // The areas of gapAreas(), in the same place as the lines of createValuePath() with `count` values
     Microsoft::WRL::ComPtr<ID2D1PathGeometry1> createGapPath(const std::vector<std::vector<GapPoint>>& areas, size_t count, float h, float thickness)
     {
         const auto coord = [&](const GapPoint& p) {
-            return float2((float)m_width - 0.5f - ((float)count - 1 - p.x) * m_scrollSpeed, 0.5f * thickness + p.y * (h - thickness));
+            return float2(sampleX(p.x, count), 0.5f * thickness + p.y * (h - thickness));
         };
 
         Microsoft::WRL::ComPtr<ID2D1PathGeometry1> path;

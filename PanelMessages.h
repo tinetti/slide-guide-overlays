@@ -9,16 +9,12 @@
 #include <vector>
 #include "Layout.h"
 
-// Same limits as OverlaySlipAngleFrontRear, which the tests can't include. main.cpp checks that they match.
-static constexpr float PANEL_MIN_SCROLL_SPEED = 0.1f;
-static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
-
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ScrollSpeed, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
-    bool        on = false; // Toggle, MoveResize, Monitors, Vr. VrLayer: install, else remove. MovePanel: up, else down
-    float       speed = 0;  // ScrollSpeed: within the limits above
+    bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals. VrLayer: install, else remove. MovePanel: up, else down
+    float       seconds = 0;    // Duration: MIN_DURATION to MAX_DURATION
     std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. SetMate: the teammate, empty = nobody. TeamKey: 64 hex characters, never print it
     std::string from;       // UseLap: "best", "mine" or "teammate"
     Metric      metric;     // DropMetric
@@ -77,7 +73,8 @@ struct PanelState
     bool        vr = false;
     bool        vrLayerInstalled = false;
     std::string vrLayerStatus;      // VrLayerSetup::status()
-    float       scrollSpeed = 0;    // finite
+    bool        changingPedals = true;  // throttle and brake graphs only between 2 and 98%
+    float       duration = 0;       // seconds that a graph shows; finite
     std::string teamName;           // as set by the user, UTF-8
     Layout      layout;
     std::vector<PersonEntry> people;
@@ -93,7 +90,8 @@ struct PanelState
 //   {"cmd":"moveResize","on":true}
 //   {"cmd":"monitors","on":true}
 //   {"cmd":"vr","on":true}
-//   {"cmd":"scrollSpeed","value":0.35}
+//   {"cmd":"changingPedals","on":true}
+//   {"cmd":"duration","value":40}           seconds that a graph shows
 //   {"cmd":"teamName","value":"Jane"}
 //   {"cmd":"teamKey","value":"<64 hex characters>"}      spaces and line breaks around it are ignored
 //   {"cmd":"addPanel","at":"new"}       a new stack

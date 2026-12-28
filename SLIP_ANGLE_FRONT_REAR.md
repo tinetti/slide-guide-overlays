@@ -91,7 +91,7 @@ The lines are averaged over 0.1 s (at 60 Hz), evenly before and after each point
 ## Default Configuration
 
 - **Hotkey**: `Ctrl+Shift+S`
-- **Scroll speed**: `Ctrl+Shift+]` faster, `Ctrl+Shift+[` slower (`scroll_speed`, pixels per frame, default 0.35 to match iRacing's graphs, range 0.1–8; each press changes it by `scroll_speed_step`, default 0.05, and writes the new value to `%TEMP%\slide-guide-overlays.log`)
+- **Time shown**: 40 seconds, whatever the width (`duration_s`, range 1–120). `Ctrl+Shift+]` shows less, so it scrolls faster, `Ctrl+Shift+[` more; each press changes it by `duration_step_s`, default 2, and writes the new value to `%TEMP%\slide-guide-overlays.log`. A `scroll_speed` from an older version is converted once, so that the first stack shows the same time as before
 - **Size**: 400x200 pixels
 - **Range**: 0 to 8 degrees
 - **Front color**: Orange (#FF8000)
@@ -108,8 +108,8 @@ Edit `config.json`:
     "toggle_hotkey": "shift-ctrl-s",
     "scroll_faster_hotkey": "shift-ctrl-]",
     "scroll_slower_hotkey": "shift-ctrl-[",
-    "scroll_speed": 0.35,
-    "scroll_speed_step": 0.05,
+    "duration_s": 40,
+    "duration_step_s": 2,
 
     // Car geometry (IMPORTANT - tune these for accuracy!)
     "cg_to_front_axle_m": 1.3,      // Distance from CG to front axle (meters)

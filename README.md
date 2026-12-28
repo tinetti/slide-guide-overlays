@@ -67,7 +67,7 @@ Every change is saved right away.
 | --- | --- |
 | Slip Angle | Front (orange) and rear (blue) slip angles, with that driver's car geometry. The area between them has the color of the one that is larger. In the background there is only that area, without lines |
 | Inputs | Throttle (green), brake (red, filled) and steering (white) in one graph |
-| Throttle, Brake | 0 to 100% |
+| Throttle, Brake | 0 to 100%. To begin with there is only a line from 2 to 98%, so not while the pedal is released or fully pressed |
 | Steering | 180 degrees each way; turning left goes up |
 | Speed | 0 to 200 mph, or 0 to 320 km/h if iRacing is set to metric |
 | G-Forces | 3 G each way: sideways (purple) and forward (pink) |
@@ -99,7 +99,7 @@ Add metrics from "Reference" to compare with a whole lap, also when you drive al
 
 The app does not require installation. Just copy `slide-guide-overlays.exe` and `WebView2Loader.dll` to the same folder of your choice. Make sure the folder is not write protected, as the application will attempt to save its configuration file in the working directory.
 
-To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. The Slide Guide window opens. It says whether iRacing is running and which teammate is driving, and has a "Move & resize" button and two tabs: "Panels" with your panels, a button to hide or show them and the reference lap, and "Settings" for where they show, VR support, scroll speed and the name your teammates see. Closing the window only hides it: the overlays keep running, and the Slide Guide icon near the clock opens it again. To quit, click "Exit Slide Guide" in the window, right-click the icon and choose Exit, or press ctrl-shift-w. Messages go to `%TEMP%\slide-guide-overlays.log`. Once you're in the car in iRacing, your panels show up, and you can configure things to your liking. We recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but this hasn't been extensively tested.
+To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. The Slide Guide window opens. It says whether iRacing is running and which teammate is driving, and has a "Move & resize" button and two tabs: "Panels" with your panels, a button to hide or show them and the reference lap, and "Settings" for where they show, VR support, how many seconds the graphs show and the name your teammates see. Closing the window only hides it: the overlays keep running, and the Slide Guide icon near the clock opens it again. To quit, click "Exit Slide Guide" in the window, right-click the icon and choose Exit, or press ctrl-shift-w. Messages go to `%TEMP%\slide-guide-overlays.log`. Once you're in the car in iRacing, your panels show up, and you can configure things to your liking. We recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but this hasn't been extensively tested.
 
 ---
 
@@ -109,7 +109,9 @@ To place and resize your panels, click "Move & resize" in the Slide Guide window
 
 All panels can be shown and hidden at runtime with "Hide panels" and "Show panels" in the Slide Guide window or with shift-ctrl-s, on your monitors and in VR at once. On the "Settings" tab, "Show on monitors" and "Show in VR headset" choose where they show. With only the second one on, they are in the headset and not on your desktop, except during "Move & resize". Change them in the Slide Guide window then, because the menu on the panels is out of reach. All hotkeys are configurable.
 
-The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "Scroll speed" (for all graphs, like the scroll hotkeys; drag the slider or type a value from 0.1 to 8) and "Your name for teammates" (leave it empty to use your iRacing name).
+"Show throttle and brake only from 2 to 98%", on the same tab, is on to begin with. Switch it off to see the line of the Throttle and Brake graphs all the time. The Inputs graph always shows everything.
+
+The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "Seconds shown" (how much time all graphs show, whatever their width: fewer seconds scroll faster; drag the slider, type a value from 1 to 120 or use shift-ctrl-] for less and shift-ctrl-[ for more) and "Your name for teammates" (leave it empty to use your iRacing name).
 
 Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that the application created and experiment by editing the (hopefully mostly self-explanatory) parameters. Exit the app first: it reads the file only when it starts, and overwrites your edits when it saves a setting.
 
