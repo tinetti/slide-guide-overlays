@@ -612,7 +612,7 @@ int main()
             PanelCommand cmd;
             if( !parsePanelCommand( json, cmd ) || isLayoutCommand( cmd ) && !changeLayout( cmd ) )
             {
-                printf( "Ignored an invalid window command: %.200s\n", json.c_str() );
+                printf( "Ignored an invalid window command: %s\n", loggedCommand( json ).c_str() );
             }
             else if( isLayoutCommand( cmd ) )
             {
@@ -689,6 +689,9 @@ int main()
                     break;
                 case PanelCommand::TeamName:
                     g_cfg.setString( "General", "team_name", cmd.text );
+                    break;
+                case PanelCommand::TeamKey:
+                    g_cfg.setString( "General", "team_key", cmd.text );
                     break;
                 }
 

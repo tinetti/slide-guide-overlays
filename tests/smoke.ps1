@@ -568,7 +568,7 @@ public sealed class FakeSim : IDisposable
 // app drops a teammate after a second without packets.
 public sealed class FakeRelay : IDisposable
 {
-    public readonly string Key = Guid.NewGuid().ToString("N");  // throwaway
+    public readonly string Key = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");  // throwaway
     public readonly int Port;
     readonly UdpClient udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
     readonly HMACSHA256 hmac;
@@ -823,6 +823,11 @@ function Set-Control([string]$id, [string]$value) {
     [void](Invoke-Page "(() => { const e = document.getElementById('$id'); e.value = '$value'; e.dispatchEvent(new Event('change')); })()")
 }
 
+# Like pasting: the page gets an "input" event at once, and "change" when the user leaves the field
+function Enter-TeamKey([string]$text) {
+    [void](Invoke-Page "(() => { const e = document.getElementById('key'); e.value = '$text'; for (const t of ['input', 'change']) e.dispatchEvent(new Event(t)); })()")
+}
+
 function Get-Value([string]$id) { return Invoke-Page "document.getElementById('$id').value" }
 
 # Null while the file is being written
@@ -1012,7 +1017,7 @@ function Test-Toggles {
     Wait-Page
     $script:flip = [bool]$ForceFail
     Assert ((Get-Switch $Mine) -eq $true) 'my switch starts on'
-    Wait-Text 'teammate' "Team sharing isn't set up on this PC" 2
+    Wait-Text 'teammate' "Team sharing isn't set up: enter the team key in Settings" 2
 
     foreach ($round in 1, 2) {
         $want = -not (Get-Switch $Mine)
@@ -1102,7 +1107,7 @@ function Test-Toggles {
 function Test-Status {
     $relay = New-Object FakeRelay
     try {
-        Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"team_name`":`"Smoke Driver`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)}}"
+        Write-Config "{`"General`":{`"team_name`":`"Smoke Driver`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)}}"
         # My version, for comparing with the teammates'. These variables also switch the update check on: nobody answers on port 1.
         $p = Start-App @{
             SLIDE_GUIDE_TEST_VERSION = '2026.12.27.10'
@@ -1112,6 +1117,26 @@ function Test-Status {
         Wait-Page
         $script:flip = [bool]$ForceFail
         Wait-Text 'statusDetail' "Start iRacing and your overlay appears when you're on track" 2
+
+        # The team key, first with its last character missing
+        Wait-Text 'teammate' "Team sharing isn't set up: enter the team key in Settings" 2
+        Wait-Text 'keyStatus' 'Not set up' 2
+        Click-Control 'tabSettings'
+        Assert ((Invoke-Page "document.getElementById('key').type") -ceq 'password') 'the team key is masked'
+        $short = $relay.Key.Substring(0, 63)
+        Enter-TeamKey $short
+        Wait-Text 'keyStatus' "That isn't a team key. Copy all 64 characters and paste them again." 2
+        Assert ((Get-Value 'key') -eq '') 'a wrong key is not kept in the field'
+        [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'teamKey', value: '$short' })")
+        Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command' -Quiet } 3 'the app refuses it too'
+        Assert (-not (Get-Setting 'General' 'team_key')) 'it is not saved'
+        Assert ($relay.Received -eq 0) 'nothing is sent without a key'
+        Enter-TeamKey "  $($relay.Key) "
+        Wait-Until { (Get-Setting 'General' 'team_key') -ceq $relay.Key } 3 'the key is saved, trimmed'
+        Wait-Text 'keyStatus' 'Set up' 2
+        Assert ((Get-Value 'key') -eq '') 'the field is empty again'
+        Assert (-not (Select-String -Path $AppLog -SimpleMatch $relay.Key.Substring(0, 8) -Quiet)) 'no part of a key is in the log'
+        Click-Control 'tabPanels'
         Wait-Text 'teammate' 'No teammate is driving' 2
         Wait-Until { $relay.Received -gt 0 } 5 'the app sends a keepalive to the relay'
 

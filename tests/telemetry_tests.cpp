@@ -353,6 +353,20 @@ static void test_panel_command()
     CHECK( parsePanelCommand( "{\"cmd\":\"teamName\",\"value\":\"\"}", c ) && c.text.empty() );
     CHECK( parsePanelCommand( "{\"cmd\":\"teamName\",\"value\":\"   \"}", c ) && c.text.empty() );
 
+    const std::string key = "0123456789abcdefABCDEF0123456789abcdef0123456789abcdef0123456789";
+    const auto teamKey = []( const std::string& value ) { return "{\"cmd\":\"teamKey\",\"value\":\"" + value + "\"}"; };
+    CHECK( parsePanelCommand( teamKey( key ), c ) && c.type == PanelCommand::TeamKey && c.text == key );
+    CHECK( parsePanelCommand( teamKey( " \\t" + key + "\\r\\n" ), c ) && c.text == key );
+    for( const std::string& bad : { std::string(), std::string( "  " ), key.substr( 1 ), key + "0", key.substr( 1 ) + "g", key.substr( 0, 32 ) + " " + key.substr( 33 ), key.substr( 2 ) + "\xc3\xb6" } )
+        CHECK( !parsePanelCommand( teamKey( bad ), c ) );
+    CHECK( !parsePanelCommand( "{\"cmd\":\"teamKey\"}", c ) && !parsePanelCommand( "{\"cmd\":\"teamKey\",\"value\":7}", c ) );
+
+    // A mistyped key is still nearly the key
+    CHECK( loggedCommand( teamKey( key.substr( 1 ) ) ).find( key.substr( 1, 8 ) ) == std::string::npos );
+    CHECK( loggedCommand( "{\"value\":\"" + key + "\",\"cmd\":\"teamKey\"" ).find( key.substr( 0, 8 ) ) == std::string::npos );
+    CHECK( loggedCommand( "{\"cmd\":\"format\"}" ) == "{\"cmd\":\"format\"}" );
+    CHECK( loggedCommand( std::string( 300, 'x' ) ) == std::string( 200, 'x' ) );
+
     for( const char* bad : {
         "", "{", "[]", "\"exit\"", "null", "{}", "{\"cmd\":\"exit\"", "{\"cmd\":\"exit\"} x",
         "{\"cmd\":7}",

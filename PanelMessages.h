@@ -15,11 +15,11 @@ static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ScrollSpeed, TeamName, LineUp, UseLap, ImportLap, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, InstallUpdate, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ScrollSpeed, TeamName, TeamKey, LineUp, UseLap, ImportLap, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, InstallUpdate, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Monitors, Vr, LineUp. VrLayer: install, else remove. MovePanel: up, else down
     float       speed = 0;  // ScrollSpeed: within the limits above
-    std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others
+    std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. TeamKey: 64 hex characters, never print it
     std::string from;       // UseLap: "best", "mine" or "teammate"
     Place       row;        // SetPanel: what it shows
     int         panel = 0;  // SetPanel, LineUp, MovePanel, PlacePanel, RemovePanel, AddPanel next to one: Panel::id. Whether it exists isn't checked
@@ -85,6 +85,7 @@ struct PanelState
 //   {"cmd":"vr","on":true}
 //   {"cmd":"scrollSpeed","value":0.35}
 //   {"cmd":"teamName","value":"Jane"}
+//   {"cmd":"teamKey","value":"<64 hex characters>"}      spaces and line breaks around it are ignored
 //   {"cmd":"addPanel","at":"new"}       a new stack
 //   {"cmd":"addPanel","at":"above","panel":3}       or "below"; panel: a whole number > 0
 //   {"cmd":"setPanel","panel":3,"graph":"brake","who":"mate","name":"Pauly"}        name: 1 to 128 bytes, ignored for "me" and "reference"
@@ -103,6 +104,9 @@ struct PanelState
 //   {"cmd":"loadSettings"}              read config.json again, without saving. Only the smoke tests send it.
 //   {"cmd":"exit"}
 bool        parsePanelCommand( const std::string& json, PanelCommand& out );
+
+// A command for the log: its first 200 bytes, but nothing of one with a team key, also if that is mistyped
+std::string loggedCommand( const std::string& json );
 
 // The panel commands above. `panel` is ignored for a new stack.
 std::string addPanelJson( const std::string& at, int panel = 0 );
