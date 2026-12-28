@@ -1552,37 +1552,53 @@ function Test-Graphs {
         Wait-Text 'teammate' 'Bert is driving now' 5
         $script:flip = [bool]$ForceFail
 
-        # iRacing's name, the packet's, how far it swings
-        $vy = 'VelocityY', 'VelocityY', 2; $steer = 'SteeringWheelAngle', 'SteeringWheelAngle', 1
-        $throttle = 'Throttle', 'throttle', 0.3; $brake = 'Brake', 'brake', 0.3; $lat = 'LatAccel', 'lat', 5; $lon = 'LongAccel', 'lon', 5
-        # What moves each graph, then one that doesn't. Speed depends on both velocities, and slip on steering and yaw rate too.
-        $graphs = [ordered]@{
-            slip     = @(, $vy), $brake
-            inputs   = @($throttle, $brake, $steer), $lat
-            throttle = @(, $throttle), $brake
-            brake    = @(, $brake), $lat
-            steering = @(, $steer), $lat
-            speed    = @(, @('VelocityX', 'VelocityX', 10)), $brake
-            g        = @($lat, $lon), $brake
-            delta    = @(, @('LapDeltaToBestLap', 'delta', 0.5)), $brake
-            yaw      = @(, @('YawRate', 'YawRate', 0.3)), $brake
+        # Every graph at once: mine in the first two stacks, the teammate's in the others
+        $halves = @('slip', 'inputs', 'throttle', 'brake', 'steering'), @('speed', 'g', 'delta', 'yaw')
+        $all = $halves[0] + $halves[1]
+        $rects = '40 80 200 600', '280 80 200 480', '520 80 200 600', '760 80 200 480'
+        $stacks = foreach ($i in 0..3) {
+            $who = ('me', 'mate Bert')[$i -ge 2]
+            New-Stack ($i + 1) ($rects[$i] -replace '\d+$', '120') @($halves[$i % 2] | ForEach-Object { "$_ $who" })
         }
-        foreach ($g in $graphs.Keys) {
-            Set-Layout (New-Stack 1 '600 280 200 120' "$g me", "$g mate Bert")
-            Wait-Until { (Invoke-Page "document.getElementById('graph-11')?.value + '|' + document.getElementById('graph-12')?.value") -ceq "$g|$g" } 5 "$g rows are set"
-            Wait-Rects $p '600 280 200 240' 'and shown'
-            $hwnd = Get-Overlay $p '600 280 200 240'
-            $moving, $still = $graphs[$g]
-            foreach ($c in $moving) {
-                $sim.Swing($c[0], $c[2]); $relay.DriveData('Bert', $c[1], $c[2])
-                Start-Sleep -Milliseconds 700
-                $rows = Get-MovingRows $hwnd 2
-                Assert ($rows -eq '0 1') "$g follows $($c[1]) ($rows)"
+        Set-Layout $stacks
+        Wait-Rects $p $rects 'all graphs show, mine and the teammate''s'
+        $hwnds = @($rects | ForEach-Object { Get-Overlay $p $_ })
+        # The graphs whose curve isn't flat, as "brake me" or "brake mate"
+        function Get-MovingGraphs {
+            $before = @{}
+            foreach ($i in 0..3) { $before[$i] = [Win]::Capture($hwnds[$i]) }
+            Start-Sleep -Milliseconds 100  # some 50 pixels at this scroll speed
+            foreach ($i in 0..3) {
+                $after = [Win]::Capture($hwnds[$i])
+                $names = $halves[$i % 2]
+                foreach ($j in 0..($names.Count - 1)) {
+                    if ([Win]::CountDifferent([Win]::Row($before[$i], $names.Count, $j), [Win]::Row($after, $names.Count, $j)) -gt 0) { "$($names[$j]) $(('me', 'mate')[$i -ge 2])" }
+                }
             }
-            $sim.Swing($still[0], $still[2]); $relay.DriveData('Bert', $still[1], $still[2])
-            Start-Sleep -Milliseconds 1000
-            $rows = Get-MovingRows $hwnd 2
-            Assert ($rows -eq '') "$g doesn't follow $($still[1]) ($rows)"
+        }
+
+        # iRacing's name, the packet's, how far it swings, the graphs that follow it, and those that may: speed
+        # depends on both velocities, and slip on steering and yaw rate too. All others must be flat.
+        $channels = @(
+            @('VelocityY', 'VelocityY', 2, 'slip', 'speed'),
+            @('VelocityX', 'VelocityX', 10, 'speed', 'slip'),
+            @('YawRate', 'YawRate', 0.3, 'yaw', 'slip'),
+            @('SteeringWheelAngle', 'SteeringWheelAngle', 1, 'inputs steering', 'slip'),
+            @('Throttle', 'throttle', 0.3, 'inputs throttle', ''),
+            @('Brake', 'brake', 0.3, 'inputs brake', ''),
+            @('LatAccel', 'lat', 5, 'g', ''),
+            @('LongAccel', 'lon', 5, 'g', ''),
+            @('LapDeltaToBestLap', 'delta', 0.5, 'delta', '')
+        )
+        foreach ($c in $channels) {
+            $mine, $theirs, $by, $follow, $may = $c
+            $sim.Swing($mine, $by); $relay.DriveData('Bert', $theirs, $by)
+            $want = @($all | Where-Object { $follow -split ' ' -ccontains $_ } | ForEach-Object { "$_ me"; "$_ mate" } | Sort-Object) -join '|'
+            # The curves of the channel before must have scrolled out as well
+            Wait-Until {
+                $script:moving = @(Get-MovingGraphs | Sort-Object)
+                (@($moving | Where-Object { -not $may -or $_ -cnotlike "$may *" }) -join '|') -ceq $want
+            } 5 "only $follow$(if ($may) { " (and maybe $may)" }) follow $theirs"
         }
 
         Set-Layout (New-Stack 1 '600 280 200 120' 'speed me')
