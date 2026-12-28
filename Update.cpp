@@ -13,8 +13,8 @@
 #include "picojson.h"
 
 const char* const UPDATE_PUBLIC_KEY =
-    "0000000000000000000000000000000000000000000000000000000000000000"
-    "0000000000000000000000000000000000000000000000000000000000000000";
+    "bcabfa6891b1d0bd43f1d7afa4408ac7866772adacb583203d5557978fe91c87"
+    "b8939ee2340b5875010a168b851e25e215d78bfbaec61258236dd9c2225eefb3";
 
 static const char* const    RELEASES_URL = "https://github.com/tinetti/slide-guide-overlays/releases";
 static const wchar_t* const PACKAGE_FILE = L"\\SlideGuideOverlaysSetup.exe";
