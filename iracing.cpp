@@ -23,6 +23,7 @@ SOFTWARE.
 */
 
 #include "iracing.h"
+#include "TeamTelemetry.h"
 #include "Config.h"
 
 irsdkCVar ir_SessionTime("SessionTime");    // double[1] Seconds since session start (s)
@@ -353,8 +354,8 @@ static bool parseYamlStr(const char *yamlStr, const char *path, std::string& des
 
     if( parseYaml(yamlStr, path, &s, &count) )
     {
-        // strip leading quotes
-        if( *s == '"' )
+        // strip leading quotes. For an empty value `s` isn't the value.
+        if( count > 0 && *s == '"' )
         {
             s++;
             count--;
@@ -370,6 +371,14 @@ static bool parseYamlStr(const char *yamlStr, const char *path, std::string& des
     }
 
     return false;
+}
+
+// A name as iRacing shows it, in UTF-8; empty if there is none
+static std::string displayName( const char* yamlStr, const char* path )
+{
+    std::string name;
+    parseYamlStr( yamlStr, path, name );
+    return name == "null" ? std::string() : cp1252ToUtf8( name );
 }
 
 ConnectionStatus ir_tick()
@@ -403,6 +412,9 @@ ConnectionStatus ir_tick()
             if( c < 0x20 || c > 0x7e )
                 c = '_';
 
+        ir_session.trackDisplayName = displayName( sessionYaml, "WeekendInfo:TrackDisplayName:" );
+        ir_session.trackConfigName = displayName( sessionYaml, "WeekendInfo:TrackConfigName:" );
+
         sprintf( path, "WeekendInfo:WeekendOptions:IsFixedSetup:" );
         parseYamlInt( sessionYaml, path, &ir_session.isFixedSetup );
 
@@ -426,6 +438,8 @@ ConnectionStatus ir_tick()
         for( char& c : ir_session.carPath )
             if( c < 0x20 || c > 0x7e )
                 c = '_';
+        sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}CarScreenName:", ir_session.driverCarIdx );
+        ir_session.carScreenName = displayName( sessionYaml, path );
         ir_session.localUserName.clear();
         parseYamlFloat( sessionYaml, "DriverInfo:DriverCarFuelMaxLtr:", &ir_session.fuelMaxLtr );
         parseYamlFloat( sessionYaml, "DriverInfo:DriverCarIdleRPM:", &ir_session.rpmIdle );

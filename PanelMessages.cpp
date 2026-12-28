@@ -201,9 +201,9 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         else if( c.from != "best" && c.from != "mine" )
             return false;
     }
-    else if( cmd == "importLap" || cmd == "closeImport" )
+    else if( cmd == "importLap" || cmd == "importGarage61" || cmd == "closeImport" )
     {
-        c.type = cmd == "importLap" ? PanelCommand::ImportLap : PanelCommand::CloseImport;
+        c.type = cmd == "importLap" ? PanelCommand::ImportLap : cmd == "importGarage61" ? PanelCommand::ImportGarage61 : PanelCommand::CloseImport;
     }
     else if( cmd == "installUpdate" )
     {
@@ -217,6 +217,8 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
     {
         c.type = PanelCommand::UseImported;
         if( !getIndex( o, "import", c.import ) || !getIndex( o, "lap", c.lap ) )
+            return false;
+        if( o.count( "session" ) && !getStr( o, "session", c.session ) )
             return false;
     }
     else
@@ -381,6 +383,12 @@ std::string panelStateJson( const PanelState& s )
     import["fastest"] = picojson::value( (double)s.import.fastest );
     import["saved"] = picojson::value( (double)s.import.saved );
     import["saveFailed"] = picojson::value( s.import.saveFailed );
+    import["garage61"] = picojson::value( s.import.garage61 );
+    import["session"] = picojson::value( s.import.session );
+    import["sessionTrack"] = picojson::value( s.import.sessionTrack );
+    import["sessionCar"] = picojson::value( s.import.sessionCar );
+    import["sameTrack"] = picojson::value( s.import.sameTrack );
+    import["sameCar"] = picojson::value( s.import.sameCar );
 
     picojson::object vrLayer;
     vrLayer["installed"] = picojson::value( s.vrLayerInstalled );

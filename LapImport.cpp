@@ -1,12 +1,14 @@
 #include <atomic>
 #include <thread>
 #include <windows.h>
+#include "Garage61File.h"
 #include "LapImport.h"
 
 struct LapImport::Job
 {
     std::wstring      path;
     SlipGeom          geom;
+    decltype( &ibtReadLaps ) read = NULL;
     std::atomic<bool> stop{ false }, done{ false };
     std::atomic<int>  percent{ 0 };
     IbtLaps           result;       // the thread's until `done`
@@ -26,14 +28,16 @@ void LapImport::start( const std::wstring& path, const SlipGeom& geom )
     m_state.id = ++m_lastId;
     m_state.status = "reading";
     m_state.file = fileName( path );
+    m_state.garage61 = path.size() >= 4 && _wcsicmp( path.c_str() + path.size() - 4, L".csv" ) == 0;
 
     m_job = std::make_shared<Job>();
     m_job->path = path;
     m_job->geom = geom;
+    m_job->read = m_state.garage61 ? garage61ReadLap : ibtReadLaps;
     // Detached: a read can hang (network, OneDrive), which must not keep the app from exiting
     std::thread( []( std::shared_ptr<Job> job )
     {
-        job->result = ibtReadLaps( job->path, job->geom, [&job]( int percent ) { job->percent = percent; return !job->stop; } );
+        job->result = job->read( job->path, job->geom, [&job]( int percent ) { job->percent = percent; return !job->stop; } );
         job->done = true;
     }, m_job ).detach();
 }

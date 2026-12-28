@@ -41,6 +41,7 @@ SOFTWARE.
 #include "ReferenceLap.h"
 #include "TeamTelemetry.h"
 #include "ControlPanel.h"
+#include "Garage61File.h"
 #include "LapImport.h"
 #include "PanelMessages.h"
 #include "Update.h"
@@ -349,6 +350,15 @@ static void openLog()
     setvbuf( stdout, NULL, _IONBF, 0 );
 }
 
+// Names the current session's track and car, for laps that don't say which they are for. Empty without a session: the
+// names in ir_session stay after iRacing closes.
+static std::string lapSession( ConnectionStatus status )
+{
+    if( status != ConnectionStatus::CONNECTED && status != ConnectionStatus::DRIVING || ir_session.trackName.empty() || ir_session.carPath.empty() )
+        return std::string();
+    return lapFileStem( ir_session.trackName, ir_session.carPath );
+}
+
 static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const VrLayerSetup& vrLayer, const LapImport& lapImport,
                                     const std::string& version, const Updater& updater )
 {
@@ -374,6 +384,14 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.heardFromMate = heardFromMate( names, s.myName );
     s.reference = laps_referenceLabel();
     s.import = lapImport.state();
+    if( s.import.garage61 )
+    {
+        s.import.session = lapSession( status );
+        s.import.sessionTrack = ir_session.trackDisplayName + ( ir_session.trackConfigName.empty() ? "" : " (" + ir_session.trackConfigName + ")" );
+        s.import.sessionCar = ir_session.carScreenName;
+        s.import.sameTrack = garage61SameName( s.import.track, s.import.sessionTrack );
+        s.import.sameCar = garage61SameName( s.import.car, s.import.sessionCar );
+    }
     s.version = version;
     s.update = updater.state();
     return panelStateJson( s );
@@ -592,10 +610,10 @@ int main()
         for( Overlay* o : overlays )
             o->applySavedPos();
 
-        // An .ibt file to import laps from
-        std::wstring ibt;
-        if( panel_pickedFile( ibt ) )
-            lapImport.start( ibt, readSlipGeom( "OverlaySlipAngleFrontRear" ) );
+        // A file to import laps from
+        std::wstring lapFile;
+        if( panel_pickedFile( lapFile ) )
+            lapImport.start( lapFile, readSlipGeom( "OverlaySlipAngleFrontRear" ) );
         lapImport.tick();
 
         const bool updateKnown = updater.state().status == "available";
@@ -643,13 +661,25 @@ int main()
                 else
                     laps_useLast( cmd.text );
             }
-            else if( cmd.type == PanelCommand::ImportLap )
+            else if( cmd.type == PanelCommand::ImportLap || cmd.type == PanelCommand::ImportGarage61 )
             {
-                panel_pickFile();
+                panel_pickFile( cmd.type == PanelCommand::ImportGarage61 );
             }
             else if( cmd.type == PanelCommand::UseImported )  // changes files, not settings
             {
-                if( !lapImport.use( cmd.import, cmd.lap, laps_saveImported ) )
+                const bool garage61 = lapImport.state().garage61;
+                const auto save = [garage61]( const Lap& lap )
+                {
+                    if( !garage61 )
+                        return laps_saveImported( lap );
+                    Lap copy = lap;  // its file has only display names
+                    copy.track = ir_session.trackName;
+                    copy.car = ir_session.carPath;
+                    return laps_saveImported( copy );
+                };
+                if( garage61 && ( cmd.session.empty() || cmd.session != lapSession( status ) ) )
+                    printf( "Ignored a lap for a session that isn't the current one\n" );
+                else if( !lapImport.use( cmd.import, cmd.lap, save ) )
                     printf( "Ignored a lap that isn't in the list any more\n" );
             }
             else if( cmd.type == PanelCommand::CloseImport )

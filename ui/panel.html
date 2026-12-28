@@ -141,9 +141,11 @@ input[type=text], input[type=password], input[type=number] {
     background: var(--front); border-radius: 50%; vertical-align: 1px;
 }
 
+.importButtons { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+#reference { overflow-wrap: anywhere; }
 #import { margin: 4px 0; padding: 10px; background: var(--ground); border-radius: 6px; }
 #import button:hover:enabled { background: var(--recessed); }
-#importFile { overflow-wrap: anywhere; }
+#importFile, #importNames, #importSession { overflow-wrap: anywhere; }
 #importLaps { max-height: 150px; margin: 6px 0; padding: 0; overflow-y: auto; list-style: none; }
 #importLaps li { display: flex; align-items: center; gap: 10px; padding: 4px; }
 #importLaps .time { width: 80px; font-variant-numeric: tabular-nums; }
@@ -187,12 +189,15 @@ input[type=text], input[type=password], input[type=number] {
     <div id="dropLine" hidden></div>
 </div>
 <footer>
-    <div class="row">
-        <p id="reference"></p>
-        <button type="button" id="importLap" class="small">Import lap...</button>
+    <p id="reference"></p>
+    <div class="importButtons">
+        <button type="button" id="importLap" class="small">Import iRacing IBT</button>
+        <button type="button" id="importGarage61" class="small">Import Garage61 CSV</button>
     </div>
     <div id="import" hidden>
         <p id="importFile"></p>
+        <p id="importNames" hidden></p>
+        <p id="importSession" hidden></p>
         <p class="secondary" id="importStatus" role="status"></p>
         <ul id="importLaps" aria-label="Laps in the file"></ul>
         <button type="button" id="importClose" class="small">Close</button>
@@ -598,24 +603,51 @@ window.addEventListener("pointercancel", () => endDrag(false));
 window.addEventListener("blur", () => endDrag(false));
 window.addEventListener("keydown", e => { if (e.key === "Escape") endDrag(false); });
 
+// What differs between a Garage 61 file and the session, "" if nothing or if it can't be compared
+function importDiffers(i) {
+    if (!i.garage61 || !i.session || !i.track && !i.car) return "";
+    return [!i.sameTrack && "track", !i.sameCar && "car"].filter(Boolean).join(" and ");
+}
+
 function importStatus(i) {
     if (i.status === "reading") return "Reading... " + i.percent + "%";
     if (i.status === "failed") return i.error;
     if (i.saveFailed) return "The lap couldn't be saved";
     if (i.saved >= 0) return "Lap " + (i.saved + 1) + " is now the reference lap for this track and car";
+    if (i.garage61 && !i.session) return "Join a session with this track and car to use the lap.";
+    if (i.garage61 && !i.track && !i.car) return "The file name doesn't say which track and car this lap is from. It will be saved for the session's.";
+    const differs = importDiffers(i);
+    if (differs) return "This lap looks like it is from another " + differs + ".";
     return "Use a lap as the reference lap for this track and car. It replaces a lap saved earlier.";
 }
 
 function renderImport(i) {
     $("import").hidden = !i.status;
-    setText("importFile", i.status === "done" ? [i.car, i.track, i.driver].filter(Boolean).join(" \u00b7 ") : i.file);
+    const names = (...parts) => parts.filter(Boolean).join(" \u00b7 ");
+    const compare = i.garage61 && i.status === "done";
+    setText("importFile", i.status !== "done" ? i.file : compare ? i.driver : names(i.car, i.track, i.driver));
+    setText("importNames", compare ? "File: " + (names(i.track, i.car) || i.file) : "");
+    setText("importSession", compare && i.session ? "Session: " + names(i.sessionTrack, i.sessionCar) : "");
+    for (const id of ["importNames", "importSession"]) $(id).hidden = !$(id).textContent;
     setText("importStatus", i.status ? importStatus(i) : "");
     setText("importClose", i.status === "reading" ? "Cancel" : "Close");
     const list = $("importLaps");
     const key = i.id + ":" + i.laps.length;
-    if (list.dataset.key === key) return;  // keeps the focus on a button that was clicked
-    list.dataset.key = key;
-    list.replaceChildren(...i.laps.map((time, n) => {
+    if (list.dataset.key !== key) {  // else it keeps the focus on a button that was clicked
+        list.dataset.key = key;
+        list.replaceChildren(...importRows(i));
+        list.hidden = !i.laps.length;
+    }
+    const use = importDiffers(i) ? "Use anyway" : "Use";
+    list.querySelectorAll("button").forEach((button, n) => {
+        if (button.textContent !== use) button.textContent = use;
+        button.setAttribute("aria-label", use + " lap " + (n + 1) + ", " + i.laps[n]);
+        button.disabled = i.garage61 && !i.session;
+    });
+}
+
+function importRows(i) {
+    return i.laps.map((time, n) => {
         const li = document.createElement("li");
         const add = (tag, className, text) => {
             const el = li.appendChild(document.createElement(tag));
@@ -628,11 +660,10 @@ function renderImport(i) {
         add("span", "note secondary", n === i.fastest ? "fastest" : "");
         const use = add("button", "small", "Use");
         use.type = "button";
-        use.setAttribute("aria-label", "Use lap " + (n + 1) + ", " + time);
-        use.addEventListener("click", () => send({ cmd: "useImported", import: i.id, lap: n }));
+        // The session that is shown now, not the one when the list was made
+        use.addEventListener("click", () => send({ cmd: "useImported", import: i.id, lap: n, ...(i.garage61 && { session: state.import.session }) }));
         return li;
-    }));
-    list.hidden = !i.laps.length;
+    });
 }
 
 // Not while the user is dragging or typing in it. A control stays the active element when another
@@ -742,6 +773,7 @@ $("addStack").addEventListener("click", () => send({ cmd: "addPanel", at: "new" 
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });
 $("vrLayerSet").addEventListener("click", () => { if (state) send({ cmd: "vrLayer", install: !state.vrLayer.installed }); });
 $("importLap").addEventListener("click", () => send({ cmd: "importLap" }));
+$("importGarage61").addEventListener("click", () => send({ cmd: "importGarage61" }));
 $("importClose").addEventListener("click", () => send({ cmd: "closeImport" }));
 $("update").addEventListener("click", () => send({ cmd: "installUpdate" }));
 function openTab(tab) {
@@ -788,8 +820,9 @@ if (app) {
         ],
         heardFromMate: true,
         reference: "My best lap 1:47.2",
-        import: { id: 1, status: "done", percent: 100, file: "sample.ibt", error: "", driver: "Jörg Müller", track: "roadamerica 2026 full",
-            car: "mercedesamgevogt3", laps: ["2:09.241", "2:06.950"], fastest: 1, saved: -1, saveFailed: false },
+        import: { id: 1, status: "done", percent: 100, file: "sample.csv", error: "", driver: "Jörg Müller", track: "Road America (Full Course)",
+            car: "Mercedes-AMG GT3 2020", laps: ["2:00.159"], fastest: 0, saved: -1, saveFailed: false, garage61: true,
+            session: "roadamerica_full__mercedesamgevogt3", sessionTrack: "Road America (Bend)", sessionCar: "Mercedes-AMG GT3 2020", sameTrack: false, sameCar: true },
         version: "2026.12.27", update: { status: "available", version: "2026.12.28", percent: 0, error: "" }
     };
     render();

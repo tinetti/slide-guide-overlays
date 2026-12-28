@@ -62,6 +62,9 @@ float       p95( std::vector<float> samples );
 // Accepted packets are stored, and added to the sender's trace and laps by the sender's clock.
 bool        peerAccept( PeerTable& peers, const Packet& p, double now );
 
+// iRacing's texts are CP-1252
+std::string cp1252ToUtf8( const std::string& cp1252 );
+
 // iRacing's CP-1252 user name as UTF-8, cut to the wire limit of 32 characters (never mid-sequence).
 std::string teamWireName( const std::string& cp1252 );
 
