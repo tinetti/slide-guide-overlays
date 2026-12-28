@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publishes main as a GitHub release, which the installed apps then offer as an update. Runs on the Mac.
-#   installer/release.sh               asks before it starts; the Sim PC builds and tests the package
+#   installer/release.sh               publishes at once: it asks nothing and runs no tests (tests/check.sh does)
 #   installer/release.sh --self-test   tries this script on temporary repositories; publishes nothing
 # The version is today's date, then .1, .2 and so on. The signing key is in ~/.config/slide-guide/update-key.pem
 # (SLIDE_GUIDE_UPDATE_KEY overrides the path). Only openssl reads it. See "Releases" in CLAUDE.md.
@@ -91,7 +91,7 @@ verify_update() {
 
 # --- Package
 
-# The Sim PC checks which files are in it. This is whether it is the package that was asked for.
+# Whether it is the package that was asked for
 check_package() {
     local package="$1" version="$2"
     [ "$(head -c 8 "$package" | xxd -p)" = d0cf11e0a1b11ae1 ] || fail "the package isn't an MSI"
@@ -111,7 +111,7 @@ check_tree() {
 }
 
 release() {
-    local commit key mode app_key own_key version releases tag draft latest answer remove
+    local commit key mode app_key own_key version releases tag draft latest remove
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
 
@@ -142,13 +142,7 @@ release() {
     done <<< "$releases"
 
     echo "Version $version from $(git log -1 --format='%h %s')"
-    echo "The Sim PC builds it and runs the unit and installer tests, but not the smoke tests."
-    echo "Run those first: tests/sim-pc.sh smoke window, status, settings, update, updateinstall and what you changed."
-    printf 'Publish it to everyone? [y/N] '
-    read -r answer || answer=
-    [ "$answer" = y ] || fail "stopped; nothing was published"
-
-    build_package "$version" || fail "the Sim PC couldn't build or test the package; nothing was published"
+    build_package "$version" || fail "the Sim PC couldn't build the package; nothing was published"
     # That took minutes, and it built the files, not the commit
     check_tree
     [ "$(git rev-parse HEAD)" = "$commit" ] || fail "main changed during the build; nothing was published"
@@ -209,10 +203,10 @@ expect() {
     out="$(
         exec 2>&1
         set -e
-        calls="$dir/calls" releases_now='' create_status=0 edit_status=0 answer=y
+        calls="$dir/calls" releases_now='' create_status=0 edit_status=0
         test_repository "$dir" "$test_public"
         eval "$prepare"
-        release <<< "$answer"
+        release < /dev/null  # it asks nothing
     )"
     status=$?
     set -e
@@ -316,11 +310,7 @@ self_test() {
     expect "the latest release isn't a version" 1 "isn't a version" 'releases_now="nightly false true"'
     expect "a draft is left" 1 "there is a draft of 2026.12.9 already" 'releases_now="v2026.12.9 true false"'
     expect "releases can't be listed" 1 "can't list the releases" 'github() { [ "$1" = auth ]; }'
-    expect "the answer is no" 1 "stopped; nothing" 'answer=n'
-    expect "no answer" 1 "stopped; nothing" 'answer='
-    for step in build "unit test" "Defender scan"; do
-        expect "a failing $step" 1 "couldn't build or test" "build_package() { test_package \"\$1\"; echo 'FAIL: $step'; return 1; }"
-    done
+    expect "a failing build" 1 "couldn't build the package" 'build_package() { test_package "$1"; return 1; }'
     expect "a file changed during the build" 1 "changed or new files" 'build_package() { test_package "$1"; echo x >> Update.cpp; }'
     expect "a commit during the build" 1 "main changed during the build" 'build_package() { test_package "$1"; git commit -q --allow-empty -m second; }'
     expect "not an MSI" 1 "isn't an MSI" 'build_package() { mkdir -p x64; echo MZ > "x64/$package_name"; }'
