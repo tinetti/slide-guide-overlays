@@ -442,11 +442,66 @@ function Test-Package([string]$version) {
     Write-Host "Package OK: $($staged -join ', ')"
 }
 
+# Opens the package that build-msi.ps1 makes of the binaries just built. Installs nothing.
+function Test-Msi([string]$version, [string]$msiVersion) {
+    & (Join-Path $Root 'installer\build-msi.ps1') -AllowDev:($version -ceq 'dev')
+    $msi = Join-Path $Root 'x64\SlideGuideOverlays.msi'
+
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $db = $installer.OpenDatabase($msi, 0)
+    $query = {
+        param([string]$sql, [int]$columns)
+        $view = $db.OpenView($sql)
+        [void]$view.Execute()
+        while ($r = $view.Fetch()) { (1..$columns | ForEach-Object { $r.StringData($_) }) -join '|' }
+        [void]$view.Close()
+    }
+    try {
+        $props = @(& $query 'SELECT `Property`, `Value` FROM `Property`' 2)
+        $actions = @(& $query 'SELECT `Action`, `Target` FROM `CustomAction`' 2)
+        $names = @(& $query 'SELECT `FileName` FROM `File`' 1 | ForEach-Object { $_.Split('|')[-1] })
+    }
+    finally {
+        # Else the file stays open
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer)
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    }
+    # A changed upgrade code would install next to the old version instead of replacing it
+    foreach ($p in "ProductVersion|$msiVersion", 'UpgradeCode|{6F0B7C55-2F0D-4B0E-9C39-5D1B1C7E4A92}', 'ALLUSERS|1', 'MSIRESTARTMANAGERCONTROL|Disable') {
+        if ($props -cnotcontains $p) { throw "The MSI does not have the property $p." }
+    }
+    # Scripts run by an installer are what antivirus programs look for
+    if ($actions -match 'powershell|cmd(\.exe)?\s|\.ps1|\.vbs') { throw "The MSI runs a script: $actions" }
+
+    # The package is public: nothing else may be in it, such as a key or settings
+    $want = @{
+        'slide-guide-overlays.exe'            = "$Bin\slide-guide-overlays.exe"
+        'WebView2Loader.dll'                  = "$Root\webview2\WebView2Loader.dll"
+        'slide-guide-xr-layer.dll'            = "$Bin\slide-guide-xr-layer.dll"
+        'XR_APILAYER_slideguide_overlay.json' = "$Root\xr_layer\XR_APILAYER_slideguide_overlay.json"
+        'README.txt'                          = "$Root\installer\README.txt"
+    }
+    if (Compare-Object @($want.Keys) $names) { throw "The MSI has other files than expected: $($names -join ', ')" }
+    $out = Join-Path $env:TEMP ('slide-guide-msi-' + [Guid]::NewGuid().ToString('N'))
+    try {
+        $p = Start-Process "$env:windir\System32\msiexec.exe" -ArgumentList '/a', "`"$msi`"", '/qn', "TARGETDIR=`"$out`"" -Wait -PassThru
+        if ($p.ExitCode -ne 0) { throw "The MSI could not be extracted (exit code $($p.ExitCode))." }
+        foreach ($f in $want.Keys) {
+            $found = @(Get-ChildItem $out -Recurse -File -Filter $f)
+            if ($found.Count -ne 1 -or (Get-FileHash $found[0].FullName).Hash -ne (Get-FileHash $want[$f]).Hash) { throw "$f in the MSI is not the one that was built." }
+        }
+    }
+    finally { Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue }
+    Write-Host "MSI OK: $msiVersion, $($names -join ', ')"
+}
+
 function Test-Installer {
     $testVersion = '2020.1.2'
     Invoke-Build $testVersion
     Test-Setup
     Test-Package $testVersion
+    Test-Msi $testVersion '20.1.2000'
 
     # An incremental build must notice that the version is gone
     Invoke-Build
@@ -458,6 +513,11 @@ function Test-Installer {
     try { & $build } catch { $refused = "$_" -match '-AllowDev' }
     if (-not $refused) { throw 'build-installer.ps1 packages a dev build without -AllowDev.' }
     & $build -AllowDev
+
+    $refused = $false
+    try { & (Join-Path $Root 'installer\build-msi.ps1') } catch { $refused = "$_" -match '-AllowDev' }
+    if (-not $refused) { throw 'build-msi.ps1 packages a dev build without -AllowDev.' }
+    Test-Msi 'dev' '0.0.1'
 }
 
 function Test-Unit {

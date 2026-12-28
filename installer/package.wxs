@@ -1,0 +1,86 @@
+<!-- The installer package. Built by build-msi.ps1, which sets the variables. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <!-- Never change UpgradeCode: Windows finds the installed version by it -->
+  <Package Name="Slide Guide Overlays" Manufacturer="slide-guide-overlays" Version="$(MsiVersion)"
+           UpgradeCode="6F0B7C55-2F0D-4B0E-9C39-5D1B1C7E4A92" Scope="perMachine" InstallerVersion="500" Compressed="yes">
+    <SummaryInformation Description="Slide Guide Overlays $(AppVersion)" />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Inside the transaction, so a failed update leaves the old version -->
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Slide Guide Overlays is already installed." />
+
+    <Icon Id="AppIcon" SourceFile="$(Root)\icon\app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPCOMMENTS" Value="Version $(AppVersion)" />
+    <!-- Else Windows offers to close iRacing, which has the VR layer open. This way it only asks the user to. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+
+    <!-- The installer before this one, made of scripts. It used the same folder and shortcuts. -->
+    <Property Id="SCRIPTSETUP" Secure="yes">
+      <RegistrySearch Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\SlideGuideOverlays"
+                      Name="DisplayName" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="DESKTOPSHORTCUT" Secure="yes">
+      <DirectorySearch Id="PublicDesktop" Path="[%PUBLIC]\Desktop" Depth="0">
+        <FileSearch Name="Slide Guide Overlays.lnk" />
+      </DirectorySearch>
+    </Property>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Slide Guide Overlays">
+        <Component>
+          <File Id="AppExe" Source="$(Bin)\slide-guide-overlays.exe" />
+        </Component>
+        <Component>
+          <File Source="$(Bin)\WebView2Loader.dll" />
+        </Component>
+        <Component>
+          <File Source="$(Bin)\slide-guide-xr-layer.dll" />
+        </Component>
+        <Component>
+          <File Source="$(Bin)\XR_APILAYER_slideguide_overlay.json" />
+        </Component>
+        <Component>
+          <File Source="$(Root)\installer\README.txt" />
+        </Component>
+        <Component Id="ScriptSetup" Guid="0D8C5C1B-7B1E-4C57-8E0C-6E0C4C2B7F31">
+          <RegistryValue Root="HKLM" Key="Software\SlideGuideOverlays" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+          <RemoveRegistryKey Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\SlideGuideOverlays" Action="removeOnInstall" />
+          <RemoveFile Id="OldUninstall" Name="uninstall.ps1" On="install" />
+          <RemoveFile Id="OldLayerInstall" Name="install-vr-layer.ps1" On="install" />
+          <RemoveFile Id="OldLayerUninstall" Name="uninstall-vr-layer.ps1" On="install" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenu" Guid="B7D2E9A4-52C6-4F0B-A1DE-3A7F0E6B9C18">
+        <Shortcut Name="Slide Guide Overlays" Target="[#AppExe]" WorkingDirectory="INSTALLFOLDER"
+                  Description="Front and rear slip angle overlay for iRacing" />
+        <RegistryValue Root="HKMU" Key="Software\SlideGuideOverlays" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder">
+      <!-- On a first install. After that it stays as the user left it. -->
+      <Component Id="Desktop" Guid="E41A6F0D-90B3-4D6C-8B57-C25D8F3A1E74" Condition="DESKTOPSHORTCUT OR NOT (SCRIPTSETUP OR WIX_UPGRADE_DETECTED)">
+        <Shortcut Name="Slide Guide Overlays" Target="[#AppExe]" WorkingDirectory="INSTALLFOLDER"
+                  Description="Front and rear slip angle overlay for iRacing" />
+        <RegistryValue Root="HKMU" Key="Software\SlideGuideOverlays" Name="Desktop" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <!-- The app registers the VR layer (VrLayerSetup.cpp). An update leaves it as the user left it. -->
+    <CustomAction Id="AddVrLayer" FileRef="AppExe" ExeCommand="--install-vr-layer" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="UndoVrLayer" FileRef="AppExe" ExeCommand="--remove-vr-layer" Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="RemoveVrLayer" FileRef="AppExe" ExeCommand="--remove-vr-layer" Execute="deferred" Impersonate="no" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="UndoVrLayer" Before="AddVrLayer" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT SCRIPTSETUP" />
+      <Custom Action="AddVrLayer" After="InstallFiles" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="RemoveVrLayer" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(License)" />
+  </Package>
+</Wix>
