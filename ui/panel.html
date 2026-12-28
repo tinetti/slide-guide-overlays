@@ -123,7 +123,7 @@ footer { flex: none; padding: 8px 24px; background: var(--recessed); }
 .row > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .row > button { flex: none; }
 .row .secondary { display: block; }
-.speed { flex: none; display: flex; align-items: center; gap: 10px; width: 220px; }
+.duration { flex: none; display: flex; align-items: center; gap: 10px; width: 220px; }
 input[type=range] { flex: 1; min-width: 0; margin: 0; accent-color: #fff; }
 input[type=number] { width: 72px; color-scheme: dark; }
 input[type=text], input[type=password] { flex: none; width: 220px; }
@@ -219,10 +219,10 @@ input[type=text], input[type=password], input[type=number] {
         <input type="checkbox" role="switch" id="changingPedals">
     </div>
     <div class="row">
-        <label for="speed">Scroll speed</label>
-        <span class="speed">
-            <input type="range" id="speed" min="0.1" max="2" step="0.05">
-            <input type="number" id="speedValue" min="0.1" max="8" step="0.01" aria-label="Scroll speed, exact value">
+        <label for="duration">Seconds shown</label>
+        <span class="duration">
+            <input type="range" id="duration" min="1" max="60" step="1">
+            <input type="number" id="durationValue" min="1" max="120" step="1" aria-label="Seconds shown, exact value">
         </span>
     </div>
     <div class="row"><label for="name">Your name for teammates</label> <input type="text" id="name" maxlength="32" placeholder="Your iRacing name" autocomplete="off" spellcheck="false"></div>
@@ -708,9 +708,9 @@ function render() {
     setText("vrLayer", vrLayerLine(state.vrLayer));
     setText("vrLayerSet", state.vrLayer.installed ? "Remove" : "Install");
     $("vrLayerSet").disabled = state.vrLayer.status === "running";
-    $("speed").max = Math.max(2, state.scrollSpeed);  // a faster setting from config.json is shown, not changed
-    setValue($("speed"), String(state.scrollSpeed));
-    if (!inUse($("speed"))) setValue($("speedValue"), String(state.scrollSpeed));  // it follows the slider while that is dragged
+    $("duration").max = Math.max(60, state.duration);  // a longer time, typed or from config.json, is shown, not changed
+    setValue($("duration"), String(state.duration));
+    if (!inUse($("duration"))) setValue($("durationValue"), String(state.duration));  // it follows the slider while that is dragged
     setValue($("name"), state.teamName);
     setText("keyStatus", wrongKey ? "That isn't a team key. Copy all 64 characters and paste them again." : state.teamSetUp ? "Set up" : "Not set up");
     $("key").placeholder = state.teamSetUp ? "Paste a new key" : "Paste the key";
@@ -749,22 +749,21 @@ $("mine").addEventListener("click", () => {
 sendOnChange($("monitors"), () => ({ cmd: "monitors", on: $("monitors").checked }));
 sendOnChange($("vr"), () => ({ cmd: "vr", on: $("vr").checked }));
 sendOnChange($("changingPedals"), () => ({ cmd: "changingPedals", on: $("changingPedals").checked }));
-sendOnChange($("speed"), () => ({ cmd: "scrollSpeed", value: Number($("speed").value) }));
-$("speed").addEventListener("input", () => { $("speedValue").value = $("speed").value; });
-$("speedValue").addEventListener("change", () => {
-    const el = $("speedValue");
+sendOnChange($("duration"), () => ({ cmd: "duration", value: Number($("duration").value) }));
+$("duration").addEventListener("input", () => { $("durationValue").value = $("duration").value; });
+$("durationValue").addEventListener("change", () => {
+    const el = $("durationValue");
     if (!el.value) {  // empty or not a number
-        if (state) el.value = String(state.scrollSpeed);
+        if (state) el.value = String(state.duration);
         return;
     }
-    // The settings file keeps two decimals
-    const speed = Math.round(Math.min(el.max, Math.max(el.min, Number(el.value))) * 100) / 100;
-    el.value = String(speed);
-    send({ cmd: "scrollSpeed", value: speed });
+    const seconds = Math.round(Math.min(el.max, Math.max(el.min, Number(el.value))));
+    el.value = String(seconds);
+    send({ cmd: "duration", value: seconds });
     if (app) setTimeout(render, 1000);
 });
 // Leaving the field saves the value and lets it follow the hotkeys again
-$("speedValue").addEventListener("keydown", e => { if (e.key === "Enter") $("speedValue").blur(); });
+$("durationValue").addEventListener("keydown", e => { if (e.key === "Enter") $("durationValue").blur(); });
 sendOnChange($("name"), () => ({ cmd: "teamName", value: $("name").value }));
 // The app never sends the key back, so the field is empty unless someone is typing. A pasted key is saved at once.
 $("key").addEventListener("input", () => {
@@ -781,7 +780,7 @@ $("key").addEventListener("change", () => {
     $("key").value = "";
     render();
 });
-for (const id of ["speed", "speedValue", "name"]) renderOnBlur($(id));
+for (const id of ["duration", "durationValue", "name"]) renderOnBlur($(id));
 $("addStack").addEventListener("click", () => send({ cmd: "addPanel", at: "new" }));
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });
 $("vrLayerSet").addEventListener("click", () => { if (state) send({ cmd: "vrLayer", install: !state.vrLayer.installed }); });
@@ -814,7 +813,7 @@ if (app) {
     state = {
         iracing: "driving", teamSetUp: true, teammate: "Jörg Müller", outdated: ["Austin"],
         overlays: { OverlaySlipAngleFrontRear: true },
-        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, scrollSpeed: 0.35, teamName: "",
+        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, teamName: "",
         stacks: [
             { id: 1, canAdd: true, panels: [
                 { id: 1, graph: "slip", who: "me", name: "" },

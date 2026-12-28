@@ -13,7 +13,7 @@ struct RowRect { int x, y, w, h; };
 static const int MIN_ROW_HEIGHT = 30;
 
 // Lets 60 updates a second through, however often it is asked. For a stack that only shows in VR: nothing
-// there waits for a monitor, and panels scroll by a distance per update.
+// there waits for a monitor.
 struct FramePace
 {
     double next = 0;    // ms

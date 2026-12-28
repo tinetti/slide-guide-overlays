@@ -9,16 +9,12 @@
 #include <vector>
 #include "Layout.h"
 
-// Same limits as OverlaySlipAngleFrontRear, which the tests can't include. main.cpp checks that they match.
-static constexpr float PANEL_MIN_SCROLL_SPEED = 0.1f;
-static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
-
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, ScrollSpeed, TeamName, TeamKey, LineUp, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, InstallUpdate, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, TeamName, TeamKey, LineUp, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, InstallUpdate, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals, LineUp. VrLayer: install, else remove. MovePanel: up, else down
-    float       speed = 0;  // ScrollSpeed: within the limits above
+    float       seconds = 0;    // Duration: MIN_DURATION to MAX_DURATION
     std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. TeamKey: 64 hex characters, never print it
     std::string from;       // UseLap: "best", "mine" or "teammate"
     Place       row;        // SetPanel: what it shows
@@ -74,7 +70,7 @@ struct PanelState
     bool        vrLayerInstalled = false;
     std::string vrLayerStatus;      // VrLayerSetup::status()
     bool        changingPedals = true;  // throttle and brake graphs only between 2 and 98%
-    float       scrollSpeed = 0;    // finite
+    float       duration = 0;       // seconds that a graph shows; finite
     std::string teamName;           // as set by the user, UTF-8
     Layout      layout;
     std::vector<DriverEntry> drivers;
@@ -92,7 +88,7 @@ struct PanelState
 //   {"cmd":"monitors","on":true}
 //   {"cmd":"vr","on":true}
 //   {"cmd":"changingPedals","on":true}
-//   {"cmd":"scrollSpeed","value":0.35}
+//   {"cmd":"duration","value":40}           seconds that a graph shows
 //   {"cmd":"teamName","value":"Jane"}
 //   {"cmd":"teamKey","value":"<64 hex characters>"}      spaces and line breaks around it are ignored
 //   {"cmd":"addPanel","at":"new"}       a new stack
