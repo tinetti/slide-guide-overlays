@@ -198,6 +198,7 @@
     <ClInclude Include="ReferenceLap.h" />
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />
+    <ClInclude Include="WindowSize.h" />
     <ClInclude Include="TeamTelemetry.h" />
     <ClInclude Include="Update.h" />
     <ClInclude Include="util.h" />

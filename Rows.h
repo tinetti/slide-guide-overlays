@@ -1,13 +1,13 @@
 #pragma once
 
-// What a panel shows: one graph for one driver. Here is everything about that which is pure: samples,
-// graphs, drivers. No iRacing, overlay or config dependency, so tests/telemetry_tests.cpp can exercise it.
+// What a panel shows: metrics, each one graph for one driver. Here is everything about that which is pure: samples,
+// graphs, drivers, names. No iRacing, overlay or config dependency, so tests/telemetry_tests.cpp can exercise it.
 
 #include <algorithm>
-#include <map>
 #include <math.h>
 #include <stdlib.h>
 #include <string>
+#include <vector>
 
 struct SlipInputs { float vx = 0, vy = 0, yawRate = 0, steer = 0; };                    // VelocityX, VelocityY, YawRate, SteeringWheelAngle
 struct SlipGeom { float cgToFront = 1.3f, cgToRear = 1.4f, steeringRatio = 14.0f; };   // JSON keys = the overlay's config keys
@@ -49,15 +49,15 @@ inline LapPos makeLapPos( double pct, const std::string& track, float lastLap, b
 struct Graph { const char* id; const char* label; };
 static const Graph GRAPHS[] =   // in menu order; ui/panel.html has the same list
 {
-    { "slip",     "Slip angle" },
+    { "slip",     "Slip Angle" },
     { "inputs",   "Inputs" },
     { "throttle", "Throttle" },
     { "brake",    "Brake" },
     { "steering", "Steering" },
     { "speed",    "Speed" },
-    { "g",        "G-forces" },
-    { "delta",    "Lap delta" },
-    { "yaw",      "Yaw rate" },
+    { "g",        "G-Forces" },
+    { "delta",    "Lap Delta" },
+    { "yaw",      "Yaw Rate" },
 };
 
 // Null for an unknown id
@@ -75,10 +75,10 @@ inline bool graphNeedsExtra( const std::string& graph )
     return graph == "inputs" || graph == "throttle" || graph == "brake" || graph == "g" || graph == "delta";
 }
 
-// Whether it goes below zero, with zero in the middle
+// Whether it goes below zero, with zero in the middle. Slip angles are drawn without their sign.
 inline bool graphHasCenter( const std::string& graph )
 {
-    return graph != "throttle" && graph != "brake" && graph != "speed";
+    return graph != "slip" && graph != "throttle" && graph != "brake" && graph != "speed";
 }
 
 // Position of v between bottom and top, 0 to 1. NAN stays NAN.
@@ -241,46 +241,48 @@ inline std::vector<std::vector<GapPoint>> gapAreas( const std::vector<float>& up
 
 static const size_t MAX_DRIVER_NAME = 128;  // bytes: 32 characters, the limit for names on the wire
 
-struct Place
-{
-    std::string graph;          // graph id; empty = nothing valid
-    std::string who;            // "me", "mate" or "reference" (ReferenceLap.h)
-    std::string name;           // mate: UTF-8, 1 to 128 bytes. The user's own name = their data as echoed by the relay
-    bool        linedUp = true; // mate: show what they did where the user is now, not what they do now
-};
-// The same graph of the same driver: a setting of the panel doesn't make it another one
-inline bool operator==( const Place& a, const Place& b ) { return a.graph == b.graph && a.who == b.who && a.name == b.name; }
-
 inline bool validDriverName( const std::string& name )
 {
     return !name.empty() && name.size() <= MAX_DRIVER_NAME;
 }
 
-// Whether it shows someone who can be lined up with the user, and not the user's own data
-inline bool canLineUp( const Place& p, const std::string& myName )
+struct Metric
 {
-    return p.who == "mate" && p.name != myName;
+    std::string graph;  // graph id
+    std::string who;    // "me", "reference" (ReferenceLap.h), "mate1" or "mate2" (the persons in Layout::mates)
+};
+inline bool operator==( const Metric& a, const Metric& b ) { return a.graph == b.graph && a.who == b.who; }
+
+// The position in Layout::mates, -1 for a driver who isn't a teammate
+inline int mateSlot( const std::string& who )
+{
+    return who == "mate1" ? 0 : who == "mate2" ? 1 : -1;
 }
 
-// Whether a panel that changes keeps its "lined_up" setting: with another graph, but not with another driver
-inline bool keepsLinedUp( const Place& before, const Place& after )
+inline bool validMetric( const Metric& m )
 {
-    return before.who == after.who && before.name == after.name;
+    return graphLabel( m.graph ) && ( m.who == "me" || m.who == "reference" || mateSlot( m.who ) >= 0 );
 }
 
-// From the texts of a panel in the settings or in a command. An empty graph for anything invalid.
-inline Place placeFromConfig( const std::map<std::string,std::string>& section )
+// Not together in the foreground, whoever they are for: the same graph, or "inputs" with one of its lines
+inline bool metricsClash( const Metric& a, const Metric& b )
 {
-    const auto get = [&]( const char* key )
-    {
-        const auto it = section.find( key );
-        return it == section.end() ? std::string() : it->second;
-    };
-    Place p = { get( "graph" ), get( "who" ), get( "name" ) };
-    if( !graphLabel( p.graph ) )
-        return Place();
-    if( p.who == "me" || p.who == "reference" )
-        return { p.graph, p.who, "" };
-    p.linedUp = get( "lined_up" ) != "off";
-    return p.who == "mate" && validDriverName( p.name ) ? p : Place();
+    const auto partOfInputs = []( const std::string& graph ) { return graph == "throttle" || graph == "brake" || graph == "steering"; };
+    return a.graph == b.graph || a.graph == "inputs" && partOfInputs( b.graph ) || b.graph == "inputs" && partOfInputs( a.graph );
+}
+
+// What the user sees: "Slip Angle", "Slip Angle (Austin)", "Slip Angle (Austin, live)" or "Speed 0-200 mph".
+// mates: the persons in the slots, UTF-8. note: something about the data, scale: what the graph's height means.
+inline std::string metricName( const Metric& m, const std::string mates[2], const std::string& note = std::string(), const std::string& scale = std::string() )
+{
+    const int slot = mateSlot( m.who );
+    std::string more = m.who == "reference" ? "Reference"
+                     : slot < 0             ? ""
+                     : !mates[slot].empty() ? mates[slot]
+                     : slot == 0            ? "Teammate 1" : "Teammate 2";
+    if( !more.empty() && !note.empty() )
+        more += ", ";
+    more += note;
+    const char* label = graphLabel( m.graph );
+    return ( label ? label : "" ) + ( scale.empty() ? "" : " " + scale ) + ( more.empty() ? "" : " (" + more + ")" );
 }

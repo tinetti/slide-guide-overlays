@@ -90,7 +90,7 @@ std::vector<std::string> outdatedPeers( const PeerTable& peers, const std::strin
 enum class RowSource
 {
     None,           // not driving, or not heard from within the last second
-    Live,           // Lined up is off, or this is the user's own relayed data
+    Live,           // the user's own relayed data
     LinedUp,
     NotHereYet,     // lined up, but the teammate hasn't been at this spot
     LiveNoSpot,     // the user is on pit road, out of the car, or has no position, or iRacing gives the teammate none
@@ -116,7 +116,7 @@ void        team_tick( ConnectionStatus status, const std::string& version );   
 void        team_shutdown();
 bool        localRowData( RowData& out );               // the user's own data straight from iRacing; false unless on track
 LapPos      team_myLapPos();                            // the user's own position, invalid when iRacing has none
-RowSource   team_row( const std::string& name, const LapPos& mine, bool linedUp, RowData& data, SlipGeom& geom );  // rowSource() for this driver; my own name is always live
+RowSource   team_row( const std::string& name, const LapPos& mine, RowData& data, SlipGeom& geom );  // rowSource() for this driver, lined up if possible; my own name is always live, an empty one None
 std::vector<std::pair<std::string,const Lap*>> team_lastLaps( const std::string& track );   // teammates with a complete lap there, by name; good until the next team_tick()
 std::vector<std::string> team_names();                  // heard from this session, plus my own name; sorted
 std::vector<std::string> team_outdated( const std::string& version );   // outdatedPeers() for this app's version

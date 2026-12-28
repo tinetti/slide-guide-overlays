@@ -63,6 +63,7 @@
     <ClInclude Include="ReferenceLap.h" />
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />
+    <ClInclude Include="WindowSize.h" />
     <ClInclude Include="webview2\WebView2.h" />
     <ClInclude Include="VrLayerSetup.h" />
     <ClInclude Include="VrPublisher.h" />

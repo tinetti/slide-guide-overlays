@@ -43,43 +43,48 @@ You can also build it yourself (see "Building from source" below).
 
 ### *Slip Angle Front/Rear*
 
-Shows the front and rear axle slip angles separately, so you can see which end of the car is sliding more (understeer vs. oversteer). Other graphs, your teammates' data and a reference lap can be shown beside it. Show or hide everything with shift-ctrl-s. Make the graph scroll faster or slower with shift-ctrl-] and shift-ctrl-[. The car geometry (CG-to-axle distances, steering ratio) is configurable per car; see [SLIP_ANGLE_FRONT_REAR.md](SLIP_ANGLE_FRONT_REAR.md) for the math and tuning guide.
+Shows the front and rear axle slip angles separately, so you can see which end of the car is sliding more (understeer vs. oversteer). Other graphs, your teammates' data and a reference lap can be shown beside or behind it. Show or hide everything with shift-ctrl-s. Make the graph scroll faster or slower with shift-ctrl-] and shift-ctrl-[. The car geometry (CG-to-axle distances, steering ratio) is configurable per car; see [SLIP_ANGLE_FRONT_REAR.md](SLIP_ANGLE_FRONT_REAR.md) for the math and tuning guide.
 
 #### Panels and stacks
 
-A panel shows one graph for one driver. Panels directly above each other form a stack, which moves and resizes as one. You can have up to 4 stacks of up to 5 panels each, anywhere on the screen.
+A panel shows one or more metrics. A metric is a graph for one driver: "Brake" is your own brake, "Brake (Austin)" is Austin's. Up to 3 metrics are in the foreground and up to 2 in the background, where they are fainter. Panels directly above each other form a stack, which moves and resizes as one. You can have up to 4 stacks of up to 5 panels each, anywhere on the screen.
 
 1. To begin with there is one panel: your own slip angle. Click "Move & resize" in the Slide Guide window, drag the panel to where you want it, drag its bottom-right corner to resize it, and click "Done moving".
-2. On the "Panels" tab the window draws your stacks as they look on the screen, with sample curves instead of live ones. Choose the driver and the graph in a panel's label.
-3. To put more panels in the same stack, click the + at the top or bottom of the stack ("Add above" and "Add below"). For a panel in another spot, click "New panel somewhere else", which starts a new stack and turns "Move & resize" on.
-4. Drag a panel to change the order, to put it in another stack, or onto "New panel somewhere else" to give it a stack of its own. Escape cancels the drag. The arrows move a panel within its stack.
+2. On the "Panels" tab the window draws your stacks as they look on the screen, with sample curves instead of live ones. Above them are the metrics. Choose whose they are ("Me", "Reference", "Teammate 1" or "Teammate 2"), and drag one onto a panel: onto its top half for the foreground, or its bottom half for the background.
+3. Drag a metric to the other half of its panel or to another panel to move it. To remove it, drag it back to the metrics at the top or click its ×. A panel without metrics is gone.
+4. For a new panel in the same stack, drop a metric on "New panel above" or "New panel below", or click them for one with your slip angle. "New panel somewhere else" works the same way, starts a new stack and turns "Move & resize" on.
+5. Drag a panel by its curves to change the order, to put it in another stack, or onto "New panel somewhere else" to give it a stack of its own. The arrows move a panel within its stack. Escape cancels any drag.
 
-While a panel is on screen you can do the same with the mouse, without the window: click the three lines in its lower left corner. The menu that opens is for that panel. It has its driver and graph, "Lined up", "Add above" and "Add below", "Move up" and "Move down", "New panel somewhere else", the reference lap (see below) and "Remove". What isn't possible is gray, for example adding a sixth panel to a stack, or removing the only panel you have. To hide that one too, click "Hide panels" in the window or press shift-ctrl-s. The menu can't be used inside the headset.
+The same graph can't be in the foreground twice, not even for two drivers, because it has the same color. Neither can Inputs together with Throttle, Brake or Steering. If you drop such a metric in the foreground, it goes to the background, and the window says so. Every panel needs a metric in the foreground: when the last one there leaves, the first one from the background moves up.
+
+While a panel is on screen you can do the same with the mouse, without the window: click the three lines in its lower left corner. The menu that opens is for that panel. At the top are its metrics, each with "Move to background" or "Move to foreground" and "Remove". Below them are "Add to foreground" and "Add to background", who the two teammates are, "Add above" and "Add below", "Move up" and "Move down", "New panel somewhere else", the reference lap (see below) and "Remove", which removes the whole panel. What isn't possible is gray, for example a graph that is already in the foreground, a sixth panel in a stack, or removing the only panel you have. To hide that one too, click "Hide panels" in the window or press shift-ctrl-s. The menu can't be used inside the headset.
+
+The Slide Guide window can be resized, and opens in the same size the next time.
 
 Every change is saved right away.
 
 | Graph | Shows |
 | --- | --- |
-| Slip angle | Front (orange) and rear (blue) slip angles, with that driver's car geometry |
+| Slip Angle | Front (orange) and rear (blue) slip angles, with that driver's car geometry. The area between them has the color of the one that is larger. In the background there is only that area, without lines |
 | Inputs | Throttle (green), brake (red, filled) and steering (white) in one graph |
 | Throttle, Brake | 0 to 100%. To begin with there is only a line from 2 to 98%, so not while the pedal is released or fully pressed |
 | Steering | 180 degrees each way; turning left goes up |
 | Speed | 0 to 200 mph, or 0 to 320 km/h if iRacing is set to metric |
-| G-forces | 3 G each way: sideways (orange) and forward (blue) |
-| Lap delta | 2 seconds each way against that driver's **own** best lap; faster goes up |
-| Yaw rate | 60 degrees per second each way |
+| G-Forces | 3 G each way: sideways (purple) and forward (pink) |
+| Lap Delta | 2 seconds each way against that driver's **own** best lap; faster goes up |
+| Yaw Rate | 60 degrees per second each way |
 
-- The drivers are you, every teammate heard from since you started the app, everyone a panel shows now, "My relayed data": your own data as the team receives it, to check your connection, and the reference lap (see below). Your own data ("Me") and the reference lap need no team sharing.
-- **Lined up:** a teammate's panel shows what they did at the spot on track where you are now, the last time they passed it, so it shows the same corner as your own panels. It is on to begin with. Switch it off per panel, in its menu or the Slide Guide window, to see what they are doing right now. "My relayed data" is always live.
-- When a panel can't be lined up, its label says so. "(live)": you are on pit road or out of the car, or iRacing gives no position. "(live, other track)": the teammate is on another track or layout. "(live, needs the new version)": the teammate has to update this app. "(not here yet)", with a flat line: they haven't been at this spot since you started the app.
+- **Teammates:** there are two, for all panels at once. Choose who they are on the "Teammate 1" and "Teammate 2" tabs above the metrics, or in a panel's menu. When you choose someone else, every panel with that teammate follows. You can choose everyone heard from since you started the app, and yourself ("(relay)" after your name): your own data as the team receives it, to check your connection. Your own data ("Me") and the reference lap need no team sharing.
+- **Lined up:** a teammate's metric shows what they did at the spot on track where you are now, the last time they passed it, so everything in your panels is about the same corner. Your own data through the relay is always live.
+- When a teammate can't be lined up, the panel's title says so after their name. "live": you are on pit road or out of the car, or iRacing gives no position. "live, other track": the teammate is on another track or layout. "live, needs the new version": the teammate has to update this app. "not here yet", with a flat line: they haven't been at this spot since you started the app.
 - Adding a panel above or below another one doesn't move or resize that panel: the stack grows, and only the panels beyond the new one make room. Near the top of the screen, a panel added above can end up partly or completely off the screen. The stack doesn't move by itself: add below instead, or drag it down.
-- A teammate who isn't driving keeps their panel, with a dimmed label and a flat line. A teammate on an older version of this app only has slip angle, steering, speed and yaw rate; the label of the other graphs says so.
-- A stack with a teammate in it stays up when you leave the car, as long as iRacing is running, so you can watch their stint. The other stacks hide until you're back in the car.
-- Panels from versions before this one aren't carried over: add them again.
+- A teammate who isn't driving keeps their place, with a dimmed name and a flat line. A teammate on an older version of this app only has slip angle, steering, speed and yaw rate; the title says so for the others.
+- A stack with a teammate in it, in the foreground or background, stays up when you leave the car, as long as iRacing is running, so you can watch their stint. The other stacks hide until you're back in the car.
+- Panels from earlier versions are kept. Each has one metric then. Only the first two teammates in them are carried over: panels for anyone else are removed.
 
 #### The reference lap
 
-Choose "Reference lap" as the driver of a panel to compare with a whole lap, also when you drive alone. The panel shows what was done on that lap at the spot on track where you are now, for any of the graphs, and you can use it in several panels at once. The label says whose lap it is and its time.
+Add metrics from "Reference" to compare with a whole lap, also when you drive alone. They show what was done on that lap at the spot on track where you are now, for any of the graphs and in as many panels as you like. Your slip angle in the foreground with the reference lap's in the background is a good start. The "Panels" tab says whose lap it is and its time.
 
 - To begin with it is your best lap for this track, layout and car. The app records your laps while it runs, so there is none until you finish your first one: from the start line to the start line, without a reset, a tow or the pits, and with a time from iRacing. Going off track doesn't rule a lap out. A faster lap replaces it.
 - To compare with another lap, click the three lines on any panel and open "Reference lap" in the menu. "Use my last lap" and "Use Pauly's last lap" save that lap, and it stays the reference until you save another one. "My best lap" deletes the saved lap and goes back to your best. Your best lap is kept all along.
@@ -110,7 +115,7 @@ The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "
 
 Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that the application created and experiment by editing the (hopefully mostly self-explanatory) parameters. Exit the app first: it reads the file only when it starts, and overwrites your edits when it saves a setting.
 
-Your panels are saved in it under `Layout`: a list of `stacks`, each with its position, size, VR placement and `panels`. Anything invalid there is left out, and is gone after the next change in the app. If no panel is left, you get your own slip angle.
+Your panels are saved in it under `Layout`: a list of `stacks`, each with its position, size, VR placement and `panels`, and the two teammates (`mates`). A panel has its metrics in `front` and `back`. Anything invalid there is left out, and is gone after the next change in the app. If no panel is left, you get your own slip angle.
 
 _Note that currently, the config file will be created only after you change something for the first time, usually by moving or adding a panel._
 

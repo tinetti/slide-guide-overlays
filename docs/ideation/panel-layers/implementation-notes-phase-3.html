@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 3</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 3</h1>
+      <p class="doc-meta">Panel Layers · 2026-12-28 · Menu and docs</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Menu — background metrics are marked in their text</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec&#x27;s tree shows &quot;Slip Angle (Reference)&quot;, its bullet &quot;Slip Angle (Reference), background&quot;.</dd>
+          <dt>Decision</dt>
+          <dd>The bullet&#x27;s text, because it gives the reason: the two rows can be told apart.</dd>
+          <dt>Alternative</dt>
+          <dd>The tree&#x27;s text.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Menu — adding a metric that the panel has already</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>&quot;Add to background&quot; for a metric in the foreground is a move in dropMetric(), so the trial says it is possible.</dd>
+          <dt>Decision</dt>
+          <dd>Left possible. The menu has no rules of its own, and the metric ends up where the user asked.</dd>
+          <dt>Alternative</dt>
+          <dd>Disable it, which would be a rule that only the menu has.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Menu — a driver with nothing to add</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>When all nine graphs are impossible, the driver still opens a submenu with nine gray lines.</dd>
+          <dt>Decision</dt>
+          <dd>Kept: fillMenu() can&#x27;t gray an entry with children, and the lines show why.</dd>
+          <dt>Alternative</dt>
+          <dd>Extend MenuEntry and fillMenu().</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Menu — time to open</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec asks to check that 72 tries aren&#x27;t noticeable.</dd>
+          <dt>Decision</dt>
+          <dd>Measured once on the Sim PC with 4 stacks of 5 panels and 3 metrics each: 0.22 ms for all 72 tries. A frame has 16.7 ms. The measuring code isn&#x27;t kept.</dd>
+          <dt>Alternative</dt>
+          <dd>-</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Menu smoke case — not split</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Each case has 120 seconds.</dd>
+          <dt>Decision</dt>
+          <dd>menu takes about 43 seconds with the new steps, so it stays one case. Its second start has no team key now, to check the line about that. &quot;No teammates heard from yet&quot; in the menu isn&#x27;t checked.</dd>
+          <dt>Alternative</dt>
+          <dd>A second case for the older steps.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Bridge — Layout.h and Layout.cpp</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec lists them as modified.</dd>
+          <dt>Decision</dt>
+          <dd>No change: nothing in them was used only by the bridge.</dd>
+          <dt>Alternative</dt>
+          <dd>-</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>READMEs — panels from earlier versions</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Both said that they aren&#x27;t carried over.</dd>
+          <dt>Decision</dt>
+          <dd>They are since phase 1, so the text now says so, with the limit of two teammates.</dd>
+          <dt>Alternative</dt>
+          <dd>-</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

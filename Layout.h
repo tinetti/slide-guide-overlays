@@ -16,10 +16,12 @@
 static const size_t MAX_STACKS = 4, MAX_PANELS = 5;
 static const int MAX_LAYOUT_ID = 100000;    // the largest whole number that parsePanelCommand() accepts
 
+static const size_t MAX_FRONT = 3, MAX_BACK = 2;    // metrics of a panel
+
 struct Panel
 {
-    int   id = 0;       // unique in the layout, > 0
-    Place show;
+    int                 id = 0;         // unique in the layout, > 0
+    std::vector<Metric> front, back;    // front is never empty. No metric is there twice, and none clash in front (metricsClash()).
 };
 
 struct Stack
@@ -35,11 +37,22 @@ struct Stack
     int below() const { return (int)panels.size() - 1 + top; }
 };
 
-struct Layout { std::vector<Stack> stacks; };
+struct Layout
+{
+    std::vector<Stack> stacks;
+    std::string        mates[2];    // who "mate1" and "mate2" are. UTF-8, empty = nobody yet. Never the same person.
+};
 
-// The config value Layout.stacks. Leaves out whatever is invalid or over the limits, and never throws.
-Layout          layoutFromJson( const picojson::value& v );
-picojson::value layoutToJson( const Layout& l );
+// The config values Layout.stacks and Layout.mates. Leaves out whatever is invalid or over the limits, and never throws.
+Layout          layoutFromJson( const picojson::value& stacks, const picojson::value& mates );
+picojson::value layoutToJson( const Layout& l );    // the stacks
+picojson::value matesToJson( const Layout& l );     // ["Austin",""]
+picojson::value metricsToJson( const std::vector<Metric>& metrics );    // [{"graph":"slip","who":"me"}]
+
+// Layout.stacks from before a panel could have several metrics: "graph", "who", "name" and "lined_up" in each panel.
+// The first two teammates become mate1 and mate2; the user's own name (relayed data) only if there is room.
+// Panels for anyone else are left out, and the names returned. False, without a change, if there is nothing to convert.
+bool convertOldLayout( const picojson::value& stacks, const std::string& myName, Layout& out, std::vector<std::string>& leftOut );
 
 // There is always a panel: without any stack, one with my slip angle, the same every time
 Layout orStartLayout( Layout l );
@@ -49,11 +62,34 @@ const Stack* findStack( const Layout& l, int stackId );
 const Panel* findPanel( const Layout& l, int panelId, const Stack** stack = nullptr );
 
 // These return false and change nothing when it's impossible (unknown id, at the limit, already first or last)
-bool addStack( Layout& l, const Place& show, int screenW, int screenH );            // in a free spot
-bool addPanel( Layout& l, int panelId, bool above, const Place& show );             // next to that panel
-bool setPanel( Layout& l, int panelId, const Place& show );
-bool setLinedUp( Layout& l, int panelId, bool on );                                 // only for a teammate's panel
+bool addStack( Layout& l, const Metric& m, int screenW, int screenH );              // in a free spot
+bool addPanel( Layout& l, int panelId, bool above, const Metric& m );               // next to that panel
 bool movePanel( Layout& l, int panelId, bool up );                                  // swaps two neighbours
 bool placePanel( Layout& l, int panelId, bool above, int nextId );                  // to directly above or below that panel, in any stack; false if it's there already
 bool splitPanel( Layout& l, int panelId, int screenW, int screenH );                // to a new stack in a free spot; not a stack's only panel
 bool removePanel( Layout& l, int panelId );                                         // a stack's last one removes the stack; the only one of all stays
+bool setMate( Layout& l, int slot, const std::string& name );                       // slot 0 or 1, name empty = nobody; false if the other slot has them
+bool renameMate( Layout& l, const std::string& name, const std::string& newName );  // the same person under another name. False if no slot has them.
+
+// Where a metric is dropped. Above and Below make a new panel there. Panel ids are ignored for NewStack and Remove.
+enum class DropAt { Front, Back, Above, Below, NewStack, Remove };
+
+// The first three are done. The others change nothing.
+enum class DropResult
+{
+    Done,
+    WentToBack,         // it clashes with one in the foreground. From the background it returns there, as the last one.
+    Promoted,           // a panel's first background metric moved up, because its foreground became empty
+    AlreadyHere,
+    Full,
+    Clash,              // it clashes in the foreground, and the background is full
+    NeedsForeground,
+    TooManyPanels,
+    TooManyStacks,
+    LastMetric,         // there is always a panel
+    Invalid
+};
+
+// What dragging a metric does. from: the panel it is dragged out of, 0 = a new metric.
+// The page follows the same rules: testdata/metric_drops.json has the cases for both.
+DropResult dropMetric( Layout& l, const Metric& m, int from, DropAt at, int panel, int screenW, int screenH );

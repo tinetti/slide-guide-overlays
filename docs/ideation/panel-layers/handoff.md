@@ -1,5 +1,7 @@
 # Panel layers: handoff
 
+> **Outdated since 2026-12-28.** John replaced the two-layer plan with several metrics per panel and a palette. `contract.md` and the specs win; the measurements below are still right.
+
 Status on 2026-12-27: the interview is done. `contract-data.json` and `contract.html` are the contract, approved by John on 2026-12-27; where they differ from this file, they win. There is no spec and no code.
 The new look of the slip angle graph is merged (#17), and the layout project is approved and being built first.
 

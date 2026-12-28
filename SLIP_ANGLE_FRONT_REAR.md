@@ -53,10 +53,12 @@ The graph shows absolute slip angles from 0 (bottom) to 8 degrees (top). Larger 
 
 - **Orange line**: Front axle slip angle
 - **Blue line**: Rear axle slip angle
-- **Orange area**: The gap while the front slips more (understeer)
-- **Blue area**: The gap while the rear slips more (oversteer)
+- **Orange area**: The gap while the front slips more (understeer), at 75% opacity
+- **Blue area**: The gap while the rear slips more (oversteer), at 75% opacity
 - **Green band**: Target zone, 3 to 8 degrees
 - **Gray line at the bottom**: Zero slip angle
+
+In the background of a panel, for example the reference lap behind your own, slip angle is drawn as the areas only, at 25% opacity and in slightly washed-out colors (orange `#f09a45`, blue `#6398ee`). There are no lines and no green band for it, and the color settings below don't change it. Everything in the background is drawn before the foreground.
 
 The lines are averaged over 0.1 s (at 60 Hz), evenly before and after each point, so they aren't delayed. The newest 0.05 s can still change slightly.
 
@@ -94,6 +96,7 @@ The lines are averaged over 0.1 s (at 60 Hz), evenly before and after each point
 - **Range**: 0 to 8 degrees
 - **Front color**: Orange (#FF8000)
 - **Rear color**: Blue (#3380FF)
+- **Areas between the lines**: the same colors at 75%
 
 ## Configuration
 
@@ -125,7 +128,7 @@ Edit `config.json`:
     "show_target_zones": true,      // Green band
     "green_zone_min_deg": 3.0,
     "green_zone_max_deg": 8.0,
-    "show_balance_fill": true,      // The areas between the lines
+    "show_balance_fill": true,      // The areas between the lines, in the foreground
     "show_readout": false,          // Current numeric values, top left
     "show_balance_indicator": true  // Shows "Understeer/Oversteer/Neutral"
 }

@@ -2129,7 +2129,7 @@ body {
           <a href="#done">Done when</a>
           <a href="#decisions">Decisions</a>
         </nav>
-        <button type="button" class="runhead-run" data-copy-text="/ideation:autopilot contract.md">copy run command</button>
+        <button type="button" class="runhead-run" data-copy-text="/ideation:autopilot docs/ideation/panel-layers/contract.md">copy run command</button>
       </div>
     </div>
 
@@ -2146,7 +2146,9 @@ body {
           <div class="masthead-aside">
             <span class="stamp is-go">Approved</span>
             <div class="masthead-dates">
-              <span class="meta">drafted 2026-12-27</span>
+              <span class="meta">drafted 2026-12-28</span>
+              <span class="meta">express · one confirmation</span>
+              <span class="meta">branch feat/metrics-palette</span>
             </div>
             <button type="button" class="theme-toggle" id="theme-toggle" data-mode="auto" aria-label="Colour theme: follow system">
       <svg class="i-auto" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="M8 3v10" /><path d="M8 3a5 5 0 010 10z" fill="currentColor" stroke="none"/></svg>
@@ -2155,7 +2157,7 @@ body {
             </button>
           </div>
         </div>
-        <p class="masthead-lede"><strong>2 build phases</strong> plus 1 human gate across 3 dependency waves, delivering 7 committed scope items. Completion is decided by <strong>19 of 22</strong> criteria a machine can check and 3 a human must.</p>
+        <p class="masthead-lede"><strong>3 build phases</strong> across 3 dependency waves, delivering 12 committed scope items. Completion is decided by <strong>11 of 15</strong> criteria a machine can check and 4 a human must.</p>
         <div class="flightstrip">
           <div class="fs-cell">
             <span class="kicker">gates</span>
@@ -2166,24 +2168,24 @@ body {
           <div class="fs-cell">
             <span class="kicker">phases</span>
             <span class="fs-figure"><span class="num">03</span></span>
-            <span class="fs-note">3 dependency waves · 2 expected to commit</span>
+            <span class="fs-note">3 dependency waves · 3 expected to commit</span>
           </div>
           <div class="fs-cell">
             <span class="kicker">checkable</span>
-            <span class="fs-figure"><span class="num">19</span><span class="fs-of">/22</span></span>
-            <span class="fs-note">3 need a human to look</span>
-            <div class="meter" aria-hidden="true"><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class=""></span><span class=""></span><span class=""></span></div>
+            <span class="fs-figure"><span class="num">11</span><span class="fs-of">/15</span></span>
+            <span class="fs-note">4 need a human to look</span>
+            <div class="meter" aria-hidden="true"><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class=""></span><span class=""></span><span class=""></span><span class=""></span></div>
           </div>
           <div class="fs-cell">
             <span class="kicker">scope</span>
-            <span class="fs-figure"><span class="num">07</span></span>
-            <span class="fs-note">6 MVP · 1 full · 0 stretch · 6 refused</span>
+            <span class="fs-figure"><span class="num">12</span></span>
+            <span class="fs-note">12 MVP · 0 full · 0 stretch · 7 refused</span>
           </div>
           <div class="fs-cell">
             <span class="kicker">risk</span>
-            <span class="fs-figure"><span class="num">1</span><span class="fs-of">medium</span></span>
-            <span class="fs-note">of 3 plan items · 1 medium · 2 low</span>
-            <div class="riskbar" aria-hidden="true"><i class="r-medium" style="width:33.3%"></i><i class="r-low" style="width:66.7%"></i></div>
+            <span class="fs-figure"><span class="num">1</span><span class="fs-of">high</span></span>
+            <span class="fs-note">of 3 phases · 1 high · 1 medium · 1 low</span>
+            <div class="riskbar" aria-hidden="true"><i class="r-high" style="width:33.3%"></i><i class="r-medium" style="width:33.3%"></i><i class="r-low" style="width:33.3%"></i></div>
           </div>
         </div>
       </div>
@@ -2203,41 +2205,40 @@ body {
         <div class="gate">
           <span class="gate-mark is-go" aria-hidden="true">✓</span>
           <span class="gate-name">Problem Clarity <span class="sr-only">— ready</span></span>
-          <span class="gate-ev">John can't see a reference lap, a teammate or his inputs against his live slip in one graph: each panel shows one graph for one driver, so he has to compare separate rows.</span>
+          <span class="gate-ev">Each panel shows one graph for one driver, so John compares separate rows; and choosing graphs with two lists per panel doesn't scale to several metrics per panel.</span>
         </div>
         <div class="gate">
           <span class="gate-mark is-go" aria-hidden="true">✓</span>
           <span class="gate-name">Goal Definition <span class="sr-only">— ready</span></span>
-          <span class="gate-ev">John asked for two layers per panel, named three combinations it must allow, and chose the exact look from mockups of two of his real laps.</span>
+          <span class="gate-ev">John set the limits (3 in front, 2 behind), confirmed F6, and shaped the window in a working try-out, saved as mockup/metrics-palette.html.</span>
         </div>
         <div class="gate">
           <span class="gate-mark is-go" aria-hidden="true">✓</span>
           <span class="gate-name">Success Criteria <span class="sr-only">— ready</span></span>
-          <span class="gate-ev">John agreed that automated tests on the Sim PC decide everything but the look, which he checks while driving.</span>
+          <span class="gate-ev">Automated tests on the Sim PC decide everything but the look, the feel of dragging and the frame rate, which John checks.</span>
         </div>
         <div class="gate">
           <span class="gate-mark is-go" aria-hidden="true">✓</span>
           <span class="gate-name">Scope Boundaries <span class="sr-only">— ready</span></span>
-          <span class="gate-ev">John agreed to leave out more than two layers, a look per layer in the window, and swapping the layers.</span>
+          <span class="gate-ev">John chose two teammates, own colors per metric, a resizable window and no Lined up checkbox; the rest of the try-out's rules were shown to him before he agreed.</span>
         </div>
         <div class="gate">
           <span class="gate-mark is-go" aria-hidden="true">✓</span>
           <span class="gate-name">Consistency <span class="sr-only">— ready</span></span>
-          <span class="gate-ev">This reverses 'Two drivers on one graph' being out of scope in telemetry-rows at John's request; John decided that panel-stacks merges first.</span>
+          <span class="gate-ev">This replaces the plan of 2026-12-27 (two layers of one graph each) at John's request. Panel Stacks, the panel editor and the window tabs it builds on are merged.</span>
         </div>
       </div>
 
-      <div class="advice" data-few="false" style="margin-top: var(--s5)">
+      <div class="advice" data-few="true" style="margin-top: var(--s5)">
         <div class="advice-verdict">
-          <span class="stamp is-go">walk-away</span>
-          <span class="advice-mode">Safe to walk away</span>
-          <span class="advice-gloss">The checks are mechanical enough that verify.mjs can certify completion without you. Start it, leave, and read the VERIFY line when it lands.</span>
-          <span class="meta">RUNMODE panel-layers: walk-away  phases=2 cmd=19 judgment=3 risk=medium</span>
+          <span class="stamp is-caution">watch</span>
+          <span class="advice-mode">Stay at the desk</span>
+          <span class="advice-gloss">Something here needs a human at the failure gate. Run it, but do not leave the session — a green result would not mean what you want it to mean.</span>
+          <span class="meta">RUNMODE panel-layers: watch  phases=3 cmd=11 judgment=4 risk=high</span>
         </div>
         <ul class="advice-reasons">
-          <li><span class="r-mark m-ok" aria-hidden="true">✓</span><span><span class="sr-only">In favour: </span>19 of 22 criteria are mechanically checked — verify.mjs can certify completion</span></li>
-          <li><span class="r-mark m-ok" aria-hidden="true">✓</span><span><span class="sr-only">In favour: </span>2 phases, no high-risk phase</span></li>
-          <li><span class="r-mark m-warn" aria-hidden="true">!</span><span><span class="sr-only">Caveat: </span>3 judgment criteria are printed but never counted — verify cannot certify them</span></li>
+          <li><span class="r-mark m-no" aria-hidden="true">✗</span><span><span class="sr-only">Against: </span>phase &quot;Metrics: data and drawing&quot; is risk=high — be present for the failure gate</span></li>
+          <li><span class="r-mark m-warn" aria-hidden="true">!</span><span><span class="sr-only">Caveat: </span>express contract — no human reviewed these specs; phases dispatch --strict and fail closed</span></li>
         </ul>
       </div>
       <div class="runbar" style="margin-top: var(--s5)">
@@ -2247,7 +2248,7 @@ body {
           <p>Autopilot reads this plan, orders the phases, and dispatches each one through the loop below. It skips phases that already have a commit, so re-running after a fix is safe.</p>
         </div>
         <div class="cmd">
-            <span class="cmd-text" id="cmd-top">/ideation:autopilot contract.md</span>
+            <span class="cmd-text" id="cmd-top">/ideation:autopilot docs/ideation/panel-layers/contract.md</span>
             <button type="button" class="copy" data-copy="cmd-top">copy</button>
           </div>
       </div>
@@ -2264,21 +2265,22 @@ body {
       </div>
       <div class="split">
         <div class="prose">
-          <p>John and his teammates use Slide Guide while driving to compare their slip with a faster lap, a teammate or their own inputs. Each panel shows one graph for one driver, so the two curves sit in separate panels and the eye has to jump between them to compare the same corner.</p>
-          <p>Seeing where the live lap slips more or less than the reference lap needs both curves in the same place, on the same scale.</p>
+          <p>John and his teammates use Slide Guide while driving to compare their slip with a faster lap, a teammate or their own inputs. Each panel shows one graph for one driver, so the curves sit in separate panels and the eye has to jump between them to compare the same corner.</p>
+          <p>Setting panels up is also slow: every panel has its own driver and graph lists, and the places to add a panel are thin bars. With several metrics per panel that would get worse.</p>
         </div>
         <div>
           <div class="tier-hd">
             <h3>Goals</h3>
             <span class="hrule"></span>
-            <span class="sec-count">×5</span>
+            <span class="sec-count">×6</span>
           </div>
           <ol class="goals">
-            <li>Every panel can show a second graph (the back layer) behind its own (the front layer). Each layer is any of the graphs for the user, a teammate or the reference lap; the back layer can be off, the front layer can't. It costs iRacing no more than 3% of its frame rate.</li>
-            <li>The two layers can be told apart: the back is faded as in option F6 of mockup/back-layer-new-look.html, and the header names both.</li>
-            <li>In the back, teammates and the reference lap show the same track position as the user's car, so a column is the same spot on track in both layers.</li>
-            <li>The back layer can be set and removed in the Slide Guide window and in the panel's menu, and survives a restart.</li>
-            <li>Panels without a back layer behave as before, except that the slip fill is 75% everywhere.</li>
+            <li>A panel shows 1 to 3 metrics in the foreground and 0 to 2 in the background. A metric is one of the nine graphs for Me, Reference, Teammate 1 or Teammate 2. With every panel of John's usual layout full, iRacing loses no more than 3% of its frame rate.</li>
+            <li>The metrics in a panel can be told apart: each has its own fixed color, the background is faded as in option F6 of mockup/back-layer-new-look.html, and the panel's title names them all.</li>
+            <li>Every column of a panel is the same spot on track: teammates and the reference lap always line up with the user's position when that is possible. Only the user's own data back from the relay stays live.</li>
+            <li>In the Slide Guide window, metrics are dragged from a palette to a panel or a New panel area, between foreground and background, between panels, and back to the palette to remove them, as in mockup/metrics-palette.html. The panel's menu offers the same without dragging. The window is bigger, can be resized and keeps its size.</li>
+            <li>Teammate 1 and Teammate 2 are each set to a person in one place, and every panel follows.</li>
+            <li>Layouts from before this change open with the same panels, except those for a third teammate, and everything survives a restart.</li>
           </ol>
         </div>
       </div>
@@ -2292,14 +2294,14 @@ body {
           <h2 id="scope-h">What is in, and what was refused</h2>
           <p class="sec-sub">MVP nests inside Full nests inside Stretch — each ring contains the one before it. Select a ring to isolate its items.</p>
         </div>
-        <span class="sec-count">7 committed · 6 refused</span>
+        <span class="sec-count">12 committed · 7 refused</span>
       </div>
       <div class="scope">
         <div>
           <div class="nest">
             <button type="button" class="nest-ring nest-stretch" data-tier="stretch" aria-pressed="false"><span class="nest-label">Stretch ×0</span></button>
-            <button type="button" class="nest-ring nest-full" data-tier="full" aria-pressed="false"><span class="nest-label">Full ×1</span></button>
-            <button type="button" class="nest-ring nest-mvp" data-tier="mvp" aria-pressed="false"><span class="nest-label">MVP ×6</span></button>
+            <button type="button" class="nest-ring nest-full" data-tier="full" aria-pressed="false"><span class="nest-label">Full ×0</span></button>
+            <button type="button" class="nest-ring nest-mvp" data-tier="mvp" aria-pressed="false"><span class="nest-label">MVP ×12</span></button>
           </div>
           <p class="nest-caption">Cutting to the inner ring is always a legal move. Adding a ring is not — that is a new revision that supersedes this one.</p>
         </div>
@@ -2308,27 +2310,24 @@ body {
             <div class="tier-hd">
               <h3>MVP — must ship</h3>
               <span class="hrule"></span>
-              <span class="sec-count">×6</span>
+              <span class="sec-count">×12</span>
             </div>
             <ul class="items">
-              <li><strong>An optional back layer per panel, saved with the panel in config.json</strong> <span class="why">— The core of the request; optional keys fit beside the panel's existing ones</span></li>
-              <li><strong>Drawing two layers in one panel, with a header that names both</strong> <span class="why">— Today each graph draws its background, curves and header in one go, so these steps have to come apart</span></li>
-              <li><strong>The F6 look: back slip as a fill only, 25%, #f09a45 and #6398ee; other graphs as 1.5 pixel lines at 45%, washed out, brake area at 15%; front slip fill at 75% on every slip panel</strong> <span class="why">— John's choice from the mockups</span></li>
-              <li><strong>Teammates and the reference lap in the back always lined up, live only for the reasons that apply to front layers today</strong> <span class="why">— Comparing the same corner is the point</span></li>
-              <li><strong>Back layer driver and graph in the Slide Guide window</strong> <span class="why">— The main place to set up panels</span></li>
-              <li><strong>The same choices in the menu on each panel</strong> <span class="why">— John wants both; quicker when the overlay is on screen</span></li>
-            </ul>
-          </div>
-          <div class="tier-group" data-tier="full">
-            <div class="tier-hd">
-              <h3>Full — the target outcome</h3>
-              <span class="hrule"></span>
-              <span class="sec-count">×1</span>
-            </div>
-            <ul class="items">
+              <li><strong>1 to 3 foreground and 0 to 2 background metrics per panel, saved in config.json</strong> <span class="why">— The core of the request</span></li>
+              <li><strong>Rules for metrics: no metric twice in a panel; the same graph for two drivers, or Inputs with Throttle, Brake or Steering, not together in front (the new one goes to the background); when the last front metric leaves, the first background one moves up, or the empty panel goes; the last metric of all stays</strong> <span class="why">— They keep every panel readable and never empty</span></li>
+              <li><strong>Teammate 1 and Teammate 2 as slots, each set to a person or nobody; the user's own name can be picked too, to see their data as it comes back from the relay, and stays live</strong> <span class="why">— Changing who is driving doesn't mean rebuilding the layout</span></li>
+              <li><strong>Old layouts are converted: each panel's graph becomes its foreground metric, and the first two teammates become Teammate 1 and 2, real teammates before the user's own relayed data; panels for a third are left out and logged</strong> <span class="why">— Nobody has to start over after the update</span></li>
+              <li><strong>Drawing several metrics in one panel: F6 for the background (slip as a fill only, 25%, #f09a45 and #6398ee; others as 1.5 pixel lines at 45%, washed out, brake area at 15%), the front slip fill at 75%</strong> <span class="why">— John's choice, confirmed on 2026-12-28</span></li>
+              <li><strong>Own colors: Speed #ffd84a, G-Forces #c39bff and #ff7ac6, Lap Delta #35dcd5, Yaw Rate #c49a6c; Slip Angle, Throttle, Brake and Steering keep theirs</strong> <span class="why">— Five graphs share one orange today</span></li>
+              <li><strong>Metric names in Title Case with the driver in parentheses unless it is Me, for example Slip Angle (Reference), on panels, in titles, menus and messages</strong> <span class="why">— John's choice</span></li>
+              <li><strong>Teammates always line up when possible, and the Lined up choice goes from the window, the menu and the settings</strong> <span class="why">— Metrics in one panel only compare at the same spot</span></li>
+              <li><strong>The palette, the two rows per panel with Drag a metric here, borders around panels and bigger New panel areas, as in the try-out; whole panels are still dragged and moved as today</strong> <span class="why">— The design John approved</span></li>
+              <li><strong>The window at 960 x 1000, smaller if the screen is, resizable, remembering its size</strong> <span class="why">— The new layout needs the room, but nearly fills a 1080p screen</span></li>
+              <li><strong>The same changes in the menu on each panel</strong> <span class="why">— Works without dragging, and without the window</span></li>
               <li><strong>Updated README, installer README, SLIP_ANGLE_FRONT_REAR.md and CLAUDE.md</strong> <span class="why">— They describe one graph per panel</span></li>
             </ul>
           </div>
+
 
         </div>
       </div>
@@ -2337,18 +2336,19 @@ body {
         <div class="bound bound-out">
           <h3>Out of scope — refused on purpose</h3>
           <ul>
-            <li><span class="struck">More than two layers</span> — Two cover all of John's examples; more would be unreadable at 128 pixels high</li>
-            <li><span class="struck">Choosing colors or strength per layer in the window</span> — One look everywhere keeps panels easy to read</li>
-            <li><span class="struck">Swapping front and back with one click</span> — Setting both layers does the same</li>
-            <li><span class="struck">A Lined up switch for the back layer</span> — A back layer that isn't lined up can't be compared</li>
-            <li><span class="struck">New kinds of graph or another reference lap</span> — The reference lap stays the saved lap, or else the best</li>
-            <li><span class="struck">Changes to stacks, positions or the VR layer</span> — Belongs to panel-stacks; layers are drawn inside the existing panel, so VR shows them without changes</li>
+            <li><span class="struck">More than two teammates at once</span> — Two cover Austin and Pauly</li>
+            <li><span class="struck">Choosing colors or strength per metric in the window</span> — One look everywhere keeps panels easy to read</li>
+            <li><span class="struck">New graphs or another reference lap</span> — The reference lap stays the saved lap, or else the best</li>
+            <li><span class="struck">Dragging metrics on the overlay itself</span> — The menu there does the same</li>
+            <li><span class="struck">Dragging metrics with the keyboard</span> — The menu on each panel does the same without dragging</li>
+            <li><span class="struck">Opening a new layout in an older version</span> — Updates only go forward</li>
+            <li><span class="struck">Changes to the VR layer</span> — Metrics are drawn inside the panel, so VR shows them without changes</li>
           </ul>
         </div>
         <div class="bound">
           <h3>Future — someday, maybe</h3>
           <ul>
-            <li>A Lined up switch or a look per layer, if driving shows a need</li>
+            <li>More teammate slots, if the team grows</li>
           </ul>
         </div>
       </div>
@@ -2362,24 +2362,23 @@ body {
           <h2 id="plan-h">What gets built, in what order</h2>
           <p class="sec-sub">Sequential. Columns are dependency waves — nothing in a column waits on anything else in it, but two phases naming the same file are still serialised, so a column is an upper bound on concurrency rather than a promise of it.</p>
         </div>
-        <span class="sec-count">2 phases + 1 gate</span>
+        <span class="sec-count">3 phases</span>
       </div>
       <div class="graph" id="graph" data-edges="[[0,1],[1,2]]">
-        <div class="graph-grid" aria-label="Phase dependency graph: 01 Panel Stacks is merged (wave 1); 02 Back layer: data and drawing (wave 2); 03 Back layer: controls and docs (wave 3)" style="grid-template-columns: repeat(3, max-content)">
+        <div class="graph-grid" aria-label="Phase dependency graph: 01 Metrics: data and drawing (wave 1); 02 Window: palette, teammates and size (wave 2); 03 Menu and docs (wave 3)" style="grid-template-columns: repeat(3, max-content)">
           <svg class="graph-edges" aria-hidden="true"></svg>
           <div class="wave-label" style="grid-column:1">wave 1</div>
           <div class="wave-label" style="grid-column:2">wave 2</div>
           <div class="wave-label" style="grid-column:3">wave 3</div>
-          <button type="button" class="pnode pnode-gate" data-phase="0" data-risk="low" aria-pressed="false"
+          <button type="button" class="pnode" data-phase="0" data-risk="high" aria-pressed="false"
             style="grid-column:1; grid-row:2">
             <span class="pnode-top">
               <span class="pnode-n">01</span>
             </span>
-            <span class="pnode-title">Panel Stacks is merged</span>
+            <span class="pnode-title">Metrics: data and drawing</span>
             <span class="pnode-foot">
-              <span class="chip chip-accent">gate</span>
               <span class="chip">blocking</span>
-              <span class="chip chip-go">low risk</span>
+              <span class="chip chip-danger">high risk</span>
             </span>
           </button>
           <button type="button" class="pnode" data-phase="1" data-risk="medium" aria-pressed="false"
@@ -2387,7 +2386,7 @@ body {
             <span class="pnode-top">
               <span class="pnode-n">02</span>
             </span>
-            <span class="pnode-title">Back layer: data and drawing</span>
+            <span class="pnode-title">Window: palette, teammates and size</span>
             <span class="pnode-foot">
               <span class="chip">blocking</span>
               <span class="chip chip-caution">medium risk</span>
@@ -2398,7 +2397,7 @@ body {
             <span class="pnode-top">
               <span class="pnode-n">03</span>
             </span>
-            <span class="pnode-title">Back layer: controls and docs</span>
+            <span class="pnode-title">Menu and docs</span>
             <span class="pnode-foot">
               <span class="chip">blocking</span>
               <span class="chip chip-go">low risk</span>
@@ -2414,23 +2413,24 @@ body {
         <div class="lrow" id="phase-0" data-phase="0">
           <div class="lrow-n">01</div>
           <div class="lrow-head">
-            <h3>Panel Stacks is merged</h3>
+            <h3>Metrics: data and drawing</h3>
             <div class="lrow-tags">
-              <span class="chip chip-accent">human gate</span>
+              <span class="chip">phase</span>
               <span class="chip chip-caution">blocking</span>
-              <span class="chip chip-go">low risk</span>
+              <span class="chip chip-danger">high risk</span>
               <span class="chip">wave 1</span>
             </div>
           </div>
           <div class="lrow-body">
-            The layout project (feat/panel-stacks) replaces the four places. Closed when main contains it together with the slip graph of #17 (gapAreas, smoothed, slip_scale_deg; both branches change the same drawing file), its checks pass on the merged code, this work has a branch from that main, and both specs are written from it.
-            <div style="margin-top: var(--s2)">If this fails, 2 downstream phases are skipped, not attempted: Back layer: data and drawing, Back layer: controls and docs.</div>
+            Lists of metrics and teammate slots in Layout, their pure operations, conversion of old layouts, commands and state in PanelMessages, no lined_up. Drawing split into guides, fills, lines and title, one history per panel and metric, F6 and the new colors. Bridge, as small as possible and not released: the page's lists and the menu change the first foreground metric, picking a person fills a slot, and Lined up goes from both now; no new controls or state for it. New smoke case metrics; lineup, graphs, reference, menu and choices are adapted here. Each smoke case must finish in 120 seconds: test graphs together, as the graphs case does, or split.
+            <div style="margin-top: var(--s2)">If this fails, 2 downstream phases are skipped, not attempted: Window: palette, teammates and size, Menu and docs.</div>
+            <span class="spec">docs/ideation/panel-layers/spec-phase-1.md</span>
           </div>
         </div>
         <div class="lrow" id="phase-1" data-phase="1">
           <div class="lrow-n">02</div>
           <div class="lrow-head">
-            <h3>Back layer: data and drawing</h3>
+            <h3>Window: palette, teammates and size</h3>
             <div class="lrow-tags">
               <span class="chip">phase</span>
               <span class="chip chip-caution">blocking</span>
@@ -2439,16 +2439,16 @@ body {
             </div>
           </div>
           <div class="lrow-body">
-            The optional back layer in the panel format and commands, stored so that setPanel on the front keeps it; its teammates included in the driver lists, the rename of the user's own name and the off-track rule. Drawing split into background, layers and header, the F6 look (the back fill ignores show_balance_fill), and line-up for the back. Tests: the 75% fill must not count as a line in CountTrace and TopCenter, back colors need their own detector, and the new cases go into sim-pc.sh, sim-pc.ps1 and smoke.ps1. Set through config.json until phase 2.
-            <div style="margin-top: var(--s2)">Waits for <strong>Panel Stacks is merged</strong>.</div>
-            <div style="margin-top: var(--s2)">If this fails, 1 downstream phase is skipped, not attempted: Back layer: controls and docs.</div>
-            <span class="spec">docs/ideation/panel-layers/spec-phase-1.md</span>
+            The try-out built into ui/panel.html. The page's copy of the drop rules is one pure function, like drop() in the try-out, tried on the same table of cases as Layout. Dragging whole panels stays. Resizable window: a pure size function, the saved size passed in at start, new sizes sent back as a command because only the main thread touches the config, stored for 96 dpi. New smoke case palette (120 seconds at most; needs separate press, move and release, and Escape). The helpers Get-Choices and Get-Drivers read the old lists, so status, stacks, menu, choices, move, settings and window change too.
+            <div style="margin-top: var(--s2)">Waits for <strong>Metrics: data and drawing</strong>.</div>
+            <div style="margin-top: var(--s2)">If this fails, 1 downstream phase is skipped, not attempted: Menu and docs.</div>
+            <span class="spec">docs/ideation/panel-layers/spec-phase-2.md</span>
           </div>
         </div>
         <div class="lrow" id="phase-2" data-phase="2">
           <div class="lrow-n">03</div>
           <div class="lrow-head">
-            <h3>Back layer: controls and docs</h3>
+            <h3>Menu and docs</h3>
             <div class="lrow-tags">
               <span class="chip">phase</span>
               <span class="chip chip-caution">blocking</span>
@@ -2457,9 +2457,9 @@ body {
             </div>
           </div>
           <div class="lrow-body">
-            Driver and graph for the back layer in the window and the panel's menu, the extra steps in the choices and menu smoke cases with their own result lines, and the docs. The page may have too little room for two more selects per panel: decide how they fit from the merged page, and check the move case, which tests that the page doesn't scroll.
-            <div style="margin-top: var(--s2)">Waits for <strong>Back layer: data and drawing</strong>.</div>
-            <span class="spec">docs/ideation/panel-layers/spec-phase-2.md</span>
+            Add, move and remove metrics and set teammates in the panel's menu, its smoke steps, and the four documents.
+            <div style="margin-top: var(--s2)">Waits for <strong>Window: palette, teammates and size</strong>.</div>
+            <span class="spec">docs/ideation/panel-layers/spec-phase-3.md</span>
           </div>
         </div>
       </div>
@@ -2532,15 +2532,15 @@ body {
           </div>
           <div class="rule">
             <h3>Failure strands, it does not retry</h3>
-            <p>A failed phase is not retried, and everything downstream of it is marked <code>SKIPPED</code> rather than attempted. Here that means <strong>Panel Stacks is merged</strong> failing costs 2 more phases, and <strong>Back layer: data and drawing</strong> failing costs 1 more phase.</p>
+            <p>A failed phase is not retried, and everything downstream of it is marked <code>SKIPPED</code> rather than attempted. Here that means <strong>Metrics: data and drawing</strong> failing costs 2 more phases, and <strong>Window: palette, teammates and size</strong> failing costs 1 more phase.</p>
           </div>
           <div class="rule">
             <h3>Resume is a git question</h3>
-            <p>Re-running skips any phase whose spec path already appears in a commit body — which is why the commit stage writes it there. 2 build phases are expected to leave one; the 1 human gate commits nothing.</p>
+            <p>Re-running skips any phase whose spec path already appears in a commit body — which is why the commit stage writes it there. 3 build phases are expected to leave one.</p>
           </div>
           <div class="rule">
-            <h3>Non-strict: it degrades loudly</h3>
-            <p>If the scout holds or the reviewer is unavailable, the phase proceeds and says so in its warnings rather than failing. The result reports <code>validation-only</code>, never a bare pass.</p>
+            <h3>Strict: it fails closed</h3>
+            <p>This is an express contract — no human reviewed the specs — so phases dispatch <code>--strict</code>. A scout HOLD or an unavailable reviewer stops the phase instead of proceeding on an assumption.</p>
           </div>
         </div>
       </div>
@@ -2554,23 +2554,23 @@ body {
           <h2 id="done-h">How you will know it worked</h2>
           <p class="sec-sub">These are not aspirations — the ones with a command are executed by <code>verify.mjs</code>, and their result is what an unattended run is judged on.</p>
         </div>
-        <span class="sec-count">19 of 22 mechanical</span>
+        <span class="sec-count">11 of 15 mechanical</span>
       </div>
       <div class="score">
         <div class="score-panel">
           <span class="kicker">completion predicate</span>
-          <div class="score-figure"><span class="num">19</span><span class="of">/22</span></div>
-          <p class="score-label">3 criteria are judgment calls — printed, but never counted. A green run does not cover them.</p>
-          <div class="verify-line"><span class="vk">VERIFY</span> panel-layers: commits=<span class="vg">2/2</span> pass=<span class="vg">19</span> fail=<span class="vg">0</span> judgment=3</div>
-          <p class="verify-cap">Mechanical verification only, as <code>verify.mjs</code> will print it — a green line here is necessary, not sufficient. The 3 judgment criteria above are uncounted, so this contract is not finished until they have been signed off too.</p>
+          <div class="score-figure"><span class="num">11</span><span class="of">/15</span></div>
+          <p class="score-label">4 criteria are judgment calls — printed, but never counted. A green run does not cover them.</p>
+          <div class="verify-line"><span class="vk">VERIFY</span> panel-layers: commits=<span class="vg">3/3</span> pass=<span class="vg">11</span> fail=<span class="vg">0</span> judgment=4</div>
+          <p class="verify-cap">Mechanical verification only, as <code>verify.mjs</code> will print it — a green line here is necessary, not sufficient. The 4 judgment criteria above are uncounted, so this contract is not finished until they have been signed off too.</p>
           <div class="cmd">
-            <span class="cmd-text" id="cmd-verify">node ${CLAUDE_PLUGIN_ROOT}/scripts/verify.mjs contract-data.json</span>
+            <span class="cmd-text" id="cmd-verify">node ${CLAUDE_PLUGIN_ROOT}/scripts/verify.mjs docs/ideation/panel-layers/contract-data.json</span>
             <button type="button" class="copy" data-copy="cmd-verify">copy</button>
           </div>
         </div>
         <div>
       <div class="crit-group">
-        <h3>Mechanically checked <span class="hrule"></span> <span class="sec-count">×19</span></h3>
+        <h3>Mechanically checked <span class="hrule"></span> <span class="sec-count">×11</span></h3>
         <ul class="crits">
           <li class="crit">
             <span class="crit-n">01</span>
@@ -2578,92 +2578,64 @@ body {
           </li>
           <li class="crit">
             <span class="crit-n">02</span>
-            <span class="crit-text">Unit tests for layers pass: a back layer reads back as written; a panel without one reads as before; a damaged back layer is off and leaves the front layer as it is; commands set, change and clear it and bad ones are rejected; changing the front layer keeps the back layer, and the other way round; and changing the user's own name also changes it in back layers<code class="crit-check">out=$(tests/sim-pc.sh unit) &amp;&amp; printf '%s\n' &quot;$out&quot; | grep -q 'suite layers: ok'</code></span>
+            <span class="crit-text">Unit tests for metrics pass: a panel reads back as written; damaged metrics are left out without losing the rest; add, move and remove follow the rules (limits, no metric twice, the same graph or Inputs with its parts not twice in front, promotion from the background, the last metric stays); bad commands are rejected; an old layout becomes the new one, with its first two teammates as Teammate 1 and 2; the user's own name changes in a teammate slot too<code class="crit-check">out=$(tests/sim-pc.sh unit) &amp;&amp; printf '%s\n' &quot;$out&quot; | grep -q 'suite metrics: ok'</code></span>
           </li>
           <li class="crit">
             <span class="crit-n">03</span>
-            <span class="crit-text">With a simulated session: slip over the reference lap's slip, slip over the user's inputs, slip over a teammate's slip, and inputs over slip each draw both layers, with the back in its own faded colors; each of the nine graphs draws in the back and changes only with its own data; back slip is only a fill, also with show_balance_fill off; the header names both layers, and only the front when the back is off; a slip panel has the same 75% fill with and without a back layer; and a teammate in the back who leaves goes flat without affecting the front<code class="crit-check">tests/sim-pc.sh smoke layers</code></span>
+            <span class="crit-text">With a simulated session: three foreground and two background metrics all draw in one panel; each of the nine graphs draws in both places in its own color and changes only with its own data; background slip is only a fill; the front slip fill is 75% on every slip panel; the title names every metric or is cut with an ellipsis; a teammate who leaves goes flat without affecting the others; a teammate only in the background keeps the panel visible off track; and the app started with an old config.json with three teammates shows the converted panels, logs what it left out, and shows the same after a change and a restart<code class="crit-check">tests/sim-pc.sh smoke metrics</code></span>
           </li>
           <li class="crit">
             <span class="crit-n">04</span>
-            <span class="crit-text">A teammate and the reference lap in the back line up with the user's position on track<code class="crit-check">tests/sim-pc.sh smoke layerlineup</code></span>
+            <span class="crit-text">A teammate and the reference lap line up with the user's position, each in the foreground and the background; and the check can tell: on pit road the teammate is live and the columns are apart<code class="crit-check">out=$(tests/sim-pc.sh smoke lineup) &amp;&amp; printf '%s\n' &quot;$out&quot; | grep -q 'suite lineup-metrics: ok'</code></span>
           </li>
           <li class="crit">
             <span class="crit-n">05</span>
-            <span class="crit-text">The Slide Guide window sets, changes and clears a back layer; the change is saved and still there after a restart, and changes made elsewhere show up in the window<code class="crit-check">out=$(tests/sim-pc.sh smoke choices) &amp;&amp; printf '%s\n' &quot;$out&quot; | grep -q 'suite choices-layers: ok'</code></span>
+            <span class="crit-text">With the real mouse in the window: every kind of drag in goal 4 does what the page announced; refused drops change nothing; Escape cancels; the list scrolls during a drag; the result is saved and there after a restart<code class="crit-check">tests/sim-pc.sh smoke palette</code></span>
           </li>
           <li class="crit">
             <span class="crit-n">06</span>
-            <span class="crit-text">With real mouse clicks, a panel's menu sets, changes and clears its back layer<code class="crit-check">out=$(tests/sim-pc.sh smoke menu) &amp;&amp; printf '%s\n' &quot;$out&quot; | grep -q 'suite menu-layers: ok'</code></span>
+            <span class="crit-text">Setting, changing and clearing Teammate 1 changes every panel that shows them, and one person can't be both teammates<code class="crit-check">out=$(tests/sim-pc.sh smoke choices) &amp;&amp; printf '%s\n' &quot;$out&quot; | grep -q 'suite choices-teammates: ok'</code></span>
           </li>
           <li class="crit">
             <span class="crit-n">07</span>
-            <span class="crit-text">Existing check still passes: stacks<code class="crit-check">tests/sim-pc.sh smoke stacks</code></span>
+            <span class="crit-text">With real mouse clicks, a panel's menu adds, moves and removes metrics in the foreground and background, and works without the window<code class="crit-check">out=$(tests/sim-pc.sh smoke menu) &amp;&amp; printf '%s\n' &quot;$out&quot; | grep -q 'suite menu-metrics: ok'</code></span>
           </li>
           <li class="crit">
             <span class="crit-n">08</span>
-            <span class="crit-text">Existing check still passes: graphs<code class="crit-check">tests/sim-pc.sh smoke graphs</code></span>
+            <span class="crit-text">The window's size is right for a large screen, a small one, other scaling, and a saved size that no longer fits (unit tests)<code class="crit-check">out=$(tests/sim-pc.sh unit) &amp;&amp; printf '%s\n' &quot;$out&quot; | grep -q 'suite window-size: ok'</code></span>
           </li>
           <li class="crit">
             <span class="crit-n">09</span>
-            <span class="crit-text">Existing check still passes: lineup<code class="crit-check">tests/sim-pc.sh smoke lineup</code></span>
+            <span class="crit-text">The window opens at 960 x 1000 or what fits the screen, can be resized, and opens at its last size after closing it and after a restart<code class="crit-check">out=$(tests/sim-pc.sh smoke window) &amp;&amp; printf '%s\n' &quot;$out&quot; | grep -q 'suite window-size: ok'</code></span>
           </li>
           <li class="crit">
             <span class="crit-n">10</span>
-            <span class="crit-text">Existing check still passes: reference<code class="crit-check">tests/sim-pc.sh smoke reference</code></span>
+            <span class="crit-text">Every smoke case passes, old and new, some of them updated for the new page, menu and colors<code class="crit-check">tests/sim-pc.sh smoke all</code></span>
           </li>
           <li class="crit">
             <span class="crit-n">11</span>
-            <span class="crit-text">Existing check still passes: move<code class="crit-check">tests/sim-pc.sh smoke move</code></span>
-          </li>
-          <li class="crit">
-            <span class="crit-n">12</span>
-            <span class="crit-text">Existing check still passes: toggles<code class="crit-check">tests/sim-pc.sh smoke toggles</code></span>
-          </li>
-          <li class="crit">
-            <span class="crit-n">13</span>
-            <span class="crit-text">Existing check still passes: window<code class="crit-check">tests/sim-pc.sh smoke window</code></span>
-          </li>
-          <li class="crit">
-            <span class="crit-n">14</span>
-            <span class="crit-text">Existing check still passes: status<code class="crit-check">tests/sim-pc.sh smoke status</code></span>
-          </li>
-          <li class="crit">
-            <span class="crit-n">15</span>
-            <span class="crit-text">Existing check still passes: settings<code class="crit-check">tests/sim-pc.sh smoke settings</code></span>
-          </li>
-          <li class="crit">
-            <span class="crit-n">16</span>
-            <span class="crit-text">Existing check still passes: vrstacks<code class="crit-check">tests/sim-pc.sh smoke vrstacks</code></span>
-          </li>
-          <li class="crit">
-            <span class="crit-n">17</span>
-            <span class="crit-text">Existing check still passes: import<code class="crit-check">tests/sim-pc.sh smoke import</code></span>
-          </li>
-          <li class="crit">
-            <span class="crit-n">18</span>
-            <span class="crit-text">Existing check still passes: vrlayer<code class="crit-check">tests/sim-pc.sh smoke vrlayer</code></span>
-          </li>
-          <li class="crit">
-            <span class="crit-n">19</span>
-            <span class="crit-text">Existing check still passes: installer<code class="crit-check">tests/sim-pc.sh installer</code></span>
+            <span class="crit-text">The installer still builds and passes its checks<code class="crit-check">tests/sim-pc.sh installer</code></span>
           </li>
         </ul>
       </div>
       <div class="crit-group">
-        <h3>Judgment calls <span class="hrule"></span> <span class="sec-count">×3 · a human must look</span></h3>
+        <h3>Judgment calls <span class="hrule"></span> <span class="sec-count">×4 · a human must look</span></h3>
         <ul class="crits">
           <li class="crit crit-judge">
-            <span class="crit-n">20</span>
-            <span class="crit-text">On track, John can tell the layers apart at a glance and the look matches F6 in the mockup<span class="crit-check">John drives with slip over the reference lap's slip and slip over inputs, on the monitor and in the headset</span></span>
+            <span class="crit-n">12</span>
+            <span class="crit-text">On track, John can tell the metrics apart at a glance, and the look matches F6 and the try-out<span class="crit-check">John drives with slip over the reference lap's slip, and with three metrics in front, on the monitor and in the headset</span></span>
           </li>
           <li class="crit crit-judge">
-            <span class="crit-n">21</span>
-            <span class="crit-text">Back layers on every panel of John's usual layout lower iRacing's average frame rate by no more than 3%<span class="crit-check">John drives the same car and track in the headset with and without back layers, and compares frames/s in the stats lines of %TEMP%\slide-guide-xr-layer.log</span></span>
+            <span class="crit-n">13</span>
+            <span class="crit-text">Full panels lower iRacing's average frame rate by no more than 3%<span class="crit-check">John drives his usual layout on the same car and track in the headset, twice with one metric per panel and twice with five, with graphics settings that keep iRacing below the headset's refresh rate (at that rate a cost doesn't show), and compares frames/s in %TEMP%\slide-guide-xr-layer.log</span></span>
           </li>
           <li class="crit crit-judge">
-            <span class="crit-n">22</span>
-            <span class="crit-text">The docs explain the back layer, and none still describes one graph per panel<span class="crit-check">John reads README.md and installer/README.txt; the reviewer checks SLIP_ANGLE_FRONT_REAR.md and CLAUDE.md</span></span>
+            <span class="crit-n">14</span>
+            <span class="crit-text">The window works like the try-out<span class="crit-check">John sets up his usual layout by dragging and compares it with mockup/metrics-palette.html</span></span>
+          </li>
+          <li class="crit crit-judge">
+            <span class="crit-n">15</span>
+            <span class="crit-text">The docs explain metrics and the palette, and none still describes one graph per panel or Lined up as a choice<span class="crit-check">John reads README.md and installer/README.txt; the reviewer checks SLIP_ANGLE_FRONT_REAR.md and CLAUDE.md</span></span>
           </li>
         </ul>
       </div>
@@ -2679,12 +2651,40 @@ body {
           <h2 id="decisions-h">What was considered and turned down</h2>
           <p class="sec-sub">A rejected alternative is evidence, not an oversight. Before proposing one of these, read why it lost.</p>
         </div>
-        <span class="sec-count">×8</span>
+        <span class="sec-count">×15</span>
       </div>
       <ul class="decisions">
         <li class="decision">
-          <h3>One concept: a panel has two layers, each one graph for one driver</h3>
-          <p><span class="rejected">Instead of</span> Several metrics per panel as a separate feature. Layers cover both of John's wishes</p>
+          <h3>1 to 3 foreground and 0 to 2 background metrics</h3>
+          <p><span class="rejected">Instead of</span> Exactly two layers of one graph each (the plan of 2026-12-27); 2 and 1; no limit. John's choice on 2026-12-28; a limit keeps the frame rate goal testable</p>
+        </li>
+        <li class="decision">
+          <h3>Driver tabs above the palette</h3>
+          <p><span class="rejected">Instead of</span> A driver list on each metric, or a grid of all drivers and graphs. John's choice; stays small</p>
+        </li>
+        <li class="decision">
+          <h3>Own color per metric, and the same graph for two drivers not together in front</h3>
+          <p><span class="rejected">Instead of</span> Allowing everything in other shades, or refusing pairs that look alike. John's choice</p>
+        </li>
+        <li class="decision">
+          <h3>Teammate slots, set in one place</h3>
+          <p><span class="rejected">Instead of</span> A person per metric, as panels have today. John's choice; every panel follows when another teammate drives</p>
+        </li>
+        <li class="decision">
+          <h3>Foreground row on the top half, background row on the bottom half</h3>
+          <p><span class="rejected">Instead of</span> One row with the word behind between them. John's choice after trying both</p>
+        </li>
+        <li class="decision">
+          <h3>No Lined up choice</h3>
+          <p><span class="rejected">Instead of</span> A checkbox per panel or metric. John agreed; metrics that aren't lined up can't be compared</p>
+        </li>
+        <li class="decision">
+          <h3>A resizable window that remembers its size</h3>
+          <p><span class="rejected">Instead of</span> A fixed size. John agreed; 960 x 1000 nearly fills a 1080p screen</p>
+        </li>
+        <li class="decision">
+          <h3>The menu on each panel is part of the MVP</h3>
+          <p><span class="rejected">Instead of</span> Only dragging in the window. It is the only way without WebView2</p>
         </li>
         <li class="decision">
           <h3>Back slip as a fill only, 25%, slightly washed out</h3>
@@ -2699,20 +2699,20 @@ body {
           <p><span class="rejected">Instead of</span> Only panels with a back layer. The graph doesn't change when a back layer is switched on or off</p>
         </li>
         <li class="decision">
-          <h3>Build after panel-stacks is merged, and write the specs from the merged code</h3>
-          <p><span class="rejected">Instead of</span> Layers first. John's decision; layers add a few settings to the new panel format, whose names can still change</p>
+          <h3>A teammate in the background keeps the panel visible off track, as one in the foreground does</h3>
+          <p><span class="rejected">Instead of</span> Only the foreground decides. Otherwise a watched teammate disappears</p>
         </li>
         <li class="decision">
-          <h3>The menu on each panel is part of the MVP</h3>
-          <p><span class="rejected">Instead of</span> Menu in the Full tier. John wants the back layer in both the window and the menu, so an MVP without it would miss a goal</p>
+          <h3>The line-up check has its own result line and a case that must be apart</h3>
+          <p><span class="rejected">Instead of</span> Only the exit code of the existing lineup case. Critic blocker: that case passes today without a background or reference lap, and its proof used the Lined up switch, which goes</p>
         </li>
         <li class="decision">
-          <h3>A teammate in the back keeps the panel visible off track, as one in the front does</h3>
-          <p><span class="rejected">Instead of</span> Only the front layer decides. The same rule for both layers; otherwise a watched teammate disappears</p>
+          <h3>One smoke all run instead of a criterion per existing case</h3>
+          <p><span class="rejected">Instead of</span> Eleven separate runs. One build, and several cases change with the page anyway</p>
         </li>
         <li class="decision">
-          <h3>Line-up of the back layer has its own smoke case</h3>
-          <p><span class="rejected">Instead of</span> One layers case for everything. Each case is stopped after 120 seconds</p>
+          <h3>The phases aren't released one by one</h3>
+          <p><span class="rejected">Instead of</span> Keeping the old controls complete until the new ones exist. The old lists would be rewritten twice</p>
         </li>
       </ul>
       </div>
@@ -2734,7 +2734,7 @@ body {
           <p>Dispatches every phase through the loop above, in dependency order, gating on failure. Already-committed phases are skipped, so re-running after a fix picks up where it stopped.</p>
         </div>
         <div class="cmd">
-            <span class="cmd-text" id="cmd-autopilot">/ideation:autopilot contract.md</span>
+            <span class="cmd-text" id="cmd-autopilot">/ideation:autopilot docs/ideation/panel-layers/contract.md</span>
             <button type="button" class="copy" data-copy="cmd-autopilot">copy</button>
           </div>
       </div>
@@ -2746,12 +2746,12 @@ body {
           <div class="cmd cmd-block">
             <span class="cmd-text" id="cmd-goal">/goal Drive the Panel Layers contract (panel-layers) to completion with /ideation:autopilot.
 
-1. Run `/ideation:autopilot contract.md`.
+1. Run `/ideation:autopilot docs/ideation/panel-layers/contract.md`. All commits belong on branch feat/metrics-palette — switch to it before any run.
 2. It dispatches a BACKGROUND workflow. Wait for the completion notification — never start a second autopilot run while one is in flight.
-3. Then run the ideation plugin's `scripts/verify.mjs` against `contract-data.json` and leave its VERIFY line in the conversation. Resolve the plugin's install directory first — `${CLAUDE_PLUGIN_ROOT}/scripts/verify.mjs` is a placeholder, not a shell variable, and bash will not expand it. That line is the only evidence this goal is judged on.
+3. Then run the ideation plugin's `scripts/verify.mjs` against `docs/ideation/panel-layers/contract-data.json` and leave its VERIFY line in the conversation. Resolve the plugin's install directory first — `${CLAUDE_PLUGIN_ROOT}/scripts/verify.mjs` is a placeholder, not a shell variable, and bash will not expand it. That line is the only evidence this goal is judged on.
 4. If anything failed, fix the spec or the implementation and go back to step 1. Autopilot skips phases that already have commits.
 
-Done when the most recent VERIFY line reads fail=0 and commits=2/2 — or when two consecutive VERIFY lines are identical and still failing, in which case name the failing checks and stop, because a contract whose checks have rotted must not trap the run.</span>
+Done when the most recent VERIFY line reads fail=0 and commits=3/3 — or when two consecutive VERIFY lines are identical and still failing, in which case name the failing checks and stop, because a contract whose checks have rotted must not trap the run.</span>
             <button type="button" class="copy" data-copy="cmd-goal">copy</button>
           </div>
         </div>
@@ -2760,29 +2760,29 @@ Done when the most recent VERIFY line reads fail=0 and commits=2/2 — or when t
       <details class="fold">
         <summary>One phase at a time (3)</summary>
         <div class="fold-body">
-          <p>No orchestration, no failure gating, no resume — you are the scheduler. Start with <strong>Panel Stacks is merged</strong>.</p>
+          <p>No orchestration, no failure gating, no resume — you are the scheduler. Start with <strong>Metrics: data and drawing</strong>.</p>
           <div class="phase-cmds">
             <div class="phase-cmd">
               <span class="n">01</span>
-              <span class="t">Panel Stacks is merged</span>
+              <span class="t">Metrics: data and drawing</span>
               <div class="cmd">
-            <span class="cmd-text" id="cmd-1"># Review: Panel Stacks is merged</span>
+            <span class="cmd-text" id="cmd-1">/ideation:execute-spec docs/ideation/panel-layers/spec-phase-1.md</span>
             <button type="button" class="copy" data-copy="cmd-1">copy</button>
           </div>
             </div>
             <div class="phase-cmd">
               <span class="n">02</span>
-              <span class="t">Back layer: data and drawing</span>
+              <span class="t">Window: palette, teammates and size</span>
               <div class="cmd">
-            <span class="cmd-text" id="cmd-2">/ideation:execute-spec docs/ideation/panel-layers/spec-phase-1.md</span>
+            <span class="cmd-text" id="cmd-2">/ideation:execute-spec docs/ideation/panel-layers/spec-phase-2.md</span>
             <button type="button" class="copy" data-copy="cmd-2">copy</button>
           </div>
             </div>
             <div class="phase-cmd">
               <span class="n">03</span>
-              <span class="t">Back layer: controls and docs</span>
+              <span class="t">Menu and docs</span>
               <div class="cmd">
-            <span class="cmd-text" id="cmd-3">/ideation:execute-spec docs/ideation/panel-layers/spec-phase-2.md</span>
+            <span class="cmd-text" id="cmd-3">/ideation:execute-spec docs/ideation/panel-layers/spec-phase-3.md</span>
             <button type="button" class="copy" data-copy="cmd-3">copy</button>
           </div>
             </div>
@@ -2798,14 +2798,14 @@ Done when the most recent VERIFY line reads fail=0 and commits=2/2 — or when t
           <div>
             <span class="kicker">the commitment</span>
             <h2 id="close-h">This plan is what was agreed.</h2>
-            <p>3 phases · Sequential. Scope changes mean a new revision that supersedes this document — not silent drift.</p>
+            <p>3 phases · Sequential. Scope changes mean a new revision that supersedes this document — not silent drift. Express run — approved in one confirmation after the interview, so the review lives in the branch diff rather than in a per-artifact sign-off.</p>
           </div>
           <div class="close-meta">
             <span class="stamp is-go">approved</span>
-            <span class="meta">2026-12-27</span>
+            <span class="meta">2026-12-28</span>
           </div>
         </div>
-        <p class="colophon">Generated by <code>ideation:contract-gen</code> from <code>contract-data.json</code>. That JSON is the source of truth; this page and <code>contract.md</code> are both rendered from it, so edit the data and re-render rather than editing either output.</p>
+        <p class="colophon">Generated by <code>ideation:contract-gen</code> from <code>docs/ideation/panel-layers/contract-data.json</code>. That JSON is the source of truth; this page and <code>docs/ideation/panel-layers/contract.md</code> are both rendered from it, so edit the data and re-render rather than editing either output.</p>
       </div>
     </section>
     </main>

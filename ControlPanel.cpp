@@ -11,6 +11,7 @@
 #include <wrl.h>
 #include <wrl/event.h>
 #include "ControlPanel.h"
+#include "WindowSize.h"
 #include "webview2/WebView2.h"
 
 using Microsoft::WRL::Callback;
@@ -30,9 +31,7 @@ namespace
 
     const UINT  TRAY_ID    = 1;
     const UINT_PTR QUIT_TIMER = 1;
-    const DWORD STYLE      = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    const int   WIDTH      = 560;                // client size at 96 dpi
-    const int   HEIGHT     = 884;
+    const DWORD STYLE      = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_THICKFRAME;
     const COLORREF GROUND  = RGB( 0x2a, 0x30, 0x3b );
 
     // On the heap, and never freed if the process ends through exit() (HRCHECK): static destructors
@@ -63,6 +62,9 @@ namespace
         bool                    failedBoxOpen = false;
         HWND                    menuOwner = NULL;    // never shown, see showStackMenu()
         ComPtr<IFileOpenDialog> picker;          // while it is open
+        WindowSize              size = {};       // as saved; the window is smaller if that doesn't fit the screen
+        WindowSize              sizeBefore = {}; // client area in pixels when the user started moving or resizing
+        bool                    resizing = false;
     };
     Panel* g_panel = nullptr;
 }
@@ -300,10 +302,59 @@ static void createWebView()
     }
 }
 
+static SIZE frameSize( UINT dpi )
+{
+    RECT r = {};
+    AdjustWindowRectExForDpi( &r, STYLE, FALSE, 0, dpi );
+    return { r.right - r.left, r.bottom - r.top };
+}
+
+static RECT workArea( HWND hwnd )
+{
+    MONITORINFO mi = { sizeof(mi) };
+    GetMonitorInfoA( MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ), &mi );
+    return mi.rcWork;
+}
+
+// The whole window on the screen it is on
+static SIZE windowSize( HWND hwnd, WindowSize wanted, UINT dpi )
+{
+    const SIZE frame = frameSize( dpi );
+    const RECT work = workArea( hwnd );
+    const WindowSize s = panelClientSize( wanted, work.right - work.left - frame.cx, work.bottom - work.top - frame.cy, dpi );
+    return { s.w + frame.cx, s.h + frame.cy };
+}
+
+static WindowSize clientSize( HWND hwnd )
+{
+    RECT r = {};
+    GetClientRect( hwnd, &r );
+    return { r.right, r.bottom };
+}
+
+// The saved size, and all of it on the screen, which can be another one than when the window was closed
+static void fitWindow( HWND hwnd )
+{
+    const UINT dpi = GetDpiForWindow( hwnd );
+    const SIZE s = windowSize( hwnd, g_panel->size, dpi );
+    const RECT work = workArea( hwnd );
+    const LONG border = frameSize( dpi ).cx / 2;    // invisible, so a window at the edge of the screen reaches past it
+    RECT r = {};
+    GetWindowRect( hwnd, &r );
+    const LONG x = std::max( work.left - border, std::min( r.left, work.right + border - s.cx ) );
+    const LONG y = std::max( work.top, std::min( r.top, work.bottom + border - s.cy ) );
+    SetWindowPos( hwnd, NULL, x, y, s.cx, s.cy, SWP_NOZORDER | SWP_NOACTIVATE );
+}
+
 static void showWindow()
 {
     Panel* p = g_panel;
-    ShowWindow( p->hwnd, IsIconic( p->hwnd ) ? SW_RESTORE : SW_SHOW );
+    const bool hidden = !IsWindowVisible( p->hwnd ), iconic = IsIconic( p->hwnd );
+    if( hidden && !iconic )
+        fitWindow( p->hwnd );
+    ShowWindow( p->hwnd, iconic ? SW_RESTORE : SW_SHOW );
+    if( hidden && iconic )  // a minimized window has no size to change
+        fitWindow( p->hwnd );
     SetForegroundWindow( p->hwnd );
     p->recreated = false;
     if( !p->active )
@@ -513,16 +564,6 @@ static void showPicker( bool garage61 )
     p->picker.Reset();
 }
 
-// Client size for this dpi, but never larger than the work area
-static SIZE windowSize( UINT dpi )
-{
-    RECT r = { 0, 0, MulDiv( WIDTH, dpi, 96 ), MulDiv( HEIGHT, dpi, 96 ) };
-    AdjustWindowRectExForDpi( &r, STYLE, FALSE, 0, dpi );
-    MONITORINFO mi = { sizeof(mi) };
-    GetMonitorInfoA( MonitorFromWindow( g_panel->hwnd, MONITOR_DEFAULTTONEAREST ), &mi );
-    return { std::min( r.right - r.left, mi.rcWork.right - mi.rcWork.left ), std::min( r.bottom - r.top, mi.rcWork.bottom - mi.rcWork.top ) };
-}
-
 static LRESULT CALLBACK wndProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
 {
     Panel* p = g_panel;
@@ -600,6 +641,31 @@ static LRESULT CALLBACK wndProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_SIZE:
         resizeWebView();
         return 0;
+    case WM_GETMINMAXINFO:  // also comes before p->hwnd is set
+    {
+        const SIZE s = windowSize( hwnd, PANEL_MIN_SIZE, GetDpiForWindow( hwnd ) );
+        ((MINMAXINFO*)lParam)->ptMinTrackSize = { s.cx, s.cy };
+        return 0;
+    }
+    case WM_ENTERSIZEMOVE:
+        p->resizing = false;
+        p->sizeBefore = clientSize( hwnd );
+        return 0;
+    case WM_SIZING:  // not while it is only moved
+        p->resizing = true;
+        break;
+    case WM_EXITSIZEMOVE:
+    {
+        const WindowSize old = p->size, now = clientSize( hwnd );
+        if( p->resizing && ( now.w != p->sizeBefore.w || now.h != p->sizeBefore.h ) )
+        {
+            p->size = panelResized( old, p->sizeBefore, now, GetDpiForWindow( hwnd ) );
+            if( p->size.w != old.w || p->size.h != old.h )
+                queueCommand( "{\"cmd\":\"windowSize\",\"w\":" + std::to_string( p->size.w ) + ",\"h\":" + std::to_string( p->size.h ) + "}" );
+        }
+        p->resizing = false;
+        return 0;
+    }
     case WM_SETFOCUS:
         if( p->controller )
             p->controller->MoveFocus( COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC );
@@ -607,7 +673,7 @@ static LRESULT CALLBACK wndProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_DPICHANGED:
     {
         const RECT* r = (const RECT*)lParam;
-        const SIZE s = windowSize( HIWORD(wParam) );
+        const SIZE s = p->resizing ? SIZE{ r->right - r->left, r->bottom - r->top } : windowSize( hwnd, p->size, HIWORD(wParam) );
         SetWindowPos( hwnd, NULL, r->left, r->top, s.cx, s.cy, SWP_NOZORDER | SWP_NOACTIVATE );
         return 0;
     }
@@ -638,7 +704,7 @@ static HWND createWindow()
     wc.hbrBackground = CreateSolidBrush( GROUND );
     wc.lpszClassName = PANEL_WINDOW_CLASS;
     RegisterClassExA( &wc );
-    return CreateWindowExA( 0, PANEL_WINDOW_CLASS, "Slide Guide", STYLE, CW_USEDEFAULT, CW_USEDEFAULT, WIDTH, HEIGHT, NULL, NULL, inst, NULL );
+    return CreateWindowExA( 0, PANEL_WINDOW_CLASS, "Slide Guide", STYLE, CW_USEDEFAULT, CW_USEDEFAULT, PANEL_DEFAULT_SIZE.w, PANEL_DEFAULT_SIZE.h, NULL, NULL, inst, NULL );
 }
 
 static void panelThread( std::promise<HWND>* created )
@@ -655,10 +721,9 @@ static void panelThread( std::promise<HWND>* created )
     created->set_value( hwnd );
     if( hwnd )
     {
-        const SIZE s = windowSize( GetDpiForWindow( hwnd ) );
-        MONITORINFO mi = { sizeof(mi) };
-        GetMonitorInfoA( MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ), &mi );
-        SetWindowPos( hwnd, NULL, (mi.rcWork.left + mi.rcWork.right - s.cx) / 2, (mi.rcWork.top + mi.rcWork.bottom - s.cy) / 2, s.cx, s.cy, SWP_NOZORDER | SWP_NOACTIVATE );
+        const SIZE s = windowSize( hwnd, p->size, GetDpiForWindow( hwnd ) );
+        const RECT work = workArea( hwnd );
+        SetWindowPos( hwnd, NULL, (work.left + work.right - s.cx) / 2, (work.top + work.bottom - s.cy) / 2, s.cx, s.cy, SWP_NOZORDER | SWP_NOACTIVATE );
         addTrayIcon();
         showWindow();
 
@@ -681,9 +746,10 @@ static void panelThread( std::promise<HWND>* created )
     CoUninitialize();
 }
 
-void panel_start()
+void panel_start( int savedW, int savedH )
 {
     g_panel = new Panel();
+    g_panel->size = { savedW, savedH };
     std::promise<HWND> created;
     std::future<HWND> hwnd = created.get_future();
     g_panel->thread = std::thread( panelThread, &created );

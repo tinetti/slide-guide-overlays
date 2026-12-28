@@ -12,7 +12,9 @@
 extern const char* const PANEL_WINDOW_CLASS;     // "SlideGuidePanel"
 static const UINT PANEL_WM_SHOW = WM_APP + 1;    // posted by a second copy of the app to bring up the first one's window
 
-void panel_start();                              // create the thread and show the window
+// Create the thread and show the window. The saved size of its client area at 96 dpi, 0 = none (WindowSize.h). A new
+// one comes as a "windowSize" command.
+void panel_start( int savedW, int savedH );
 void panel_setState( const std::string& json );  // main thread: latest state for the page
 bool panel_poll( std::string& json );            // main thread: next command from the page or tray
 
