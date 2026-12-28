@@ -79,6 +79,7 @@
     <ClCompile Include="telemetry_tests.cpp" />
     <ClCompile Include="..\PanelMessages.cpp" />
     <ClCompile Include="..\Layout.cpp" />
+    <ClCompile Include="..\Layouts.cpp" />
     <ClCompile Include="..\Garage61File.cpp">
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
@@ -99,6 +100,7 @@
     <ClInclude Include="..\PanelMessages.h" />
     <ClInclude Include="..\LapTrace.h" />
     <ClInclude Include="..\Layout.h" />
+    <ClInclude Include="..\Layouts.h" />
     <ClInclude Include="..\Garage61File.h" />
     <ClInclude Include="..\IbtFile.h" />
     <ClInclude Include="..\LapImport.h" />

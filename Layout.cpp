@@ -13,8 +13,7 @@ static double getNumber( const picojson::object& o, const char* k, double defaul
     return std::min( high, std::max( low, it->second.get<double>() ) );
 }
 
-// 0 when it isn't a valid id
-static int getId( const picojson::object& o )
+int getLayoutId( const picojson::object& o )
 {
     const auto it = o.find( "id" );
     if( it == o.end() || !it->second.is<double>() )
@@ -27,7 +26,7 @@ static int getId( const picojson::object& o )
 static void putNumber( picojson::object& o, const char* k, double v )
 {
     if( isfinite( v ) )
-        o[k] = picojson::value( v );
+        o[k] = picojson::value( v == 0 ? 0 : v );   // not "-0"
 }
 
 static bool contains( const std::vector<Metric>& metrics, const Metric& m )
@@ -99,7 +98,7 @@ static std::vector<Stack> readStacks( const picojson::value& v, const Read& read
         const picojson::object& o = entry.get<picojson::object>();
         const auto panels = o.find( "panels" );
         Stack s;
-        s.id = getId( o );
+        s.id = getLayoutId( o );
         if( !s.id || findStack( l, s.id ) || panels == o.end() || !panels->second.is<picojson::array>() )
             continue;
 
@@ -110,7 +109,7 @@ static std::vector<Stack> readStacks( const picojson::value& v, const Read& read
             if( !p.is<picojson::object>() )
                 continue;
             Panel panel;
-            panel.id = getId( p.get<picojson::object>() );
+            panel.id = getLayoutId( p.get<picojson::object>() );
             const bool used = findPanel( l, panel.id ) || std::any_of( s.panels.begin(), s.panels.end(), [&]( const Panel& other ) { return other.id == panel.id; } );
             if( panel.id && !used && read( p.get<picojson::object>(), panel ) )
                 s.panels.push_back( panel );
@@ -296,18 +295,6 @@ const Panel* findPanel( const Layout& l, int panelId, const Stack** stack )
 
 // ---- Changing ----
 
-// The largest id + 1, or the first free one if that is over the limit (a file edited by hand)
-template<typename Used>
-static int nextId( int largest, const Used& used )
-{
-    if( largest < MAX_LAYOUT_ID )
-        return largest + 1;
-    int id = 1;
-    while( used( id ) )
-        ++id;
-    return id;
-}
-
 static Panel newPanel( const Layout& l, const Metric& m )
 {
     int largest = 0;
@@ -315,7 +302,7 @@ static Panel newPanel( const Layout& l, const Metric& m )
         for( const Panel& p : s.panels )
             largest = std::max( largest, p.id );
     Panel panel;
-    panel.id = nextId( largest, [&]( int id ) { return findPanel( l, id ) != nullptr; } );
+    panel.id = nextLayoutId( largest, [&]( int id ) { return findPanel( l, id ) != nullptr; } );
     panel.front.push_back( m );
     return panel;
 }
@@ -361,7 +348,7 @@ bool addStack( Layout& l, const Metric& m, int screenW, int screenH )
     int largest = 0;
     for( const Stack& other : l.stacks )
         largest = std::max( largest, other.id );
-    s.id = nextId( largest, [&]( int id ) { return findStack( l, id ) != nullptr; } );
+    s.id = nextLayoutId( largest, [&]( int id ) { return findStack( l, id ) != nullptr; } );
     s.row = freeSpot( l, screenW, screenH );
     for( const int column : { 0, 1, -1, 2 } )
     {

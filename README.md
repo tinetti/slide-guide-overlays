@@ -61,7 +61,15 @@ While a panel is on screen you can do the same with the mouse, without the windo
 
 The Slide Guide window can be resized, and opens in the same size the next time.
 
-Every change is saved right away.
+#### Layouts
+
+A layout is a set of panels with their places on screen and in VR, for example one for practice and one for the race. The buttons on the "Panels" tab, above the metrics, are your layouts. Click one to switch to it. You start with "My layout", which has the panels you already had.
+
+- **Save and Reset:** an orange dot on the button means that you changed something since you last saved the layout: a metric, a panel, or where a stack is. "Save" keeps the changes, and "Reset" goes back to what you saved last. Changes you haven't saved are still there after a restart.
+- **Switching with unsaved changes:** the window asks whether to save them, discard them, or stay where you are.
+- **The "⋯" button** has "New" (a layout with one panel, your own slip angle), "Duplicate" (a copy of the open layout as it was saved), "Rename" and "Delete". You can have up to 20 layouts, and there is always one.
+- Names have up to 32 characters. A name that is already in use gets a number, like "Race (2)".
+- The two teammates, scroll speed and everything on the "Settings" tab are the same for all layouts, and saved right away.
 
 | Graph | Shows |
 | --- | --- |
@@ -99,7 +107,7 @@ Add metrics from "Reference" to compare with a whole lap, also when you drive al
 
 The app does not require installation. Just copy `slide-guide-overlays.exe` and `WebView2Loader.dll` to the same folder of your choice. Make sure the folder is not write protected, as the application will attempt to save its configuration file in the working directory.
 
-To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. The Slide Guide window opens. It says whether iRacing is running and which teammate is driving, and has a "Move & resize" button and two tabs: "Panels" with your panels, a button to hide or show them and the reference lap, and "Settings" for where they show, VR support, how many seconds the graphs show and the name your teammates see. Closing the window only hides it: the overlays keep running, and the Slide Guide icon near the clock opens it again. To quit, click "Exit Slide Guide" in the window, right-click the icon and choose Exit, or press ctrl-shift-w. Messages go to `%TEMP%\slide-guide-overlays.log`. Once you're in the car in iRacing, your panels show up, and you can configure things to your liking. We recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but this hasn't been extensively tested.
+To use it, simply run the executable. It doesn't matter whether you do this before or after launching iRacing. The Slide Guide window opens. It says whether iRacing is running and which teammate is driving, and has a "Move & resize" button and two tabs: "Panels" with your layouts and panels, a button to hide or show them and the reference lap, and "Settings" for where they show, VR support, how many seconds the graphs show and the name your teammates see. Closing the window only hides it: the overlays keep running, and the Slide Guide icon near the clock opens it again. To quit, click "Exit Slide Guide" in the window, right-click the icon and choose Exit, or press ctrl-shift-w. Messages go to `%TEMP%\slide-guide-overlays.log`. Once you're in the car in iRacing, your panels show up, and you can configure things to your liking. We recommend running iRacing in borderless window mode. Overlays *might* work in other modes as well, but this hasn't been extensively tested.
 
 ---
 
@@ -115,7 +123,7 @@ The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "
 
 Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that the application created and experiment by editing the (hopefully mostly self-explanatory) parameters. Exit the app first: it reads the file only when it starts, and overwrites your edits when it saves a setting.
 
-Your panels are saved in it under `Layout`: a list of `stacks`, each with its position, size, VR placement and `panels`, and the two teammates (`mates`). A panel has its metrics in `front` and `back`. Anything invalid there is left out, and is gone after the next change in the app. If no panel is left, you get your own slip angle.
+Your panels are saved in it under `Layout`: a list of `stacks`, each with its position, size, VR placement and `panels`, and the two teammates (`mates`). These are the panels in use, including changes you haven't saved to a layout. The layouts themselves are in `saved`, each with an `id`, `name` and `stacks`, and `open` is the id of the one you are using. A panel has its metrics in `front` and `back`. Anything invalid there is left out, and is gone after the next change in the app. If no panel is left, you get your own slip angle.
 
 _Note that currently, the config file will be created only after you change something for the first time, usually by moving or adding a panel._
 

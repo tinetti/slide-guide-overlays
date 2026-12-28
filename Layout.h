@@ -54,6 +54,21 @@ picojson::value metricsToJson( const std::vector<Metric>& metrics );    // [{"gr
 // Panels for anyone else are left out, and the names returned. False, without a change, if there is nothing to convert.
 bool convertOldLayout( const picojson::value& stacks, const std::string& myName, Layout& out, std::vector<std::string>& leftOut );
 
+// The "id" of a stack, panel or saved layout, 0 when it isn't a valid one
+int getLayoutId( const picojson::object& o );
+
+// A new one: the largest id + 1, or the first free one if that is over the limit (a file edited by hand)
+template<typename Used>
+int nextLayoutId( int largest, const Used& used )
+{
+    if( largest < MAX_LAYOUT_ID )
+        return largest + 1;
+    int id = 1;
+    while( used( id ) )
+        ++id;
+    return id;
+}
+
 // There is always a panel: without any stack, one with my slip angle, the same every time
 Layout orStartLayout( Layout l );
 

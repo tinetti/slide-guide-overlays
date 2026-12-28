@@ -91,6 +91,21 @@ PANELS
     earlier versions are kept, but only the first two teammates in them: panels
     for anyone else are removed.
 
+LAYOUTS
+  A layout is a set of panels with their places on screen and in VR, for example
+  one for practice and one for the race. The buttons above the metrics on the
+  "Panels" tab are your layouts: click one to switch. You start with "My
+  layout", which has the panels you already had.
+  - An orange dot means that you changed panels or moved a stack since you last
+    saved the layout. "Save" keeps the changes, "Reset" goes back to what you
+    saved last. Unsaved changes are still there after a restart.
+  - If you switch with unsaved changes, the window asks whether to save or
+    discard them.
+  - The "..." button has New, Duplicate, Rename and Delete. You can have up to 20
+    layouts.
+  - The two teammates and everything on the "Settings" tab are the same for all
+    layouts.
+
 REFERENCE LAP
   Add metrics from "Reference" to compare with a whole lap, also when you drive
   alone. They show what was done on that lap at the spot on track where you are

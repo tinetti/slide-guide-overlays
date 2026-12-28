@@ -7,15 +7,15 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include "Layout.h"
+#include "Layouts.h"
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals. VrLayer: install, else remove. MovePanel: up, else down
     float       seconds = 0;    // Duration: MIN_DURATION to MAX_DURATION
-    std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. SetMate: the teammate, empty = nobody. TeamKey: 64 hex characters, never print it
+    std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. SetMate: the teammate, empty = nobody. RenameLayout: as layoutName() gives it. TeamKey: 64 hex characters, never print it
     std::string from;       // UseLap: "best", "mine" or "teammate"
     Metric      metric;     // DropMetric
     DropAt      dropAt = DropAt::Front; // DropMetric
@@ -23,6 +23,8 @@ struct PanelCommand
     int         source = 0; // DropMetric: the panel it is dragged out of, 0 = a new metric
     int         next = 0;   // PlacePanel, unless `at` is "new": the Panel::id it goes above or below
     std::string at;         // AddPanel: "new" (a new stack), or "above" or "below" `panel`. PlacePanel: the same, but `next`. DropMetric: as sent, "new" is a new stack here too
+    int         layout = 0; // OpenLayout, RenameLayout, DeleteLayout: SavedLayout::id. Whether it exists isn't checked
+    std::string unsaved;    // OpenLayout, NewLayout, DuplicateLayout: what to do with unsaved changes, "save" or "discard"; empty if not sent
     int         slot = 0;   // SetMate: position in Layout::mates
     int         import = 0, lap = 0;    // UseImported: PanelImport::id and position in its laps
     std::string session;    // UseImported: PanelImport::session that was shown, empty if not sent
@@ -77,6 +79,8 @@ struct PanelState
     float       duration = 0;       // seconds that a graph shows; finite
     std::string teamName;           // as set by the user, UTF-8
     Layout      layout;
+    Layouts     layouts;
+    bool        unsaved = false;    // hasUnsaved()
     std::vector<PersonEntry> people;
     bool        heardFromMate = false;
     std::string reference;          // label of the reference lap, UTF-8; empty without one
@@ -104,6 +108,13 @@ struct PanelState
 //       from: the panel it is dragged out of; without it, a new metric. at: "front", "back", "above" or "below" (with panel),
 //       "new" (a new stack) or "remove"
 //   {"cmd":"setMate","slot":1,"name":"Austin"}      slot: 1 or 2; name: up to 128 bytes, empty = nobody
+//   {"cmd":"openLayout","layout":2,"unsaved":"save"}     or "discard"; may be left out without unsaved changes
+//   {"cmd":"newLayout","unsaved":"discard"}         the same. "New layout", with one slip angle panel, and opens it
+//   {"cmd":"duplicateLayout","unsaved":"save"}      the same. Copies the saved layout and opens the copy
+//   {"cmd":"saveLayout"}
+//   {"cmd":"resetLayout"}
+//   {"cmd":"renameLayout","layout":2,"name":"Race wet"}      name: 1 to 32 characters; one that is in use gets a number
+//   {"cmd":"deleteLayout","layout":2}
 //   {"cmd":"useLap","from":"best"}      or "mine": the user's last lap
 //   {"cmd":"useLap","from":"teammate","name":"Pauly"}     their last lap; name: 1 to 128 bytes
 //   {"cmd":"importLap"}                 choose an .ibt file

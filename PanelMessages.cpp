@@ -211,6 +211,33 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
             return false;
         c.slot = slot - 1;
     }
+    else if( cmd == "openLayout" || cmd == "newLayout" || cmd == "duplicateLayout" )
+    {
+        c.type = cmd == "openLayout" ? PanelCommand::OpenLayout : cmd == "newLayout" ? PanelCommand::NewLayout : PanelCommand::DuplicateLayout;
+        if( cmd == "openLayout" && !getPanelId( o, c.layout, "layout" ) )
+            return false;
+        if( o.count( "unsaved" ) && ( !getStr( o, "unsaved", c.unsaved ) || c.unsaved != "save" && c.unsaved != "discard" ) )
+            return false;
+    }
+    else if( cmd == "saveLayout" || cmd == "resetLayout" )
+    {
+        c.type = cmd == "saveLayout" ? PanelCommand::SaveLayout : PanelCommand::ResetLayout;
+    }
+    else if( cmd == "renameLayout" )
+    {
+        c.type = PanelCommand::RenameLayout;
+        if( !getPanelId( o, c.layout, "layout" ) || !getStr( o, "name", c.text ) )
+            return false;
+        c.text = layoutName( c.text );
+        if( c.text.empty() )
+            return false;
+    }
+    else if( cmd == "deleteLayout" )
+    {
+        c.type = PanelCommand::DeleteLayout;
+        if( !getPanelId( o, c.layout, "layout" ) )
+            return false;
+    }
     else if( cmd == "useLap" )
     {
         c.type = PanelCommand::UseLap;
@@ -371,6 +398,15 @@ std::string panelStateJson( const PanelState& s )
         stacks.push_back( picojson::value( o ) );
     }
 
+    picojson::array layouts;
+    for( const SavedLayout& l : s.layouts.all )
+    {
+        picojson::object o;
+        o["id"] = picojson::value( (double)l.id );
+        o["name"] = picojson::value( l.name );
+        layouts.push_back( picojson::value( o ) );
+    }
+
     picojson::array people;
     for( const PersonEntry& e : s.people )
     {
@@ -432,6 +468,9 @@ std::string panelStateJson( const PanelState& s )
     o["teamName"] = picojson::value( s.teamName );
     o["stacks"] = picojson::value( stacks );
     o["canAddStack"] = picojson::value( s.layout.stacks.size() < MAX_STACKS );
+    o["layouts"] = picojson::value( layouts );
+    o["openLayout"] = picojson::value( (double)s.layouts.open );
+    o["unsaved"] = picojson::value( s.unsaved );
     o["mates"] = matesToJson( s.layout );
     o["people"] = picojson::value( people );
     o["heardFromMate"] = picojson::value( s.heardFromMate );

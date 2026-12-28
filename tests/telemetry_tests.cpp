@@ -1,5 +1,5 @@
 // Assert-based tests for the team telemetry codec, the management window messages, the rows and their
-// layout, the stacks of panels, reference laps, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
+// layout, the stacks of panels, the saved layouts, reference laps, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -10,6 +10,7 @@
 #include <array>
 #include <deque>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -21,6 +22,7 @@
 #include "../LapImport.h"
 #include "../LapTrace.h"
 #include "../Layout.h"
+#include "../Layouts.h"
 #include "../PanelMessages.h"
 #include "../ReferenceLap.h"
 #include "../Rows.h"
@@ -539,7 +541,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 21 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 24 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -3204,6 +3206,252 @@ static void test_config_file()
     RemoveDirectoryA( folder.c_str() );
 }
 
+// ---- Saved layouts ----
+
+static picojson::value parsed( const std::string& json )
+{
+    picojson::value v;
+    CHECK( picojson::parse( v, json ).empty() );
+    return v;
+}
+
+// "1 Race*|2 Practice": the ids and names, with a * for the open one
+static std::string layoutsText( const Layouts& l )
+{
+    std::string text;
+    for( const SavedLayout& s : l.all )
+        text += ( text.empty() ? "" : "|" ) + std::to_string( s.id ) + " " + s.name + ( s.id == l.open ? "*" : "" );
+    return text;
+}
+
+// As they are after saving and loading
+static Layouts reread( const Layouts& l )
+{
+    return layoutsFromJson( parsed( layoutsToJson( l ).serialize( true ) ), parsed( picojson::value( (double)l.open ).serialize() ) );
+}
+
+// Practice has 1 panel, Race 2 and Enduro 3
+static Layouts threeLayouts()
+{
+    Layouts l;
+    CHECK( addLayout( l, "Practice", oneStack( 1 ).stacks ) && addLayout( l, "Race", oneStack( 2 ).stacks ) && addLayout( l, "Enduro", oneStack( 3 ).stacks ) );
+    return l;
+}
+
+static size_t panelCount( const Layout& l )
+{
+    return l.stacks.empty() ? 0 : l.stacks[0].panels.size();
+}
+
+static void test_layouts()
+{
+    // The first one
+    Layouts l;
+    Layout inUse = oneStack( 2 );
+    inUse.mates[0] = "Austin";
+    CHECK( !findLayout( l, 1 ) && !hasUnsaved( l, inUse ) && !saveLayout( l, inUse ) );
+    CHECK( ensureLayouts( l, inUse ) && layoutsText( l ) == "1 My layout*" && !hasUnsaved( l, inUse ) );
+    CHECK( !ensureLayouts( l, oneStack( 1 ) ) && panelCount( layoutFromJson( layoutsToJson( l ).get( 0 ).get( "stacks" ), picojson::value() ) ) == 2 );
+
+    // Opening
+    l = threeLayouts();
+    inUse.stacks = findLayout( l, 1 )->stacks;
+    CHECK( layoutsText( l ) == "1 Practice*|2 Race|3 Enduro" && !hasUnsaved( l, inUse ) );
+    CHECK( openLayout( l, 3, inUse ) && l.open == 3 && panelCount( inUse ) == 3 && !hasUnsaved( l, inUse ) );
+    CHECK( inUse.mates[0] == "Austin" );
+    CHECK( !openLayout( l, 4, inUse ) && !openLayout( l, 0, inUse ) && l.open == 3 && panelCount( inUse ) == 3 );
+
+    // Save and Reset
+    CHECK( removePanel( inUse, 1 ) && hasUnsaved( l, inUse ) );
+    CHECK( openLayout( l, l.open, inUse ) && panelCount( inUse ) == 3 && !hasUnsaved( l, inUse ) );
+    CHECK( removePanel( inUse, 1 ) && saveLayout( l, inUse ) && !hasUnsaved( l, inUse ) );
+    CHECK( findLayout( l, 3 )->stacks[0].panels.size() == 2 && findLayout( l, 2 )->stacks[0].panels[0].id == 1 );
+    CHECK( !saveLayout( l, Layout() ) && findLayout( l, 3 )->stacks.size() == 1 );
+
+    // Adding doesn't open it
+    CHECK( addLayout( l, "Race", inUse.stacks ) && layoutsText( l ) == "1 Practice|2 Race|3 Enduro*|4 Race (2)" );
+    CHECK( !addLayout( l, "", inUse.stacks ) && !addLayout( l, "Empty", {} ) && l.all.size() == 4 );
+
+    // Deleting: another one, the open one in the middle, the first, and the only one
+    CHECK( deleteLayout( l, 4, inUse ) && l.open == 3 && panelCount( inUse ) == 2 );
+    CHECK( !deleteLayout( l, 4, inUse ) );
+    l = threeLayouts();
+    CHECK( openLayout( l, 2, inUse ) && deleteLayout( l, 2, inUse ) && layoutsText( l ) == "1 Practice*|3 Enduro" && panelCount( inUse ) == 1 );
+    CHECK( deleteLayout( l, 1, inUse ) && layoutsText( l ) == "3 Enduro*" && panelCount( inUse ) == 3 && !hasUnsaved( l, inUse ) );
+    CHECK( !deleteLayout( l, 3, inUse ) && layoutsText( l ) == "3 Enduro*" );
+
+    // The limit, and an id that is free
+    while( l.all.size() < MAX_LAYOUTS )
+        CHECK( addLayout( l, "Race", inUse.stacks ) );
+    CHECK( l.all.back().name == "Race (19)" && !addLayout( l, "One more", inUse.stacks ) && l.all.size() == 20 );
+    CHECK( layoutsText( reread( l ) ) == layoutsText( l ) );
+    l = threeLayouts();
+    l.all[1].id = MAX_LAYOUT_ID;
+    CHECK( addLayout( l, "Next", inUse.stacks ) && l.all.back().id == 2 );
+}
+
+static void test_layouts_file()
+{
+    size_t leftOut = 99;
+    for( const char* none : { "null", "[]", "{}", "3", "\"x\"" } )
+        CHECK( layoutsFromJson( parsed( none ), parsed( "1" ), &leftOut ).all.empty() && leftOut == 0 );
+
+    Layouts l = threeLayouts();
+    Layout inUse;
+    CHECK( openLayout( l, 2, inUse ) );
+    const Layouts again = reread( l );
+    CHECK( layoutsText( again ) == "1 Practice|2 Race*|3 Enduro" && layoutsToJson( again ).serialize() == layoutsToJson( l ).serialize() );
+    for( const char* open : { "null", "4", "2.5", "\"2\"", "-1" } )
+        CHECK( layoutsFromJson( layoutsToJson( l ), parsed( open ) ).open == 1 );
+
+    // Each of these between two good ones is left out, and nothing else
+    const std::string stacks = layoutText( oneStack( 1 ) );
+    const auto entry = [&]( const std::string& id, const std::string& name, const std::string& s ) { return "{\"id\":" + id + ",\"name\":" + name + ",\"stacks\":" + s + "}"; };
+    for( const std::string& bad : { std::string( "null" ), std::string( "7" ), std::string( "{}" ),
+        entry( "0", "\"X\"", stacks ), entry( "1.5", "\"X\"", stacks ), entry( "\"3\"", "\"X\"", stacks ), entry( "100001", "\"X\"", stacks ), entry( "1", "\"X\"", stacks ),
+        entry( "3", "\"\"", stacks ), entry( "3", "\"  \"", stacks ), entry( "3", "5", stacks ), entry( "3", "\"A\"", stacks ), entry( "3", "\"a\\nb\"", stacks ),
+        entry( "3", "\"" + std::string( 33, 'x' ) + "\"", stacks ),
+        entry( "3", "\"X\"", "[]" ), entry( "3", "\"X\"", "null" ), entry( "3", "\"X\"", "[{\"id\":1,\"panels\":[]}]" ), entry( "3", "\"X\"", "{}" ) } )
+    {
+        l = layoutsFromJson( parsed( "[" + entry( "1", "\"A\"", stacks ) + "," + bad + "," + entry( "2", "\"B\"", stacks ) + "]" ), parsed( "2" ), &leftOut );
+        CHECK( layoutsText( l ) == "1 A|2 B*" && leftOut == 1 );
+    }
+
+    std::string many;
+    for( int i = 1; i <= 22; ++i )
+        many += ( i > 1 ? "," : "" ) + entry( std::to_string( i ), "\"L" + std::to_string( i ) + "\"", stacks );
+    l = layoutsFromJson( parsed( "[" + many + "]" ), parsed( "21" ), &leftOut );
+    CHECK( l.all.size() == 20 && leftOut == 2 && l.open == 1 );
+}
+
+static void test_layouts_names()
+{
+    CHECK( layoutName( " \t Race wet \r\n" ) == "Race wet" && layoutName( " \n" ).empty() && layoutName( "a\tb" ).empty() && layoutName( "a\x7f" ).empty() );
+    CHECK( layoutName( "a\xc2\x85" ).empty() && layoutName( "a\xc2\xa9" ) == "a\xc2\xa9" );     // U+0085 and the copyright sign
+    std::string flags;      // 32 characters of 4 bytes
+    for( int i = 0; i < 32; ++i )
+        flags += "\xf0\x9f\x8f\x81";
+    CHECK( layoutName( flags ) == flags && layoutName( flags + "x" ).empty() && layoutName( std::string( 32, 'x' ) ).size() == 32 );
+
+    Layouts l;
+    const std::vector<Stack> stacks = oneStack( 1 ).stacks;
+    CHECK( freeLayoutName( l, "Race" ) == "Race" );
+    CHECK( addLayout( l, " Race ", stacks ) && addLayout( l, "Race", stacks ) && addLayout( l, "Race", stacks ) && addLayout( l, "race", stacks ) );
+    CHECK( layoutsText( l ) == "1 Race*|2 Race (2)|3 Race (3)|4 race" );
+    CHECK( freeLayoutName( l, "Race (2)" ) == "Race (2) (2)" );
+
+    CHECK( addLayout( l, flags, stacks ) && addLayout( l, flags, stacks ) );
+    CHECK( l.all.back().name == flags.substr( 0, 28 * 4 ) + " (2)" && layoutName( l.all.back().name ) == l.all.back().name );
+    const std::string words = std::string( 27, 'x' ) + " yyyy";     // the space would be the last character before the number
+    CHECK( addLayout( l, words, stacks ) && addLayout( l, words, stacks ) && l.all.back().name == std::string( 27, 'x' ) + " (2)" );
+
+    // Renaming
+    CHECK( renameLayout( l, 1, " Race " ) && l.all[0].name == "Race" );      // its own name is free
+    CHECK( renameLayout( l, 1, "Race (2)" ) && l.all[0].name == "Race (2) (2)" );
+    CHECK( renameLayout( l, 3, "Wet" ) && l.all[2].name == "Wet" && l.open == 1 );
+    CHECK( !renameLayout( l, 99, "Dry" ) && !renameLayout( l, 3, " " ) && !renameLayout( l, 3, flags + "x" ) && l.all[2].name == "Wet" );
+}
+
+static void test_layouts_unsaved()
+{
+    // A number is another text in memory than in the file, and for some a third one when that is written again
+    for( const float x : { 0.123f, 0.997f, -0.997f, -0.003f, 0.0f, -0.0f, 0.125f, 12.3456f } )
+    {
+        Layout inUse = oneStack( 2, -1, 0.123f );
+        inUse.stacks[0].vr.posX = inUse.stacks[0].vr.yawDeg = x;
+        Layouts l;
+        CHECK( ensureLayouts( l, inUse ) );
+        Layout fileInUse = inUse;
+        for( int i = 0; i < 3; ++i )
+        {
+            CHECK( !hasUnsaved( l, inUse ) && !hasUnsaved( reread( l ), inUse ) && !hasUnsaved( l, fileInUse ) && !hasUnsaved( reread( l ), fileInUse ) );
+            fileInUse = reread( fileInUse );
+            l = reread( l );
+        }
+    }
+
+    Layouts l;
+    Layout inUse = oneStack( 2 );
+    CHECK( ensureLayouts( l, inUse ) );
+    const Layout before = inUse;
+    const auto changed = [&]( const std::function<void( Layout& )>& change )
+    {
+        inUse = before;
+        change( inUse );
+        return hasUnsaved( l, inUse ) && hasUnsaved( reread( l ), reread( inUse ) );
+    };
+    CHECK( changed( []( Layout& c ) { c.stacks[0].row.x++; } ) );
+    CHECK( changed( []( Layout& c ) { c.stacks[0].row.h++; } ) );
+    CHECK( changed( []( Layout& c ) { c.stacks[0].vr.posX += 0.01f; } ) );
+    CHECK( changed( []( Layout& c ) { c.stacks[0].vr.pitchDeg++; } ) );
+    CHECK( changed( []( Layout& c ) { addPanel( c, 1, true, { "slip", "me" } ); } ) );
+    CHECK( changed( []( Layout& c ) { c.stacks[0].panels[0].back.push_back( { "yaw", "me" } ); } ) );
+    CHECK( changed( []( Layout& c ) { addStack( c, { "slip", "me" }, 1920, 1080 ); } ) );
+
+    // Undone by hand
+    CHECK( changed( []( Layout& c ) { movePanel( c, 1, false ); } ) && movePanel( inUse, 1, true ) && !hasUnsaved( l, inUse ) );
+    CHECK( addPanel( inUse, 1, true, { "yaw", "me" } ) && hasUnsaved( l, inUse ) && removePanel( inUse, 3 ) && !hasUnsaved( l, inUse ) );
+
+    // The teammates are the same in all layouts
+    CHECK( setMate( inUse, 0, "Austin" ) && !hasUnsaved( l, inUse ) );
+}
+
+// "My layout" without unsaved changes, from the panel format of today and the one with a graph for each panel
+static void test_layouts_old_formats()
+{
+    const std::string place = "\"id\":1,\"x\":100,\"y\":900,\"w\":640,\"h\":150,\"top\":-1,\"vr_yaw\":30,\"vr_pos_x\":0.12,";
+    const picojson::value old = parsed( "[{" + place + "\"panels\":[{\"id\":1,\"graph\":\"slip\",\"who\":\"me\"},{\"id\":2,\"graph\":\"brake\",\"who\":\"mate\",\"name\":\"Austin\",\"lined_up\":\"off\"}]}]" );
+    const picojson::value now = parsed( "[{" + place + "\"panels\":[{\"id\":1,\"front\":[{\"graph\":\"slip\",\"who\":\"me\"}],\"back\":[]},{\"id\":2,\"front\":[{\"graph\":\"brake\",\"who\":\"mate1\"}],\"back\":[]}]}]" );
+    Layout converted;
+    std::vector<std::string> leftOut;
+    CHECK( convertOldLayout( old, "Own", converted, leftOut ) );
+    const Layout current = layoutFromJson( now, picojson::value() );
+    CHECK( layoutText( converted ) == layoutText( current ) );
+    for( const Layout& inUse : { converted, current, orStartLayout( Layout() ) } )
+    {
+        Layouts l = layoutsFromJson( picojson::value(), picojson::value() );
+        CHECK( ensureLayouts( l, inUse ) && layoutsText( l ) == "1 My layout*" && !hasUnsaved( l, inUse ) );
+        CHECK( layoutsText( reread( l ) ) == "1 My layout*" && !hasUnsaved( reread( l ), reread( inUse ) ) );
+        Layout opened;
+        CHECK( openLayout( l, 1, opened ) && layoutText( opened ) == layoutText( inUse ) );
+    }
+}
+
+static void test_layouts_commands()
+{
+    PanelCommand c;
+    const std::pair<const char*, PanelCommand::Type> leaving[] = { { "openLayout", PanelCommand::OpenLayout }, { "newLayout", PanelCommand::NewLayout }, { "duplicateLayout", PanelCommand::DuplicateLayout } };
+    for( const auto& cmd : leaving )
+    {
+        const std::string start = std::string( "{\"cmd\":\"" ) + cmd.first + "\",\"layout\":2";
+        CHECK( parsePanelCommand( start + "}", c ) && c.type == cmd.second && c.unsaved.empty() );
+        CHECK( parsePanelCommand( start + ",\"unsaved\":\"save\"}", c ) && c.unsaved == "save" );
+        CHECK( parsePanelCommand( start + ",\"unsaved\":\"discard\"}", c ) && c.unsaved == "discard" );
+        for( const char* bad : { "\"\"", "\"keep\"", "true", "null" } )
+            CHECK( !parsePanelCommand( start + ",\"unsaved\":" + bad + "}", c ) );
+    }
+    CHECK( parsePanelCommand( "{\"cmd\":\"newLayout\"}", c ) && parsePanelCommand( "{\"cmd\":\"duplicateLayout\"}", c ) );
+    CHECK( parsePanelCommand( "{\"cmd\":\"openLayout\",\"layout\":2}", c ) && c.layout == 2 );
+    CHECK( parsePanelCommand( "{\"cmd\":\"saveLayout\"}", c ) && c.type == PanelCommand::SaveLayout );
+    CHECK( parsePanelCommand( "{\"cmd\":\"resetLayout\"}", c ) && c.type == PanelCommand::ResetLayout );
+    CHECK( parsePanelCommand( "{\"cmd\":\"deleteLayout\",\"layout\":3}", c ) && c.type == PanelCommand::DeleteLayout && c.layout == 3 );
+    CHECK( parsePanelCommand( "{\"cmd\":\"renameLayout\",\"layout\":2,\"name\":\" Race wet \"}", c ) && c.type == PanelCommand::RenameLayout && c.layout == 2 && c.text == "Race wet" );
+    for( const char* cmd : { "openLayout", "deleteLayout", "renameLayout" } )
+        for( const char* id : { "", ",\"layout\":0", ",\"layout\":1.5", ",\"layout\":\"2\"", ",\"layout\":-1", ",\"layout\":100001" } )
+            CHECK( !parsePanelCommand( std::string( "{\"cmd\":\"" ) + cmd + "\",\"name\":\"X\"" + id + "}", c ) );
+    for( const std::string& name : { std::string(), std::string( ",\"name\":\" \"" ), std::string( ",\"name\":5" ), std::string( ",\"name\":\"a\\u0007\"" ), ",\"name\":\"" + std::string( 33, 'x' ) + "\"" } )
+        CHECK( !parsePanelCommand( "{\"cmd\":\"renameLayout\",\"layout\":2" + name + "}", c ) );
+
+    PanelState s;
+    s.layouts = threeLayouts();
+    s.layouts.open = 2;
+    s.unsaved = true;
+    const picojson::value v = parsed( panelStateJson( s ) );
+    const picojson::array layouts = v.get( "layouts" ).get<picojson::array>();
+    CHECK( layouts.size() == 3 && layouts[1].get( "id" ).get<double>() == 2 && layouts[1].get( "name" ).get<std::string>() == "Race" && layouts[1].get<picojson::object>().size() == 2 );
+    CHECK( v.get( "openLayout" ).get<double>() == 2 && v.get( "unsaved" ).get<bool>() );
+}
+
 static void test_vr_slot_places()
 {
     // Slot 0 is the header that older builds know. The others never move.
@@ -3864,6 +4112,16 @@ int wmain( int argc, wchar_t** argv )
     test_panel_state();
     if( g_failures == beforeMetrics )
         printf( "suite metrics: ok\n" );  // here too
+
+    const int beforeLayouts = g_failures;
+    test_layouts();
+    test_layouts_file();
+    test_layouts_names();
+    test_layouts_unsaved();
+    test_layouts_old_formats();
+    test_layouts_commands();
+    if( g_failures == beforeLayouts )
+        printf( "suite layouts: ok\n" );  // here too
 
     const int beforeWindowSize = g_failures;
     test_window_size();

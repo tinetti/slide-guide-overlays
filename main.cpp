@@ -43,6 +43,7 @@ SOFTWARE.
 #include "ControlPanel.h"
 #include "Garage61File.h"
 #include "LapImport.h"
+#include "Layouts.h"
 #include "PanelMessages.h"
 #include "Update.h"
 #include "Version.h"
@@ -198,6 +199,85 @@ static void convertLayout()
     for( const std::string& name : leftOut )
         names += ( names.empty() ? "" : ", " ) + name;
     printf( "layout: converted%s%s\n", names.empty() ? "" : ", left out panels for ", names.c_str() );
+}
+
+// The saved layouts, as in Layout.saved and Layout.open
+static Layouts g_layouts;
+
+// In memory only: callers save
+static void setLayouts( const Layouts& l )
+{
+    g_layouts = l;
+    g_cfg.setValue( "Layout", "saved", layoutsToJson( l ) );
+    g_cfg.setValue( "Layout", "open", picojson::value( (double)l.open ) );
+}
+
+// Doesn't save the first layout, made from the panels in use: until something else is saved, the next start makes the same.
+// Must run after convertLayout().
+static void loadLayouts()
+{
+    size_t leftOut = 0;
+    Layouts l = layoutsFromJson( g_cfg.getValue( "Layout", "saved" ), g_cfg.getValue( "Layout", "open" ), &leftOut );
+    if( leftOut )
+        printf( "layouts: left out %d in config.json that can't be used\n", (int)leftOut );
+    ensureLayouts( l, OverlaySlipAngleFrontRear::readLayout() );
+    setLayouts( l );
+}
+
+static bool isLayoutsCommand( const PanelCommand& cmd )
+{
+    return cmd.type == PanelCommand::OpenLayout || cmd.type == PanelCommand::NewLayout || cmd.type == PanelCommand::DuplicateLayout ||
+           cmd.type == PanelCommand::SaveLayout || cmd.type == PanelCommand::ResetLayout ||
+           cmd.type == PanelCommand::RenameLayout || cmd.type == PanelCommand::DeleteLayout;
+}
+
+// What a window command asks for, in memory only. opened: the panels in use are now others, or as they were saved.
+// False, without a change, when it's impossible, or would lose changes that the page didn't know about yet.
+static bool changeLayouts( const PanelCommand& cmd, bool& opened )
+{
+    Layouts l = g_layouts;
+    Layout inUse = OverlaySlipAngleFrontRear::readLayout();
+    const bool leaves = cmd.type == PanelCommand::OpenLayout || cmd.type == PanelCommand::NewLayout || cmd.type == PanelCommand::DuplicateLayout;
+    if( leaves && hasUnsaved( l, inUse ) )
+    {
+        if( cmd.unsaved.empty() || cmd.unsaved == "save" && !saveLayout( l, inUse ) )
+            return false;
+    }
+    bool ok = false;
+    opened = leaves || cmd.type == PanelCommand::ResetLayout || cmd.type == PanelCommand::DeleteLayout && cmd.layout == l.open;
+    switch( cmd.type )
+    {
+    case PanelCommand::OpenLayout:
+        ok = openLayout( l, cmd.layout, inUse );
+        break;
+    case PanelCommand::NewLayout:
+        ok = addLayout( l, "New layout", orStartLayout( Layout() ).stacks ) && openLayout( l, l.all.back().id, inUse );
+        break;
+    case PanelCommand::DuplicateLayout:
+    {
+        const SavedLayout from = *findLayout( l, l.open );
+        ok = addLayout( l, from.name, from.stacks ) && openLayout( l, l.all.back().id, inUse );
+        break;
+    }
+    case PanelCommand::SaveLayout:
+        ok = saveLayout( l, inUse );
+        break;
+    case PanelCommand::ResetLayout:
+        ok = openLayout( l, l.open, inUse );
+        break;
+    case PanelCommand::RenameLayout:
+        ok = renameLayout( l, cmd.layout, cmd.text );
+        break;
+    case PanelCommand::DeleteLayout:
+        ok = deleteLayout( l, cmd.layout, inUse );
+        break;
+    }
+    if( !ok )
+        return false;
+    setLayouts( l );
+    if( opened )
+        OverlaySlipAngleFrontRear::writeLayout( inUse );
+    return true;
 }
 
 // One overlay for each stack in the layout. Returns the new ones. Not from a window procedure: a drag runs
@@ -387,6 +467,8 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.duration = OverlaySlipAngleFrontRear::readDuration();
     s.teamName = g_cfg.getString( "General", "team_name", "" );
     s.layout = OverlaySlipAngleFrontRear::readLayout();
+    s.layouts = g_layouts;
+    s.unsaved = hasUnsaved( g_layouts, s.layout );
     const std::vector<std::string> names = team_names();
     s.people = peopleEntries( names, s.layout, team_myName() );
     s.heardFromMate = heardFromMate( names, team_myName() );
@@ -440,6 +522,7 @@ int main()
 
     g_cfg.load();
     convertLayout();
+    loadLayouts();
     team_init();
 
     // Once per start: a changed setting counts from the next one
@@ -535,6 +618,24 @@ int main()
         // Attempt to make iRacing the foreground window again for best perf without the user having
         // to manually click into iRacing.
         giveFocusToIracing();
+    };
+
+    // Shows the panels of the layout that was just opened. New overlays for all of them: ids are the same in a layout and its
+    // copy, and an overlay that stays would keep its curves. Only from the main loop, like syncStacks().
+    const auto openPanels = [&]()
+    {
+        for( size_t i = 0; i < overlays.size(); )
+        {
+            if( !dynamic_cast<OverlaySlipAngleFrontRear*>( overlays[i] ) )  // OverlayDebug
+            {
+                ++i;
+                continue;
+            }
+            delete overlays[i];
+            overlays.erase( overlays.begin() + i );
+        }
+        g_selectedStack = 0;
+        handleConfigChange( overlays, status, uiEdit );
     };
 
     VrLayerSetup vrLayer( vrLayerLaunch, vrLayerRegistered );
@@ -633,7 +734,8 @@ int main()
         while( panel_poll( json ) )
         {
             PanelCommand cmd;
-            if( !parsePanelCommand( json, cmd ) || isLayoutCommand( cmd ) && !changeLayout( cmd ) )
+            bool opened = false;
+            if( !parsePanelCommand( json, cmd ) || isLayoutCommand( cmd ) && !changeLayout( cmd ) || isLayoutsCommand( cmd ) && !changeLayouts( cmd, opened ) )
             {
                 printf( "Ignored an invalid window command: %s\n", loggedCommand( json ).c_str() );
             }
@@ -646,6 +748,13 @@ int main()
                 if( cmd.at == "new" )
                     setUiEdit( true );  // to drag it to where it should be
             }
+            else if( isLayoutsCommand( cmd ) )
+            {
+                g_cfg.save();
+                vrNudged = false;   // saved too
+                if( opened )
+                    openPanels();
+            }
             else if( cmd.type == PanelCommand::Exit )
             {
                 exitApp();
@@ -655,6 +764,7 @@ int main()
                 if( g_cfg.load() )
                 {
                     convertLayout();
+                    loadLayouts();
                     handleConfigChange( overlays, status, uiEdit );
                 }
             }

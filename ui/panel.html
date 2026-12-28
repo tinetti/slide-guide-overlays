@@ -42,6 +42,26 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 #settings { width: 100%; max-width: 720px; padding: 14px 24px; gap: 8px; }
 .editorHead > button { flex: none; }
 
+/* The saved layouts. With many of them only their list scrolls. */
+#layouts { flex: none; margin-top: 10px; padding: 10px 24px 0; border-top: 1px solid var(--line); }
+.bar { display: flex; align-items: flex-start; gap: 8px; }
+.bar > button, .more { flex: none; }
+#layoutNames { flex: 1; min-width: 0; max-height: 99px; display: flex; flex-wrap: wrap; gap: 6px; overflow-y: auto; color-scheme: dark; scrollbar-width: thin; }
+#layoutNames button { max-width: min(230px, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#layoutNames button:focus-visible { outline-offset: -3px; }  /* the list cuts off what reaches out of it */
+#layoutNames [aria-pressed=true], #layoutNames [aria-pressed=true]:hover { color: var(--ground); background: #fff; border-color: #fff; font-weight: 600; }
+#layoutNames .unsaved::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; background: var(--front); border-radius: 50%; vertical-align: 1px; }
+#rename { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+#layoutNames[hidden], #rename[hidden], #ask[hidden], #layoutMenu[hidden] { display: none; }
+#layoutName { flex: 0 1 260px; min-width: 0; }
+.more { position: relative; }
+#layoutMenu { position: absolute; z-index: 5; right: 0; top: 36px; width: 180px; padding: 4px; background: var(--recessed); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 20px #000a; }
+#layoutMenu button { display: block; width: 100%; padding: 5px 10px; text-align: left; border: 0; }
+#ask { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 6px 6px 12px; background: var(--recessed); border-radius: 6px; box-shadow: inset 0 0 0 1px var(--front); }
+#ask:focus { outline: none; }  /* its first button is one Tab away */
+#ask p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#ask button { flex: none; }
+
 /* What can be dragged onto the panels. A metric dropped here is removed from its panel. */
 #palette { flex: none; margin-top: 10px; padding: 10px 24px; border: solid var(--line); border-width: 1px 0; }
 #drivers { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
@@ -182,7 +202,8 @@ input[type=text], input[type=password], input[type=number] {
     input[role=switch]:checked { background: Highlight; forced-color-adjust: none; }
     #dropLine { background: Highlight; forced-color-adjust: none; }
     .plot, .chip i { forced-color-adjust: none; }
-    #drivers [aria-pressed=true] { outline: 2px solid Highlight; }
+    #layoutNames .unsaved::before { forced-color-adjust: none; }
+    #drivers [aria-pressed=true], #layoutNames [aria-pressed=true] { outline: 2px solid Highlight; }
     .hit { outline: 2px solid Highlight; outline-offset: -2px; }
     .tabs [aria-selected=true] { color: Highlight; }
 }
@@ -209,6 +230,33 @@ input[type=text], input[type=password], input[type=number] {
     </div>
     <button type="button" id="mine" class="small" data-overlay="OverlaySlipAngleFrontRear">Hide panels</button>
 </div>
+<section id="layouts" aria-label="Layouts">
+    <div class="bar">
+        <div id="layoutNames" role="group" aria-label="Open a layout"></div>
+        <div id="rename" hidden>
+            <input type="text" id="layoutName" maxlength="32" aria-label="Name of the layout" autocomplete="off" spellcheck="false">
+            <button type="button" id="renameOk" class="primary small">Rename</button>
+            <button type="button" id="renameCancel" class="small">Cancel</button>
+        </div>
+        <button type="button" id="saveLayout" class="small" disabled>Save</button>
+        <button type="button" id="resetLayout" class="small" disabled>Reset</button>
+        <div class="more">
+            <button type="button" id="layoutMore" class="small" aria-label="More for layouts" aria-haspopup="menu" aria-expanded="false" aria-controls="layoutMenu">⋯</button>
+            <div id="layoutMenu" role="menu" aria-labelledby="layoutMore" hidden>
+                <button type="button" id="newLayout" role="menuitem" tabindex="-1">New</button>
+                <button type="button" id="duplicateLayout" role="menuitem" tabindex="-1">Duplicate</button>
+                <button type="button" id="renameLayout" role="menuitem" tabindex="-1">Rename</button>
+                <button type="button" id="deleteLayout" role="menuitem" tabindex="-1">Delete</button>
+            </div>
+        </div>
+    </div>
+    <div id="ask" role="group" aria-labelledby="askText" tabindex="-1" hidden>
+        <p id="askText"></p>
+        <button type="button" id="askYes" class="primary small"></button>
+        <button type="button" id="askDiscard" class="small">Discard</button>
+        <button type="button" id="askCancel" class="small">Cancel</button>
+    </div>
+</section>
 <section id="palette" aria-label="Metrics" data-at="remove">
     <div id="drivers" role="group" aria-label="Whose metrics">
         <span class="secondary" id="noMates"></span>
@@ -950,7 +998,163 @@ window.addEventListener("pointerup", e => {
 });
 window.addEventListener("pointercancel", () => endDrag(false));
 window.addEventListener("blur", () => endDrag(false));
-window.addEventListener("keydown", e => { if (e.key === "Escape") endDrag(false); });
+window.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || e.isComposing) return;
+    if (drag) endDrag(false);
+    else closeLayoutPart();
+});
+
+// ---- The layouts ----
+
+const MAX_LAYOUTS = 20;  // as in Layouts.h
+let ask = null;      // the question on screen: { layout, command }. Without a command: whether to delete `layout`. Else what to do after the changes to it are saved or discarded.
+let renaming = 0;    // id of the layout whose name is being typed
+let leaving = null;  // { layout, command, until }: sent without knowing of changes. The app refuses it if there are any.
+
+const openName = s => s.layouts.find(({ id }) => id === s.openLayout).name;
+
+function renderLayouts(s) {
+    const names = $("layoutNames"), opened = names.dataset.open !== String(s.openLayout);
+    arrange(names, s.layouts.map(({ id }) => $("layout-" + id) || createLayoutButton(id)));
+    for (const { id, name } of s.layouts) {
+        const button = $("layout-" + id), open = id === s.openLayout, text = name + (open && s.unsaved ? ": unsaved changes" : "");
+        setTextOf(button, name);
+        if (button.title !== text) button.title = text;
+        setLabel(button.id, text);
+        button.setAttribute("aria-pressed", open);
+        button.classList.toggle("unsaved", open && s.unsaved);
+    }
+    if (opened) {
+        names.dataset.open = s.openLayout;
+        $("layout-" + s.openLayout).scrollIntoView({ block: "nearest" });
+    }
+    $("saveLayout").disabled = $("resetLayout").disabled = !s.unsaved;
+    $("newLayout").disabled = $("duplicateLayout").disabled = s.layouts.length >= MAX_LAYOUTS;
+    $("deleteLayout").disabled = s.layouts.length < 2;
+
+    if (renaming !== s.openLayout) renaming = 0;
+    $("rename").hidden = !renaming;
+    names.hidden = !!renaming;
+
+    // Questions that make no sense any more
+    if (ask && (ask.layout !== s.openLayout || (ask.command ? !s.unsaved : s.layouts.length < 2))) ask = null;
+    $("ask").hidden = !ask;
+    if (!ask) return;
+    setText("askText", (ask.command ? "Save the changes to \"" : "Delete \"") + openName(s) + "\"?");
+    setText("askYes", ask.command ? "Save" : "Delete");
+    $("askDiscard").hidden = !ask.command;
+}
+
+function createLayoutButton(id) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = "layout-" + id;
+    button.className = "small";
+    button.addEventListener("click", () => {
+        if (id === state.openLayout) askFirst(null);
+        else leaveLayout({ cmd: "openLayout", layout: id });
+    });
+    return button;
+}
+
+function askFirst(question) {
+    ask = question;
+    renaming = 0;
+    render();
+    // Not one of its buttons: a key that is still down would press it
+    if (ask) $("ask").focus();
+}
+
+// A command that opens another layout
+function leaveLayout(command) {
+    if (state.unsaved) return askFirst({ layout: state.openLayout, command });
+    askFirst(null);
+    leaving = { layout: state.openLayout, command, until: Date.now() + 2000 };
+    send(command);
+}
+
+// New state from the app: a change just before that click wasn't known here yet
+function askAfterRefusal() {
+    if (!leaving) return;
+    const { layout, command, until } = leaving;
+    if (state.openLayout !== layout || Date.now() > until) leaving = null;
+    else if (state.unsaved) {
+        leaving = null;
+        askFirst({ layout, command });
+    }
+}
+
+function answer(unsaved) {
+    const { layout, command } = ask;
+    ask = null;
+    send(command ? { ...command, unsaved } : { cmd: "deleteLayout", layout });
+    render();
+    $("layoutMore").focus();
+}
+
+function openMenu(open) {
+    $("layoutMenu").hidden = !open;
+    $("layoutMore").setAttribute("aria-expanded", open);
+    if (open) $("layoutMenu").querySelector("button:enabled").focus();
+}
+
+// Escape and Cancel: the menu, the name field or the question
+function closeLayoutPart() {
+    if ($("layoutMenu").hidden) {
+        if (!ask && !renaming) return;
+        ask = null;
+        renaming = 0;
+        render();
+    } else {
+        openMenu(false);
+    }
+    $("layoutMore").focus();
+}
+
+function finishRename() {
+    const layout = renaming, name = $("layoutName").value.trim();
+    if (name && name !== openName(state)) send({ cmd: "renameLayout", layout, name });
+    closeLayoutPart();
+}
+
+$("saveLayout").addEventListener("click", () => send({ cmd: "saveLayout" }));
+$("resetLayout").addEventListener("click", () => send({ cmd: "resetLayout" }));
+$("layoutMore").addEventListener("click", () => { if (state) openMenu($("layoutMenu").hidden); });
+$("layoutMenu").addEventListener("click", e => {
+    if (e.target === $("layoutMenu")) return;
+    openMenu(false);
+    $("layoutMore").focus();
+}, true);  // before the item itself, which can move the focus on
+$("layoutMenu").addEventListener("keydown", e => {
+    const items = [...$("layoutMenu").querySelectorAll("button:enabled")], i = items.indexOf(document.activeElement);
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: -1 }[e.key];
+    if (e.key === "Tab") openMenu(false);
+    if (to === undefined) return;
+    e.preventDefault();
+    items.at(to % items.length).focus();
+});
+window.addEventListener("pointerdown", e => { if (!e.target.closest(".more")) openMenu(false); });
+$("newLayout").addEventListener("click", () => leaveLayout({ cmd: "newLayout" }));
+$("duplicateLayout").addEventListener("click", () => leaveLayout({ cmd: "duplicateLayout" }));
+$("renameLayout").addEventListener("click", () => {
+    ask = null;
+    renaming = state.openLayout;
+    $("layoutName").value = openName(state);
+    render();
+    $("layoutName").focus();
+    $("layoutName").select();
+});
+$("deleteLayout").addEventListener("click", () => askFirst({ layout: state.openLayout }));
+$("layoutName").addEventListener("keydown", e => {
+    if (e.key !== "Enter" || e.isComposing) return;
+    e.preventDefault();  // or it also presses the button that gets the focus
+    finishRename();
+});
+$("renameOk").addEventListener("click", finishRename);
+$("renameCancel").addEventListener("click", closeLayoutPart);
+$("askYes").addEventListener("click", () => answer("save"));
+$("askDiscard").addEventListener("click", () => answer("discard"));
+$("askCancel").addEventListener("click", closeLayoutPart);
 
 // What differs between a Garage 61 file and the session, "" if nothing or if it can't be compared
 function importDiffers(i) {
@@ -1036,6 +1240,7 @@ function render() {
     setText("move", state.moveResize ? "Done moving" : "Move & resize");
     setText("moveHint", state.moveResize ? "Drag an overlay to move it. Drag its bottom-right corner to resize it." : "");
     if (!drag) {  // everything stays put under a drag; its end catches up
+        renderLayouts(state);
         renderStacks(state);
         renderPalette(state);
     } else if (drag.ghost) {
@@ -1151,7 +1356,11 @@ for (const tab of document.querySelectorAll("[role=tab]")) {
 $("exit").addEventListener("click", () => send({ cmd: "exit" }));
 
 if (app) {
-    app.addEventListener("message", e => { state = appState = e.data; render(); });
+    app.addEventListener("message", e => {
+        state = appState = e.data;
+        render();
+        askAfterRefusal();
+    });
 } else {
     // Opened in a normal browser: sample state for layout work
     state = {
@@ -1170,6 +1379,7 @@ if (app) {
         mates: ["J\u00f6rg M\u00fcller von <b>Hohenstein</b>", ""],
         people: ["Austin", "J\u00f6rg M\u00fcller von <b>Hohenstein</b>"].map(name => ({ name, label: name })).concat({ name: "John", label: "John (relay)" }),
         canAddStack: true,
+        layouts: [{ id: 1, name: "Practice" }, { id: 2, name: "Race" }, { id: 3, name: "Sim night <b>" }, { id: 4, name: "Enduro" }], openLayout: 1, unsaved: true,
         heardFromMate: true,
         reference: "My best lap 1:47.2",
         import: { id: 1, status: "done", percent: 100, file: "sample.csv", error: "", driver: "Jörg Müller", track: "Road America (Full Course)",
