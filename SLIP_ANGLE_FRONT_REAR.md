@@ -118,7 +118,7 @@ Edit `config.json`:
     "front_slip_col": [1.0, 0.5, 0.0, 0.9],    // Orange, also the understeer area
     "rear_slip_col": [0.2, 0.5, 1.0, 0.9],     // Blue, also the oversteer area
     "centerline_col": [0.5, 0.5, 0.5, 0.4],
-    "target_zone_col": [0.0, 1.0, 0.0, 0.1],   // Green band
+    "green_zone_col": [0.0, 1.0, 0.0, 0.25],   // Green band; a low last number can't be seen in VR
 
     // Behavior
     "slip_scale_deg": 8.0,          // Top of the graph
@@ -131,7 +131,7 @@ Edit `config.json`:
 }
 ```
 
-Earlier versions used `max_angle_deg`, `target_zone_min_deg`, `target_zone_max_deg`, `balance_fill_threshold_deg`, `understeer_fill_col`, `oversteer_fill_col` and the `warning_*` settings. They are ignored and can be deleted.
+Earlier versions used `max_angle_deg`, `target_zone_min_deg`, `target_zone_max_deg`, `target_zone_col`, `balance_fill_threshold_deg`, `understeer_fill_col`, `oversteer_fill_col` and the `warning_*` settings. They are ignored and can be deleted.
 
 ## Tuning for Your Car
 

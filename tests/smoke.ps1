@@ -1627,7 +1627,7 @@ function Test-Graphs {
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1]}}
+ "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1],"target_zone_col":[0,1,0,0.1]}}
 "@
         $sim = New-Object FakeSim
         $relay.DriveData('Bert', 'brake', 0)
@@ -1647,6 +1647,11 @@ function Test-Graphs {
         Set-Layout $stacks
         Wait-Rects $p $rects 'all graphs show, mine and the teammate''s'
         $hwnds = @($rects | ForEach-Object { Get-Overlay $p $_ })
+        # At 5 degrees, right of the label, with the car driving straight. Older versions saved a color that can't be seen in VR.
+        Wait-Until {
+            $script:stripe = [Win]::Capture($hwnds[0])[60 * 200 + 190]
+            ($stripe -shr 8 -band 255) -in 60..70 -and ($stripe -band 0xFF00FF) -eq 0
+        } 3 'the green stripe is strong enough for VR, also with the old color in the settings'
         # The graphs whose curve isn't flat, as "brake me" or "brake mate"
         function Get-MovingGraphs {
             $before = @{}

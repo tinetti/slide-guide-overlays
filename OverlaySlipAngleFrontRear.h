@@ -298,7 +298,7 @@ protected:
     float4 COLOR_FRONT_SLIP = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
     float4 COLOR_REAR_SLIP = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
     float4 COLOR_CENTERLINE = float4(0.5f, 0.5f, 0.5f, 0.4f);    // Gray
-    float4 COLOR_TARGET_ZONE = float4(0.0f, 1.0f, 0.0f, 0.1f);   // Faint green
+    float4 COLOR_TARGET_ZONE = float4(0.0f, 1.0f, 0.0f, 0.25f);  // Green. VR blends in linear light, where 0.1 can't be seen
     float4 COLOR_TEXT_BACKGROUND = float4(0.0f, 0.0f, 0.0f, 0.75f); // Semi-transparent black
     float4 COLOR_NEUTRAL = float4(0.3f, 0.3f, 1.0f, 0.9f);       // Blue
     float4 COLOR_UNDERSTEER = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
@@ -703,14 +703,14 @@ protected:
         m_renderTarget->SetTransform(D2D1::Matrix3x2F::Translation(0, (float)top));
         m_renderTarget->PushAxisAlignedClip(D2D1::RectF(0, 0, w, h), D2D1_ANTIALIAS_MODE_ALIASED);
 
-        // Draw the target zone (optimal slip angles) as a horizontal band. Not the old "target_zone_*_deg" keys,
-        // for the same reason as the scale.
+        // Draw the target zone (optimal slip angles) as a horizontal band. Not the old "target_zone_*" keys,
+        // for the same reason as the scale: the old color is too faint in VR.
         if (g_cfg.getBool(m_name, "show_target_zones", true))
         {
             const float bottom = angleToScreenY(g_cfg.getFloat(m_name, "green_zone_min_deg", 3.0f));
             const float topEdge = angleToScreenY(g_cfg.getFloat(m_name, "green_zone_max_deg", 8.0f));
 
-            m_brush->SetColor(g_cfg.getFloat4(m_name, "target_zone_col", COLOR_TARGET_ZONE));
+            m_brush->SetColor(g_cfg.getFloat4(m_name, "green_zone_col", COLOR_TARGET_ZONE));
             m_renderTarget->FillRectangle(D2D1::RectF(0, topEdge, w, bottom), m_brush.Get());
         }
 
