@@ -26,7 +26,7 @@ namespace
     const UINT WM_PANEL_RECREATE = WM_APP + 5;   // web view process died, wParam = its generation
     const UINT WM_PANEL_QUIT     = WM_APP + 6;
     const UINT WM_PANEL_STACK    = WM_APP + 7;   // show the overlay's menu
-    const UINT WM_PANEL_PICK     = WM_APP + 8;   // show the file picker
+    const UINT WM_PANEL_PICK     = WM_APP + 8;   // show the file picker, wParam = whether it is for Garage 61 files
 
     const UINT  TRAY_ID    = 1;
     const UINT_PTR QUIT_TIMER = 1;
@@ -474,7 +474,7 @@ static void showStackMenu()
 }
 
 // Asked for by the page. Here and not on the main thread, which the picker would block.
-static void showPicker()
+static void showPicker( bool garage61 )
 {
     Panel* p = g_panel;
     if( p->picker )
@@ -485,21 +485,21 @@ static void showPicker()
         printf( "window: could not open the file picker (0x%08x)\n", (unsigned)hr );
         return;
     }
-    const COMDLG_FILTERSPEC types[] = { { L"iRacing telemetry (*.ibt)", L"*.ibt" } };
-    p->picker->SetFileTypes( 1, types );
-    p->picker->SetTitle( L"Import a lap" );
+    const COMDLG_FILTERSPEC ibt = { L"iRacing telemetry (*.ibt)", L"*.ibt" }, csv = { L"Garage 61 lap (*.csv)", L"*.csv" };
+    p->picker->SetFileTypes( 1, garage61 ? &csv : &ibt );
+    p->picker->SetTitle( garage61 ? L"Import a Garage 61 lap" : L"Import a lap" );
     DWORD options = 0;
     p->picker->GetOptions( &options );
     // The working directory must stay: it is the settings folder
     p->picker->SetOptions( options | FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST );
 
     // Every time: that is where the files are
-    PWSTR documents = NULL;
+    PWSTR known = NULL;
     ComPtr<IShellItem> folder;
-    if( SUCCEEDED( SHGetKnownFolderPath( FOLDERID_Documents, 0, NULL, &documents ) ) &&
-        SUCCEEDED( SHCreateItemFromParsingName( ( std::wstring( documents ) + L"\\iRacing\\telemetry" ).c_str(), NULL, IID_PPV_ARGS( &folder ) ) ) )
+    if( SUCCEEDED( SHGetKnownFolderPath( garage61 ? FOLDERID_Downloads : FOLDERID_Documents, 0, NULL, &known ) ) &&
+        SUCCEEDED( SHCreateItemFromParsingName( ( std::wstring( known ) + ( garage61 ? L"" : L"\\iRacing\\telemetry" ) ).c_str(), NULL, IID_PPV_ARGS( &folder ) ) ) )
         p->picker->SetFolder( folder.Get() );
-    CoTaskMemFree( documents );
+    CoTaskMemFree( known );
 
     hr = p->picker->Show( p->hwnd );  // messages for wndProc keep arriving
     ComPtr<IShellItem> item;
@@ -571,7 +571,7 @@ static LRESULT CALLBACK wndProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         showStackMenu();
         return 0;
     case WM_PANEL_PICK:
-        showPicker();
+        showPicker( wParam != 0 );
         return 0;
     case WM_CANCELMODE:
         EndMenu();  // whichever window owns it
@@ -718,10 +718,10 @@ void panel_showStackMenu( const std::vector<MenuEntry>& menu )
         PostMessageA( g_panel->hwnd, WM_PANEL_STACK, 0, 0 );
 }
 
-void panel_pickFile()
+void panel_pickFile( bool garage61 )
 {
     if( g_panel->hwnd )
-        PostMessageA( g_panel->hwnd, WM_PANEL_PICK, 0, 0 );
+        PostMessageA( g_panel->hwnd, WM_PANEL_PICK, garage61, 0 );
 }
 
 bool panel_pickedFile( std::wstring& path )

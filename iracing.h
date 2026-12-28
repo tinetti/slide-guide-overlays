@@ -83,6 +83,9 @@ struct Session
     int             localUserId = 0;     // DriverInfo:DriverUserID, the user running this sim
     std::string     trackName;           // WeekendInfo:TrackName, includes the layout; printable ASCII, empty while unknown
     std::string     carPath;             // the user's car, DriverInfo:Drivers:CarPath; printable ASCII, empty while unknown
+    std::string     trackDisplayName;    // WeekendInfo:TrackDisplayName, without the layout. This and the next two: UTF-8, empty while unknown
+    std::string     trackConfigName;     // the layout, WeekendInfo:TrackConfigName; also empty if there is only one
+    std::string     carScreenName;       // the user's car, DriverInfo:Drivers:CarScreenName
     std::string     localUserName;       // that user's Drivers entry (CP-1252); empty while they aren't driving a car
     int             sof = 0;
     int             subsessionId = 0;

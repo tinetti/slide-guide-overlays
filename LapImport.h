@@ -1,6 +1,6 @@
 #pragma once
 
-// Importing laps from an .ibt file: reads it on a thread of its own, and holds what the Slide Guide window shows
+// Importing laps from an .ibt or Garage 61 .csv file: reads it on a thread of its own, and holds what the Slide Guide window shows
 // about it. Main thread only.
 
 #include <functional>

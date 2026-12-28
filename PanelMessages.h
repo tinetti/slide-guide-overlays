@@ -15,7 +15,7 @@ static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ScrollSpeed, TeamName, TeamKey, LineUp, UseLap, ImportLap, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, InstallUpdate, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ScrollSpeed, TeamName, TeamKey, LineUp, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, InstallUpdate, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Monitors, Vr, LineUp. VrLayer: install, else remove. MovePanel: up, else down
     float       speed = 0;  // ScrollSpeed: within the limits above
@@ -26,12 +26,13 @@ struct PanelCommand
     int         next = 0;   // PlacePanel, unless `at` is "new": the Panel::id it goes above or below
     std::string at;         // AddPanel: "new" (a new stack), or "above" or "below" `panel`. PlacePanel: the same, but `next`
     int         import = 0, lap = 0;    // UseImported: PanelImport::id and position in its laps
+    std::string session;    // UseImported: PanelImport::session that was shown, empty if not sent
 };
 
 // Someone whose data a panel can show: Place::who and Place::name, and what the user sees. UTF-8.
 struct DriverEntry { std::string who, name, label; };
 
-// The laps of an .ibt file (LapImport.h)
+// The laps of an .ibt or Garage 61 file (LapImport.h)
 struct PanelImport
 {
     int         id = 0;             // another one for every file
@@ -43,6 +44,12 @@ struct PanelImport
     int         fastest = -1;       // position in `laps`
     int         saved = -1;         // the one saved last, -1 = none
     bool        saveFailed = false;
+    bool        garage61 = false;   // a Garage 61 file: its lap is saved for the session's track and car
+
+    // The current session, filled in by buildPanelState(), only for a Garage 61 file
+    std::string session;            // lapFileStem() of its track and car; empty = not in a session
+    std::string sessionTrack, sessionCar;   // as iRacing shows them, UTF-8
+    bool        sameTrack = false, sameCar = false;     // as `track` and `car`
 };
 
 // Whether there is a newer version (Update.h)
@@ -97,7 +104,8 @@ struct PanelState
 //   {"cmd":"useLap","from":"best"}      or "mine": the user's last lap
 //   {"cmd":"useLap","from":"teammate","name":"Pauly"}     their last lap; name: 1 to 128 bytes
 //   {"cmd":"importLap"}                 choose an .ibt file
-//   {"cmd":"useImported","import":1,"lap":0}      PanelImport::id, position in its laps
+//   {"cmd":"importGarage61"}            choose a Garage 61 .csv file
+//   {"cmd":"useImported","import":1,"lap":0,"session":"..."}      PanelImport::id, position in its laps; session: only for a Garage 61 file
 //   {"cmd":"closeImport"}
 //   {"cmd":"vrLayer","install":true}
 //   {"cmd":"installUpdate"}

@@ -415,6 +415,18 @@ public static class Ibt
     }
 }
 
+// A lap of 20 s as Garage 61 exports it. The file name says the rest.
+public static class Garage61
+{
+    public static void Write(string path)
+    {
+        var text = new StringBuilder("Speed,LapDistPct,LatAccel,LongAccel,YawRate,SteeringWheelAngle,VelocityX,VelocityY,Throttle,Brake,PositionType\n");
+        for (int i = 0; i <= 1200; i++)
+            text.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "40,{0:F6},5,5,0.1,0.2,40,1,0.5,0.5,3\n", (i / 1200.0 + 0.0002) % 1);
+        File.WriteAllText(path, text.ToString());
+    }
+}
+
 // An iRacing session as other programs see it, with only the values the overlay reads. The layout is
 // in irsdk/irsdk_defines.h. Other iRacing tools running on this PC may react to it too.
 public sealed class FakeSim : IDisposable
@@ -471,7 +483,7 @@ public sealed class FakeSim : IDisposable
         Set("LapDistPct", -1);
         SetOnTrack(true);
 
-        byte[] yaml = Encoding.ASCII.GetBytes("---\nWeekendInfo:\n TrackName: smoke track\n SubSessionID: 1\nDriverInfo:\n DriverCarIdx: 0\n DriverUserID: 1\n Drivers:\n - CarIdx: 0\n   UserName: Smoke Driver\n   UserID: 1\n   CarPath: smokecar gt3\n...\n");
+        byte[] yaml = Encoding.GetEncoding(1252).GetBytes("---\nWeekendInfo:\n TrackName: smoke track\n TrackDisplayName: Smoke Track\n TrackConfigName: Full Course\n SubSessionID: 1\nDriverInfo:\n DriverCarIdx: 0\n DriverUserID: 1\n Drivers:\n - CarIdx: 0\n   UserName: Smoke Driver\n   UserID: 1\n   CarPath: smokecar gt3\n   CarScreenName: Smoke C\u00e4r GT3\n...\n");
         mem.WriteArray(YamlAt, yaml, 0, yaml.Length);
 
         // irsdk_header: ver, status, tickRate, sessionInfo update/length/offset, vars count/offset, buffer count/length, padding, varBuf[0]
@@ -2196,13 +2208,13 @@ function Test-Reference {
 function Test-Import {
     function Click([string]$js) { [void](Invoke-Page "document.$js.click()") }
     function Get-Pickers { return @([Win]::Find($p.Id, '#32770') | Where-Object { [Win]::IsWindowVisible($_) }) }
-    function Open-Picker {
-        Click "getElementById('importLap')"
-        Wait-Until { (Get-Pickers).Count -eq 1 } 10 'Import lap opens the file picker'
+    function Open-Picker([string]$button = 'importLap') {
+        Click "getElementById('$button')"
+        Wait-Until { (Get-Pickers).Count -eq 1 } 10 "$button opens the file picker"
         return (Get-Pickers)[0]
     }
-    function Select-File([string]$path) {
-        $picker = Open-Picker
+    function Select-File([string]$path, [string]$button = 'importLap') {
+        $picker = Open-Picker $button
         Wait-Until { [Win]::TypeFile($picker, $path) } 10 'a file can be typed in'
         [void][Win]::PostMessage($picker, 0x0111, [IntPtr]1, [IntPtr]::Zero)  # Open
         Wait-Until { (Get-Pickers).Count -eq 0 } 5 'Open closes the picker'
@@ -2218,6 +2230,8 @@ function Test-Import {
     Wait-Page
     $script:flip = [bool]$ForceFail
     Assert ((Invoke-Page "document.getElementById('import').hidden") -eq $true) 'nothing is imported to begin with'
+    Assert ((Get-Text 'importLap') -ceq 'Import iRacing IBT') 'there is a button for .ibt files'
+    Assert ((Get-Text 'importGarage61') -ceq 'Import Garage61 CSV') 'and one for Garage 61 files'
 
     $picker = Open-Picker
     Click "getElementById('importLap')"
@@ -2241,6 +2255,49 @@ function Test-Import {
     Assert ((Get-LapList) -eq '') 'a bad file has no laps'
     Click "getElementById('importClose')"
     Wait-Until { (Invoke-Page "document.getElementById('import').hidden") -eq $true } 3 'Close hides the import'
+
+    # A Garage 61 file: saved for the session's track and car
+    function Test-Use([string]$text, [bool]$enabled) {
+        return (Invoke-Page "[...document.querySelectorAll('#importLaps button')].map(b => b.textContent + ' ' + !b.disabled).join('|')") -ceq "$text $($enabled.ToString().ToLower())"
+    }
+    $dot = [char]0xb7
+    $driver = "J$([char]0xf6)rg Smoke"
+    $car = "Smoke C$([char]0xe4)r GT3"
+    $csvSaved = Join-Path $Laps 'smoke_track__smokecar_gt3.saved.lap'
+    $csv = Join-Path $RunDir "Garage 61 - $driver - $car - Smoke Track (Full Course) - 00.20.000 - 01ABCDEFGHJKMNPQRSTVWXYZ00.csv"
+    $other = Join-Path $RunDir "Garage 61 - Other Driver - $car - Smoke Track (Short) - 00.20.017 - 01ABCDEFGHJKMNPQRSTVWXYZ01.csv"
+    [Garage61]::Write($csv)
+    [Garage61]::Write($other)
+    Select-File $csv 'importGarage61'
+    Wait-Until { (Get-LapList) -ceq 'Lap 120.000fastestUse' } 5 'the window lists the lap in a Garage 61 file'
+    Assert ((Get-Text 'importFile') -ceq $driver) 'with the driver'
+    Assert ((Get-Text 'importNames') -ceq "File: Smoke Track (Full Course) $dot $car") 'and the track and car from its name'
+    Assert ((Get-Text 'importStatus') -ceq 'Join a session with this track and car to use the lap.') 'it says that a session is needed'
+    Assert (Test-Use 'Use' $false) 'and Use is disabled without one'
+    $help = 'Use a lap as the reference lap for this track and car. It replaces a lap saved earlier.'
+    $sim = New-Object FakeSim
+    try {
+        Wait-Until { Test-Use 'Use' $true } 20 'Use works once there is a session'
+        Assert ((Get-Text 'importSession') -ceq "Session: Smoke Track (Full Course) $dot $car") "the session's track and car are shown"
+        Assert ((Get-Text 'importStatus') -ceq $help) 'and there is no warning'
+        [void](Invoke-Page "send({ cmd: 'useImported', import: state.import.id, lap: 0, session: 'other__car' }); send({ cmd: 'useImported', import: state.import.id, lap: 0 })")
+        Wait-Until { @(Select-String -Path $AppLog -SimpleMatch "Ignored a lap for a session that isn't the current one").Count -eq 2 } 3 'a command for another session, or none, is ignored and logged'
+        Assert (-not (Test-Path $csvSaved)) 'and saves nothing'
+        Click "querySelector('#importLaps button')"
+        Wait-Text 'importStatus' 'Lap 1 is now the reference lap for this track and car' 3
+        Assert (Test-Path $csvSaved) "the lap is saved for the session's track and car"
+        Wait-Text 'reference' "Reference lap: $driver 20.0" 3
+
+        Select-File $other 'importGarage61'
+        Wait-Text 'importStatus' 'This lap looks like it is from another track.' 5
+        Assert (Test-Use 'Use anyway' $true) 'a lap from another track can still be used'
+        Click "querySelector('#importLaps button')"
+        Wait-Text 'importStatus' 'Lap 1 is now the reference lap for this track and car' 3
+        Wait-Text 'reference' 'Reference lap: Other Driver 20.0' 3
+    }
+    finally { $sim.Dispose() }
+    Wait-Until { Test-Use 'Use' $false } 20 'Use is disabled again after the session'
+    Click "getElementById('importClose')"
 
     # The settings are still found where they were, and the app can end with the picker open
     Click "getElementById('mine')"

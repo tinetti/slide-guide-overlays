@@ -6,6 +6,7 @@
 #include <math.h>
 #include <windows.h>
 #include <bcrypt.h>
+#include <algorithm>
 #include <array>
 #include <deque>
 #include <fstream>
@@ -15,6 +16,7 @@
 #include <string>
 #include <vector>
 #include "../Config.h"
+#include "../Garage61File.h"
 #include "../IbtFile.h"
 #include "../LapImport.h"
 #include "../LapTrace.h"
@@ -310,6 +312,8 @@ static void test_wire_name()
     CHECK( teamWireName( "Ren\xe9 M\xfcller" ) == "Ren\xc3\xa9 M\xc3\xbcller" );          // CP-1252 -> UTF-8
     const std::string n = teamWireName( std::string( 31, 'a' ) + "\xe9\xe9" );         // 33 chars
     CHECK( n == std::string( 31, 'a' ) + "\xc3\xa9" );                                 // cut at 32 chars, never mid-sequence
+    CHECK( cp1252ToUtf8( std::string( 40, 'a' ) + "\xfc" ) == std::string( 40, 'a' ) + "\xc3\xbc" );  // not cut
+    CHECK( cp1252ToUtf8( "" ).empty() );
 }
 
 static void test_p95()
@@ -401,6 +405,8 @@ static void test_panel_command()
         "{\"cmd\":\"useImported\",\"import\":1,\"lap\":0.5}",
         "{\"cmd\":\"useImported\",\"import\":1,\"lap\":1e9}",
         "{\"cmd\":\"useImported\",\"import\":\"1\",\"lap\":0}",
+        "{\"cmd\":\"useImported\",\"import\":1,\"lap\":0,\"session\":7}",
+        "{\"cmd\":\"useImported\",\"import\":1,\"lap\":0,\"session\":null}",
         "{\"cmd\":\"stack\",\"name\":\"Pauly\",\"pos\":\"below\"}",
         "{\"cmd\":\"toggle\",\"overlay\":[\"OverlaySlipAngleFrontRear\"],\"on\":true}",
         "{\"cmd\":\"moveResize\"}",
@@ -1785,7 +1791,9 @@ static void test_lap_import()
     CHECK( parsePanelCommand( "{\"cmd\":\"importLap\"}", c ) && c.type == PanelCommand::ImportLap );
     CHECK( parsePanelCommand( "{\"cmd\":\"closeImport\"}", c ) && c.type == PanelCommand::CloseImport );
     CHECK( parsePanelCommand( "{\"cmd\":\"loadSettings\"}", c ) && c.type == PanelCommand::LoadSettings );
-    CHECK( parsePanelCommand( "{\"cmd\":\"useImported\",\"import\":12,\"lap\":3}", c ) && c.type == PanelCommand::UseImported && c.import == 12 && c.lap == 3 );
+    CHECK( parsePanelCommand( "{\"cmd\":\"useImported\",\"import\":12,\"lap\":3}", c ) && c.type == PanelCommand::UseImported && c.import == 12 && c.lap == 3 && c.session.empty() );
+    CHECK( parsePanelCommand( "{\"cmd\":\"useImported\",\"import\":1,\"lap\":0,\"session\":\"spa__gt3\"}", c ) && c.session == "spa__gt3" );
+    CHECK( parsePanelCommand( "{\"cmd\":\"importGarage61\"}", c ) && c.type == PanelCommand::ImportGarage61 );
 
     // Another file: the old list's buttons do nothing
     import.start( folder + L"\\missing.ibt", SlipGeom() );
@@ -1814,6 +1822,303 @@ static void test_lap_import()
     CHECK( deleted );
     DeleteFileW( saved.c_str() );
     CHECK( RemoveDirectoryW( folder.c_str() ) );
+}
+
+// ---- Garage 61 files ----
+
+static const std::wstring CSV_ID = L"01ABCDEFGHJKMNPQRSTVWXYZ00";
+static const std::wstring CSV_NAME = L"Garage 61 - J\x00f6rg M\x00fcller - Test Car GT3 - Spa (Grand Prix) - 00.20.000 - " + CSV_ID;
+
+struct TestCsv
+{
+    // Two that aren't used, one of them empty in every row
+    std::vector<std::string> columns = { "Speed", "LapDistPct", "VelocityX", "VelocityY", "YawRate", "SteeringWheelAngle", "Throttle", "Brake",
+                                         "LatAccel", "LongAccel", "PositionType", "Gear" };
+    int rows = 1201;            // 60 a second, a lap is 1200: the last one is past the line
+    double start = 0.0002;      // position
+    std::string eol = "\n", before;
+    int badRow = -1;            // this row has `badText` in `badColumn`
+    std::string badColumn, badText;
+
+    std::string bytes() const
+    {
+        std::string out = before;
+        for( size_t c = 0; c < columns.size(); ++c )
+            out += ( c ? "," : "" ) + columns[c];
+        out += eol;
+        for( int row = 0; row < rows; ++row )
+        {
+            const double pct = fmod( start + row / 1200.0, 1 );
+            const std::map<std::string, double> values = { { "Speed", 40 }, { "LapDistPct", pct }, { "VelocityX", 40.05 }, { "VelocityY", -1.25 },
+                { "YawRate", 0.1 }, { "SteeringWheelAngle", -0.2 }, { "Throttle", pct < 0.5 ? 1.0000001 : 0.25 }, { "Brake", pct < 0.5 ? -9e-9 : 0.75 },
+                { "LatAccel", 5.5 }, { "LongAccel", -5.5 }, { "PositionType", pct > 0.6 && pct < 0.61 ? 4 : 3 } };
+            for( size_t c = 0; c < columns.size(); ++c )
+            {
+                char text[40] = "";
+                const auto it = values.find( columns[c] );
+                if( it != values.end() )
+                    snprintf( text, sizeof(text), "%.10g", it->second );
+                out += c ? "," : "";
+                out += row == badRow && columns[c] == badColumn ? badText : std::string( text );
+            }
+            out += eol;
+        }
+        return out;
+    }
+};
+
+static void test_garage61_file()
+{
+    const std::string DAMAGED = "This isn't a Garage 61 lap, or it is damaged", PIT = "This lap goes through the pit lane",
+        PART = "This file doesn't hold one complete lap", CLOSED = "This file can't be opened";
+    const std::wstring folder = testFolder();
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    const SlipGeom geom = { 1.1f, 1.2f, 13 };
+    const auto read = [&]( const std::string& bytes, const std::wstring& name = CSV_NAME )
+    {
+        const std::wstring path = folder + L"\\" + name + L".csv";
+        writeBytes( path, bytes );
+        const IbtLaps r = garage61ReadLap( path, geom, always );
+        CHECK( DeleteFileW( path.c_str() ) );  // so it was closed
+        CHECK( r.error.empty() == ( r.laps.size() == 1 ) );
+        return r;
+    };
+    const std::string good = TestCsv().bytes();
+
+    IbtLaps r = read( good );
+    CHECK( r.error.empty() && r.driver == "J\xc3\xb6rg M\xc3\xbcller" && r.car == "Test Car GT3" && r.track == "Spa (Grand Prix)" );
+    if( r.laps.size() == 1 )
+    {
+        const Lap& lap = r.laps[0];
+        CHECK( lap.time == 20 && lap.driver == r.driver && lap.track.empty() && lap.car.empty() && lapComplete( lap.trace ) );
+        CHECK( lap.geom.cgToFront == 1.1f && lap.geom.cgToRear == 1.2f && lap.geom.steeringRatio == 13 );
+        for( const float pct : { 0.1f, 0.25f, 0.7f, 0.99f } )
+        {
+            RowData d;
+            CHECK( lap.trace.at( pct, d ) && d.slip.vx == 40.05f && d.slip.vy == -1.25f && d.slip.yawRate == 0.1f && d.slip.steer == -0.2f );
+            CHECK( d.extra && d.lat == 5.5f && d.lon == -5.5f && isnan( d.delta ) );
+            CHECK( pct < 0.5f ? d.throttle == 1 && d.brake == 0 : d.throttle == 0.25f && d.brake == 0.75f );
+        }
+    }
+
+    // File names
+    const auto named = [&]( const std::wstring& name, const char* driver, const char* car, const char* track, float time )
+    {
+        const IbtLaps l = read( good, name );
+        return l.laps.size() == 1 && l.driver == driver && l.laps[0].driver == driver && l.car == car && l.track == track && fabs( l.laps[0].time - time ) < 0.0001;
+    };
+    const char* const joerg = "J\xc3\xb6rg M\xc3\xbcller";
+    CHECK( named( CSV_NAME + L" (1)", joerg, "Test Car GT3", "Spa (Grand Prix)", 20 ) );
+    CHECK( named( CSV_NAME + L"(12)", joerg, "Test Car GT3", "Spa (Grand Prix)", 20 ) );
+    CHECK( named( L"Garage 61 - A - B - C - D (E) - 00.20.017 - " + CSV_ID, "A", "B", "C - D (E)", 20.017f ) );
+    const float byRows = 1201 / 60.0f;
+    for( const std::wstring& name : { std::wstring( L"lap" ), L"Garage 61 - A - B - 00.20.000 - " + CSV_ID, L"A - B - C - 00.20.000 - " + CSV_ID,
+                                      L"Garage 61 - A - B - C - 00.20.000 - " + CSV_ID.substr( 1 ), L"Garage 61 - A - B - C - 0020000 - " + CSV_ID,
+                                      L"Garage 61 -  - B - C - 00.20.000 - " + CSV_ID, std::wstring( L"Garage 61 - A - B - C - 00.20.000 - 01abcdefghjkmnpqrstvwxyz00" ) } )
+        CHECK( named( name, "Garage 61", "", "", byRows ) );
+    r = read( good, L"Garage 61 - " + std::wstring( 100, L'\x00fc' ) + L" - B - C - 00.20.000 - " + CSV_ID );
+    CHECK( r.driver.size() == MAX_DRIVER_NAME && r.driver.substr( 126 ) == "\xc3\xbc" );
+    r = read( good, L"Garage 61 - a" + std::wstring( 100, L'\x00fc' ) + L" - B - C - 00.20.000 - " + CSV_ID );
+    CHECK( r.driver.size() == MAX_DRIVER_NAME - 1 && r.driver.substr( 125 ) == "\xc3\xbc" );  // not half a character
+    CHECK( read( good, L"Garage 61 - A - B - C - 00.21.000 - " + CSV_ID ).error == PART );
+    CHECK( read( good, L"Garage 61 - A - B - C - 01.20.000 - " + CSV_ID ).error == PART );
+
+    // Other ways to write the same
+    TestCsv t;
+    std::reverse( t.columns.begin(), t.columns.end() );
+    t.eol = "\r\n";
+    t.before = "\xef\xbb\xbf";
+    CHECK( read( t.bytes() ).error.empty() );
+    CHECK( read( good.substr( 0, good.size() - 1 ) ).error.empty() );  // no line break at the end
+    t = TestCsv();
+    t.rows = 1200;  // up to the line
+    CHECK( read( t.bytes() ).error.empty() );
+    t = TestCsv();
+    t.badRow = 1199;
+    t.badColumn = "LapDistPct";
+    t.badText = "1";
+    CHECK( read( t.bytes() ).error.empty() );
+    t.badText = "0.99999999";  // 1 as a float
+    CHECK( read( t.bytes() ).error.empty() );
+    t.badText = "1.1";
+    CHECK( read( t.bytes() ).error == PART );
+
+    // Not one lap. Without a time in the name, so that isn't what gives it away.
+    for( const int rows : { 0, 1, 600, 1140, 1300, 2400, 2401, 2402 } )
+    {
+        t = TestCsv();
+        t.rows = rows;
+        CHECK( read( t.bytes(), L"lap" ).error == PART );
+    }
+    t = TestCsv();
+    t.start = 0.5;  // the halves of two laps
+    CHECK( read( t.bytes(), L"lap" ).error == PART );
+    t = TestCsv();
+    t.badRow = 600;
+    t.badColumn = "LapDistPct";
+    t.badText = "0.4";
+    CHECK( read( t.bytes() ).error == PART );
+
+    // Pit lane, pit stop
+    for( const char* type : { "1", "2" } )
+    {
+        t = TestCsv();
+        t.badRow = 600;
+        t.badColumn = "PositionType";
+        t.badText = type;
+        CHECK( read( t.bytes() ).error == PIT );
+    }
+
+    // Damaged
+    for( const char* column : { "LapDistPct", "VelocityX", "Brake", "PositionType" } )
+        for( const char* text : { "", "nan", "inf", "1e300", "1e999", "x", "0.5x", "\"1\"", "1,1" } )
+        {
+            t = TestCsv();
+            t.badRow = 600;
+            t.badColumn = column;
+            t.badText = text;
+            if( strcmp( text, "1e300" ) != 0 || strcmp( column, "PositionType" ) != 0 && strcmp( column, "LapDistPct" ) != 0 )
+                CHECK( read( t.bytes() ).error == DAMAGED );
+        }
+    for( const std::string& column : TestCsv().columns )
+    {
+        t = TestCsv();
+        for( std::string& c : t.columns )
+            if( c == column )
+                c = "Other";
+        CHECK( read( t.bytes() ).error == ( column == "Speed" || column == "Gear" ? "" : DAMAGED ) );
+    }
+    CHECK( read( good.substr( 0, good.size() - 12 ) ).error == DAMAGED );  // the last line is cut off
+    CHECK( read( "" ).error == DAMAGED && read( "\n\n" ).error == DAMAGED && read( std::string( 100000, '\0' ) ).error == DAMAGED && read( std::string( 100000, '\xff' ) ).error == DAMAGED );
+
+    const std::wstring path = folder + L"\\lap.csv";
+    CHECK( garage61ReadLap( path, geom, always ).error == CLOSED );
+    const HANDLE big = CreateFileW( path.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL );
+    CHECK( SetFilePointer( big, ( 64 << 20 ) + 1, NULL, FILE_BEGIN ) != INVALID_SET_FILE_POINTER && SetEndOfFile( big ) );
+    CloseHandle( big );
+    CHECK( garage61ReadLap( path, geom, always ).error == DAMAGED );
+
+    // Progress goes up to 100, and stops the reading
+    writeBytes( path, good );
+    int last = -1;
+    bool rising = true;
+    r = garage61ReadLap( path, geom, [&]( int percent ) { rising &= percent >= last && percent <= 100; last = percent; return true; } );
+    CHECK( rising && last == 100 && r.laps.size() == 1 );
+    for( const int at : { 0, 1, 100 } )
+    {
+        r = garage61ReadLap( path, geom, [at]( int percent ) { return percent < at; } );
+        CHECK( r.error == "Stopped" && r.laps.empty() );
+    }
+    CHECK( DeleteFileW( path.c_str() ) && RemoveDirectoryW( folder.c_str() ) );
+}
+
+static void test_garage61_names()
+{
+    CHECK( garage61SameName( "Road America (Full Course)", "Road America (Full Course)" ) );
+    CHECK( garage61SameName( "Mercedes-AMG GT3 2020", "mercedes amg gt3 2020" ) );
+    CHECK( garage61SameName( "N\xc3\xbcrburgring", "N\xc3\x9cRBURGRING" ) );
+    CHECK( garage61SameName( "N\xc3\xbcrburgring", "Nu\xcc\x88rburgring" ) );  // u with a separate diaeresis
+    CHECK( !garage61SameName( "N\xc3\xbcrburgring", "Nurburgring" ) );
+    CHECK( !garage61SameName( "Road America (Full Course)", "Road America (Bend)" ) );
+    CHECK( !garage61SameName( "Road America (Full Course)", "Road America" ) );
+    CHECK( !garage61SameName( "", "" ) && !garage61SameName( "Spa", "" ) && !garage61SameName( "", "Spa" ) && !garage61SameName( "-", "()" ) );
+}
+
+static void test_garage61_import()
+{
+    const std::wstring folder = testFolder(), path = folder + L"\\" + CSV_NAME + L".CSV", saved = folder + L"\\spa_2024__gt3.saved.lap";
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    writeBytes( path, TestCsv().bytes() );
+    LapImport import;
+    const auto finish = [&]() { for( int i = 0; i < 1000 && import.state().status == "reading"; ++i ) { Sleep( 10 ); import.tick(); } };
+    import.start( path, SlipGeom() );
+    CHECK( import.state().garage61 && import.state().status == "reading" );
+    finish();
+    const PanelImport& s = import.state();
+    CHECK( s.status == "done" && s.garage61 && s.car == "Test Car GT3" && s.track == "Spa (Grand Prix)" );
+    CHECK( s.laps == std::vector<std::string>( { "20.000" } ) && s.fastest == 0 );
+
+    // Saved with the session's names, and found again for them
+    CHECK( import.use( s.id, 0, [&]( const Lap& lap )
+    {
+        CHECK( lap.track.empty() && lap.car.empty() );
+        CHECK( !lapSaveTo( folder, lap ) );
+        Lap copy = lap;
+        copy.track = "spa 2024";
+        copy.car = "gt3";
+        return lapSaveTo( folder, copy );
+    } ) && s.saved == 0 );
+    LapStore store;
+    store.load( folder, "spa 2024", "gt3" );
+    RowData d;
+    CHECK( store.saved() && store.saved()->time == 20 && store.saved()->driver == s.driver && store.saved()->trace.at( 0.7f, d ) && d.throttle == 0.25f && isnan( d.delta ) );
+
+    PanelState state;
+    state.import = s;
+    state.import.session = "spa_2024__gt3";
+    state.import.sessionTrack = "Spa (Endurance)";
+    state.import.sessionCar = "Test Car GT3";
+    state.import.sameCar = true;
+    picojson::value v;
+    CHECK( picojson::parse( v, panelStateJson( state ) ).empty() );
+    const picojson::value& i = v.get( "import" );
+    CHECK( i.get( "garage61" ).evaluate_as_boolean() && i.get( "session" ).to_str() == "spa_2024__gt3" && i.get( "sessionTrack" ).to_str() == "Spa (Endurance)" );
+    CHECK( i.get( "sessionCar" ).to_str() == "Test Car GT3" && i.get( "sameCar" ).is<bool>() && i.get( "sameCar" ).get<bool>() && i.get( "sameTrack" ).is<bool>() && !i.get( "sameTrack" ).get<bool>() );
+
+    import.start( folder + L"\\missing.ibt", SlipGeom() );
+    CHECK( !import.state().garage61 );
+    finish();
+    import.start( path, SlipGeom() );  // closed while reading
+    import.close();
+    import.tick();
+    CHECK( import.state().status.empty() && !import.state().garage61 );
+    bool deleted = false;
+    for( int n = 0; n < 500 && !deleted; ++n )
+    {
+        deleted = DeleteFileW( path.c_str() ) != 0;
+        if( !deleted )
+            Sleep( 10 );
+    }
+    CHECK( deleted );
+    DeleteFileW( saved.c_str() );
+    CHECK( RemoveDirectoryW( folder.c_str() ) );
+}
+
+// telemetry-tests.exe --csv <file>...: the laps in real Garage 61 files
+static int listCsv( int argc, wchar_t** argv )
+{
+    int failed = 0;
+    for( int i = 2; i < argc; ++i )
+    {
+        const IbtLaps r = garage61ReadLap( argv[i], SlipGeom(), always );
+        printf( "%s | %s | %s | %d laps | %s\n", r.driver.c_str(), r.track.c_str(), r.car.c_str(), (int)r.laps.size(), r.error.c_str() );
+        for( const Lap& lap : r.laps )
+        {
+            printf( "  %s (%d of %d positions)\n", lapTimeText( lap.time, 3 ).c_str(), lap.trace.filled(), LAP_BINS );
+            const auto range = [&lap]( const char* name, auto value )
+            {
+                float low = INFINITY, high = -INFINITY;
+                RowData d;
+                for( int bin = 0; bin < LAP_BINS; ++bin )
+                    if( lap.trace.getBin( bin, d ) )
+                    {
+                        low = std::min( low, (float)value( d ) );
+                        high = std::max( high, (float)value( d ) );
+                    }
+                printf( "  %-8s %g to %g\n", name, low, high );
+            };
+            range( "vx", []( const RowData& d ) { return d.slip.vx; } );
+            range( "vy", []( const RowData& d ) { return d.slip.vy; } );
+            range( "yawRate", []( const RowData& d ) { return d.slip.yawRate; } );
+            range( "steer", []( const RowData& d ) { return d.slip.steer; } );
+            range( "throttle", []( const RowData& d ) { return d.throttle; } );
+            range( "brake", []( const RowData& d ) { return d.brake; } );
+            range( "lat", []( const RowData& d ) { return d.lat; } );
+            range( "lon", []( const RowData& d ) { return d.lon; } );
+        }
+        failed += !r.error.empty();
+    }
+    return failed;
 }
 
 // telemetry-tests.exe --ibt <file>...: the laps in real files
@@ -3104,6 +3409,8 @@ int wmain( int argc, wchar_t** argv )
     setvbuf( stdout, NULL, _IONBF, 0 );  // a crash must not hide the failures before it
     if( argc > 2 && wcscmp( argv[1], L"--ibt" ) == 0 )
         return listIbt( argc, argv );
+    if( argc > 2 && wcscmp( argv[1], L"--csv" ) == 0 )
+        return listCsv( argc, argv );
     test_hmac_vector();
     test_roundtrip();
     test_cap_1200();
@@ -3151,6 +3458,9 @@ int wmain( int argc, wchar_t** argv )
     test_use_lap_command();
     test_ibt_file();
     test_lap_import();
+    test_garage61_file();
+    test_garage61_names();
+    test_garage61_import();
     if( g_failures == beforeLaps )
         printf( "suite laps: ok\n" );  // here too
 

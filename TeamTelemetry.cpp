@@ -312,7 +312,7 @@ static std::string cutToWireLimit( std::string s )
     return s;
 }
 
-std::string teamWireName( const std::string& cp1252 )
+std::string cp1252ToUtf8( const std::string& cp1252 )
 {
     std::string out;
     const int nw = MultiByteToWideChar( 1252, 0, cp1252.data(), (int)cp1252.size(), NULL, 0 );
@@ -323,7 +323,12 @@ std::string teamWireName( const std::string& cp1252 )
         out.resize( WideCharToMultiByte( CP_UTF8, 0, w.data(), nw, NULL, 0, NULL, NULL ) );
         WideCharToMultiByte( CP_UTF8, 0, w.data(), nw, &out[0], (int)out.size(), NULL, NULL );
     }
-    return cutToWireLimit( out );
+    return out;
+}
+
+std::string teamWireName( const std::string& cp1252 )
+{
+    return cutToWireLimit( cp1252ToUtf8( cp1252 ) );
 }
 
 std::string teamMyName( const std::string& override, const std::string& iracingName, const std::string& remembered, int userId )
