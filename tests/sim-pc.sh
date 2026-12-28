@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 # Builds and tests this working tree on the Sim PC (Windows) over SSH.
-#   tests/sim-pc.sh build | unit | installer | package <version> | smoke all | smoke <case>...
-# package builds and tests that version's installer and copies it to x64/ here.
+#   tests/sim-pc.sh build | unit | installer | scan | package <version> | smoke all | smoke <case>... | cases
+# package builds that version's installer, without tests, and copies it to x64/ here. scan has Defender scan a
+# dev installer and what is in it. cases lists the smoke cases.
 # Runs from any worktree on this Mac take turns, because they share one folder and one desktop there.
 # SIM_PC overrides the host. SMOKE_FORCE_FAIL=1 flips one smoke assertion, to prove a failure is reported.
 set -euo pipefail
 
 smoke_cases=(toggles status window settings move palette stacks graphs metrics lineup menu choices reference vrlayer vrstacks import update updateinstall)
 
-usage() { echo "usage: tests/sim-pc.sh build | unit | installer | package <version> | smoke all | smoke <case>..., of: ${smoke_cases[*]}" >&2; exit 2; }
+usage() { echo "usage: tests/sim-pc.sh build | unit | installer | scan | package <version> | cases | smoke all | smoke <case>..., of: ${smoke_cases[*]}" >&2; exit 2; }
 
 cmd="${1:-}"
 args=("$cmd")
 case "$cmd" in
-    build|unit|installer) [ $# -eq 1 ] || usage ;;
+    build|unit|installer|scan) [ $# -eq 1 ] || usage ;;
+    cases) printf '%s\n' "${smoke_cases[@]}"; exit ;;
     package)
         [ $# -eq 2 ] || usage
         # Like parseVersion() in Update.cpp
@@ -60,7 +62,7 @@ if [ "$cmd" = package ]; then
     want="$(tr -d '\r' < "$tmp/output" | sed -n 's/^SHA-256: \([0-9A-Fa-f]\{64\}\)$/\1/p' | tr 'A-F' 'a-f')"
     scp -q "${opts[@]}" "$host:slide-guide-ci/$package" "$tmp/package"
     got="$(shasum -a 256 < "$tmp/package" | cut -d ' ' -f 1)"
-    [ "$got" = "$want" ] || { echo "FAIL: the package that arrived isn't the one that was tested" >&2; exit 1; }
+    [ "$got" = "$want" ] || { echo "FAIL: the package that arrived isn't the one that was built" >&2; exit 1; }
     mkdir -p x64
     mv "$tmp/package" "$package"
     echo "Copied to $package"

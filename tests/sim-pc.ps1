@@ -1,7 +1,7 @@
 # Windows side of tests/sim-pc.sh, which copies this script and slide-guide-ci.tgz (the working
 # tree) to the user's home folder. Every command syncs and builds first, so a stale exe can't pass.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('build', 'unit', 'installer', 'package', 'smoke')][string]$Command,
+    [Parameter(Mandatory = $true)][ValidateSet('build', 'unit', 'installer', 'scan', 'package', 'smoke')][string]$Command,
     [string]$Case = '',  # smoke cases, with + between them. tests/sim-pc.sh checks the names.
     [string]$Version = '',
     [switch]$ForceFail
@@ -94,6 +94,13 @@ function Test-Msi([string]$version, [string]$msiVersion) {
         $props = @(& $query 'SELECT `Property`, `Value` FROM `Property`' 2)
         $actions = @(& $query 'SELECT `Action`, `Target` FROM `CustomAction`' 2)
         $names = @(& $query 'SELECT `FileName` FROM `File`' 1 | ForEach-Object { $_.Split('|')[-1] })
+        $vrActions = @(& $query 'SELECT `Action`, `Type`, `Source`, `Target` FROM `CustomAction`' 4)
+        $sequence = @{}
+        & $query 'SELECT `Action`, `Sequence`, `Condition` FROM `InstallExecuteSequence`' 3 | ForEach-Object { $a = $_.Split('|', 3); $sequence[$a[0]] = $a }
+        $removed = @()
+        if (@(& $query 'SELECT `Name` FROM `_Tables`' 1) -ccontains 'RemoveFile') {
+            $removed = @(& $query 'SELECT `FileName`, `DirProperty`, `InstallMode` FROM `RemoveFile`' 3 | ForEach-Object { $_.Split('|')[-3..-1] -join '|' })
+        }
     }
     finally {
         # Else the file stays open
@@ -108,6 +115,17 @@ function Test-Msi([string]$version, [string]$msiVersion) {
     }
     # Scripts run by an installer are what antivirus programs look for
     if ($actions -match 'powershell|cmd(\.exe)?\s|\.ps1|\.vbs') { throw "The MSI runs a script: $actions" }
+
+    # Uninstalling must take the VR layer out of the registry, as the system (3154), while the exe is still there. An
+    # update must not.
+    $remove = $sequence['RemoveVrLayer']
+    if ($vrActions -cnotcontains 'RemoveVrLayer|3154|AppExe|--remove-vr-layer' -or -not $remove -or
+        $remove[2] -cne 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' -or
+        [int]$remove[1] -le [int]$sequence['InstallInitialize'][1] -or [int]$remove[1] -ge [int]$sequence['RemoveFiles'][1]) {
+        throw 'Uninstalling the MSI does not remove the VR layer from the registry.'
+    }
+    # 2 is on uninstall
+    if ($removed -cnotcontains 'slide-guide-xr-layer.dll.old*|INSTALLFOLDER|2') { throw "Uninstalling the MSI leaves old copies of the VR layer: $($removed -join ', ')" }
 
     # The package is public: nothing else may be in it, such as a key or settings
     $want = @{
@@ -154,7 +172,7 @@ function Test-Unit {
     if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed.' }
 }
 
-# Only reports: a finding must stop the release, not disappear
+# Only reports: a finding must fail the check, not disappear
 function Invoke-DefenderScan([string]$file) {
     $scanner = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
     if (-not (Test-Path $scanner)) { throw "Can't scan $file`: no $scanner." }
@@ -162,25 +180,17 @@ function Invoke-DefenderScan([string]$file) {
     if ($LASTEXITCODE -ne 0) { throw "The Defender scan of $file failed or found something (exit code $LASTEXITCODE)." }
 }
 
-# Tests the binaries just built and packages those same ones. tests/sim-pc.sh reads the SHA-256.
+# A dev build, so not the same files as in a release
+function Test-Scan {
+    & (Join-Path $Root 'installer\build-msi.ps1') -AllowDev
+    Invoke-DefenderScan (Join-Path $Root 'x64\SlideGuideOverlays.msi')
+    foreach ($f in 'slide-guide-overlays.exe', 'slide-guide-xr-layer.dll') { Invoke-DefenderScan (Join-Path $Bin $f) }
+}
+
+# Packages the binaries just built, without tests. tests/sim-pc.sh reads the SHA-256.
 function Invoke-Package {
-    # What was just built. The Mac compares the other files with the commit.
-    $built = @{}
-    foreach ($f in 'slide-guide-overlays.exe', 'slide-guide-xr-layer.dll') { $built[$f] = (Get-FileHash (Join-Path $Bin $f)).Hash }
-    Test-Unit
-    $v = [int[]]$Version.Split('.')
-    $n = if ($v.Count -eq 4) { $v[3] } else { 0 }
-    Assert-ExeVersion $Version ('{0}.{1}.{2}.{3}' -f $v[0], $v[1], $v[2], $n) $Version
-    Test-Msi $Version ('{0}.{1}.{2}' -f ($v[0] - 2000), $v[1], ($v[2] * 1000 + $n))
-    foreach ($f in $built.Keys) {  # Test-Msi has compared them with the ones in the package
-        if ((Get-FileHash (Join-Path $Bin $f)).Hash -ne $built[$f]) { throw "$f changed during the tests. Is another run using the Sim PC?" }
-    }
-    $package = Join-Path $Root 'x64\SlideGuideOverlays.msi'
-    $hash = (Get-FileHash $package).Hash
-    Invoke-DefenderScan $package
-    foreach ($f in $built.Keys) { Invoke-DefenderScan (Join-Path $Bin $f) }
-    if ((Get-FileHash $package).Hash -ne $hash) { throw 'The package changed during the scan. Is another run using the Sim PC?' }
-    Write-Host "SHA-256: $hash"
+    & (Join-Path $Root 'installer\build-msi.ps1')
+    Write-Host "SHA-256: $((Get-FileHash (Join-Path $Root 'x64\SlideGuideOverlays.msi')).Hash)"
 }
 
 # SSH processes run outside the desktop session, so the UI test runs there as a scheduled task
@@ -230,6 +240,7 @@ Invoke-Build $Version
 switch ($Command) {
     'unit'      { Test-Unit }
     'installer' { Test-Installer }
+    'scan'      { Test-Scan }
     'package'   { Invoke-Package }
     'smoke' {
         $failed = @()

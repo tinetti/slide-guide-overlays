@@ -1879,7 +1879,7 @@ function Test-Graphs {
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1]}}
+ "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1],"target_zone_col":[0,1,0,0.1]}}
 "@
         $sim = New-Object FakeSim
         $relay.DriveData('Bert', 'brake', 0)
@@ -1898,6 +1898,11 @@ function Test-Graphs {
         Set-Layout $stacks 'Bert'
         Wait-Rects $p $rects 'all graphs show, mine and the teammate''s'
         $hwnds = @($rects | ForEach-Object { Get-Overlay $p $_ })
+        # At 5 degrees, right of the label, with the car driving straight. Older versions saved a color that can't be seen in VR.
+        Wait-Until {
+            $script:stripe = [Win]::Capture($hwnds[0])[60 * 200 + 190]
+            ($stripe -shr 8 -band 255) -in 60..70 -and ($stripe -band 0xFF00FF) -eq 0
+        } 3 'the green stripe is strong enough for VR, also with the old color in the settings'
         foreach ($c in $GraphChannels) {
             $mine, $theirs, $by, $follow, $may, $null = $c
             $sim.Swing($mine, $by); $relay.DriveData('Bert', $theirs, $by)
@@ -1957,7 +1962,7 @@ function Test-Metrics {
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1]}}
+ "$Mine":{"enabled":true,"scroll_speed":8,"background_col":[0,0,0,1],"show_target_zones":false}}
 "@
         $sim = New-Object FakeSim
         $relay.DriveData('Bert', 'brake', 0)
@@ -2059,6 +2064,27 @@ function Test-Metrics {
         Wait-Until { (Measure-Color $hwnds[0] 1 0 $back.brake) -eq 0 } 5 'it goes flat when the teammate leaves'
         Wait-Color $hwnds[0] 1 0 $front.throttle 'my throttle stays'
         Assert ((Get-MovingRows $hwnds[0] 1) -eq '0') 'and keeps moving'
+
+        # Histories, so slow that nothing scrolls out for half a minute
+        function Set-Scroll([double]$speed) {
+            $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
+            $c.$Mine.scroll_speed = $speed
+            Write-Config ($c | ConvertTo-Json -Depth 32)
+        }
+        Set-Scroll 0.35
+        Set-Layout (New-Stack 1 $wide 'brake mate1') 'Bert'
+        Wait-Rects $p $wide 'one panel'
+        $hwnd = Get-Overlay $p $wide
+        $relay.DriveData('Bert', 'brake', 0.3)
+        Wait-Color $hwnd 1 0 $front.brake "the teammate's brake is in front"
+        $relay.Stop('Bert')
+        [void](Invoke-Page "send({ cmd: 'dropMetric', graph: 'speed', who: 'me', at: 'front', panel: 11 })")
+        [void](Invoke-Page "send({ cmd: 'dropMetric', graph: 'brake', who: 'mate1', from: 11, at: 'back', panel: 11 })")
+        Wait-Until { (Get-Layout) -ceq 'speed me / brake mate1' } 3 'it is moved behind'
+        Wait-Color $hwnd 1 0 $back.brake 'with the curve it had'
+        [void](Invoke-Page "send({ cmd: 'setMate', slot: 1, name: 'Cleo' })")
+        Wait-Until { (Measure-Color $hwnd 1 0 $back.brake) -eq 0 } 3 'which is gone at once for another person'
+        Set-Scroll 8
 
         # Off track
         $relay.DriveData('Bert', 'brake', 0.3)
@@ -2455,6 +2481,10 @@ function Test-Choices {
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me'), (New-Stack 2 '900 300 200 120' 'slip mate1') 'Never Heard'
         Wait-Until { (Get-People) -ceq 'Nobody yet|Never Heard|Smoke Driver (relay)' } 5 'so is a saved teammate'
         Assert ((Get-Text 'noMates') -ceq 'No teammates heard from yet') 'but nobody was heard from'
+        Switch-Move 'Done moving'
+        $items = Get-MenuText $p '600 300 200 120' 0 @('Teammate 1 (Never Heard)')
+        Assert ($items -clike '*|No teammates heard from yet-') "as a panel's menu says ($items)"
+        Switch-Move 'Move & resize'
 
         $odd = "Zo$([char]0xEB) `"&\ <b>"
         $relay.Drive('Bert', 0)
