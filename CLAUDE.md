@@ -25,14 +25,17 @@ There are no linters or CI. The unit tests cover the team telemetry codec, the l
 msbuild tests\telemetry-tests.vcxproj /p:Configuration=Release /p:Platform=x64 && x64\Release\telemetry-tests.exe
 ```
 
-From the Mac, `tests/sim-pc.sh` syncs the working tree (not HEAD, never ignored files) to `C:\Users\john\slide-guide-ci` on the Sim PC over SSH, builds it there and returns the result. Runs on the Mac wait for each other, also from other worktrees, so don't check for others first (`SIM_PC` overrides the host):
+`tests/check.sh` on the Mac shows a list of all checks (unit, installer, Defender scan, the release script's self-test, each smoke case), runs the ones that are ticked and ends with PASS or FAIL. It also takes their names, or `all`. `tests/check-test.sh` tests it with stand-ins; run that after every change to it.
+
+It uses `tests/sim-pc.sh`, which syncs the working tree (not HEAD, never ignored files) to `C:\Users\john\slide-guide-ci` on the Sim PC over SSH, builds it there and returns the result. Runs on the Mac wait for each other, also from other worktrees, so don't check for others first (`SIM_PC` overrides the host):
 ```bash
 tests/sim-pc.sh build
 tests/sim-pc.sh unit
 tests/sim-pc.sh smoke all       # every case with one build, also after a failure; ends with FAIL and the cases that failed
 tests/sim-pc.sh smoke toggles   # one or more of toggles, status, window, settings, move, stacks, graphs, lineup, menu, choices, reference, vrlayer, vrstacks, import, update, updateinstall: drives the real window; SMOKE_FORCE_FAIL=1 proves failures are reported
 tests/sim-pc.sh installer       # builds the MSI for test versions, and checks its version, exact files and hashes, and that it runs no script
-tests/sim-pc.sh package 2020.1.2   # builds that version, runs the unit tests, the checks of the MSI and a Defender scan of it, the exe and the DLL, and copies the tested package to x64/ here (used by installer/release.sh)
+tests/sim-pc.sh scan            # has Defender scan a dev MSI, the exe and the DLL
+tests/sim-pc.sh package 2020.1.2   # builds that version's MSI, without tests, and copies it to x64/ here (used by installer/release.sh)
 ```
 The smoke cases (`tests/smoke.ps1`) run as a temporary scheduled task in John's logged-in desktop session with a scratch `config.json`. `stacks`, `graphs`, `lineup`, `menu`, `reference` and `import` simulate an iRacing session through its shared memory (`FakeSim`; its config needs `$LapsSetting`, or its laps end up in John's real laps folder), and `lineup`, `menu`, `reference`, `vrstacks` and `update` use the real mouse. `vrlayer` compares the VR support row with the PC's real registration and never clicks its button, because that shows a UAC prompt. `vrstacks` reads the shared memory that the VR layer reads; nothing tests the layer itself. `update` and `updateinstall` run a fake releases page on loopback (`FakeUpdateServer`). `updateinstall` puts an MSI in the package's place that installs nothing and only runs a small program (`TestMsi`), so there is no administrator prompt; it downloads to the real update folder, because the app has no setting for that, and deletes its files. They refuse to start while iRacing or the app is running, and never stop a process they didn't start.
 
@@ -178,9 +181,9 @@ Version 2026.12.27 reads `update.signed` and can only start an exe. Releases no 
 
 ### Releases (`installer/release.sh`, on the Mac)
 
-Run the smoke tests, then `installer/release.sh` on a clean, pushed `main`. It picks the version (today, then `.1`, `.2`...), asks, has the Sim PC build and test the package (`tests/sim-pc.sh package`), signs exactly that file and publishes it with `update-msi.signed` as a GitHub release. The release stays a draft, which the app doesn't see, until both files are uploaded. If that fails, it prints the command that deletes the draft. A bad release is fixed by publishing a newer one. `installer/release.sh --self-test` tries all of it on temporary repositories with stand-ins for `gh` and the Sim PC; run it after every change to the script. **Only John publishes releases and creates the key.**
+Run the checks you want with `tests/check.sh`, then `installer/release.sh` on a clean, pushed `main`. It publishes at once: it runs no tests and asks nothing. It picks the version (today, then `.1`, `.2`...), has the Sim PC build the package (`tests/sim-pc.sh package`), signs exactly that file and publishes it with `update-msi.signed` as a GitHub release. The release stays a draft, which the app doesn't see, until both files are uploaded. If that fails, it prints the command that deletes the draft. A bad release is fixed by publishing a newer one. `installer/release.sh --self-test` tries all of it on temporary repositories with stand-ins for `gh` and the Sim PC; run it after every change to the script. **Only John publishes releases and creates the key.**
 
-- The package is public. The Sim PC refuses any file in it besides the ones in `Test-Msi` (`tests/sim-pc.ps1`)
+- The package is public. `package.wxs` names every file in it. The `installer` check fails if there are others than in `Test-Msi` (`tests/sim-pc.ps1`), so run it after changing `package.wxs`
 - **The key**, once: `mkdir -p ~/.config/slide-guide && (umask 077; openssl ecparam -name prime256v1 -genkey -noout -out ~/.config/slide-guide/update-key.pem)`, which gives it mode 0600. Back it up. Put the output of `installer/sign-update.sh --public-key ~/.config/slide-guide/update-key.pem` in `UPDATE_PUBLIC_KEY` in `Update.cpp`. If the key is lost, everyone needs one manual install of a version with a new one. `SLIDE_GUIDE_UPDATE_KEY` overrides the path
 - **The first release with the MSI:** publish it and install it by hand on the Sim PC. Publish a second one and update to it with one click. Then publish one more, or install the first again, and decline the administrator prompt once: the old version must start again. After that, send the MSI to Austin and Pauly
 - **The Google Drive copy:** `installer\publish.ps1 -Version <version>` on Windows, in a clone with the tag `v<version>` checked out. It refuses a version that isn't published. It builds again, so it has the same code as the release but isn't the same file
