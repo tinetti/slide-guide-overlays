@@ -350,9 +350,9 @@ static void test_panel_command()
     CHECK( parsePanelCommand( "{\"cmd\":\"changingPedals\",\"on\":false}", c ) && c.type == PanelCommand::ChangingPedals && !c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"vrLayer\",\"install\":true}", c ) && c.type == PanelCommand::VrLayer && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"vrLayer\",\"install\":false}", c ) && c.type == PanelCommand::VrLayer && !c.on );
-    CHECK( parsePanelCommand( "{\"cmd\":\"scrollSpeed\",\"value\":0.35}", c ) && c.type == PanelCommand::ScrollSpeed && c.speed == 0.35f );
-    CHECK( parsePanelCommand( "{\"cmd\":\"scrollSpeed\",\"value\":0.1}", c ) && c.speed == 0.1f );
-    CHECK( parsePanelCommand( "{\"cmd\":\"scrollSpeed\",\"value\":8}", c ) && c.speed == 8.0f );
+    CHECK( parsePanelCommand( "{\"cmd\":\"duration\",\"value\":12.5}", c ) && c.type == PanelCommand::Duration && c.seconds == 12.5f );
+    CHECK( parsePanelCommand( "{\"cmd\":\"duration\",\"value\":1}", c ) && c.seconds == 1.0f );
+    CHECK( parsePanelCommand( "{\"cmd\":\"duration\",\"value\":120}", c ) && c.seconds == 120.0f );
 
     CHECK( parsePanelCommand( "{\"cmd\":\"teamName\",\"value\":\"J\xc3\xb6rg\"}", c ) && c.type == PanelCommand::TeamName && c.text == "J\xc3\xb6rg" );
     CHECK( parsePanelCommand( "{\"cmd\":\"teamName\",\"value\":\"  A \\\"B\\\" \"}", c ) && c.text == "A \"B\"" );
@@ -420,12 +420,12 @@ static void test_panel_command()
         "{\"cmd\":\"vrLayer\",\"install\":1}",
         "{\"cmd\":\"vrLayer\",\"install\":\"true\"}",
         "{\"cmd\":\"vrLayer\",\"on\":true}",
-        "{\"cmd\":\"scrollSpeed\"}",
-        "{\"cmd\":\"scrollSpeed\",\"value\":0.09}",
-        "{\"cmd\":\"scrollSpeed\",\"value\":8.01}",
-        "{\"cmd\":\"scrollSpeed\",\"value\":-1}",
-        "{\"cmd\":\"scrollSpeed\",\"value\":\"1\"}",
-        "{\"cmd\":\"scrollSpeed\",\"value\":1e999}",
+        "{\"cmd\":\"duration\"}",
+        "{\"cmd\":\"duration\",\"value\":0.99}",
+        "{\"cmd\":\"duration\",\"value\":120.1}",
+        "{\"cmd\":\"duration\",\"value\":-1}",
+        "{\"cmd\":\"duration\",\"value\":\"1\"}",
+        "{\"cmd\":\"duration\",\"value\":1e999}",
         "{\"cmd\":\"teamName\"}",
         "{\"cmd\":\"teamName\",\"value\":7}" } )
     {
@@ -461,7 +461,7 @@ static void test_panel_state()
     s.changingPedals = false;
     s.vrLayerInstalled = true;
     s.vrLayerStatus = "restart";
-    s.scrollSpeed = 0.35f;
+    s.duration = 12.5f;
     s.teamName = "Zo\xc3\xab \"Z\"";
     s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
     s.layout = panelLayout( { { { "brake", "mate", "Ann & \"<b>\\" }, { "speed", "me", "" } } } );
@@ -486,7 +486,7 @@ static void test_panel_state()
     CHECK( v.contains( "vrLayer" ) && v.get( "vrLayer" ).contains( "installed" ) && v.get( "vrLayer" ).get( "installed" ).get<bool>() );
     CHECK( v.contains( "vrLayer" ) && v.get( "vrLayer" ).contains( "status" ) && v.get( "vrLayer" ).get( "status" ).get<std::string>() == "restart" );
     CHECK( v.contains( "changingPedals" ) && !v.get( "changingPedals" ).get<bool>() );
-    CHECK( fabs( v.get( "scrollSpeed" ).get<double>() - 0.35 ) < 1e-6 );
+    CHECK( v.get( "duration" ).get<double>() == 12.5 );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
     CHECK( v.get( "overlays" ).get( "OverlaySlipAngleFrontRear" ).get<bool>() );
@@ -852,6 +852,79 @@ static void test_frame_pace()
 
     // No burst after a pause
     CHECK( pace.due( 90000 ) && !pace.due( 90001 ) && !pace.due( 90015 ) && pace.due( 90017 ) );
+}
+
+// However often a graph is drawn, it gets 60 samples a second
+static void test_sample_clock()
+{
+    for( const double step : { 1000.0 / 144, 8.0, 15.6, 1000.0 / 60, 16.9, 25.0, 1000.0 / 30, 47.0, 200.0 } )
+    {
+        SampleClock clock;
+        int n = 0;
+        clock.due( 50000 );
+        double t = 50000;
+        while( t < 60000 )
+            n += clock.due( t += step );
+        CHECK( fabs( n - ( t - 50000 ) * 60 / 1000 ) <= 1.01 );
+    }
+
+    // At a steady rate it moves evenly, also when the updates are a bit early or late
+    for( const int each : { 1, 2 } )
+    {
+        SampleClock clock;
+        clock.due( 50000 );
+        for( int i = 1; i < 600; ++i )
+        {
+            const int due = clock.due( 50000 + i * each * 1000.0 / 60 + ( i * 7 % 5 - 2 ) );
+            CHECK( due == each || ( each == 2 && i < 3 ) );
+        }
+    }
+
+    // After a pause it goes on where it was, and a clock that goes back adds nothing impossible
+    SampleClock clock;
+    CHECK( clock.due( 50000 ) == 1 );
+    CHECK( clock.due( 90000 ) == 1 );
+    CHECK( clock.due( 90000 + 1000.0 / 60 ) == 1 );
+    CHECK( clock.due( 90000 + 501.0 ) >= 28 );
+    CHECK( clock.due( 80000 ) == 1 );
+}
+
+static void test_add_samples()
+{
+    const auto same = []( const std::vector<float>& a, const std::vector<float>& b )
+    {
+        bool ok = a.size() == b.size();
+        for( size_t i = 0; ok && i < a.size(); ++i )
+            ok = std::isnan( b[i] ) ? std::isnan( a[i] ) : fabs( a[i] - b[i] ) < 1e-6f;
+        return ok;
+    };
+    std::vector<float> v = { 0, 1, 2, 3 };
+    addSamples( v, 5, 0 );
+    CHECK( same( v, { 0, 1, 2, 3 } ) );
+    addSamples( v, 5, 1 );
+    CHECK( same( v, { 1, 2, 3, 5 } ) );
+    addSamples( v, 8, 3 );      // the ones in between are filled in
+    CHECK( same( v, { 5, 6, 7, 8 } ) );
+    addSamples( v, NAN, 2 );
+    CHECK( same( v, { 7, 8, NAN, NAN } ) );
+    addSamples( v, 1, 2 );      // nothing to fill in from
+    CHECK( same( v, { NAN, NAN, 1, 1 } ) );
+    addSamples( v, 4, 99 );     // more than fit
+    CHECK( v.size() == 4 && v.back() == 4 );
+}
+
+static void test_duration()
+{
+    CHECK( durationSamples( 10 ) == 601 );      // the first and the last are 10 s apart
+    CHECK( durationSamples( MIN_DURATION ) == 61 );
+
+    // A panel as wide as the first stack's keeps the time it showed, in whole seconds
+    CHECK( durationFromScrollSpeed( 0.35f, 800 ) == 38 );
+    CHECK( durationFromScrollSpeed( 0.5f, 731 ) == 24 );
+    CHECK( durationFromScrollSpeed( 8, 200 ) == MIN_DURATION );
+    CHECK( durationFromScrollSpeed( 0.1f, 1600 ) == MAX_DURATION );
+    CHECK( durationFromScrollSpeed( 0, 800 ) == MAX_DURATION );     // the old limits: 0.1 to 8
+    CHECK( durationFromScrollSpeed( 99, 4800 ) == 10 );
 }
 
 static void test_stack_vr()
@@ -3439,6 +3512,9 @@ int wmain( int argc, wchar_t** argv )
     test_gap_areas();
     test_stack_window();
     test_frame_pace();
+    test_sample_clock();
+    test_add_samples();
+    test_duration();
     test_stack_vr();
     test_peer_by_name();
     test_config_lists();

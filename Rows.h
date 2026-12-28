@@ -124,6 +124,61 @@ inline bool pedalIsChanging( float v )
     return v >= 0.02f && v <= 0.98f;
 }
 
+// ---- The time a graph shows ----
+
+static const float DEFAULT_DURATION = 40;   // seconds from the left edge to the right one
+static const float MIN_DURATION = 1;
+static const float MAX_DURATION = 120;
+static const int   SAMPLES_PER_SECOND = 60;
+
+inline int durationSamples( float seconds )
+{
+    return (int)lroundf( seconds * SAMPLES_PER_SECOND ) + 1;
+}
+
+// For settings from before there was a duration: how long a panel `width` pixels wide showed at `pixels` per frame
+inline float durationFromScrollSpeed( float pixels, int width )
+{
+    pixels = std::min( 8.0f, std::max( 0.1f, pixels ) );
+    return std::min( MAX_DURATION, std::max( MIN_DURATION, roundf( (width - 1) / pixels / SAMPLES_PER_SECOND ) ) );
+}
+
+// How many samples to add at each update, so that a graph gets 60 a second however often it is drawn
+struct SampleClock
+{
+    double time = 0;    // ms, of the newest sample
+    int    last = 1;
+
+    int due( double nowMs )
+    {
+        const double period = 1000.0 / SAMPLES_PER_SECOND;
+        if( nowMs < time - period || nowMs > time + 1000 )  // after a pause it doesn't catch up
+        {
+            time = nowMs;
+            return last = 1;
+        }
+        // The same number as before while that is less than one sample off: updates that are a bit early or late
+        // would make the graph jerk
+        const double samples = (nowMs - time) / period;
+        if( fabs( samples - last ) >= 1 )
+            last = std::max( 0, (int)lround( samples ) );
+        time += last * period;
+        return last;
+    }
+};
+
+// Adds `count` samples up to `value` at the end, in a straight line from the newest one, and drops as many at the start
+inline void addSamples( std::vector<float>& samples, float value, int count )
+{
+    count = std::min( count, (int)samples.size() );
+    if( count <= 0 )
+        return;
+    const float from = isnan( samples.back() ) ? value : samples.back();
+    samples.erase( samples.begin(), samples.begin() + count );
+    for( int i = 1; i <= count; ++i )
+        samples.push_back( i == count ? value : from + (value - from) * i / count );
+}
+
 // ---- The curves of the slip graph ----
 
 // Each value averaged over 0.1 s (6 samples at 60 Hz), as much before it as after it, so nothing moves in time.

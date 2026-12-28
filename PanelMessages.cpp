@@ -122,10 +122,10 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         if( !getBool( o, "install", c.on ) )
             return false;
     }
-    else if( cmd == "scrollSpeed" )
+    else if( cmd == "duration" )
     {
-        c.type = PanelCommand::ScrollSpeed;
-        if( !getFloat( o, "value", c.speed ) || !( c.speed >= PANEL_MIN_SCROLL_SPEED && c.speed <= PANEL_MAX_SCROLL_SPEED ) )
+        c.type = PanelCommand::Duration;
+        if( !getFloat( o, "value", c.seconds ) || !( c.seconds >= MIN_DURATION && c.seconds <= MAX_DURATION ) )
             return false;
     }
     else if( cmd == "teamName" )
@@ -417,7 +417,7 @@ std::string panelStateJson( const PanelState& s )
     o["vr"] = picojson::value( s.vr );
     o["vrLayer"] = picojson::value( vrLayer );
     o["changingPedals"] = picojson::value( s.changingPedals );
-    o["scrollSpeed"] = picojson::value( (double)s.scrollSpeed );
+    o["duration"] = picojson::value( (double)s.duration );
     o["teamName"] = picojson::value( s.teamName );
     o["stacks"] = picojson::value( stacks );
     o["canAddStack"] = picojson::value( s.layout.stacks.size() < MAX_STACKS );

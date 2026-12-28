@@ -22,8 +22,8 @@ THE WINDOW
   - Show throttle and brake only from 2 to 98%: on to begin with. The Throttle
     and Brake graphs then have no line while the pedal is released or fully
     pressed. The Inputs graph always shows everything.
-  - Scroll speed: how fast the graphs move. Drag the slider, or type a number
-    from 0.1 to 8.
+  - Seconds shown: how much time the graphs show, 40 to begin with. With fewer
+    seconds they move faster. Drag the slider, or type a number from 1 to 120.
   - Your name for teammates: leave it empty to use your iRacing name.
   - Team key: see TEAM KEY below.
   Closing the window only hides it; the overlays keep running. Click the Slide
@@ -108,7 +108,7 @@ HOTKEYS
   ctrl-shift-n       In that mode: select the next stack for these keys. It has
                      a thick orange outline. A click on a stack selects it too.
   shift-ctrl-s       Show/hide your panels
-  shift-ctrl-]  [    Scroll speed up / down
+  shift-ctrl-]  [    Scroll faster / slower: show less / more time
   ctrl-shift-w       Exit
 
 VR
