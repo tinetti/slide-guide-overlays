@@ -5,7 +5,7 @@
 
 ## Technical Approach
 
-Names of functions and files are those of `feat/metrics-palette` on 2026-12-28. Check them against `main` once that is merged.
+This branch is built on top of `feat/metrics-palette` (John, 2026-12-28), which is finished but not merged yet. Its code is in this worktree.
 
 The zoom sits between what is saved and what is shown. Saved placements never change with it. The window and the VR panel are calculated from the saved placement and the zoom, and a drag is calculated back.
 

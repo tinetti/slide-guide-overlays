@@ -5,7 +5,7 @@
 
 ## Technical Approach
 
-Names of functions and files are those of `feat/metrics-palette` on 2026-12-28. Check them against `main` once that is merged.
+This branch is built on top of `feat/metrics-palette` (John, 2026-12-28), which is finished but not merged yet. Its code is in this worktree.
 
 A layout gets a portable form: its name, its stacks and the screen size it was made on. It never holds teammates or other settings. Phase 3 sends the same thing over the relay.
 

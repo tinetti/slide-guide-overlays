@@ -5,7 +5,7 @@
 
 ## Technical Approach
 
-Names of functions and files are those of `feat/metrics-palette` on 2026-12-28. Check them against `main` once that is merged.
+This branch is built on top of `feat/metrics-palette` (John, 2026-12-28), which is finished but not merged yet. Its code is in this worktree.
 
 `Layout.stacks` stays what it is: the panels in use, saved with every change. The saved layouts are stored beside it, so everything that reads the panels keeps working and unsaved changes survive a restart. A layout has unsaved changes when `Layout.stacks` differs from its saved copy.
 

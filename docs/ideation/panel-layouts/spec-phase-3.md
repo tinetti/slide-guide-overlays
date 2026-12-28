@@ -5,7 +5,7 @@
 
 ## Technical Approach
 
-Names of functions and files are those of `feat/metrics-palette` on 2026-12-28. Check them against `main` once that is merged.
+This branch is built on top of `feat/metrics-palette` (John, 2026-12-28), which is finished but not merged yet. Its code is in this worktree.
 
 A shared layout is one packet of its own on the relay, signed like the others. It has no `slip` or `geom`, so older versions drop it. The sender repeats it every second until everyone online has answered, for at most 10 seconds.
 
