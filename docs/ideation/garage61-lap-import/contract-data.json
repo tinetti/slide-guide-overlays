@@ -1,0 +1,183 @@
+{
+  "projectName": "Garage 61 Lap Import",
+  "slug": "garage61-lap-import",
+  "date": "2026-12-28",
+  "status": "Approved",
+  "gates": {
+    "dimensions": [
+      {
+        "key": "problem",
+        "label": "Problem Clarity",
+        "status": "ready",
+        "evidence": "John downloads other drivers' laps from Garage 61 as CSV (a real one is on the Sim PC), but the import reads only .ibt files, which Garage 61 does not give for them."
+      },
+      {
+        "key": "goals",
+        "label": "Goal Definition",
+        "status": "ready",
+        "evidence": "One button takes a downloaded CSV to the reference lap for the current track and car, with every graph but Lap delta."
+      },
+      {
+        "key": "criteria",
+        "label": "Success Criteria",
+        "status": "ready",
+        "evidence": "Unit tests and the import smoke case run on the Sim PC with one command each; the real file and a live session are named judgment checks."
+      },
+      {
+        "key": "scope",
+        "label": "Scope Boundaries",
+        "status": "ready",
+        "evidence": "John chose the CSV button now and the API next; the API waits for Garage 61's approval and gets its own contract."
+      },
+      {
+        "key": "consistency",
+        "label": "Consistency",
+        "status": "ready",
+        "evidence": "Laps are already keyed by track and car; the current session supplies that key, and a name mismatch warns without blocking."
+      }
+    ]
+  },
+  "problem": [
+    "John wants other drivers' laps from Garage 61 as the reference lap. Garage 61 exports a lap as CSV, but the app imports only .ibt files, so those laps can't be used.",
+    "A real export (Mercedes-AMG GT3 2020, Road America, 7210 rows) has all the channels a reference lap stores except lap delta. It has no time column, and its lap time, driver, track and car are only in the file name, as display names. The app stores laps under iRacing's internal names, for example roadamerica 2026 full and mercedesamgevogt3."
+  ],
+  "goals": [
+    "A Garage 61 CSV becomes the reference lap for the current track and car with the \"Import Garage61 CSV\" button, the file picker and \"Use\", without editing or renaming files.",
+    "The imported lap draws in every graph of a reference panel except Lap delta, which the export doesn't have.",
+    "The user sees the file's track and car names beside the session's, and a warning if they differ, before saving."
+  ],
+  "successCriteria": [
+    {
+      "criterion": "The CSV reader turns a file with the real export's columns into one complete lap: time, driver and names from the file name (also with a browser's \" (1)\" added), every stored channel set and lap delta unknown. It refuses damaged, incomplete, pit-lane and other CSV files with a message, and accented session names match",
+      "check": {
+        "cmd": "grep -q garage61ReadLap tests/telemetry_tests.cpp && tests/sim-pc.sh unit",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "In the real window the buttons read \"Import iRacing IBT\" and \"Import Garage61 CSV\". \"Use\" is disabled without a session. In one, it saves the lap under the session's internal track and car names and the window shows it as the reference lap. Matching names don't warn, other names warn and can still be used, and .ibt import works as before",
+      "check": {
+        "cmd": "grep -q importGarage61 tests/smoke.ps1 && tests/sim-pc.sh smoke import",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "John's real export reads as one complete lap whose time and driver match its file name, with value ranges in the units the app stores",
+      "check": {
+        "judgment": "The implementer runs telemetry-tests.exe --csv on the file in the Sim PC's Downloads folder and reads the output"
+      }
+    },
+    {
+      "criterion": "In a live session at the file's track the picker opens in Downloads, the names match without a false warning, and every reference graph but Lap delta has a curve with the same signs and similar size as John's own in the same corners",
+      "check": {
+        "judgment": "John imports the real file in iRacing and compares the reference panels with his own"
+      }
+    }
+  ],
+  "scope": {
+    "mvp": [
+      {
+        "item": "Garage 61 CSV reader",
+        "reason": "Columns are found by name; time comes from 60 rows a second, checked against the lap time in the file name"
+      },
+      {
+        "item": "\"Import Garage61 CSV\" button with a picker that starts in Downloads",
+        "reason": "John asked for a separate button; the browser saves the file there"
+      },
+      {
+        "item": "The existing button is renamed to \"Import iRacing IBT\"",
+        "reason": "John asked for it when approving, so the two buttons read alike"
+      },
+      {
+        "item": "Saving for the current session's track and car",
+        "reason": "The file has only display names; the session has the internal names laps are stored under"
+      },
+      {
+        "item": "File and session names side by side, with a warning on a mismatch",
+        "reason": "Prevents saving under the wrong track or car by accident. The app doesn't read iRacing's display names yet, so the session parser and the simulated session in the smoke tests get them"
+      },
+      {
+        "item": "Unit tests, import smoke case, README and CLAUDE.md",
+        "reason": "Every change here is tested on the Sim PC and documented"
+      }
+    ],
+    "outOfScope": [
+      {
+        "item": "Lap delta for imported laps",
+        "reason": "The export has no such column"
+      },
+      {
+        "item": "CSV files from other tools",
+        "reason": "Other columns and units; nobody asked for it"
+      },
+      {
+        "item": "Using the Garage 61 agent or its internal endpoints",
+        "reason": "The agent has no local interface, and Garage 61 asks developers not to use internal endpoints"
+      },
+      {
+        "item": "Committing a real export as test data",
+        "reason": "It is another driver's telemetry and the repository is public; tests write their own files"
+      }
+    ],
+    "future": [
+      "Get laps from the Garage 61 API: The next project, once Garage 61 approves an application with driving_data and access to all visible laps. To confirm then: that platform_id is iRacing's track and car id, whether users need a Pro plan, and where sign-in tokens are kept",
+      "Drag and drop, or offering the newest CSV in Downloads: The API would make both unnecessary"
+    ],
+    "full": [],
+    "stretch": []
+  },
+  "decisions": [
+    {
+      "decision": "Ship the CSV button first and the API as a follow-up",
+      "rejected": "Waiting for the API only",
+      "reason": "The API needs Garage 61's approval and by default reaches only the user's own and teammates' laps"
+    },
+    {
+      "decision": "The current session decides the track and car",
+      "rejected": "Remembering which display names belong to which internal names",
+      "reason": "One more stored file and more code, only to import without iRacing running"
+    },
+    {
+      "decision": "A name mismatch warns but doesn't block",
+      "rejected": "Blocking until the names match",
+      "reason": "A spelling difference between Garage 61 and iRacing would make a track or car impossible to import"
+    },
+    {
+      "decision": "A separate \"Import Garage61 CSV\" button",
+      "rejected": "The existing \"Import lap...\" button taking both kinds",
+      "reason": "John asked for its own button; the picker can then start in Downloads"
+    },
+    {
+      "decision": "The reader fills the lap directly and checks that it is complete",
+      "rejected": "Running the rows through LapRecorder like .ibt files",
+      "reason": "The recorder needs the line crossed before and after the lap and a lap time published later; a one-lap file has neither"
+    },
+    {
+      "decision": "\"Use\" needs a connected session and is refused if its track or car is no longer the one shown",
+      "rejected": "Trusting the last known track and car",
+      "reason": "The app keeps the old names after iRacing closes (critic finding)"
+    },
+    {
+      "decision": "The command checks also look for the new tests",
+      "rejected": "Running only the existing suites",
+      "reason": "Those pass before anything is built (critic finding)"
+    },
+    {
+      "decision": "Rename \"Import lap...\" to \"Import iRacing IBT\"",
+      "rejected": "Keeping the old name beside the new button",
+      "reason": "John wants the two buttons to match"
+    }
+  ],
+  "execution": {
+    "strategy": "Sequential",
+    "phases": [
+      {
+        "title": "Garage 61 CSV import",
+        "risk": "low",
+        "blocking": true,
+        "specPath": "docs/ideation/garage61-lap-import/spec.md",
+        "notes": "Reader, second picker, session display names in ir_session and the simulated session, warning, tests and documentation"
+      }
+    ]
+  }
+}
