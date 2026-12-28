@@ -126,12 +126,12 @@ footer { flex: none; padding: 8px 24px; background: var(--recessed); }
 .speed { flex: none; display: flex; align-items: center; gap: 10px; width: 220px; }
 input[type=range] { flex: 1; min-width: 0; margin: 0; accent-color: #fff; }
 input[type=number] { width: 72px; color-scheme: dark; }
-input[type=text] { flex: none; width: 220px; }
-input[type=text], input[type=number] {
+input[type=text], input[type=password] { flex: none; width: 220px; }
+input[type=text], input[type=password], input[type=number] {
     padding: 4px 10px; font: inherit; color: var(--text);
     background: var(--ground); border: 1px solid var(--border); border-radius: 6px;
 }
-input[type=text]::placeholder { color: var(--text2); opacity: 1; }
+::placeholder { color: var(--text2); opacity: 1; }
 .last { flex-wrap: wrap; gap: 6px 20px; margin-top: auto; }
 .last > :first-child { flex: none; }
 .update { display: flex; align-items: center; gap: 10px; }
@@ -217,6 +217,10 @@ input[type=text]::placeholder { color: var(--text2); opacity: 1; }
         </span>
     </div>
     <div class="row"><label for="name">Your name for teammates</label> <input type="text" id="name" maxlength="32" placeholder="Your iRacing name" autocomplete="off" spellcheck="false"></div>
+    <div class="row">
+        <div><label for="key">Team key</label> <span id="keyStatus" class="secondary" role="status"></span></div>
+        <input type="password" id="key" autocomplete="off" aria-describedby="keyStatus">
+    </div>
     <div class="row last"><button type="button" id="exit" class="small">Exit Slide Guide</button> <span class="update"><span class="secondary" id="version"></span><button type="button" id="update" class="small" hidden>Update</button></span></div>
 </main>
 <span class="unseen" id="versionSpoken" role="status"></span>
@@ -228,6 +232,7 @@ const MAX_PANELS = 5, MAX_STACKS = 4;  // as in Layout.h
 let state = null;
 let appState = null;  // the last one from the app; `state` is ahead of it for a moment after a drag
 let drag = null;
+let wrongKey = false;  // the last team key entered wasn't one
 
 const STATUS = {
     disconnected: ["iRacing isn't running", "Start iRacing and your overlay appears when you're on track"],
@@ -290,7 +295,7 @@ function setText(id, text) {
 }
 
 function teammateLine(s) {
-    if (!s.teamSetUp) return "Team sharing isn't set up on this PC";
+    if (!s.teamSetUp) return "Team sharing isn't set up: enter the team key in Settings";
     if (s.teammate) return s.teammate + " is driving now";
     return "No teammate is driving";
 }
@@ -664,6 +669,8 @@ function render() {
     setValue($("speed"), String(state.scrollSpeed));
     if (!inUse($("speed"))) setValue($("speedValue"), String(state.scrollSpeed));  // it follows the slider while that is dragged
     setValue($("name"), state.teamName);
+    setText("keyStatus", wrongKey ? "That isn't a team key. Copy all 64 characters and paste them again." : state.teamSetUp ? "Set up" : "Not set up");
+    $("key").placeholder = state.teamSetUp ? "Paste a new key" : "Paste the key";
     setText("version", versionLine(state));
     setText("versionSpoken", versionLine(state, true));
     $("update").hidden = state.update.status === "none";
@@ -715,6 +722,21 @@ $("speedValue").addEventListener("change", () => {
 // Leaving the field saves the value and lets it follow the hotkeys again
 $("speedValue").addEventListener("keydown", e => { if (e.key === "Enter") $("speedValue").blur(); });
 sendOnChange($("name"), () => ({ cmd: "teamName", value: $("name").value }));
+// The app never sends the key back, so the field is empty unless someone is typing. A pasted key is saved at once.
+$("key").addEventListener("input", () => {
+    const key = $("key").value.trim();
+    wrongKey = false;
+    if (/^[0-9a-f]{64}$/i.test(key)) {
+        send({ cmd: "teamKey", value: key });
+        $("key").value = "";
+    }
+    render();
+});
+$("key").addEventListener("change", () => {
+    wrongKey = $("key").value.trim() !== "";
+    $("key").value = "";
+    render();
+});
 for (const id of ["speed", "speedValue", "name"]) renderOnBlur($(id));
 $("addStack").addEventListener("click", () => send({ cmd: "addPanel", at: "new" }));
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });

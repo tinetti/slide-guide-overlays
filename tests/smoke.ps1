@@ -568,7 +568,7 @@ public sealed class FakeSim : IDisposable
 // app drops a teammate after a second without packets.
 public sealed class FakeRelay : IDisposable
 {
-    public readonly string Key = Guid.NewGuid().ToString("N");  // throwaway
+    public readonly string Key = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");  // throwaway
     public readonly int Port;
     readonly UdpClient udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
     readonly HMACSHA256 hmac;
@@ -680,7 +680,7 @@ public sealed class FakeUpdateServer : IDisposable
     public void Offer(string version, byte[] content)
     {
         using (var sha = SHA256.Create()) Sign(version, content.Length, Hex(sha.ComputeHash(content), 0), true);
-        lock (gate) packagePath = "/releases/download/v" + version + "/SlideGuideOverlaysSetup.exe";
+        lock (gate) packagePath = "/releases/download/v" + version + "/SlideGuideOverlays.msi";
         Send(content, content.Length);
     }
 
@@ -717,7 +717,7 @@ public sealed class FakeUpdateServer : IDisposable
                     {
                         requests++;
                         userAgent = agent;
-                        if (request == "GET /releases/latest/download/update.signed HTTP/1.1")
+                        if (request == "GET /releases/latest/download/update-msi.signed HTTP/1.1")
                         {
                             answer = Encoding.ASCII.GetBytes(body);
                             length = first = answer.Length;
@@ -744,6 +744,53 @@ public sealed class FakeUpdateServer : IDisposable
     }
 
     public void Dispose() { listener.Stop(); key.Dispose(); }
+}
+
+// A package that installs nothing and only runs a program. Per user, so Windows doesn't ask for administrator rights.
+public static class TestMsi
+{
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiOpenDatabase(string path, IntPtr mode, out int db);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiDatabaseOpenView(int db, string sql, out int view);
+    [DllImport("msi.dll")] static extern uint MsiViewExecute(int view, int record);
+    [DllImport("msi.dll")] static extern uint MsiDatabaseCommit(int db);
+    [DllImport("msi.dll")] static extern uint MsiCloseHandle(int h);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiGetSummaryInformation(int db, string path, uint count, out int info);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiSummaryInfoSetProperty(int info, uint id, uint type, int number, IntPtr time, string text);
+    [DllImport("msi.dll")] static extern uint MsiSummaryInfoPersist(int info);
+
+    static void Check(uint error) { if (error != 0) throw new Exception("msi.dll: error " + error); }
+
+    public static void Create(string path, string program)
+    {
+        int db, view, info;
+        Check(MsiOpenDatabase(path, (IntPtr)3, out db));  // a new file
+        foreach (string sql in new[] {
+            "CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` LONGCHAR NOT NULL PRIMARY KEY `Property`)",
+            "CREATE TABLE `CustomAction` (`Action` CHAR(72) NOT NULL, `Type` SHORT NOT NULL, `Source` CHAR(72), `Target` CHAR(255) PRIMARY KEY `Action`)",
+            "CREATE TABLE `InstallExecuteSequence` (`Action` CHAR(72) NOT NULL, `Condition` CHAR(255), `Sequence` SHORT PRIMARY KEY `Action`)",
+            "INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '" + Guid.NewGuid().ToString("B").ToUpperInvariant() + "')",
+            "INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductName', 'Slide Guide smoke test')",
+            "INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductVersion', '1.0.0')",
+            "INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductLanguage', '1033')",
+            "INSERT INTO `Property` (`Property`, `Value`) VALUES ('Manufacturer', 'Slide Guide smoke test')",
+            "INSERT INTO `Property` (`Property`, `Value`) VALUES ('PROGRAM', '" + program + "')",
+            "INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('Run', 50, 'PROGRAM', '')",
+            "INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('Run', 100)" })
+        {
+            Check(MsiDatabaseOpenView(db, sql, out view));
+            Check(MsiViewExecute(view, 0));
+            MsiCloseHandle(view);
+        }
+        Check(MsiGetSummaryInformation(db, null, 4, out info));
+        Check(MsiSummaryInfoSetProperty(info, 7, 30, 0, IntPtr.Zero, "x64;1033"));
+        Check(MsiSummaryInfoSetProperty(info, 9, 30, 0, IntPtr.Zero, Guid.NewGuid().ToString("B").ToUpperInvariant()));
+        Check(MsiSummaryInfoSetProperty(info, 14, 3, 200, IntPtr.Zero, null));
+        Check(MsiSummaryInfoSetProperty(info, 15, 3, 10, IntPtr.Zero, null));  // no administrator rights needed
+        Check(MsiSummaryInfoPersist(info));
+        MsiCloseHandle(info);
+        Check(MsiDatabaseCommit(db));
+        MsiCloseHandle(db);
+    }
 }
 '@
 
@@ -821,6 +868,11 @@ function Exit-App($p) {
 # What a user does: set the control, then the browser's change event
 function Set-Control([string]$id, [string]$value) {
     [void](Invoke-Page "(() => { const e = document.getElementById('$id'); e.value = '$value'; e.dispatchEvent(new Event('change')); })()")
+}
+
+# Like pasting: the page gets an "input" event at once, and "change" when the user leaves the field
+function Enter-TeamKey([string]$text) {
+    [void](Invoke-Page "(() => { const e = document.getElementById('key'); e.value = '$text'; for (const t of ['input', 'change']) e.dispatchEvent(new Event(t)); })()")
 }
 
 function Get-Value([string]$id) { return Invoke-Page "document.getElementById('$id').value" }
@@ -1012,7 +1064,7 @@ function Test-Toggles {
     Wait-Page
     $script:flip = [bool]$ForceFail
     Assert ((Get-Switch $Mine) -eq $true) 'my switch starts on'
-    Wait-Text 'teammate' "Team sharing isn't set up on this PC" 2
+    Wait-Text 'teammate' "Team sharing isn't set up: enter the team key in Settings" 2
 
     foreach ($round in 1, 2) {
         $want = -not (Get-Switch $Mine)
@@ -1102,7 +1154,7 @@ function Test-Toggles {
 function Test-Status {
     $relay = New-Object FakeRelay
     try {
-        Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"team_name`":`"Smoke Driver`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)}}"
+        Write-Config "{`"General`":{`"team_name`":`"Smoke Driver`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)}}"
         # My version, for comparing with the teammates'. These variables also switch the update check on: nobody answers on port 1.
         $p = Start-App @{
             SLIDE_GUIDE_TEST_VERSION = '2026.12.27.10'
@@ -1112,6 +1164,26 @@ function Test-Status {
         Wait-Page
         $script:flip = [bool]$ForceFail
         Wait-Text 'statusDetail' "Start iRacing and your overlay appears when you're on track" 2
+
+        # The team key, first with its last character missing
+        Wait-Text 'teammate' "Team sharing isn't set up: enter the team key in Settings" 2
+        Wait-Text 'keyStatus' 'Not set up' 2
+        Click-Control 'tabSettings'
+        Assert ((Invoke-Page "document.getElementById('key').type") -ceq 'password') 'the team key is masked'
+        $short = $relay.Key.Substring(0, 63)
+        Enter-TeamKey $short
+        Wait-Text 'keyStatus' "That isn't a team key. Copy all 64 characters and paste them again." 2
+        Assert ((Get-Value 'key') -eq '') 'a wrong key is not kept in the field'
+        [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'teamKey', value: '$short' })")
+        Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command' -Quiet } 3 'the app refuses it too'
+        Assert (-not (Get-Setting 'General' 'team_key')) 'it is not saved'
+        Assert ($relay.Received -eq 0) 'nothing is sent without a key'
+        Enter-TeamKey "  $($relay.Key) "
+        Wait-Until { (Get-Setting 'General' 'team_key') -ceq $relay.Key } 3 'the key is saved, trimmed'
+        Wait-Text 'keyStatus' 'Set up' 2
+        Assert ((Get-Value 'key') -eq '') 'the field is empty again'
+        Assert (-not (Select-String -Path $AppLog -SimpleMatch $relay.Key.Substring(0, 8) -Quiet)) 'no part of a key is in the log'
+        Click-Control 'tabPanels'
         Wait-Text 'teammate' 'No teammate is driving' 2
         Wait-Until { $relay.Received -gt 0 } 5 'the app sends a keepalive to the relay'
 
@@ -2433,21 +2505,40 @@ function Test-Update {
     finally { $server.Dispose() }
 }
 
-# The setup itself isn't run: a small program takes the package's place
+# The app that an update starts again
+function Wait-Restarted {
+    Wait-Until { @(Get-Process -Name 'slide-guide-overlays' -ErrorAction SilentlyContinue).Count -eq 1 } 15 'the app is started again'
+    $p = Get-Process -Name 'slide-guide-overlays'
+    [void]$p.Handle  # else its exit code isn't known later
+    $script:started += $p
+    Add-Content -Path (Join-Path $RunDir 'pids.txt') -Value $p.Id
+    Assert ($p.Path -eq $Exe) "from where it was ($($p.Path))"
+    Wait-Page
+    return $p
+}
+
+# Slide Guide itself isn't installed: a package that only runs a small program takes its place
 function Test-UpdateInstall {
     $marker  = Join-Path $RunDir 'started.txt'
     $folder  = Join-Path $env:LOCALAPPDATA 'SlideGuideOverlays\update'  # the real one: the app has no setting for it
-    $package = Join-Path $folder 'SlideGuideOverlaysSetup.exe'
+    $package = Join-Path $folder 'SlideGuideOverlays.msi'
     $program = Join-Path $RunDir 'package.exe'
     Add-Type -OutputAssembly $program -OutputType WindowsApplication -TypeDefinition @"
 public static class Package
 {
-    public static void Main() { System.IO.File.WriteAllText(@"$marker", System.Environment.GetEnvironmentVariable("SLIDE_GUIDE_UPDATE") ?? "not set"); }
+    public static void Main()
+    {
+        string app = System.Diagnostics.Process.GetProcessesByName("slide-guide-overlays").Length == 0 ? "closed" : "running", file = "open";
+        try { System.IO.File.Open(@"$package", System.IO.FileMode.Open, System.IO.FileAccess.Write, System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete).Dispose(); }
+        catch (System.IO.IOException) { file = "locked"; }
+        System.IO.File.WriteAllText(@"$marker", "app " + app + ", package " + file);
+    }
 }
 "@
-    $good = New-Object byte[] (1MB)  # zeros after a program's end do no harm
-    $bytes = [IO.File]::ReadAllBytes($program)
-    [Array]::Copy($bytes, $good, $bytes.Length)
+    $msi = Join-Path $RunDir 'package.msi'
+    [TestMsi]::Create($msi, $program)
+    $good = New-Object byte[] (1MB)  # zeros after a package's end do no harm, and half of it arrives as whole pieces
+    [IO.File]::ReadAllBytes($msi).CopyTo($good, 0)
     $changed = [byte[]]$good.Clone()
     $changed[$changed.Length - 1] = 1
     $short = New-Object byte[] ($good.Length - 1)
@@ -2525,28 +2616,36 @@ public static class Package
         Click-Control 'update'
         Assert ($p.WaitForExit(10000)) 'with a good package the app exits'
         Assert ($p.ExitCode -eq 0) 'the exit code is 0'
-        Wait-Until { (Test-Path $marker) -and [IO.File]::ReadAllText($marker) -ceq '1' } 5 'and the package was started with SLIDE_GUIDE_UPDATE=1'
-        Assert ((Get-UpdateLog)[-1] -ceq 'update: installing 2026.12.28') 'the log says so'
+        Wait-Until { Test-Path $marker } 15 'Windows Installer runs the package'
+        $p = Wait-Restarted
+        $found = [IO.File]::ReadAllText($marker)
+        Assert ($found -ceq 'app closed, package locked') "after the app closed, and nobody could change the package ($found)"
         Remove-Item $marker
-        Wait-Until { -not (Get-Process -Name 'SlideGuideOverlaysSetup' -ErrorAction SilentlyContinue) } 5 'the package has ended'
-        Assert (Test-Path $package) 'its file is still there'
+        Wait-UpdateLog '^update: 2026\.12\.28 is available$'
+        Assert (Test-Path $Config) 'with the same settings folder'
+        Assert (-not (Test-Path $package)) 'and it deletes the package'
+        Exit-App $p
         Log "after $([int]$clock.Elapsed.TotalSeconds) s"
 
-        # Signed, but not a program
-        $server.Offer('2026.12.28', [Text.Encoding]::ASCII.GetBytes('not a program'))
+        # Signed, but not a package: like any failed or declined installation, the old version starts again
+        $server.Offer('2026.12.28', [Text.Encoding]::ASCII.GetBytes('not a package'))
         $p = Start-App $vars
         Wait-Page
         Wait-UpdateLog '^update: 2026\.12\.28 is available$'
-        Assert (-not (Test-Path $folder)) 'the next start deletes the package'
+        Assert (-not (Test-Path $folder)) 'the next start leaves nothing of an update'
         Wait-Text 'version' $offered 3
-        foreach ($round in 1, 2) { Assert-Fails 'not a program' 'the update could not start (error 216)' ': can''t start the package \(error 216\)' }
+        Click-Control 'update'
+        Assert ($p.WaitForExit(10000)) 'the app exits'
+        $p = Wait-Restarted
+        Wait-Text 'version' $offered 5
+        Assert ((Test-Disabled 'update') -eq $false) 'and Update can be clicked again'
         Exit-App $p
         Log "after $([int]$clock.Elapsed.TotalSeconds) s"
     }
     finally {
         if ($sim) { $sim.Dispose() }
         $server.Dispose()
-        Remove-Item $package -Force -ErrorAction SilentlyContinue
+        Remove-Item $package, (Join-Path $folder 'slide-guide-updater.exe') -Force -ErrorAction SilentlyContinue
         try { [IO.Directory]::Delete($folder) } catch { }  # only if it is empty
     }
 }
@@ -2586,6 +2685,9 @@ catch {
 }
 finally {
     foreach ($p in $script:started) { if (-not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(5000) } }
+    if ($Case -eq 'updateinstall') {  # an update may have started the app again just now
+        Get-Process -Name 'slide-guide-overlays' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
+    }
     # Renamed into place so the runner never reads a half-written result
     Set-Content -Path (Join-Path $RunDir 'result.tmp') -Value $result -Encoding Ascii
     Rename-Item -Path (Join-Path $RunDir 'result.tmp') -NewName 'result.txt'

@@ -11,7 +11,8 @@ fail() { echo "release: $1" >&2; exit 1; }
 
 openssl="${OPENSSL:-openssl}"
 repo=github.com/tinetti/slide-guide-overlays  # where Update.cpp looks for releases
-package_name=SlideGuideOverlaysSetup.exe
+package_name=SlideGuideOverlays.msi
+manifest_name=update-msi.signed  # not update.signed: versions that read that one can only start an exe
 
 # The self-test replaces these three. Nothing else may choose others.
 github() { gh "$@"; }
@@ -64,16 +65,16 @@ der_number() {
     printf '02%02x%s' $((${#n} / 2)) "$n"
 }
 
-# Is <update.signed> right for <package> and <version>, with <public key>? As the app checks it.
+# Is <manifest> right for <package> and <version>, with <public key>? As the app checks it.
 verify_update() {
     local signed="$1" package="$2" version="$3" public="$4" work signature expected numbers
     work="$(mktemp -d "$tmp/verify.XXXXXX")"
     signature="$(head -n 1 "$signed")"
-    [[ "$signature" =~ ^[0-9a-f]{128}$ ]] || fail "update.signed has no signature"
+    [[ "$signature" =~ ^[0-9a-f]{128}$ ]] || fail "$manifest_name has no signature"
     expected="$(printf '{"version":"%s","size":%s,"sha256":"%s"}' "$version" \
         "$(wc -c < "$package" | tr -d ' ')" "$(shasum -a 256 < "$package" | cut -d ' ' -f 1)")"
     printf '%s\n%s' "$signature" "$expected" > "$work/expected"
-    cmp -s "$work/expected" "$signed" || fail "update.signed doesn't describe this package and version"
+    cmp -s "$work/expected" "$signed" || fail "$manifest_name doesn't describe this package and version"
 
     printf '%s' "$expected" > "$work/body"
     numbers="$(der_number "${signature:0:64}")$(der_number "${signature:64}")"
@@ -85,32 +86,17 @@ verify_update() {
         echo "-----END PUBLIC KEY-----"
     } > "$work/public.pem"
     "$openssl" dgst -sha256 -verify "$work/public.pem" -signature "$work/signature" "$work/body" > /dev/null 2>&1 ||
-        fail "the signature of update.signed is wrong"
+        fail "the signature of $manifest_name is wrong"
 }
 
 # --- Package
 
-# The Sim PC checks this too. The package is public, so a key or settings in it would be as well.
-repo_files="installer/setup.ps1 installer/setup.cmd installer/uninstall.ps1 installer/README.txt xr_layer/install-vr-layer.ps1
-    xr_layer/uninstall-vr-layer.ps1 xr_layer/XR_APILAYER_slideguide_overlay.json webview2/WebView2Loader.dll"    # packaged as they are
+# The Sim PC checks which files are in it. This is whether it is the package that was asked for.
 check_package() {
-    local package="$1" version="$2" found known packaged f
-    if ! found="$(tar -tf "$package" 2> /dev/null)"; then
-        echo "Note: tar can't list the package here, so only the Sim PC checked what is in it."
-        return
-    fi
-    known="$(awk '/^\$Files +=/ { on = 1 } on { print; if (!/, *$/) exit }' installer/setup.ps1 | grep -o "'[^']*'" | tr -d "'")"
-    known="$(printf '%s\n' "$known" setup.ps1 setup.cmd version.txt | LC_ALL=C sort)"
-    found="$(printf '%s\n' "$found" | LC_ALL=C sort)"
-    [ "$found" = "$known" ] || fail "the package has other files than it should: $(diff <(echo "$known") <(echo "$found") | sed -n 's/^</missing/p; s/^>/extra/p' | tr '\n' ' ')"
-    packaged="$(tar -xOf "$package" version.txt | tr -d '\r\n')" || fail "can't read version.txt in the package"
-    [ "$packaged" = "$version" ] || fail "the package has version $packaged, not $version"
-
-    # Another session can sync other sources to the same folder on the Sim PC in between
-    for f in $repo_files; do
-        cmp -s <(LC_ALL=C tr -d '\r' < "$f") <(tar -xOf "$package" "${f##*/}" | LC_ALL=C tr -d '\r') ||
-            fail "${f##*/} in the package isn't the one in this commit; did another run use the Sim PC?"
-    done
+    local package="$1" version="$2"
+    [ "$(head -c 8 "$package" | xxd -p)" = d0cf11e0a1b11ae1 ] || fail "the package isn't an MSI"
+    # In its description, which ends with a 0 byte
+    LC_ALL=C tr '\0' '\n' < "$package" | LC_ALL=C grep -aq "Slide Guide Overlays ${version//./\\.}\$" || fail "the package doesn't have version $version"
 }
 
 # --- The release
@@ -168,13 +154,13 @@ release() {
     # A copy, so that nothing can replace it between these steps
     cp "x64/$package_name" "$tmp/$package_name"
     check_package "$tmp/$package_name" "$version"
-    installer/sign-update.sh "$key" "$tmp/$package_name" "$version" > "$tmp/update.signed" || fail "can't sign the package"
-    verify_update "$tmp/update.signed" "$tmp/$package_name" "$version" "$app_key"
+    installer/sign-update.sh "$key" "$tmp/$package_name" "$version" > "$tmp/$manifest_name" || fail "can't sign the package"
+    verify_update "$tmp/$manifest_name" "$tmp/$package_name" "$version" "$app_key"
 
     # Apps don't see a draft, so they never find a release without its files
     github release create "v$version" --repo "$repo" --draft --target "$commit" --title "$version" \
         --notes "To install, download and run $package_name. Installed apps offer this update by themselves." \
-        "$tmp/$package_name" "$tmp/update.signed" ||
+        "$tmp/$package_name" "$tmp/$manifest_name" ||
         fail "the upload failed. It may have left a draft, which apps don't see; delete it with: $remove"
     github release edit "v$version" --repo "$repo" --draft=false --latest ||
         fail "publishing failed. If gh release list --repo $repo still shows a draft, delete it with: $remove"
@@ -185,13 +171,12 @@ release() {
 
 # A repository in $1/work on main, with its origin beside it, and the public key $2 in Update.cpp
 test_repository() {
-    local f
     git init -q --bare "$1/origin"
     git init -q "$1/work"
     cd "$1/work"
     git symbolic-ref HEAD refs/heads/main
-    mkdir installer xr_layer webview2
-    for f in $repo_files installer/sign-update.sh; do cp "$root/$f" "$f"; done
+    mkdir installer
+    cp "$root/installer/sign-update.sh" installer/
     printf 'x64/\n' > .gitignore
     awk -v key="$2" '/UPDATE_PUBLIC_KEY =/ {
             print "const char* const UPDATE_PUBLIC_KEY =\n    \"" substr(key, 1, 64) "\"\n    \"" substr(key, 65) "\";"; skip = 1 }
@@ -203,18 +188,11 @@ test_repository() {
     git push -q origin main
 }
 
-# test_package <version> [another file]: puts a package in x64/. Like the real one, tar can list it.
+# test_package <version>: puts something in x64/ that looks enough like an MSI for check_package
 test_package() {
-    local files="$PWD/x64/files" f
-    mkdir -p "$files"
-    for f in slide-guide-overlays.exe slide-guide-xr-layer.dll ${2:+"$2"}; do echo "$f" > "$files/$f"; done
-    for f in $repo_files; do cp "$f" "$files/"; done
-    awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' installer/setup.cmd > "$files/setup.cmd"  # as build-installer.ps1 does
-    printf '%s\r\n' "$1" > "$files/version.txt"
-    pack_files
+    mkdir -p x64
+    { printf '\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 some data '; printf 'Slide Guide Overlays %s\0 more data' "$1"; } > "x64/$package_name"
 }
-
-pack_files() { (cd x64/files && tar -cf "../$package_name" -- *); }
 
 # expect <what> <exit code> <text in the output> [commands before the release, in the repository]
 # A refusal must not have created a release, unless the text says that a draft may be left.
@@ -237,7 +215,7 @@ expect() {
     if [ "$want" -ne 0 ] && [[ "$text" != *draft,* ]] && grep -q '^release [ce]' "$dir/calls" 2> /dev/null; then problem="${problem:+$problem; }it called gh to publish"; fi
     if [ "$want" -eq 0 ]; then
         # Created as a draft of the commit with both files, and published last
-        [[ "$(grep '^release create' "$dir/calls")" == *" --draft --target $(git -C "$dir/work" rev-parse HEAD) "*"/$package_name "*/update.signed ]] || problem="${problem:+$problem; }wrong draft"
+        [[ "$(grep '^release create' "$dir/calls")" == *" --draft --target $(git -C "$dir/work" rev-parse HEAD) "*"/SlideGuideOverlays.msi "*/update-msi.signed ]] || problem="${problem:+$problem; }wrong draft"
         [[ "$(tail -n 1 "$dir/calls")" == "release edit v"*" --draft=false --latest" ]] || problem="${problem:+$problem; }not published last"
     fi
     if [ -z "$problem" ]; then echo "ok: $what"; return; fi
@@ -314,7 +292,6 @@ self_test() {
     expect "a tag that is only here doesn't count" 0 "Published 2026.12.9:" 'git tag v2026.12.9'
     expect "a key in another place" 0 "Published" 'export SLIDE_GUIDE_UPDATE_KEY="$dir/key" HOME="$dir"; cp -p "$test_key" "$dir/key"'
     expect "others can read the key" 0 "Warning: others can read" 'export SLIDE_GUIDE_UPDATE_KEY="$dir/key"; cp "$test_key" "$dir/key"; chmod 644 "$dir/key"'
-    expect "tar can't list the package" 0 "only the Sim PC checked" 'build_package() { mkdir -p x64; echo MZ > "x64/$package_name"; }'
 
     expect "not logged in" 1 "gh isn't logged in" 'github() { return 1; }'
     expect "a changed file" 1 "changed or new files" 'echo x >> Update.cpp'
@@ -340,15 +317,9 @@ self_test() {
     done
     expect "a file changed during the build" 1 "changed or new files" 'build_package() { test_package "$1"; echo x >> Update.cpp; }'
     expect "a commit during the build" 1 "main changed during the build" 'build_package() { test_package "$1"; git commit -q --allow-empty -m second; }'
-    expect "a team key in the package" 1 "extra team_key.txt" 'build_package() { test_package "$1" team_key.txt; }'
-    expect "settings in the package" 1 "extra config.json" 'build_package() { test_package "$1" config.json; }'
-    expect "a file is missing in the package" 1 "missing README.txt" \
-        'build_package() { test_package "$1"; rm x64/files/README.txt; pack_files; }'
-    for f in setup.ps1 WebView2Loader.dll; do
-        expect "another $f in the package" 1 "$f in the package isn't the one in this commit" \
-            "build_package() { test_package \"\$1\"; echo x >> x64/files/$f; pack_files; }"
-    done
-    expect "a dev build in the package" 1 "the package has version dev" 'build_package() { test_package dev; }'
+    expect "not an MSI" 1 "isn't an MSI" 'build_package() { mkdir -p x64; echo MZ > "x64/$package_name"; }'
+    expect "a dev build in the package" 1 "the package doesn't have version 2026.12.9" 'build_package() { test_package dev; }'
+    expect "another version that starts the same" 1 "the package doesn't have version 2026.12.9" 'build_package() { test_package 2026.12.9.1; }'
     expect "the upload fails" 1 "draft, which apps don't see; delete it with: gh release delete v2026.12.9 --yes" 'create_status=1'
     expect "publishing fails" 1 "draft, delete it with: gh release delete v2026.12.9 --yes" 'edit_status=1'
 

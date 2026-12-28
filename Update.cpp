@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <bcrypt.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <stdio.h>
 #include <string.h>
@@ -17,7 +18,9 @@ const char* const UPDATE_PUBLIC_KEY =
     "b8939ee2340b5875010a168b851e25e215d78bfbaec61258236dd9c2225eefb3";
 
 static const char* const    RELEASES_URL = "https://github.com/tinetti/slide-guide-overlays/releases";
-static const wchar_t* const PACKAGE_FILE = L"\\SlideGuideOverlaysSetup.exe";
+static const wchar_t* const PACKAGE_FILE = L"\\SlideGuideOverlays.msi";
+static const wchar_t* const UPDATER_FILE = L"\\slide-guide-updater.exe";   // a copy of this exe
+static const wchar_t* const UPDATE_ARG   = L"--install-update";
 
 // ---------------------------------------------------------------------------------------------
 // Pure code
@@ -397,6 +400,103 @@ HANDLE openPackage( const std::wstring& path, const UpdateInfo& info, std::strin
 }
 
 // ---------------------------------------------------------------------------------------------
+// The updater: a copy of this exe that runs while the app is closed, because Windows Installer replaces the app's files
+// ---------------------------------------------------------------------------------------------
+
+static std::wstring exePath()
+{
+    std::vector<wchar_t> path( 32768 );
+    const DWORD n = GetModuleFileNameW( NULL, path.data(), (DWORD)path.size() );
+    return n > 0 && n < path.size() ? std::wstring( path.data(), n ) : std::wstring();
+}
+
+static HANDLE startProcess( const std::wstring& exe, std::wstring cmd )
+{
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi = {};
+    if( !CreateProcessW( exe.c_str(), &cmd[0], NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi ) )
+        return NULL;
+    AllowSetForegroundWindow( pi.dwProcessId );  // lets the administrator prompt come to the front
+    CloseHandle( pi.hThread );
+    return pi.hProcess;
+}
+
+// Starts the updater, which inherits a handle of this process and the package, so that nobody can change the package
+// until it is installed. False with the reason in `code`.
+static bool startUpdater( const std::wstring& updater, const std::wstring& package, HANDLE packageHandle, DWORD& code )
+{
+    const std::wstring exe = exePath();
+    HANDLE self = NULL;
+    if( exe.empty() || !CopyFileW( exe.c_str(), updater.c_str(), FALSE ) ||
+        !DuplicateHandle( GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self, SYNCHRONIZE, TRUE, 0 ) )
+    {
+        code = GetLastError();
+        return false;
+    }
+
+    // Only these two: the app's sockets and files stay its own
+    HANDLE inherited[2] = { self, packageHandle };
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList( NULL, 1, 0, &size );
+    std::vector<uint8_t> buffer( size );
+    STARTUPINFOEXW si = {};
+    si.StartupInfo.cb = sizeof(si);
+    si.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)buffer.data();
+    PROCESS_INFORMATION pi = {};
+    std::wstring cmd = L"\"" + updater + L"\" " + UPDATE_ARG + L" " + std::to_wstring( (uintptr_t)self ) + L" \"" + package + L"\" \"" + exe + L"\"";
+    bool ok = InitializeProcThreadAttributeList( si.lpAttributeList, 1, 0, &size );
+    if( ok )
+    {
+        ok = SetHandleInformation( packageHandle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT ) &&
+             UpdateProcThreadAttribute( si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited), NULL, NULL ) &&
+             CreateProcessW( updater.c_str(), &cmd[0], NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &si.StartupInfo, &pi );
+        code = GetLastError();
+        DeleteProcThreadAttributeList( si.lpAttributeList );
+    }
+    else
+        code = GetLastError();
+    CloseHandle( self );
+    if( !ok )
+        return false;
+    AllowSetForegroundWindow( pi.dwProcessId );
+    CloseHandle( pi.hThread );
+    CloseHandle( pi.hProcess );
+    return true;
+}
+
+bool updateCommandLine( int& exitCode )
+{
+    int argc = 0;
+    wchar_t** argv = CommandLineToArgvW( GetCommandLineW(), &argc );
+    const std::vector<std::wstring> args( argv, argv + ( argv ? argc : 0 ) );
+    LocalFree( argv );
+    if( args.size() != 5 || args[1] != UPDATE_ARG )
+        return false;
+
+    exitCode = 1;
+    const HANDLE app = (HANDLE)(uintptr_t)_wcstoui64( args[2].c_str(), NULL, 10 );
+    if( WaitForSingleObject( app, 30000 ) != WAIT_OBJECT_0 )
+        return true;  // it still runs
+
+    wchar_t system[MAX_PATH] = {};
+    GetSystemDirectoryW( system, MAX_PATH );
+    const std::wstring msiexec = std::wstring( system ) + L"\\msiexec.exe";
+    // Shows its progress and errors, and asks nothing but for administrator rights
+    if( const HANDLE installer = startProcess( msiexec, L"\"" + msiexec + L"\" /i \"" + args[3] + L"\" /passive /norestart" ) )
+    {
+        WaitForSingleObject( installer, INFINITE );
+        DWORD code = 1;
+        GetExitCodeProcess( installer, &code );
+        exitCode = (int)code;
+        CloseHandle( installer );
+    }
+    // Whatever happened: the new version, or the old one, which then offers the update again
+    if( const HANDLE started = startProcess( args[4], L"\"" + args[4] + L"\"" ) )
+        CloseHandle( started );
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Main thread
 // ---------------------------------------------------------------------------------------------
 
@@ -415,7 +515,8 @@ void Updater::start( const UpdateSource& source )
     m_source = source;
     if( !m_folder.empty() )
     {
-        DeleteFileW( ( m_folder + PACKAGE_FILE ).c_str() );  // fails while it still runs: then the next start does it
+        DeleteFileW( ( m_folder + PACKAGE_FILE ).c_str() );
+        DeleteFileW( ( m_folder + UPDATER_FILE ).c_str() );  // fails while it still runs: then the next start does it
         RemoveDirectoryW( m_folder.c_str() );                // nothing else is ever put there
     }
     if( !source.enabled )
@@ -424,7 +525,7 @@ void Updater::start( const UpdateSource& source )
         return;
     }
     m_job = std::make_shared<Job>();
-    m_job->url = source.baseUrl + "/latest/download/update.signed";
+    m_job->url = source.baseUrl + "/latest/download/update-msi.signed";
     // Detached: a dead proxy or server must not keep the app from exiting
     std::thread( []( std::shared_ptr<Job> job )
     {
@@ -482,7 +583,7 @@ bool Updater::install()
     }
 
     m_job = std::make_shared<Job>();
-    m_job->url = m_source.baseUrl + "/download/v" + m_info.version + "/SlideGuideOverlaysSetup.exe";
+    m_job->url = m_source.baseUrl + "/download/v" + m_info.version + "/SlideGuideOverlays.msi";
     m_job->path = m_folder + PACKAGE_FILE;
     m_job->info = m_info;
     std::thread( []( std::shared_ptr<Job> job )  // detached, like the check
@@ -498,7 +599,7 @@ bool Updater::startPackage( bool simRunning )
 {
     if( m_state.status != "downloading" || !m_job || !m_job->done )
         return false;
-    const std::shared_ptr<Job> job = std::move( m_job );  // closes the package at the end, after the process has it
+    const std::shared_ptr<Job> job = std::move( m_job );  // closes the package at the end, after the updater has it
     m_job.reset();
     if( simRunning )
     {
@@ -507,21 +608,12 @@ bool Updater::startPackage( bool simRunning )
         return false;
     }
 
-    // The package passes no arguments on to setup.ps1, but its processes inherit this
-    std::wstring cmd = L"\"" + job->path + L"\"";
-    STARTUPINFOW si = { sizeof(si) };
-    PROCESS_INFORMATION pi = {};
-    SetEnvironmentVariableW( L"SLIDE_GUIDE_UPDATE", L"1" );
-    const BOOL started = CreateProcessW( job->path.c_str(), &cmd[0], NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi );
-    const DWORD code = GetLastError();
-    SetEnvironmentVariableW( L"SLIDE_GUIDE_UPDATE", NULL );
-    if( !started )
+    DWORD code = 0;
+    if( !startUpdater( m_folder + UPDATER_FILE, job->path, job->package, code ) )
     {
-        fail( startError( code ), withCode( "can't start the package", code ) );
+        fail( startError( code ), withCode( "can't start the updater", code ) );
         return false;
     }
-    CloseHandle( pi.hThread );
-    CloseHandle( pi.hProcess );
     printf( "update: installing %s\n", m_info.version.c_str() );
     return true;
 }

@@ -349,15 +349,6 @@ static void openLog()
     setvbuf( stdout, NULL, _IONBF, 0 );
 }
 
-// The VR layer scripts are beside the exe
-static std::wstring exeFolder()
-{
-    std::vector<wchar_t> path( 32768 );  // the longest a path can be
-    const DWORD n = GetModuleFileNameW( NULL, path.data(), (DWORD)path.size() );
-    const std::wstring exe( path.data(), n );
-    return exe.substr( 0, exe.find_last_of( L'\\' ) );
-}
-
 static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const VrLayerSetup& vrLayer, const LapImport& lapImport,
                                     const std::string& version, const Updater& updater )
 {
@@ -406,6 +397,9 @@ static UpdateSource chooseUpdateSource()
 
 int main()
 {
+    int exitCode;
+    if( vrLayerCommandLine( exitCode ) || updateCommandLine( exitCode ) )
+        return exitCode;
     if( !claimSingleInstance() )
         return 0;
     openLog();
@@ -509,7 +503,7 @@ int main()
         giveFocusToIracing();
     };
 
-    VrLayerSetup vrLayer( exeFolder(), vrLayerRegistered );
+    VrLayerSetup vrLayer( vrLayerLaunch, vrLayerRegistered );
     LapImport lapImport;
 
     panel_start();
@@ -609,7 +603,7 @@ int main()
         if( !updateKnown && updater.state().status == "available" )
             panel_setTrayUpdate( "Update to " + updater.state().version + "..." );
         if( updater.startPackage( simRunning ) )
-            exitApp();  // setup replaces the exe and starts it again
+            exitApp();  // the updater replaces the exe and starts it again
 
         // Commands from the management window
         std::string json;
@@ -618,7 +612,7 @@ int main()
             PanelCommand cmd;
             if( !parsePanelCommand( json, cmd ) || isLayoutCommand( cmd ) && !changeLayout( cmd ) )
             {
-                printf( "Ignored an invalid window command: %.200s\n", json.c_str() );
+                printf( "Ignored an invalid window command: %s\n", loggedCommand( json ).c_str() );
             }
             else if( isLayoutCommand( cmd ) )
             {
@@ -665,7 +659,7 @@ int main()
             else if( cmd.type == PanelCommand::VrLayer )  // changes the registry, not settings
             {
                 if( !vrLayer.run( cmd.on ) )
-                    printf( "Ignored a VR layer command: a script is still running\n" );
+                    printf( "Ignored a VR layer command: the last one is still running\n" );
             }
             else if( cmd.type == PanelCommand::InstallUpdate )  // changes no setting
             {
@@ -695,6 +689,9 @@ int main()
                     break;
                 case PanelCommand::TeamName:
                     g_cfg.setString( "General", "team_name", cmd.text );
+                    break;
+                case PanelCommand::TeamKey:
+                    g_cfg.setString( "General", "team_key", cmd.text );
                     break;
                 }
 

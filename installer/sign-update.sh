@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Writes the signed manifest of a release (update.signed) to stdout. The app checks it with the public key in Update.cpp.
+# Writes the signed manifest of a release (update-msi.signed) to stdout. The app checks it with the public key in Update.cpp.
 #   installer/sign-update.sh <key.pem> <package> <version>
 #   installer/sign-update.sh --public-key <key.pem>      the key's public half: X then Y, 128 hex characters
 # The key is an unencrypted ECDSA P-256 key. Only openssl reads it (OPENSSL overrides which one).

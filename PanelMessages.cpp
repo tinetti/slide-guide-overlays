@@ -64,6 +64,11 @@ static std::string trim( const std::string& s )
     return s.substr( first, s.find_last_not_of( " \t\r\n" ) - first + 1 );
 }
 
+static bool isTeamKey( const std::string& s )
+{
+    return s.size() == 64 && s.find_first_not_of( "0123456789abcdefABCDEF" ) == std::string::npos;
+}
+
 bool parsePanelCommand( const std::string& json, PanelCommand& out )
 {
     picojson::value v;
@@ -123,6 +128,15 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         if( !getStr( o, "value", c.text ) )
             return false;
         c.text = trim( c.text );
+    }
+    else if( cmd == "teamKey" )
+    {
+        c.type = PanelCommand::TeamKey;
+        if( !getStr( o, "value", c.text ) )
+            return false;
+        c.text = trim( c.text );
+        if( !isTeamKey( c.text ) )
+            return false;
     }
     else if( cmd == "lineUp" )
     {
@@ -212,6 +226,11 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
 
     out = c;
     return true;
+}
+
+std::string loggedCommand( const std::string& json )
+{
+    return json.find( "teamKey" ) == std::string::npos ? json.substr( 0, 200 ) : "teamKey (not shown)";
 }
 
 static picojson::object panelCommand( const char* cmd, int panel )

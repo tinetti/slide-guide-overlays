@@ -1,5 +1,5 @@
 # Builds a published version (Release|x64) and its installer, and uploads it over the existing
-# SlideGuideOverlaysSetup.exe in Google Drive with rclone.
+# SlideGuideOverlays.msi in Google Drive with rclone.
 #
 # rclone's copyto replaces the file's contents in place, so its Drive file ID (and therefore any
 # share link) stays the same. The upload target is the SlideGuide folder, named by folder ID so a
@@ -26,13 +26,13 @@ param(
     [switch]$NoUpload,
     [string]$Remote   = 'Google Drive',
     [string]$FolderId = $env:SLIDEGUIDE_DRIVE_FOLDER_ID,
-    [string]$FileName = 'SlideGuideOverlaysSetup.exe'
+    [string]$FileName = 'SlideGuideOverlays.msi'
 )
 
 $ErrorActionPreference = 'Stop'
 
 $root  = Split-Path $PSScriptRoot -Parent
-$setup = Join-Path $root 'x64\SlideGuideOverlaysSetup.exe'
+$setup = Join-Path $root 'x64\SlideGuideOverlays.msi'
 
 function Find-Rclone {
     $cmd = Get-Command rclone -ErrorAction SilentlyContinue
@@ -91,7 +91,7 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "Build failed (exit code $LASTEXITCODE)." }
 }
 
-& (Join-Path $PSScriptRoot 'build-installer.ps1') -Configuration Release
+& (Join-Path $PSScriptRoot 'build-msi.ps1') -Configuration Release
 
 if ($NoUpload) { return }
 
