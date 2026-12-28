@@ -95,8 +95,10 @@ verify_update() {
 check_package() {
     local package="$1" version="$2"
     [ "$(head -c 8 "$package" | xxd -p)" = d0cf11e0a1b11ae1 ] || fail "the package isn't an MSI"
-    # In its description, which ends with a 0 byte
-    LC_ALL=C tr '\0' '\n' < "$package" | LC_ALL=C grep -aq "Slide Guide Overlays ${version//./\\.}\$" || fail "the package doesn't have version $version"
+    # In its description, which ends with a 0 byte. Without -q, because grep would stop reading and pipefail would
+    # then report the tr that it stopped.
+    LC_ALL=C tr '\0' '\n' < "$package" | LC_ALL=C grep -a "Slide Guide Overlays ${version//./\\.}\$" > /dev/null ||
+        fail "the package doesn't have version $version"
 }
 
 # --- The release
@@ -191,7 +193,11 @@ test_repository() {
 # test_package <version>: puts something in x64/ that looks enough like an MSI for check_package
 test_package() {
     mkdir -p x64
-    { printf '\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 some data '; printf 'Slide Guide Overlays %s\0 more data' "$1"; } > "x64/$package_name"
+    {
+        printf '\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 some data '
+        printf 'Slide Guide Overlays %s\0 more data' "$1"
+        head -c 1000000 /dev/zero  # like a real one, more than fits in a pipe
+    } > "x64/$package_name"
 }
 
 # expect <what> <exit code> <text in the output> [commands before the release, in the repository]
