@@ -67,6 +67,7 @@ class Overlay
 
         void            setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindowPos=true );
         void            saveWindowPosAndSize();  // saves the anchor row, not the whole window
+        void            applySavedPos();         // after a drag: whole rows, and what depends on the size. Not from the window procedure.
 
         // The mouse was pressed on it in Move & resize. Called from its window procedure, so only take note of it.
         virtual void    onSelect() {}
@@ -101,6 +102,7 @@ class Overlay
         bool            m_onMonitors = true;  // false: only drawn for VR, the window is hidden
         FramePace       m_vrPace;             // used then
         bool            m_selected = false;
+        bool            m_posSaved = false;  // since applySavedPos()
         int             m_xpos = 0;
         int             m_ypos = 0;
         int             m_width = 0;

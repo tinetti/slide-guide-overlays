@@ -370,7 +370,6 @@ std::string lapLabel( const Lap& lap, bool saved )
 static LapRecorder g_recorder;  // the user's
 static LapStore    g_store;
 
-// Not in the settings folder: every write there reloads the config
 static std::wstring lapsFolder()
 {
     const std::string custom = g_cfg.getString( "General", "laps_folder", "" );

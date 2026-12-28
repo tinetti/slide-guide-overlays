@@ -110,8 +110,7 @@ static HMODULE loadLoader()
     return LoadLibraryExW( dll.c_str(), NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32 );
 }
 
-// Not beside the exe (Program Files is read-only) and not in the settings folder: the config watcher
-// is recursive, so browser writes there would cause constant reloads
+// Not beside the exe: Program Files is read-only
 static std::wstring dataFolder()
 {
     std::wstring dir;

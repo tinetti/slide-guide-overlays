@@ -1770,6 +1770,7 @@ static void test_lap_import()
     PanelCommand c;
     CHECK( parsePanelCommand( "{\"cmd\":\"importLap\"}", c ) && c.type == PanelCommand::ImportLap );
     CHECK( parsePanelCommand( "{\"cmd\":\"closeImport\"}", c ) && c.type == PanelCommand::CloseImport );
+    CHECK( parsePanelCommand( "{\"cmd\":\"loadSettings\"}", c ) && c.type == PanelCommand::LoadSettings );
     CHECK( parsePanelCommand( "{\"cmd\":\"useImported\",\"import\":12,\"lap\":3}", c ) && c.type == PanelCommand::UseImported && c.import == 12 && c.lap == 3 );
 
     // Another file: the old list's buttons do nothing
@@ -2482,8 +2483,7 @@ static VrSharedHeader showingSlot( uint64_t heartbeatMs )
     return h;
 }
 
-// The watcher reports any file in the settings folder, so load() also runs when config.json is unchanged
-static void test_config_reload()
+static void test_config_file()
 {
     char old[MAX_PATH], dir[MAX_PATH];
     GetCurrentDirectoryA( MAX_PATH, old );
@@ -2498,22 +2498,15 @@ static void test_config_reload()
     CHECK( c.load() );
     CHECK( c.getInt( "A", "x", 0 ) == 1 );
 
-    c.setInt( "A", "x", 2 );  // not saved yet
-    CHECK( c.load() );
-    CHECK( c.getInt( "A", "x", 0 ) == 2 );
-
+    c.setInt( "A", "x", 2 );
     CHECK( c.save() );
-    c.setInt( "A", "x", 3 );
-    CHECK( c.load() );  // the watcher reports our own save too
-    CHECK( c.getInt( "A", "x", 0 ) == 3 );
+    Config saved;
+    CHECK( saved.load() );
+    CHECK( saved.getInt( "A", "x", 0 ) == 2 );
 
     CHECK( saveFile( "config.json", "{ broken" ) );
     CHECK( !c.load() );
-    CHECK( c.getInt( "A", "x", 0 ) == 3 );
-
-    CHECK( saveFile( "config.json", "{\"A\":{\"x\":4}}" ) );  // an edit from outside wins
-    CHECK( c.load() );
-    CHECK( c.getInt( "A", "x", 0 ) == 4 );
+    CHECK( c.getInt( "A", "x", 0 ) == 2 );  // a damaged file changes nothing
 
     DeleteFileA( "config.json" );
     SetCurrentDirectoryA( old );
@@ -3119,7 +3112,7 @@ int wmain( int argc, wchar_t** argv )
     test_layout_new_stack();
     test_layout_commands();
     test_config_values();
-    test_config_reload();
+    test_config_file();
     if( g_failures == beforeLayout )
         printf( "suite layout: ok\n" );
 

@@ -285,7 +285,7 @@ static void handleConfigChange( std::vector<Overlay*>& overlays, ConnectionStatu
             o->enableUiEdit( true );
 }
 
-// config.json (and the config watcher) use the working directory. When it isn't writable, as
+// config.json is in the working directory. When it isn't writable, as
 // when the app is started from its install folder in Program Files, switch to
 // %APPDATA%\SlideGuideOverlays instead. A writable working directory (e.g. the build output
 // folder) keeps working as before.
@@ -337,7 +337,7 @@ static bool claimSingleInstance()
     return false;
 }
 
-// There is no console. In %TEMP%, because the config watcher reloads on any write in the settings folder.
+// There is no console
 static void openLog()
 {
     wchar_t path[MAX_PATH + 40];
@@ -411,9 +411,7 @@ int main()
     openLog();
     chooseConfigFolder();
 
-    // Load the config and watch it for changes
     g_cfg.load();
-    g_cfg.watchForChanges();
     team_init();
 
     // Once per start: a changed setting counts from the next one
@@ -447,8 +445,8 @@ int main()
         char cwd[MAX_PATH] = {};
         GetCurrentDirectoryA( MAX_PATH, cwd );
         printf("\nYour settings are stored in \'config.json\' in %s\n"\
-               "(created the first time a setting is saved). You can edit the file at any time,\n"\
-               "even while running, to customize your overlays and hotkeys.\n\n", cwd);
+               "(created the first time a setting is saved). Exit the app before you\n"\
+               "edit the file: it is only read at startup, and saving a setting overwrites it.\n\n", cwd);
     }
     printf("To exit, press %s, or use Exit in the Slide Guide window or its icon near the clock.\n\n", g_cfg.getString("General","exit_hotkey","").c_str() );
     printf("Original iRon project: https://github.com/lespalt/iRon\n\n");
@@ -468,7 +466,6 @@ int main()
     unsigned          frameCnt = 0;
     std::string       panelState;
     ULONGLONG         nextPanelState = 0;
-    ULONGLONG         nextConfigLoad = 0;
 
     const auto exitApp = [&]()
     {
@@ -499,7 +496,7 @@ int main()
             return;
         }
 
-        // Persist VR panel nudges once, on leaving edit mode (each save triggers a config reload)
+        // Persist VR panel nudges once, on leaving edit mode, instead of writing the file on every key press
         if( vrNudged )
         {
             g_cfg.save();
@@ -597,15 +594,9 @@ int main()
             }
         }
 
-        // Watch for config change signal
-        if( g_cfg.hasChanged() && GetTickCount64() >= nextConfigLoad )
-        {
-            // A failed load stays flagged as changed: retry once a second, or its error floods the log
-            if( g_cfg.load() )
-                handleConfigChange( overlays, status, uiEdit );
-            else
-                nextConfigLoad = GetTickCount64() + 1000;
-        }
+        // Stacks that were moved or resized. A drag keeps this loop waiting, so it has ended.
+        for( Overlay* o : overlays )
+            o->applySavedPos();
 
         // An .ibt file to import laps from
         std::wstring ibt;
@@ -641,6 +632,11 @@ int main()
             else if( cmd.type == PanelCommand::Exit )
             {
                 exitApp();
+            }
+            else if( cmd.type == PanelCommand::LoadSettings )  // a damaged file changes nothing
+            {
+                if( g_cfg.load() )
+                    handleConfigChange( overlays, status, uiEdit );
             }
             else if( cmd.type == PanelCommand::MoveResize )
             {

@@ -25,9 +25,7 @@ SOFTWARE.
 #pragma once
 
 #include <windows.h>
-#include <atomic>
 #include <map>
-#include <thread>
 #include <vector>
 #include "picojson.h"
 #include "util.h"
@@ -38,9 +36,6 @@ class Config
 
         bool                        load();
         bool                        save();
-
-        void                        watchForChanges();
-        bool                        hasChanged();
 
         bool                        getBool( const std::string& component, const std::string& key, bool defaultVal );
         int                         getInt( const std::string& component, const std::string& key, int defaultVal );
@@ -68,10 +63,7 @@ class Config
         picojson::value&            getOrInsertValue( const std::string& component, const std::string& key, bool* existed=nullptr );
 
         picojson::object    m_pj;
-        std::atomic<bool>   m_hasChanged = false;
-        std::thread         m_configWatchThread;
         std::string         m_filename = "config.json";
-        std::string         m_fileText;  // as last loaded or saved
 };
 
 extern Config        g_cfg;
