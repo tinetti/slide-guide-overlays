@@ -40,6 +40,10 @@ HANDLE openPackage( const std::wstring& path, const UpdateInfo& info, std::strin
 // Where packages are downloaded to. Not the settings folder: every write there reloads the config. Empty if unknown.
 std::wstring updateFolder();
 
+// Handles the command line of the updater, which startPackage() starts: waits until the app has ended, installs the
+// package and starts the app again. False if it is another command line. Call before anything else.
+bool updateCommandLine( int& exitCode );
+
 // Checks once and downloads on request, each on a thread of its own, and holds what the Slide Guide window shows about it
 class Updater
 {
@@ -51,8 +55,8 @@ public:
 
     // Starts the download. False if there is nothing to install, or it is already busy.
     bool install();
-    // Every frame after tick(). Once the checked package is ready: starts it, unless iRacing runs. True if the app
-    // should exit now, so that its files can be replaced.
+    // Every frame after tick(). Once the checked package is ready: starts the updater, unless iRacing runs. True if the
+    // app should exit now, so that its files can be replaced.
     bool startPackage( bool simRunning );
 
     const PanelUpdate& state() const { return m_state; }

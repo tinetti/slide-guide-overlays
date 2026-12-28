@@ -398,7 +398,7 @@ static UpdateSource chooseUpdateSource()
 int main()
 {
     int exitCode;
-    if( vrLayerCommandLine( exitCode ) )
+    if( vrLayerCommandLine( exitCode ) || updateCommandLine( exitCode ) )
         return exitCode;
     if( !claimSingleInstance() )
         return 0;
@@ -603,7 +603,7 @@ int main()
         if( !updateKnown && updater.state().status == "available" )
             panel_setTrayUpdate( "Update to " + updater.state().version + "..." );
         if( updater.startPackage( simRunning ) )
-            exitApp();  // setup replaces the exe and starts it again
+            exitApp();  // the updater replaces the exe and starts it again
 
         // Commands from the management window
         std::string json;

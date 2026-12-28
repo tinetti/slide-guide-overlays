@@ -3065,9 +3065,10 @@ static void test_open_package()
 
 static void test_update_state()
 {
-    // A start deletes an earlier package, also when it doesn't check
-    const std::wstring dir = scratchFolder(), package = dir + L"\\SlideGuideOverlaysSetup.exe";
+    // A start deletes what an earlier update left, also when it doesn't check
+    const std::wstring dir = scratchFolder(), package = dir + L"\\SlideGuideOverlays.msi";
     writeBytes( package, "old" );
+    writeBytes( dir + L"\\slide-guide-updater.exe", "old" );
     CHECK( exists( package ) );
     Updater off( dir );
     off.start( UpdateSource() );
