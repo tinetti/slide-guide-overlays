@@ -314,6 +314,8 @@ protected:
         // Scroll speed in pixels per frame: one sample is added per frame, spaced this far apart
         m_scrollSpeed = std::min(MAX_SCROLL_SPEED, std::max(MIN_SCROLL_SPEED, g_cfg.getFloat(m_name, "scroll_speed", DEFAULT_SCROLL_SPEED)));
 
+        m_onlyChangingPedals = g_cfg.getBool(m_name, "only_changing_pedals", true);
+
         // Enough samples to span the window width at the current spacing
         const int n = std::max(2, (int)ceilf(float(m_width - 1) / m_scrollSpeed) + 1);
 
@@ -569,8 +571,14 @@ protected:
         };
         for (int k = 0; k < lines; ++k)
         {
+            // Only when drawing, so the setting also applies to what is already on screen
+            std::vector<float> shown = t.values[k];
+            if (m_onlyChangingPedals && (graph == "throttle" || graph == "brake"))
+                for (float& v : shown)
+                    if (!pedalIsChanging(1.0f - v))
+                        v = NAN;
             m_brush->SetColor(colors[k]);
-            m_renderTarget->DrawGeometry(createValuePath(t.values[k], h, thickness, false).Get(), m_brush.Get(), thickness);
+            m_renderTarget->DrawGeometry(createValuePath(shown, h, thickness, false).Get(), m_brush.Get(), thickness);
         }
 
         drawRowHeader(m_textFormat.Get(), label, live ? 0.9f : 0.4f, network);
@@ -813,6 +821,7 @@ protected:
     int m_pressedPanel = 0; // Panel::id whose button the mouse was pressed on, 0 = none
     Microsoft::WRL::ComPtr<IDWriteTextFormat> m_textFormat;
     float m_scrollSpeed = DEFAULT_SCROLL_SPEED; // Pixels per frame
+    bool m_onlyChangingPedals = true; // Throttle and brake graphs have a gap where the pedal is released or fully pressed
 
     // The areas of gapAreas(), in the same place as the lines of createValuePath() with `count` values
     Microsoft::WRL::ComPtr<ID2D1PathGeometry1> createGapPath(const std::vector<std::vector<GapPoint>>& areas, size_t count, float h, float thickness)

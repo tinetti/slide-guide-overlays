@@ -118,6 +118,12 @@ inline int graphValues( const std::string& graph, const RowData& d, float out[3]
     return 1;
 }
 
+// Whether a throttle or brake value (0 to 1) is one to show while only a changing pedal is shown: not released or fully pressed
+inline bool pedalIsChanging( float v )
+{
+    return v >= 0.02f && v <= 0.98f;
+}
+
 // ---- The curves of the slip graph ----
 
 // Each value averaged over 0.1 s (6 samples at 60 Hz), as much before it as after it, so nothing moves in time.

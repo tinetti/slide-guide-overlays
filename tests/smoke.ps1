@@ -1360,6 +1360,9 @@ function Test-Settings {
     Assert (-not (Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command' -Quiet)) 'and sends nothing'
     Switch-Vr
     Wait-Until { (Get-Setting $Mine 'vr_enabled') -eq $false } 3 'VR off is saved'
+    Assert ((Invoke-Page "document.getElementById('changingPedals').checked") -eq $true) 'only changing pedals are shown to begin with'
+    Click-Control 'changingPedals'
+    Wait-Until { (Get-Setting $Mine 'only_changing_pedals') -eq $false } 3 'showing them all the time is saved'
     $name = "J$([char]0xF6)rg <b>"
     Set-Control 'name' "  $name "
     Wait-Until { (Get-Setting 'General' 'team_name') -ceq $name } 3 'the name is saved, trimmed'
@@ -1396,6 +1399,7 @@ function Test-Settings {
     Wait-Until { (Get-Value 'speed') -eq '0.55' } 3 'the speed is there after a restart'
     Assert ((Get-Value 'speedValue') -eq '0.55') 'also as a number'
     Assert ((Invoke-Page "document.getElementById('vr').checked") -eq $false) 'VR is still off'
+    Assert ((Invoke-Page "document.getElementById('changingPedals').checked") -eq $false) 'pedals are still shown all the time'
     Assert ((Get-Value 'name') -ceq $name) 'the name is still there'
 
     $was = $original | ConvertFrom-Json
@@ -1690,6 +1694,28 @@ function Test-Graphs {
             } 5 "only $follow$(if ($may) { " (and maybe $may)" }) follow $theirs"
         }
 
+        # A released or fully pressed pedal has no line, unless that is switched off. Inputs always has them.
+        Set-Layout (New-Stack 1 '600 280 200 120' 'throttle me', 'brake me', 'inputs me')
+        Wait-Rects $p '600 280 200 360' 'the pedal rows'
+        $hwnd = Get-Overlay $p '600 280 200 360'
+        # Which rows look different with the setting on and off
+        function Get-ChangedRows {
+            Start-Sleep -Milliseconds 1500  # the values before have scrolled out
+            $on = [Win]::Capture($hwnd)
+            Click-Control 'changingPedals'
+            Wait-Until { (Get-Setting $script:Mine 'only_changing_pedals') -eq $false } 3 'pedals are shown all the time'
+            Start-Sleep -Milliseconds 300
+            $off = [Win]::Capture($hwnd)
+            Click-Control 'changingPedals'
+            Wait-Until { (Get-Setting $script:Mine 'only_changing_pedals') -eq $true } 3 'and only while they change'
+            return "$(0..2 | Where-Object { [Win]::CountDifferent([Win]::Row($on, 3, $_), [Win]::Row($off, 3, $_)) -gt 0 })"
+        }
+        foreach ($case in @(1, 0, '0 1'), @(0.99, 0.01, '0 1'), @(0.97, 0.03, ''), @(0.5, 1, '1')) {
+            $sim.Set('Throttle', $case[0]); $sim.Set('Brake', $case[1])
+            $rows = Get-ChangedRows
+            Assert ($rows -ceq $case[2]) "throttle $($case[0]) and brake $($case[1]): the setting hides rows '$($case[2])' ('$rows')"
+        }
+
         Set-Layout (New-Stack 1 '600 280 200 120' 'speed me')
         Wait-Rects $p '600 280 200 120' 'the speed row'
         Start-Sleep -Milliseconds 500
@@ -1737,7 +1763,7 @@ function Test-LineUp {
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":1,"background_col":[0,0,0,1]},
+ "$Mine":{"enabled":true,"scroll_speed":1,"background_col":[0,0,0,1],"only_changing_pedals":false},
  "Layout":$(Get-LayoutJson (New-Stack 1 $MyRect 'slip me'), (New-Stack 2 $OtherRow 'slip mate B', 'brake mate B'))}
 "@
         $relay.DriveLap('B', -0.5, 0)
@@ -2157,7 +2183,7 @@ function Test-Reference {
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"scroll_speed":1,"background_col":[0,0,0,1]},
+ "$Mine":{"enabled":true,"scroll_speed":1,"background_col":[0,0,0,1],"only_changing_pedals":false},
  "Layout":$(Get-LayoutJson (New-Stack 1 $MyRect 'slip me'), (New-Stack 2 $OtherRow 'slip reference', 'brake reference'))}
 "@
         $relay.DriveLap('B', 0, 0.3)

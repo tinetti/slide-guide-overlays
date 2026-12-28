@@ -15,9 +15,9 @@ static constexpr float PANEL_MAX_SCROLL_SPEED = 8.0f;
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ScrollSpeed, TeamName, TeamKey, LineUp, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, InstallUpdate, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, ScrollSpeed, TeamName, TeamKey, LineUp, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, SetPanel, MovePanel, PlacePanel, RemovePanel, InstallUpdate, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
-    bool        on = false; // Toggle, MoveResize, Monitors, Vr, LineUp. VrLayer: install, else remove. MovePanel: up, else down
+    bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals, LineUp. VrLayer: install, else remove. MovePanel: up, else down
     float       speed = 0;  // ScrollSpeed: within the limits above
     std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. TeamKey: 64 hex characters, never print it
     std::string from;       // UseLap: "best", "mine" or "teammate"
@@ -73,6 +73,7 @@ struct PanelState
     bool        vr = false;
     bool        vrLayerInstalled = false;
     std::string vrLayerStatus;      // VrLayerSetup::status()
+    bool        changingPedals = true;  // throttle and brake graphs only between 2 and 98%
     float       scrollSpeed = 0;    // finite
     std::string teamName;           // as set by the user, UTF-8
     Layout      layout;
@@ -90,6 +91,7 @@ struct PanelState
 //   {"cmd":"moveResize","on":true}
 //   {"cmd":"monitors","on":true}
 //   {"cmd":"vr","on":true}
+//   {"cmd":"changingPedals","on":true}
 //   {"cmd":"scrollSpeed","value":0.35}
 //   {"cmd":"teamName","value":"Jane"}
 //   {"cmd":"teamKey","value":"<64 hex characters>"}      spaces and line breaks around it are ignored

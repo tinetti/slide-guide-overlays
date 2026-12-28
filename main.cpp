@@ -373,6 +373,7 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.vr = g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );
     s.vrLayerInstalled = vrLayer.installed();
     s.vrLayerStatus = vrLayer.status();
+    s.changingPedals = g_cfg.getBool( "OverlaySlipAngleFrontRear", "only_changing_pedals", true );
     // Limited like the overlay does, in case the file was edited by hand
     s.scrollSpeed = std::min( PANEL_MAX_SCROLL_SPEED, std::max( PANEL_MIN_SCROLL_SPEED,
         g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED ) ) );
@@ -712,6 +713,10 @@ int main()
                 case PanelCommand::Vr:
                     g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );
                     g_cfg.setBool( "OverlaySlipAngleFrontRear", "vr_enabled", cmd.on );
+                    break;
+                case PanelCommand::ChangingPedals:
+                    g_cfg.getBool( "OverlaySlipAngleFrontRear", "only_changing_pedals", true );
+                    g_cfg.setBool( "OverlaySlipAngleFrontRear", "only_changing_pedals", cmd.on );
                     break;
                 case PanelCommand::ScrollSpeed:
                     g_cfg.getFloat( "OverlaySlipAngleFrontRear", "scroll_speed", OverlaySlipAngleFrontRear::DEFAULT_SCROLL_SPEED );

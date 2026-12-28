@@ -62,7 +62,7 @@ Every change is saved right away.
 | --- | --- |
 | Slip angle | Front (orange) and rear (blue) slip angles, with that driver's car geometry |
 | Inputs | Throttle (green), brake (red, filled) and steering (white) in one graph |
-| Throttle, Brake | 0 to 100% |
+| Throttle, Brake | 0 to 100%. To begin with there is only a line from 2 to 98%, so not while the pedal is released or fully pressed |
 | Steering | 180 degrees each way; turning left goes up |
 | Speed | 0 to 200 mph, or 0 to 320 km/h if iRacing is set to metric |
 | G-forces | 3 G each way: sideways (orange) and forward (blue) |
@@ -103,6 +103,8 @@ To use it, simply run the executable. It doesn't matter whether you do this befo
 To place and resize your panels, click "Move & resize" in the Slide Guide window or press ctrl-shift-m. This will enter a mode in which you can move each stack around with the mouse and resize it by dragging its bottom-right corner. It also works without iRacing: panels that have nothing to show draw moving sample data. Click "Done moving" or press ctrl-shift-m again to go back to normal mode.
 
 All panels can be shown and hidden at runtime with "Hide panels" and "Show panels" in the Slide Guide window or with shift-ctrl-s, on your monitors and in VR at once. On the "Settings" tab, "Show on monitors" and "Show in VR headset" choose where they show. With only the second one on, they are in the headset and not on your desktop, except during "Move & resize". Change them in the Slide Guide window then, because the menu on the panels is out of reach. All hotkeys are configurable.
+
+"Show throttle and brake only from 2 to 98%", on the same tab, is on to begin with. Switch it off to see the line of the Throttle and Brake graphs all the time. The Inputs graph always shows everything.
 
 The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "Scroll speed" (for all graphs, like the scroll hotkeys; drag the slider or type a value from 0.1 to 8) and "Your name for teammates" (leave it empty to use your iRacing name).
 

@@ -110,6 +110,12 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         if( !getBool( o, "on", c.on ) )
             return false;
     }
+    else if( cmd == "changingPedals" )
+    {
+        c.type = PanelCommand::ChangingPedals;
+        if( !getBool( o, "on", c.on ) )
+            return false;
+    }
     else if( cmd == "vrLayer" )
     {
         c.type = PanelCommand::VrLayer;
@@ -410,6 +416,7 @@ std::string panelStateJson( const PanelState& s )
     o["monitors"] = picojson::value( s.monitors );
     o["vr"] = picojson::value( s.vr );
     o["vrLayer"] = picojson::value( vrLayer );
+    o["changingPedals"] = picojson::value( s.changingPedals );
     o["scrollSpeed"] = picojson::value( (double)s.scrollSpeed );
     o["teamName"] = picojson::value( s.teamName );
     o["stacks"] = picojson::value( stacks );
