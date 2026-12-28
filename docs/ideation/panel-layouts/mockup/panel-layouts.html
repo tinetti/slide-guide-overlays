@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Panel layouts</title>
+<style>
+:root{--ground:#2a303b;--recessed:#222731;--plot:#11141a;--text:#f4f6f8;--text2:#b9c2cf;--border:#7b8697;--line:#3b4351}
+*{box-sizing:border-box}
+body{margin:0;padding:24px;background:#0b0d11;color:var(--text);font:15px/1.4 "Segoe UI",system-ui,sans-serif;user-select:none;display:flex;gap:32px;align-items:flex-start;flex-wrap:wrap}
+p,h1,h2{margin:0}.secondary{color:var(--text2);font-size:14px}
+button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--border);border-radius:6px;padding:3px 12px}
+:focus-visible{outline:3px solid #3d8bff;outline-offset:2px}
+#win{flex:none;width:960px;height:1000px;display:flex;flex-direction:column;background:var(--ground)}
+header{background:var(--recessed);padding:16px 24px 0}
+header>div{display:flex;justify-content:space-between;align-items:center}
+h1{font-size:21px;font-weight:600}
+header .primary{background:#fff;color:var(--ground);font-weight:600;padding:7px 16px}
+.tabs{display:flex;gap:4px;margin-top:14px}.tabs span{padding:7px 20px 8px;color:var(--text2);border-radius:6px 6px 0 0}
+.tabs .on{background:var(--ground);color:var(--text);font-weight:600}
+#palette{flex:none;padding:12px 24px;border-bottom:1px solid var(--line)}
+#drivers{display:flex;gap:4px;margin-bottom:10px}
+#pick{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--text2);font-size:14px}#pick select{font:inherit;font-size:15px;padding:3px 8px;color:var(--text);background:var(--recessed);border:1px solid var(--border);border-radius:6px;color-scheme:dark}
+#drivers button{border-color:transparent;color:var(--text2)}
+#drivers [aria-pressed=true]{background:#fff;color:var(--ground);font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px 0 9px;background:var(--recessed);border:1px solid var(--border);border-radius:6px;font-size:15px;white-space:nowrap;cursor:grab;touch-action:none}
+#metrics .chip{padding:0 8px 0 7px}
+.chip:hover{border-color:#fff}
+.chip i{width:8px;height:14px;border-radius:2px}.chip i+i{margin-left:-4px}
+.chip .who{color:var(--text2)}
+.chip.back{border-style:dashed;color:var(--text2)}.chip.back i{opacity:.45}
+.chip .x{margin:0 -8px 0 -2px;padding:0 9px;height:30px;border:0;color:var(--text2);line-height:1}.chip .x:hover{color:#fff}
+#editor{flex:1;min-height:0;overflow:hidden auto;padding:0 24px 12px;color-scheme:dark;scrollbar-width:thin}
+.stack{margin-top:12px;background:var(--plot);border-radius:6px}
+.panel{position:relative;margin:0 8px;border:2px solid var(--border);border-radius:8px;overflow:hidden}.panel+.panel{margin-top:8px}
+.lane{display:flex;gap:6px;align-items:center;height:42px;padding:0 8px 0 10px}
+.lane .chip{flex:0 1 auto;min-width:0}.lane .chip>span{overflow:hidden;text-overflow:ellipsis}.lane .chip i,.lane .chip .x{flex:none}
+.slot{flex:1 0 34px;min-width:34px;height:32px;padding:0 12px;line-height:30px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text2);font-size:14px;border:1px dashed var(--line);border-radius:6px}
+.slot.full{display:none}.dragging .slot{display:block;border-color:var(--border);color:#fff}
+.icons{flex:none;display:flex}.icons button{width:32px;height:32px;padding:0;border:0;color:var(--text2)}.icons button:disabled{opacity:.35}
+.panel svg{display:block;width:100%;height:64px;pointer-events:none}
+.new{display:block;width:100%;height:36px;color:var(--text2);border:1px dashed transparent}
+.new:hover{color:#fff;border-color:var(--border)}
+#addStack{flex:none;width:auto;height:60px;margin:0 24px 12px;border-color:var(--border)}
+.zone{position:absolute;left:0;right:0;height:50%;border-radius:4px}.zone.top{top:0}.zone.bottom{bottom:0}
+.panel>.lane,.panel>svg{position:relative;z-index:1}.dragging .panel>*:not(.zone){pointer-events:none}
+.zone.hit:not(.no){background:#ffffff2e!important;box-shadow:inset 0 0 0 2px #fff}
+.zone.top.hit:not(.no)~.lane.f .slot,.zone.bottom.hit:not(.no)~.lane.b .slot{background:#fff;color:var(--ground);border-color:#fff}
+.zone.top.no~.lane.f .slot,.zone.bottom.no~.lane.b .slot{opacity:.6;border-style:solid}
+.dragging,.dragging *{cursor:grabbing!important}
+.dragging .new{border-color:var(--border);color:#fff}
+.no:not(.zone){opacity:.45;border-style:solid!important}
+.hit:not(.no){background:#fff!important;color:var(--ground)!important;border-color:#fff!important}
+.dragging.moving #palette.hit{box-shadow:inset 0 0 0 2px #fff;background:var(--ground)!important;color:var(--text)!important}
+#ghost{position:fixed;z-index:9;pointer-events:none;box-shadow:0 8px 20px #000a;border-color:#fff}
+.source{opacity:.35}
+footer{background:var(--recessed);padding:8px 24px;min-height:52px;display:flex;align-items:center}
+#side{width:600px;min-width:0}#side h2{font-size:16px;margin-bottom:4px}
+#screen{margin:14px 0 24px}.shown{position:relative;width:600px;height:128px;background:#11141a;border-bottom:1px solid var(--line)}
+.shown svg{width:100%;height:100%;display:block}
+.legend{position:absolute;left:5px;top:5px;padding:3px 8px;background:#11141ab0;font:bold 14px Consolas,Menlo,monospace}.legend .b{opacity:.55;font-weight:400}
+#side ul{padding-left:18px;color:var(--text2);font-size:14px}#side li{margin-bottom:6px}
+
+body{padding-top:76px}
+#choose{position:fixed;z-index:20;top:0;left:0;right:0;display:flex;gap:8px;align-items:center;padding:12px 24px;background:#0b0d11;border-bottom:1px solid var(--line)}
+#choose button[aria-pressed=true]{background:#fff;color:var(--ground);font-weight:600}
+#layouts{flex:none;padding:12px 24px;border-bottom:1px solid var(--line);background:var(--ground)}
+.lrow{display:flex;align-items:center;gap:8px;min-height:34px}.lrow+.lrow{margin-top:8px}.lrow .grow{flex:1;min-width:0}
+#layouts select,#layouts input{font:inherit;padding:4px 8px;color:var(--text);background:var(--recessed);border:1px solid var(--border);border-radius:6px;color-scheme:dark}
+#layouts select{width:260px;font-weight:600}
+#layouts button:disabled{opacity:.45}
+#layouts button:hover:enabled:not([aria-pressed=true]){background:var(--recessed)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#ff8000;margin-right:6px;vertical-align:1px}
+.unsaved{color:var(--text2);font-size:14px;white-space:nowrap}
+.names{display:flex;flex-wrap:wrap;gap:6px}
+.names button{max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.names [aria-pressed=true]{background:#fff;color:var(--ground);font-weight:600;border-color:#fff}
+.ask,.offer{background:var(--recessed);border-radius:6px;padding:6px 6px 6px 12px}
+.ask{box-shadow:inset 0 0 0 1px #ff8000}
+.top{align-items:flex-start}
+.solid{background:#fff!important;color:var(--ground);font-weight:600;border-color:#fff}
+.more{position:relative}#menu{position:absolute;z-index:12;right:0;top:36px;width:200px;padding:4px;background:var(--recessed);border:1px solid var(--border);border-radius:6px;box-shadow:0 8px 20px #000a}
+#menu button{display:block;width:100%;text-align:left;border:0;padding:5px 10px}#menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+</style></head><body>
+<div id="choose"><span class="secondary">Try:</span><button id="fake">A teammate sends a layout</button><button id="many">Add six more layouts</button><button id="again">Start over</button></div>
+<div id="win">
+ <header><div><span><h1>On track</h1><p class="secondary">Your overlay is showing</p></span><button class="primary" tabindex="-1">Move &amp; resize</button></div>
+ <div class="tabs"><span class="on">Panels</span><span>Settings</span></div></header>
+ <section id="layouts"></section>
+ <section id="palette" data-target="trash"><div id="drivers"></div><div class="chips" id="metrics"></div></section>
+ <div id="editor"><div id="stacks"></div></div><button class="new" id="addStack" data-target="stack">New panel somewhere else</button>
+ <footer><p class="secondary" id="msg" role="status">Drag a metric onto a panel</p></footer>
+</div>
+<div id="side"><h2>On your screen</h2><p class="secondary">The same panels at overlay size, with made-up curves</p><div id="screen"></div>
+<h2>Try this</h2><ul>
+<li>Remove or drag a metric: the layout is marked as unsaved. Then switch to another layout.</li>
+<li>Press Save or Reset.</li>
+<li>Use the three dots to rename, duplicate or delete a layout.</li>
+<li>With the buttons at the top, let a teammate send you a layout, or add six more layouts.</li></ul>
+</div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id),FRONT=3,BACK=2,PANELS=5,STACKS=4;
+const G={slip:["Slip Angle","#ff8000","#3d8bff"],inputs:["Inputs","#61e84f","#ed0821","#ffffff"],throttle:["Throttle","#61e84f"],brake:["Brake","#ed0821"],steering:["Steering","#ffffff"],speed:["Speed","#ffd84a"],g:["G-Forces","#c39bff","#ff7ac6"],delta:["Lap Delta","#35dcd5"],yaw:["Yaw Rate","#c49a6c"]};
+const D=["Me","Reference","T1","T2"],SLOT={T1:"Teammate 1",T2:"Teammate 2"},MATES=["Austin","Pauly"];
+let people={T1:"Austin",T2:""};
+const m=(graph,who)=>({graph,who});
+const short=w=>SLOT[w]?people[w]||SLOT[w]:w,tab=w=>SLOT[w]?SLOT[w]+(people[w]?` (${people[w]})`:""):w;
+let who="Me",nextId=10,drag=null;
+const start=()=>({stacks:[{id:1,panels:[{id:1,front:[m("slip","Me")],back:[m("slip","Reference")]},{id:2,front:[m("throttle","Me"),m("brake","Me")],back:[]}]},{id:2,panels:[{id:3,front:[m("speed","Me")],back:[]}]}]});
+let state=start();
+const copy=x=>JSON.parse(JSON.stringify(x));
+const one=(...stacks)=>({stacks:stacks.map((panels,i)=>({id:i+1,panels:panels.map(([front,back],k)=>({id:i*5+k+1,front,back:back||[]}))}))});
+const first=()=>[["Practice",start()],
+ ["Race",one([[[m("slip","Me")]],[[m("delta","Me")]]])],
+ ["Sim night",one([[[m("slip","Me")],[m("slip","T1")]],[[m("speed","Me")],[m("speed","T1")]]],[[[m("inputs","T1")]]])],
+ ["Enduro",one([[[m("slip","T1")]],[[m("inputs","T1")]],[[m("speed","T1")]]])]].map(([name,s])=>({name,saved:s}));
+let layouts=first(),cur=0,design="b",ask=null,offer=null,menu=false,renaming=false;
+const esc=s=>s.replace(/[&<>"]/g,c=>"&#"+c.charCodeAt(0)+";");
+const dirty=()=>JSON.stringify(state)!==JSON.stringify(layouts[cur].saved);
+const freeName=n=>{let r=n,k=2;while(layouts.some(l=>l.name===r))r=n+" ("+k+++")";return r};
+function open(i){cur=i;state=copy(layouts[i].saved);nextId=100}
+function leave(then){if(dirty())ask={kind:"leave",then};else then()}
+function bar(){
+  const l=layouts[cur],d=dirty();
+  const mark=d?'<span class="unsaved"><span class="dot"></span>Unsaved changes</span>':"";
+  const acts=`<button data-l="save" ${d?"":"disabled"}>Save</button><button data-l="undo" ${d?"":"disabled"}>Reset</button><span class="more"><button data-l="menu" aria-label="More" aria-expanded="${menu}">\u22ef</button>${menu?'<div id="menu"><button data-l="new">New</button><button data-l="dup">Duplicate</button><button data-l="ren">Rename</button><button data-l="del" '+(layouts.length>1?"":"disabled")+'>Delete</button><hr><button data-l="send">Share with teammates</button><button data-l="exp">Export to file</button><button data-l="imp">Import file</button></div>':""}</span>`;
+  const ren=`<input id="newName" maxlength="32" value="${esc(l.name)}" aria-label="Name"><button data-l="renOk" class="solid">Rename</button><button data-l="cancel">Cancel</button>`;
+  let o=design==="a"
+   ?`<div class="lrow">${renaming?ren:`<label for="pickL">Layout</label><select id="pickL">${layouts.map((x,i)=>`<option value="${i}" ${i===cur?"selected":""}>${esc(x.name)}</option>`).join("")}</select>`}${mark}<span class="grow"></span>${acts}</div>`
+   :`<div class="lrow top">${renaming?`<span class="grow lrow">${ren}</span>`:`<div class="names grow">${layouts.map((x,i)=>`<button data-go="${i}" aria-pressed="${i===cur}" title="${esc(x.name)}${i===cur&&d?": unsaved changes":""}">${i===cur&&d?'<span class="dot"></span>':""}${esc(x.name)}</button>`).join("")}</div>`}${acts}</div>`;
+  if(ask)o+=ask.kind==="leave"
+   ?`<div class="lrow ask"><span class="grow">Save the changes to "${esc(l.name)}"?</span><button data-l="askSave" class="solid">Save</button><button data-l="askDrop">Discard</button><button data-l="cancel">Cancel</button></div>`
+   :`<div class="lrow ask"><span class="grow">Delete "${esc(l.name)}"?</span><button data-l="delOk" class="solid">Delete</button><button data-l="cancel">Cancel</button></div>`;
+  if(offer)o+=`<div class="lrow offer"><span class="grow">Austin shared "${esc(offer.name)}"</span><button data-l="add" class="solid">Add</button><button data-l="dismiss">Dismiss</button></div>`;
+  $("layouts").innerHTML=o;
+  document.querySelectorAll("[data-design]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.design===design));
+  if(renaming){$("newName").focus();$("newName").select()}
+}
+function act(k){
+  const l=layouts[cur],wasMenu=menu;menu=false;
+  const put=(name,s)=>{layouts.push({name:freeName(name),saved:copy(s)});open(layouts.length-1)};
+  if(k==="menu")menu=!wasMenu;
+  else if(k==="save"){l.saved=copy(state);ask=null;say(`"${l.name}" saved`)}
+  else if(k==="undo"){open(cur);ask=null;say(`"${l.name}" is as it was last saved`)}
+  else if(k==="send")say(`"${l.name}" received by Austin`);
+  else if(k==="new")leave(()=>put("New layout",one([[[m("slip","Me")]]])));
+  else if(k==="dup")leave(()=>put(l.name,l.saved));
+  else if(k==="ren"){renaming=true;ask=null}
+  else if(k==="renOk"){const n=$("newName").value.trim();if(n&&n!==l.name){l.name="";l.name=freeName(n)}renaming=false}
+  else if(k==="del")ask={kind:"del"};
+  else if(k==="delOk"){layouts.splice(cur,1);ask=null;open(Math.max(0,cur-1))}
+  else if(k==="askSave"||k==="askDrop"){if(k==="askSave")l.saved=copy(state);const t=ask.then;ask=null;t()}
+  else if(k==="cancel"){ask=null;renaming=false}
+  else if(k==="exp")say("Opens a window to choose where the file goes");
+  else if(k==="imp")say("Opens a window to choose a file");
+  else if(k==="add"){const n=freeName(offer.name);layouts.push({name:n,saved:offer.saved});offer=null;say(`"${n}" added to your layouts`)}
+  else if(k==="dismiss")offer=null;
+  render();
+}
+const same=(a,b)=>a.graph===b.graph&&a.who===b.who;
+const PART=["throttle","brake","steering"];
+const clash=(a,b)=>a.graph===b.graph||a.graph==="inputs"&&PART.includes(b.graph)||b.graph==="inputs"&&PART.includes(a.graph);
+const name=x=>G[x.graph][0]+(x.who==="Me"?"":" ("+short(x.who)+")");
+const find=(s,id)=>s.stacks.flatMap(k=>k.panels).find(p=>p.id===id);
+
+// The result of dropping item {metric, from?} on a target: {state, note} or {no: why}
+function drop(old,item,t){
+  const s=structuredClone(old),x=item.metric;let note="";
+  const from=item.from&&find(s,item.from);
+  const take=p=>{for(const k of["front","back"])p[k]=p[k].filter(y=>!same(y,x))};
+  if(t.kind==="trash"){if(!from)return{no:""};take(from);note=name(x)+" removed"}
+  else if(t.kind==="panel"){
+    const p=find(s,t.id),had=[...p.front,...p.back].some(y=>same(y,x));
+    if(had&&p!==from&&from)return{no:"Already here"};
+    if(p[t.layer].some(y=>same(y,x)))return{no:"Already here"};
+    if(from)take(from);take(p);
+    let layer=t.layer;
+    if(layer==="front"&&p.front.some(y=>clash(x,y))){layer="back";note=name(x)+" went to the background, because "+name(p.front.find(y=>clash(x,y)))+" is already in the foreground"}
+    if(layer==="back"&&!p.front.length){
+      if(!p.back.length)return{no:"The foreground needs a metric"};
+      p.front.push(p.back.shift());note=name(p.front[0])+" moved to the foreground"}
+    if(p[layer].length>=(layer==="front"?FRONT:BACK))return{no:layer===t.layer?"Full":"Same metric is in the foreground"};
+    p[layer].push(x);
+  }else{
+    if(from)take(from);
+    const p={id:nextId,front:[x],back:[]};
+    if(t.kind==="stack"){if(s.stacks.length>=STACKS)return{no:"No more than 4 stacks"};s.stacks.push({id:nextId+1,panels:[p]})}
+    else{const k=s.stacks.find(k=>k.id===t.id);if(k.panels.length>=PANELS)return{no:"No more than 5 panels"};t.kind==="above"?k.panels.unshift(p):k.panels.push(p)}
+  }
+  if(from&&!from.front.length&&from.back.length){from.front.push(from.back.shift());note=note||name(from.front[0])+" moved to the foreground"}
+  for(const k of s.stacks)k.panels=k.panels.filter(p=>p.front.length);
+  s.stacks=s.stacks.filter(k=>k.panels.length);
+  if(!s.stacks.length)return{no:"The last metric stays"};
+  return{state:s,note};
+}
+const targetOf=el=>{const d=el.dataset;return{kind:d.target,id:+d.id,layer:d.layer}};
+
+// Curves
+const C=[[70,1],[150,-.8],[205,.7],[320,-1],[440,.9]];
+const bump=(x,a,b,c)=>Math.exp(-(((x-a)/(x<a?b:c))**2)),clamp=v=>Math.min(1,Math.max(0,v));
+const sum=f=>C.reduce((s,[a,t])=>s+f(a,t),0),wob=x=>.02*Math.sin(x/5)+.015*Math.sin(x/2.3);
+const V={turn:x=>.5+.38*sum((a,t)=>t*bump(x,a,20,24)),slipF:x=>Math.abs(.8*sum((a,t)=>t*bump(x,a-4,17,22))+wob(x)),slipR:x=>Math.abs(.66*sum((a,t)=>t*bump(x,a+7,18,20))+wob(x+40)),
+throttle:x=>clamp(1-1.5*sum((a,t)=>Math.abs(t)*bump(x,a-8,20,17))),brake:x=>clamp(sum((a,t)=>Math.abs(t)*bump(x,a-20,5,13))-.04),speed:x=>clamp(.92-.6*sum((a,t)=>Math.abs(t)*bump(x,a,17,34))),
+fwd:x=>.55-.42*sum((a,t)=>Math.abs(t)*bump(x,a-20,8,13))+wob(x),delta:x=>.42+.0005*x+.1*Math.sin(x/60),yaw:x=>.5+.38*sum((a,t)=>t*bump(x,a+7,18,20))+wob(x+40)};
+const L={slip:["slipF","slipR"],inputs:["throttle","brake","turn"],throttle:["throttle"],brake:["brake"],steering:["turn"],speed:["speed"],g:["turn","fwd"],delta:["delta"],yaw:["yaw"]};
+const OFF={Me:[0,1],Reference:[-7,.88],Austin:[6,1.06],Pauly:[-3,.94]};
+function curve(h,key,w){const[o,k]=OFF[SLOT[w]?people[w]:w]||[0,0];return x=>{const v=V[key](x+o),mid=["turn","fwd","delta","yaw"].includes(key)?.5:0;return h-2-(h-5)*clamp(mid+(v-mid)*k)}}
+const BACKCOL={"#ff8000":"#f09a45","#3d8bff":"#6398ee","#61e84f":"#85df78","#ed0821":"#e34a5b","#ffffff":"#eaecee"};
+function draw(p,h){
+  let out="";
+  const poly=f=>{let d="";for(let x=0;x<=512;x+=2)d+=(x?"L":"M")+x+" "+f(x).toFixed(1);return d};
+  const one=(x,back)=>{
+    const col=G[x.graph].slice(1).map(c=>back?BACKCOL[c]||c:c),f=L[x.graph].map(k=>curve(h,k,x.who));
+    if(x.graph==="slip"){
+      const d=["",""];let run=[],sign=0;
+      const flush=()=>{if(run.length>1)d[sign]+="M"+run.map(q=>q+" "+f[0](q).toFixed(1)).join("L")+"L"+run.slice().reverse().map(q=>q+" "+f[1](q).toFixed(1)).join("L")+"Z"};
+      for(let q=0;q<=512;q+=2){const n=f[0](q)<=f[1](q)?0:1;if(n!==sign){run.push(q);flush();run=[q];sign=n}else run.push(q)}flush();
+      d.forEach((a,i)=>out+=`<path d="${a}" fill="${col[i]}" opacity="${back?.25:.75}"/>`);
+      if(back)return;
+    }
+    x.graph==="inputs"||x.graph==="brake"?out+=`<path d="${poly(f[x.graph==="brake"?0:1])}V${h-2}H0Z" fill="${col[x.graph==="brake"?0:1]}" opacity="${back?.15:.3}"/>`:0;
+    f.map((g,i)=>[g,i]).reverse().forEach(([g,i])=>out+=`<path d="${poly(g)}" fill="none" stroke="${col[i]}" stroke-width="${back?1.5:2}" opacity="${back?.45:1}" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`);
+  };
+  p.back.forEach(x=>one(x,true));p.front.slice().reverse().forEach(x=>one(x,false));
+  return`<svg viewBox="0 0 512 ${h}" preserveAspectRatio="none" aria-hidden="true">${out}</svg>`;
+}
+
+const swatch=x=>G[x.graph].slice(1).map(c=>`<i style="background:${c}"></i>`).join("");
+const chip=(x,p,back)=>`<span class="chip${back?" back":""}" data-graph="${x.graph}" data-who="${x.who}" ${p?`data-from="${p}"`:""}>${swatch(x)}<span>${G[x.graph][0]}${p&&x.who!=="Me"?` <span class="who">(${short(x.who)})</span>`:""}</span>${p?`<button class="x" title="Remove" aria-label="Remove ${name(x)}">×</button>`:""}</span>`;
+const slot=(l,max)=>`<span class="slot${l.length>=max?" full":""}">${l.length?"Drag a metric here":max===BACK?"Drag a metric here to show it in the background":"Drag a metric here"}</span>`;
+function render(){
+  bar();
+  $("drivers").innerHTML=D.map(d=>`<button aria-pressed="${d===who}" data-driver="${d}">${tab(d)}</button>`).join("")+(SLOT[who]?`<label id="pick">${SLOT[who]} is <select id="person"><option value="">Nobody yet</option>${MATES.map(n=>`<option ${n===people[who]?"selected":""} ${D.some(d=>d!==who&&people[d]===n)?"disabled":""}>${n}</option>`).join("")}</select></label>`:"");
+  $("metrics").innerHTML=Object.keys(G).map(g=>chip(m(g,who))).join("");
+  $("stacks").innerHTML=state.stacks.map(k=>`<div class="stack"><button class="new" data-target="above" data-id="${k.id}">New panel above</button>${k.panels.map((p,i)=>`<div class="panel"><div class="zone top" data-target="panel" data-layer="front" data-id="${p.id}"></div><div class="zone bottom" data-target="panel" data-layer="back" data-id="${p.id}"></div><div class="lane f">${p.front.map(x=>chip(x,p.id)).join("")}${slot(p.front,FRONT)}<span class="icons"><button data-move="-1" data-p="${p.id}" ${i?"":"disabled"} aria-label="Move up">↑</button><button data-move="1" data-p="${p.id}" ${i<k.panels.length-1?"":"disabled"} aria-label="Move down">↓</button><button data-del="${p.id}" aria-label="Remove panel">×</button></span></div>${draw(p,64)}<div class="lane b">${p.back.map(x=>chip(x,p.id,true)).join("")}${slot(p.back,BACK)}</div></div>`).join("")}<button class="new" data-target="below" data-id="${k.id}">New panel below</button></div>`).join("");
+  $("screen").innerHTML=state.stacks.map(k=>`<div style="margin-bottom:14px">${k.panels.map(p=>`<div class="shown">${draw(p,128)}<div class="legend">${p.front.map(name).join(", ")}${p.back.length?` <span class="b">/ ${p.back.map(name).join(", ")}</span>`:""}</div></div>`).join("")}</div>`).join("");
+}
+const say=t=>$("msg").textContent=t;
+function apply(item,t){const r=drop(state,item,t);if(r.state){state=r.state;nextId+=2;say(r.note||"Drag a metric onto a panel")}else if(r.no)say(r.no);render()}
+
+document.addEventListener("pointerdown",e=>{
+  const c=e.target.closest(".chip");if(!c||e.button||e.target.closest(".x"))return;
+  e.preventDefault();drag={item:{metric:m(c.dataset.graph,c.dataset.who),from:+c.dataset.from||0},el:c,x:e.clientX,y:e.clientY,cx:e.clientX,cy:e.clientY};
+});
+function hit(){const el=document.elementFromPoint(drag.cx,drag.cy);return el&&el.closest("[data-target]")}
+function track(){
+  if(!drag||!drag.on)return;
+  const b=$("editor").getBoundingClientRect();
+  if(drag.cy>b.top-10&&drag.cy<b.top+28)$("editor").scrollTop-=6;else if(drag.cy>b.bottom-28)$("editor").scrollTop+=6;
+  drag.ghost.style.left=drag.cx+8+"px";drag.ghost.style.top=drag.cy+8+"px";
+  const h=hit();document.querySelectorAll(".hit").forEach(x=>x!==h&&x.classList.remove("hit"));if(h)h.classList.add("hit");
+  requestAnimationFrame(track);
+}
+document.addEventListener("pointermove",e=>{
+  if(!drag)return;drag.cx=e.clientX;drag.cy=e.clientY;
+  if(drag.on||Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5)return;
+  drag.on=true;const g=drag.ghost=drag.el.cloneNode(true);g.id="ghost";document.body.append(g);drag.el.classList.add("source");
+  document.body.classList.add("dragging");document.body.classList.toggle("moving",!!drag.item.from);
+  document.querySelectorAll("[data-target]").forEach(el=>{const r=drop(state,drag.item,targetOf(el));if(el.id!=="palette")el.classList.toggle("no",!r.state);if(el.classList.contains("zone"))el.parentNode.querySelector(el.dataset.layer==="front"?".f .slot":".b .slot").textContent=r.no||(el.dataset.layer==="front"?"Drop in the foreground":"Drop in the background")});
+  say(drag.item.from?"Drop it on the palette to remove it":"Drop it on a panel or on a New panel area");track();
+});
+function end(ok){if(!drag)return;const d=drag,h=ok&&d.on&&hit();drag=null;if(d.ghost)d.ghost.remove();document.body.classList.remove("dragging","moving");document.querySelectorAll(".hit,.no").forEach(x=>x.classList.remove("hit","no"));if(h)apply(d.item,targetOf(h));else{if(d.on)say("Drag a metric onto a panel");render()}}
+document.addEventListener("pointerup",()=>end(true));document.addEventListener("pointercancel",()=>end(false));addEventListener("blur",()=>end(false));
+addEventListener("keydown",e=>{if(e.key==="Escape")end(false)});
+document.addEventListener("click",e=>{
+  const b=e.target.closest("button");if(!b)return;const c=b.closest(".chip");
+  if(b.dataset.driver){who=b.dataset.driver;render()}
+  else if(b.classList.contains("x"))apply({metric:m(c.dataset.graph,c.dataset.who),from:+c.dataset.from},{kind:"trash"});
+  else if(b.classList.contains("new"))apply({metric:m("slip","Me")},targetOf(b));
+  else if(b.dataset.del){const s=structuredClone(state);for(const k of s.stacks)k.panels=k.panels.filter(p=>p.id!=b.dataset.del);s.stacks=s.stacks.filter(k=>k.panels.length);if(s.stacks.length)state=s;else say("The last panel stays");render()}
+  else if(b.dataset.move){const k=state.stacks.find(k=>k.panels.some(p=>p.id==b.dataset.p)),i=k.panels.findIndex(p=>p.id==b.dataset.p);k.panels.splice(i+ +b.dataset.move,0,k.panels.splice(i,1)[0]);render()}
+
+  else if(b.dataset.l)act(b.dataset.l);
+  else if(b.dataset.go){const i=+b.dataset.go;menu=false;renaming=false;if(i!==cur){ask=null;leave(()=>open(i))}render()}
+  else if(b.dataset.design){design=b.dataset.design;menu=false;render()}
+  else if(b.id==="fake"){offer={name:"Race",saved:one([[[m("inputs","Me")],[m("inputs","Reference")]],[[m("delta","Me")]]])};render()}
+  else if(b.id==="many"){["Qualifying","Rain","Rookie coaching","Spa 24h, night stint","Watching Pauly","VR only"].forEach(n=>layouts.push({name:freeName(n),saved:one([[[m("slip","Me")]]])}));render()}
+  else if(b.id==="again"){layouts=first();ask=offer=null;menu=renaming=false;open(0);people={T1:"Austin",T2:""};say("Drag a metric onto a panel");render()}
+});
+document.addEventListener("change",e=>{if(e.target.id==="pickL"){const i=+e.target.value;ask=null;menu=false;leave(()=>open(i));render();return}if(e.target.id==="person"){people[who]=e.target.value;render();$("person").focus()}});
+addEventListener("keydown",e=>{if(e.target.id==="newName"&&e.key==="Enter")act("renOk");else if(e.key==="Escape"&&(renaming||menu||ask)){menu=false;act("cancel")}});
+document.addEventListener("click",e=>{if(menu&&!e.target.closest(".more")){menu=false;render()}});
+render();
+</script></body></html>
