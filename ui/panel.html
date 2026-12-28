@@ -57,6 +57,9 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 .more { position: relative; }
 #layoutMenu { position: absolute; z-index: 5; right: 0; top: 36px; width: 180px; padding: 4px; background: var(--recessed); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 20px #000a; }
 #layoutMenu button { display: block; width: 100%; padding: 5px 10px; text-align: left; border: 0; }
+#layoutMenu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--line); }
+#layoutNote { overflow-wrap: anywhere; }
+#layoutNote:not(:empty) { margin-top: 8px; }
 #ask { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 6px 6px 12px; background: var(--recessed); border-radius: 6px; box-shadow: inset 0 0 0 1px var(--front); }
 #ask:focus { outline: none; }  /* its first button is one Tab away */
 #ask p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -247,6 +250,9 @@ input[type=text], input[type=password], input[type=number] {
                 <button type="button" id="duplicateLayout" role="menuitem" tabindex="-1">Duplicate</button>
                 <button type="button" id="renameLayout" role="menuitem" tabindex="-1">Rename</button>
                 <button type="button" id="deleteLayout" role="menuitem" tabindex="-1">Delete</button>
+                <hr>
+                <button type="button" id="exportLayout" role="menuitem" tabindex="-1">Export to file</button>
+                <button type="button" id="importLayout" role="menuitem" tabindex="-1">Import file</button>
             </div>
         </div>
     </div>
@@ -256,6 +262,7 @@ input[type=text], input[type=password], input[type=number] {
         <button type="button" id="askDiscard" class="small">Discard</button>
         <button type="button" id="askCancel" class="small">Cancel</button>
     </div>
+    <p class="secondary" id="layoutNote" role="status"></p>
 </section>
 <section id="palette" aria-label="Metrics" data-at="remove">
     <div id="drivers" role="group" aria-label="Whose metrics">
@@ -1031,6 +1038,7 @@ function renderLayouts(s) {
     $("saveLayout").disabled = $("resetLayout").disabled = !s.unsaved;
     $("newLayout").disabled = $("duplicateLayout").disabled = s.layouts.length >= MAX_LAYOUTS;
     $("deleteLayout").disabled = s.layouts.length < 2;
+    setText("layoutNote", s.layoutNote);
 
     if (renaming !== s.openLayout) renaming = 0;
     $("rename").hidden = !renaming;
@@ -1121,7 +1129,7 @@ $("saveLayout").addEventListener("click", () => send({ cmd: "saveLayout" }));
 $("resetLayout").addEventListener("click", () => send({ cmd: "resetLayout" }));
 $("layoutMore").addEventListener("click", () => { if (state) openMenu($("layoutMenu").hidden); });
 $("layoutMenu").addEventListener("click", e => {
-    if (e.target === $("layoutMenu")) return;
+    if (!e.target.closest("button")) return;
     openMenu(false);
     $("layoutMore").focus();
 }, true);  // before the item itself, which can move the focus on
@@ -1145,6 +1153,8 @@ $("renameLayout").addEventListener("click", () => {
     $("layoutName").select();
 });
 $("deleteLayout").addEventListener("click", () => askFirst({ layout: state.openLayout }));
+$("exportLayout").addEventListener("click", () => send({ cmd: "exportLayout" }));
+$("importLayout").addEventListener("click", () => send({ cmd: "importLayout" }));
 $("layoutName").addEventListener("keydown", e => {
     if (e.key !== "Enter" || e.isComposing) return;
     e.preventDefault();  // or it also presses the button that gets the focus
@@ -1379,7 +1389,7 @@ if (app) {
         mates: ["J\u00f6rg M\u00fcller von <b>Hohenstein</b>", ""],
         people: ["Austin", "J\u00f6rg M\u00fcller von <b>Hohenstein</b>"].map(name => ({ name, label: name })).concat({ name: "John", label: "John (relay)" }),
         canAddStack: true,
-        layouts: [{ id: 1, name: "Practice" }, { id: 2, name: "Race" }, { id: 3, name: "Sim night <b>" }, { id: 4, name: "Enduro" }], openLayout: 1, unsaved: true,
+        layouts: [{ id: 1, name: "Practice" }, { id: 2, name: "Race" }, { id: 3, name: "Sim night <b>" }, { id: 4, name: "Enduro" }], openLayout: 1, unsaved: true, layoutNote: "\"Sim night <b>\" added",
         heardFromMate: true,
         reference: "My best lap 1:47.2",
         import: { id: 1, status: "done", percent: 100, file: "sample.csv", error: "", driver: "Jörg Müller", track: "Road America (Full Course)",

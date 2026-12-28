@@ -11,7 +11,7 @@
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals. VrLayer: install, else remove. MovePanel: up, else down
     float       seconds = 0;    // Duration: MIN_DURATION to MAX_DURATION
@@ -81,6 +81,7 @@ struct PanelState
     Layout      layout;
     Layouts     layouts;
     bool        unsaved = false;    // hasUnsaved()
+    std::string layoutNote;         // what happened to a layout file, UTF-8, or empty
     std::vector<PersonEntry> people;
     bool        heardFromMate = false;
     std::string reference;          // label of the reference lap, UTF-8; empty without one
@@ -115,6 +116,8 @@ struct PanelState
 //   {"cmd":"resetLayout"}
 //   {"cmd":"renameLayout","layout":2,"name":"Race wet"}      name: 1 to 32 characters; one that is in use gets a number
 //   {"cmd":"deleteLayout","layout":2}
+//   {"cmd":"exportLayout"}              the panels in use, to a file
+//   {"cmd":"importLayout"}              choose a layout file
 //   {"cmd":"useLap","from":"best"}      or "mine": the user's last lap
 //   {"cmd":"useLap","from":"teammate","name":"Pauly"}     their last lap; name: 1 to 128 bytes
 //   {"cmd":"importLap"}                 choose an .ibt file

@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'layouts', 'import', 'update', 'updateinstall')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'layouts', 'layoutfile', 'import', 'update', 'updateinstall')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -211,16 +211,27 @@ public static class Win
     [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, string l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, StringBuilder l);
-    // Types a path into a file picker. False while it isn't ready.
-    public static bool TypeFile(IntPtr picker, string path)
+    // The box for the file name in a file dialog: 1148 to open, 1001 to save
+    static IntPtr FileBox(IntPtr picker)
     {
         IntPtr edit = IntPtr.Zero;
-        EnumChildWindows(picker, (h, l) => { if (ClassOf(h) == "Edit" && GetDlgCtrlID(h) == 1148) edit = h; return true; }, IntPtr.Zero);
+        EnumChildWindows(picker, (h, l) => { if (ClassOf(h) == "Edit" && (GetDlgCtrlID(h) == 1148 || GetDlgCtrlID(h) == 1001)) edit = h; return true; }, IntPtr.Zero);
+        return edit;
+    }
+    public static string TypedFile(IntPtr picker)
+    {
+        IntPtr edit = FileBox(picker);
+        var typed = new StringBuilder(1024);
+        if (edit != IntPtr.Zero) SendMessage(edit, 0x000D, (IntPtr)typed.Capacity, typed);  // WM_GETTEXT: GetWindowText can't read another process's edit box
+        return typed.ToString();
+    }
+    // Types a path into a file dialog. False while it isn't ready.
+    public static bool TypeFile(IntPtr picker, string path)
+    {
+        IntPtr edit = FileBox(picker);
         if (edit == IntPtr.Zero) return false;
         SendMessage(edit, 0x000C, IntPtr.Zero, path);  // WM_SETTEXT
-        var typed = new StringBuilder(1024);
-        SendMessage(edit, 0x000D, (IntPtr)typed.Capacity, typed);  // WM_GETTEXT: GetWindowText can't read another process's edit box
-        return typed.ToString() == path;
+        return TypedFile(picker) == path;
     }
     public static bool HasTrayIcon(IntPtr h, uint id)
     {
@@ -2720,20 +2731,27 @@ function Test-Reference {
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
+# The open file dialogs, and the question whether to replace a file
+function Get-Pickers($p) { return @([Win]::Find($p.Id, '#32770') | Where-Object { [Win]::IsWindowVisible($_) }) }
+
+# Opens a file dialog with a button of the page
+function Open-Picker($p, [string]$button) {
+    Click-Control $button
+    Wait-Until { (Get-Pickers $p).Count -eq 1 } 10 "$button opens the file picker"
+    return (Get-Pickers $p)[0]
+}
+
+function Push-Button($dialog, [int]$id) { [void][Win]::PostMessage($dialog, 0x0111, [IntPtr]$id, [IntPtr]::Zero) }  # 1: Open or Save, 2: Cancel
+
+function Select-File($p, [string]$path, [string]$button) {
+    $picker = Open-Picker $p $button
+    Wait-Until { [Win]::TypeFile($picker, $path) } 10 'a file can be typed in'
+    Push-Button $picker 1
+    Wait-Until { (Get-Pickers $p).Count -eq 0 } 5 'the button closes the picker'
+}
+
 function Test-Import {
     function Click([string]$js) { [void](Invoke-Page "document.$js.click()") }
-    function Get-Pickers { return @([Win]::Find($p.Id, '#32770') | Where-Object { [Win]::IsWindowVisible($_) }) }
-    function Open-Picker([string]$button = 'importLap') {
-        Click "getElementById('$button')"
-        Wait-Until { (Get-Pickers).Count -eq 1 } 10 "$button opens the file picker"
-        return (Get-Pickers)[0]
-    }
-    function Select-File([string]$path, [string]$button = 'importLap') {
-        $picker = Open-Picker $button
-        Wait-Until { [Win]::TypeFile($picker, $path) } 10 'a file can be typed in'
-        [void][Win]::PostMessage($picker, 0x0111, [IntPtr]1, [IntPtr]::Zero)  # Open
-        Wait-Until { (Get-Pickers).Count -eq 0 } 5 'Open closes the picker'
-    }
     function Get-LapList { return Invoke-Page "[...document.querySelectorAll('#importLaps li')].map(l => l.textContent).join('|')" }
     $saved = Join-Path $Laps 'smoke_ring__smokecar_gt3.saved.lap'
     $ibt = Join-Path $RunDir 'smoke file.ibt'
@@ -2748,15 +2766,15 @@ function Test-Import {
     Assert ((Get-Text 'importLap') -ceq 'Import iRacing IBT') 'there is a button for .ibt files'
     Assert ((Get-Text 'importGarage61') -ceq 'Import Garage61 CSV') 'and one for Garage 61 files'
 
-    $picker = Open-Picker
+    $picker = Open-Picker $p 'importLap'
     Click "getElementById('importLap')"
     Start-Sleep -Milliseconds 500
-    Assert ((Get-Pickers).Count -eq 1) 'a second click opens no second picker'
-    [void][Win]::PostMessage($picker, 0x0111, [IntPtr]2, [IntPtr]::Zero)  # Cancel
-    Wait-Until { (Get-Pickers).Count -eq 0 } 5 'Cancel closes the picker'
+    Assert ((Get-Pickers $p).Count -eq 1) 'a second click opens no second picker'
+    Push-Button $picker 2
+    Wait-Until { (Get-Pickers $p).Count -eq 0 } 5 'Cancel closes the picker'
     Assert ((Invoke-Page "document.getElementById('import').hidden") -eq $true) 'and imports nothing'
 
-    Select-File $ibt
+    Select-File $p $ibt 'importLap'
     Wait-Until { (Get-LapList) -ceq 'Lap 120.000Use|Lap 219.000fastestUse' } 5 'the window lists the laps in the file'
     Assert ((Get-Text 'importFile') -ceq "smokecar gt3 $([char]0xb7) smoke ring $([char]0xb7) File Driver") 'with the car, track and driver'
     Assert (-not (Test-Path $saved)) 'no lap is saved yet'
@@ -2765,7 +2783,7 @@ function Test-Import {
     Assert (Test-Path $saved) "the lap is saved for the file's track and car, without iRacing"
     Assert ("$(Get-ChildItem $Laps | ForEach-Object { $_.Name })" -ceq (Split-Path $saved -Leaf)) 'and nothing else is'
 
-    Select-File $bad
+    Select-File $p $bad 'importLap'
     Wait-Text 'importStatus' "This isn't an iRacing telemetry file, or it is damaged" 5
     Assert ((Get-LapList) -eq '') 'a bad file has no laps'
     Click "getElementById('importClose')"
@@ -2783,7 +2801,7 @@ function Test-Import {
     $other = Join-Path $RunDir "Garage 61 - Other Driver - $car - Smoke Track (Short) - 00.20.017 - 01ABCDEFGHJKMNPQRSTVWXYZ01.csv"
     [Garage61]::Write($csv)
     [Garage61]::Write($other)
-    Select-File $csv 'importGarage61'
+    Select-File $p $csv 'importGarage61'
     Wait-Until { (Get-LapList) -ceq 'Lap 120.000fastestUse' } 5 'the window lists the lap in a Garage 61 file'
     Assert ((Get-Text 'importFile') -ceq $driver) 'with the driver'
     Assert ((Get-Text 'importNames') -ceq "File: Smoke Track (Full Course) $dot $car") 'and the track and car from its name'
@@ -2803,7 +2821,7 @@ function Test-Import {
         Assert (Test-Path $csvSaved) "the lap is saved for the session's track and car"
         Wait-Text 'reference' "Reference lap: $driver 20.0" 3
 
-        Select-File $other 'importGarage61'
+        Select-File $p $other 'importGarage61'
         Wait-Text 'importStatus' 'This lap looks like it is from another track.' 5
         Assert (Test-Use 'Use anyway' $true) 'a lap from another track can still be used'
         Click "querySelector('#importLaps button')"
@@ -2817,7 +2835,7 @@ function Test-Import {
     # The settings are still found where they were, and the app can end with the picker open
     Click "getElementById('mine')"
     Wait-Until { (Get-Enabled $Mine) -eq $false } 3 'settings are still saved in the same folder'
-    [void](Open-Picker)
+    [void](Open-Picker $p 'importLap')
     Exit-App $p
 
     $f = [IO.File]::ReadAllBytes($saved)
@@ -3176,6 +3194,120 @@ function Test-Layouts {
     finally { if ($sim) { $sim.Dispose() } }
 }
 
+# Layouts to and from files, with the real dialogs. Not in the layouts case, because a case is stopped after 120 s.
+function Test-LayoutFile {
+    $file = Join-Path $RunDir 'my layout.sglayout'
+    $sent = Join-Path $RunDir 'sent.sglayout'
+    function Get-Saved { return @(Get-Setting 'Layout' 'saved' | ForEach-Object { $_ }) }
+    function Write-Text([string]$path, [string]$text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding($false))) }
+    # Answers a dialog until it is gone. TDM_CLICK_BUTTON, for a task dialog, and WM_COMMAND, for a message box.
+    function Answer-Replace($picker, [int]$id) {
+        Wait-Until { (Get-Pickers $p).Count -eq 2 } 5 'it asks before it replaces a file'
+        $question = Get-Pickers $p | Where-Object { $_ -ne $picker } | Select-Object -First 1
+        [void][Win]::PostMessage($question, 0x0466, [IntPtr]$id, [IntPtr]::Zero)
+        Push-Button $question $id
+        Wait-Until { -not [Win]::IsWindowVisible($question) } 5 "button $id closes the question"
+    }
+    $stack = New-Stack 1 '100 100 240 120' 'slip me + speed mate1 / slip reference', 'brake me'
+    Write-Config "{`"$Mine`":{`"enabled`":true,`"vr_enabled`":false},`"Layout`":$(Get-LayoutJson @($stack) 'Bert')}"
+    $p = Start-App
+    Wait-Page
+    $script:flip = [bool]$ForceFail
+    Wait-Bar 'My layout*' 'there is one layout'
+    Assert ((Get-Text 'layoutNote') -ceq '') 'and nothing to say about files'
+    [void](Invoke-Page "send({ cmd: 'renameLayout', layout: 1, name: 'Race <b>v1.2' })")
+    Wait-Bar 'Race <b>v1.2*' 'its name can look like markup'
+    Click-Control 'remove-12'
+    Wait-Bar 'Race <b>v1.2*!' 'it has an unsaved change'
+
+    # Export
+    $picker = Open-Picker $p 'exportLayout'
+    Wait-Until { [Win]::TypedFile($picker) -clike 'Race bv1.2*' } 5 'the file name is that of the layout, without what Windows refuses'
+    Log "suggested: $([Win]::TypedFile($picker))"
+    Click-Control 'importLayout'
+    Start-Sleep -Milliseconds 500
+    Assert ((Get-Pickers $p).Count -eq 1) 'there is one dialog at a time'
+    Push-Button $picker 2
+    Wait-Until { (Get-Pickers $p).Count -eq 0 } 5 'Cancel closes it'
+    Start-Sleep -Milliseconds 500
+    Assert ((Get-Text 'layoutNote') -ceq '') 'and says nothing'
+    Select-File $p $file 'exportLayout'
+    Wait-Text 'layoutNote' 'Layout exported' 3
+    Assert ((Get-Bar) -ceq 'Race <b>v1.2*!') 'the change is still not saved'
+    $made = Get-Content -Raw -Encoding UTF8 $file | ConvertFrom-Json
+    Assert ($made.slide_guide_layout -eq 1 -and $made.name -ceq 'Race <b>v1.2' -and $made.screen.Count -eq 2) "the file has the name and the screen ($($made.screen))"
+    Assert (($made.stacks | ConvertTo-Json -Depth 8 -Compress) -ceq (Get-StackText 1)) 'and the panels in use, with the change'
+    Assert ((Get-Content -Raw -Encoding UTF8 $file) -notlike '*Bert*') 'but no teammate'
+    Assert (@(Get-ChildItem $RunDir -Filter '*.tmp').Count -eq 0) 'no temporary file is left'
+
+    # Replacing a file
+    Write-Text $file 'older'
+    $picker = Open-Picker $p 'exportLayout'
+    Wait-Until { [Win]::TypeFile($picker, $file) } 10 'the same file can be typed in'
+    Push-Button $picker 1
+    Answer-Replace $picker 7
+    Assert ((Get-Content -Raw $file) -ceq 'older') 'No keeps it'
+    Push-Button $picker 1
+    Answer-Replace $picker 6
+    Wait-Text 'layoutNote' 'Layout exported' 3
+    Assert ((Get-Content -Raw -Encoding UTF8 $file | ConvertFrom-Json).name -ceq 'Race <b>v1.2') 'Yes replaces it'
+
+    # Import
+    Select-File $p $file 'importLayout'
+    Wait-Text 'layoutNote' '"Race <b>v1.2 (2)" added' 3
+    Assert ((Get-Bar) -ceq 'Race <b>v1.2*!|Race <b>v1.2 (2)') 'it gets a free name and is not opened'
+    Assert ((Invoke-Page "document.querySelectorAll('#layouts b').length") -eq 0) 'its name is only text'
+    Assert (((Get-Saved)[1].stacks | ConvertTo-Json -Depth 8 -Compress) -ceq (Get-StackText 1)) 'it is saved with the same panels'
+    Assert ((Get-Mates) -ceq 'Bert|') 'the teammates stay'
+    $made.name = 'Wide'
+    $made.screen = @(($made.screen[0] + 200), ($made.screen[1] + 100))
+    Write-Text $sent ($made | ConvertTo-Json -Depth 8 -Compress)
+    Select-File $p $sent 'importLayout'
+    Wait-Text 'layoutNote' '"Wide" added' 3
+    $s = (Get-Saved)[2].stacks[0]
+    Assert ("$($s.x) $($s.y) $($s.w) $($s.h)" -ceq '0 50 240 120') "one from a larger screen is centered on this one ($($s.x) $($s.y) $($s.w) $($s.h))"
+    $bar = Get-Bar
+    foreach ($bad in @(
+        @('{"slide_guide_layout":1,"name":"Ra', 'This layout file is damaged'),
+        @('{"slide_guide_layout":2}', 'This layout was made by a newer version of Slide Guide'),
+        @((Get-Content -Raw -Encoding UTF8 $Config), "This isn't a Slide Guide layout"),
+        @((' ' * 70000), 'This file is too large to be a layout'))) {
+        Write-Text $sent $bad[0]
+        Select-File $p $sent 'importLayout'
+        Wait-Text 'layoutNote' $bad[1] 3
+    }
+    Assert ((Get-Bar) -ceq $bar) 'a file that is refused adds nothing'
+    Assert ((Invoke-Page "document.getElementById('import').hidden") -eq $true) 'and is no lap'
+    Click-Control 'saveLayout'
+    Wait-Text 'layoutNote' '' 3
+    Wait-Bar 'Race <b>v1.2*|Race <b>v1.2 (2)|Wide' 'the next change of a layout clears the message'
+    Click-Control 'layout-3'
+    Wait-Until { (Get-SavedRect 1) -ceq '0 50 240 120' } 3 'an imported layout can be opened'
+
+    # The settings are still found where they were
+    Click-Control 'mine'
+    Wait-Until { (Get-Enabled $Mine) -eq $false } 3 'settings are still saved in the same folder'
+
+    # As many as there can be
+    $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+    $c.Layout.saved = @(1..20 | ForEach-Object { @{ id = $_; name = "L$_"; stacks = $c.Layout.stacks } })
+    Write-Config ($c | ConvertTo-Json -Depth 32)
+    Load-Settings
+    Wait-Until { (Invoke-Page 'state.layouts.length') -eq 20 } 3 'there are 20 layouts'
+    Click-Control 'importLayout'
+    Wait-Text 'layoutNote' 'Delete a layout first' 3
+    Assert ((Get-Pickers $p).Count -eq 0) 'without asking for a file'
+
+    # The app can end while it asks
+    $picker = Open-Picker $p 'exportLayout'
+    Wait-Until { [Win]::TypeFile($picker, $file) } 10 'a file that exists'
+    $was = Get-Content -Raw -Encoding UTF8 $file
+    Push-Button $picker 1
+    Wait-Until { (Get-Pickers $p).Count -eq 2 } 5 'the question is open'
+    Exit-App $p
+    Assert ((Get-Content -Raw -Encoding UTF8 $file) -ceq $was) 'the file is as it was'
+}
+
 # The tray icon's menu, opened as Windows does on a right-click
 function Open-TrayMenu($p) {
     [void][Win]::PostMessage((Get-Panel $p), 0x8003, [IntPtr](300 * 65536 + 300), [IntPtr]0x7B)  # WM_PANEL_TRAY, at x and y, WM_CONTEXTMENU
@@ -3439,6 +3571,7 @@ try {
         'vrlayer' { Test-VrLayer }
         'vrstacks' { Test-VrStacks }
         'layouts' { Test-Layouts }
+        'layoutfile' { Test-LayoutFile }
         'import' { Test-Import }
         'update' { Test-Update }
         'updateinstall' { Test-UpdateInstall }

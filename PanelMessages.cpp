@@ -223,6 +223,10 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
     {
         c.type = cmd == "saveLayout" ? PanelCommand::SaveLayout : PanelCommand::ResetLayout;
     }
+    else if( cmd == "exportLayout" || cmd == "importLayout" )
+    {
+        c.type = cmd == "exportLayout" ? PanelCommand::ExportLayout : PanelCommand::ImportLayout;
+    }
     else if( cmd == "renameLayout" )
     {
         c.type = PanelCommand::RenameLayout;
@@ -471,6 +475,7 @@ std::string panelStateJson( const PanelState& s )
     o["layouts"] = picojson::value( layouts );
     o["openLayout"] = picojson::value( (double)s.layouts.open );
     o["unsaved"] = picojson::value( s.unsaved );
+    o["layoutNote"] = picojson::value( s.layoutNote );
     o["mates"] = matesToJson( s.layout );
     o["people"] = picojson::value( people );
     o["heardFromMate"] = picojson::value( s.heardFromMate );

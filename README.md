@@ -68,6 +68,7 @@ A layout is a set of panels with their places on screen and in VR, for example o
 - **Save and Reset:** an orange dot on the button means that you changed something since you last saved the layout: a metric, a panel, or where a stack is. "Save" keeps the changes, and "Reset" goes back to what you saved last. Changes you haven't saved are still there after a restart.
 - **Switching with unsaved changes:** the window asks whether to save them, discard them, or stay where you are.
 - **The "⋯" button** has "New" (a layout with one panel, your own slip angle), "Duplicate" (a copy of the open layout as it was saved), "Rename" and "Delete". You can have up to 20 layouts, and there is always one.
+- **Files:** "Export to file", also under "⋯", writes the panels as you see them now, with unsaved changes, to a `.sglayout` file that you can send to someone. "Import file" adds the layout in such a file to yours, without opening it. If it was made on a screen of another size, the panels keep their size and their distance to the middle of the screen. A file has no teammates or other settings in it.
 - Names have up to 32 characters. A name that is already in use gets a number, like "Race (2)".
 - The two teammates, scroll speed and everything on the "Settings" tab are the same for all layouts, and saved right away.
 

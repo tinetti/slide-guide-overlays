@@ -1021,6 +1021,7 @@ public:
   bool parse_object_start() {
     if (depths_ == 0)
       return false;
+    --depths_;
     *out_ = value(object_type, false);
     return true;
   }

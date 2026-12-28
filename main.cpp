@@ -43,6 +43,7 @@ SOFTWARE.
 #include "ControlPanel.h"
 #include "Garage61File.h"
 #include "LapImport.h"
+#include "LayoutFile.h"
 #include "Layouts.h"
 #include "PanelMessages.h"
 #include "Update.h"
@@ -137,6 +138,8 @@ static void stepDuration( bool faster )
     OverlaySlipAngleFrontRear::writeDuration( next );
     printf( "Graphs show %.1f s\n", OverlaySlipAngleFrontRear::readDuration() );
 }
+
+static_assert( PANEL_MAX_TEXT == MAX_LAYOUT_FILE, "The window must read enough of a layout file" );
 
 // The change that a window command asks for, in memory only. False, without a change, when it's impossible.
 static bool changeLayout( const PanelCommand& cmd )
@@ -277,6 +280,35 @@ static bool changeLayouts( const PanelCommand& cmd, bool& opened )
     setLayouts( l );
     if( opened )
         OverlaySlipAngleFrontRear::writeLayout( inUse );
+    return true;
+}
+
+static const char* const NO_ROOM_FOR_LAYOUT = "Delete a layout first";
+
+// Saves the panels in use, also with unsaved changes, under the open layout's name
+static void exportLayout()
+{
+    PortableLayout p;
+    p.name = findLayout( g_layouts, g_layouts.open )->name;
+    p.screenW = GetSystemMetrics( SM_CXSCREEN );
+    p.screenH = GetSystemMetrics( SM_CYSCREEN );
+    p.stacks = OverlaySlipAngleFrontRear::readLayout().stacks;
+    panel_saveFile( layoutFileName( p.name ), layoutFileText( p ) );
+}
+
+// Adds a layout from elsewhere without opening it, so that nothing is lost. In memory only. False if there is no room.
+// note: what happened, for the user.
+static bool addPortableLayout( PortableLayout p, std::string& note )
+{
+    Layouts l = g_layouts;
+    centerStacks( p.stacks, p.screenW, p.screenH, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
+    if( !addLayout( l, p.name, p.stacks ) )
+    {
+        note = NO_ROOM_FOR_LAYOUT;
+        return false;
+    }
+    setLayouts( l );
+    note = "\"" + l.all.back().name + "\" added";
     return true;
 }
 
@@ -450,7 +482,7 @@ static std::string lapSession( ConnectionStatus status )
 }
 
 static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const VrLayerSetup& vrLayer, const LapImport& lapImport,
-                                    const std::string& version, const Updater& updater )
+                                    const std::string& layoutNote, const std::string& version, const Updater& updater )
 {
     PanelState s;
     s.iracing = status == ConnectionStatus::DRIVING ? "driving" : status == ConnectionStatus::CONNECTED ? "connected" : "disconnected";
@@ -469,6 +501,7 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.layout = OverlaySlipAngleFrontRear::readLayout();
     s.layouts = g_layouts;
     s.unsaved = hasUnsaved( g_layouts, s.layout );
+    s.layoutNote = layoutNote;
     const std::vector<std::string> names = team_names();
     s.people = peopleEntries( names, s.layout, team_myName() );
     s.heardFromMate = heardFromMate( names, team_myName() );
@@ -576,6 +609,7 @@ int main()
     bool              quit     = false;
     unsigned          frameCnt = 0;
     std::string       panelState;
+    std::string       layoutNote;        // what happened to a layout file, until the next layout command
     ULONGLONG         nextPanelState = 0;
 
     const auto exitApp = [&]()
@@ -716,10 +750,24 @@ int main()
         for( Overlay* o : overlays )
             o->applySavedPos();
 
-        // A file to import laps from
-        std::wstring lapFile;
-        if( panel_pickedFile( lapFile ) )
-            lapImport.start( lapFile, readSlipGeom( "OverlaySlipAngleFrontRear" ) );
+        // A file to import laps or a layout from
+        PickedFile picked;
+        if( panel_pickedFile( picked ) )
+        {
+            PortableLayout p;
+            if( picked.what != PickFor::Layout )
+                lapImport.start( picked.path, readSlipGeom( "OverlaySlipAngleFrontRear" ) );
+            else if( !picked.error.empty() )
+                layoutNote = picked.error;
+            else if( parseLayoutFile( picked.text, p, layoutNote ) && addPortableLayout( p, layoutNote ) )
+            {
+                g_cfg.save();
+                vrNudged = false;   // saved too
+            }
+        }
+        std::string saveError;
+        if( panel_savedFile( saveError ) )
+            layoutNote = saveError.empty() ? "Layout exported" : saveError;
         lapImport.tick();
 
         const bool updateKnown = updater.state().status == "available";
@@ -750,10 +798,23 @@ int main()
             }
             else if( isLayoutsCommand( cmd ) )
             {
+                layoutNote.clear();
                 g_cfg.save();
                 vrNudged = false;   // saved too
                 if( opened )
                     openPanels();
+            }
+            else if( cmd.type == PanelCommand::ExportLayout )  // changes no setting
+            {
+                layoutNote.clear();
+                exportLayout();
+            }
+            else if( cmd.type == PanelCommand::ImportLayout )
+            {
+                const bool room = g_layouts.all.size() < MAX_LAYOUTS;
+                layoutNote = room ? "" : NO_ROOM_FOR_LAYOUT;
+                if( room )
+                    panel_pickFile( PickFor::Layout );
             }
             else if( cmd.type == PanelCommand::Exit )
             {
@@ -781,7 +842,7 @@ int main()
             }
             else if( cmd.type == PanelCommand::ImportLap || cmd.type == PanelCommand::ImportGarage61 )
             {
-                panel_pickFile( cmd.type == PanelCommand::ImportGarage61 );
+                panel_pickFile( cmd.type == PanelCommand::ImportGarage61 ? PickFor::Garage61 : PickFor::Ibt );
             }
             else if( cmd.type == PanelCommand::UseImported )  // changes files, not settings
             {
@@ -861,7 +922,7 @@ int main()
         if( GetTickCount64() >= nextPanelState )
         {
             nextPanelState = GetTickCount64() + 250;
-            const std::string s = buildPanelState( status, uiEdit, vrLayer, lapImport, updates.version, updater );
+            const std::string s = buildPanelState( status, uiEdit, vrLayer, lapImport, layoutNote, updates.version, updater );
             if( s != panelState )
             {
                 panelState = s;

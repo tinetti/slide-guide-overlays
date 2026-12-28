@@ -103,6 +103,9 @@ LAYOUTS
     discard them.
   - The "..." button has New, Duplicate, Rename and Delete. You can have up to 20
     layouts.
+  - It also has "Export to file", which writes the panels as you see them now to
+    a file (.sglayout) that you can send to someone, and "Import file", which
+    adds the layout in such a file to yours without opening it.
   - The two teammates and everything on the "Settings" tab are the same for all
     layouts.
 

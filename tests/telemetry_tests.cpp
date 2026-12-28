@@ -1,5 +1,5 @@
 // Assert-based tests for the team telemetry codec, the management window messages, the rows and their
-// layout, the stacks of panels, the saved layouts, reference laps, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
+// layout, the stacks of panels, the saved layouts and their files, reference laps, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -22,6 +22,7 @@
 #include "../LapImport.h"
 #include "../LapTrace.h"
 #include "../Layout.h"
+#include "../LayoutFile.h"
 #include "../Layouts.h"
 #include "../PanelMessages.h"
 #include "../ReferenceLap.h"
@@ -3452,6 +3453,181 @@ static void test_layouts_commands()
     CHECK( v.get( "openLayout" ).get<double>() == 2 && v.get( "unsaved" ).get<bool>() );
 }
 
+// ---- Layout files ----
+
+static PortableLayout portable( const Layout& l, const std::string& name = "Race" )
+{
+    PortableLayout p;
+    p.name = name;
+    p.screenW = 2560;
+    p.screenH = 1440;
+    p.stacks = l.stacks;
+    return p;
+}
+
+static std::string stacksText( const std::vector<Stack>& stacks )
+{
+    Layout l;
+    l.stacks = stacks;
+    return layoutText( l );
+}
+
+// Every stack, panel and metric there can be, with the longest name
+static PortableLayout largestLayout()
+{
+    std::string name;
+    for( size_t i = 0; i < MAX_LAYOUT_NAME; ++i )
+        name += "\xf0\x9f\x8f\x81";
+    PortableLayout p = portable( Layout(), name );
+    for( int i = 0; i < (int)MAX_STACKS; ++i )
+    {
+        Stack s = oneStack( MAX_PANELS, -2, 0.123f ).stacks[0];
+        s.id = MAX_LAYOUT_ID - i;
+        s.row = { -100000, 100000, 16384, 16384 };
+        for( Panel& panel : s.panels )
+        {
+            panel.id += 90000 + 10 * i;
+            panel.front = { { "throttle", "reference" }, { "steering", "reference" }, { "brake", "reference" } };
+            panel.back = { { "throttle", "me" }, { "steering", "mate1" } };
+        }
+        p.stacks.push_back( s );
+    }
+    return p;
+}
+
+static void test_layoutfile()
+{
+    Layout l = oneStack( 3, -1, 0.12f );
+    l.stacks[0].panels[1].back = { { "slip", "reference" } };
+    CHECK( setMate( l, 0, "Austin" ) );
+    for( const PortableLayout& p : { portable( l ), portable( l, "J\xc3\xb6rg \"<b>\\" ), largestLayout() } )
+    {
+        const std::string text = layoutFileText( p );
+        PortableLayout read;
+        std::string error;
+        CHECK( text.size() <= MAX_LAYOUT_FILE && text.find( "Austin" ) == std::string::npos );
+        CHECK( parseLayoutFile( text, read, error ) && error.empty() );
+        CHECK( read.name == p.name && read.screenW == 2560 && read.screenH == 1440 && read.stacks.size() == p.stacks.size() );
+        Layout same;
+        same.stacks = p.stacks;
+        CHECK( stacksText( read.stacks ) == layoutText( reread( same ) ) );
+        CHECK( parseLayoutFile( text + "\r\n", read, error ) );
+    }
+    const picojson::value v = parsed( layoutFileText( portable( l ) ) );
+    CHECK( v.get<picojson::object>().size() == 4 && v.get( "slide_guide_layout" ).get<double>() == 1 );
+}
+
+static void test_layoutfile_refused()
+{
+    const std::string stacks = ",\"stacks\":" + layoutText( oneStack( 1 ) ) + "}";
+    const std::string good = "{\"slide_guide_layout\":1,\"name\":\"Race\"" + stacks;
+    const std::string other = "This isn't a Slide Guide layout", damaged = "This layout file is damaged",
+        newer = "This layout was made by a newer version of Slide Guide", empty = "This layout has no panels that can be shown";
+    const auto why = []( const std::string& text )
+    {
+        PortableLayout p;
+        p.name = "unchanged";
+        std::string error;
+        if( parseLayoutFile( text, p, error ) )
+            return std::string();
+        CHECK( p.name == "unchanged" && p.stacks.empty() );
+        return error;
+    };
+    const auto numbered = [&]( const std::string& number ) { return why( "{\"slide_guide_layout\":" + number + ",\"name\":\"Race\"" + stacks ); };
+    const auto named = [&]( const std::string& name ) { return why( "{\"slide_guide_layout\":1" + name + stacks ); };
+    CHECK( why( good ).empty() );
+
+    const std::string config = "{\"General\":{\"team_key\":\"\"},\"Layout\":{\"mates\":[\"\",\"\"]" + stacks + "}";
+    for( const std::string& text : { std::string(), std::string( " \n" ), std::string( "not json" ), std::string( "\x00\xff\x01", 3 ), std::string( "[]" ), std::string( "1e999" ), std::string( "\"slide_guide\"" ), config } )
+        CHECK( why( text ) == other );
+    for( size_t cut = 25; cut < good.size(); cut += 7 )
+        CHECK( why( good.substr( 0, cut ) ) == damaged );
+    CHECK( why( good + "x" ) == damaged && why( good + good ) == damaged );
+
+    for( const char* number : { "2", "99" } )
+        CHECK( numbered( number ) == newer );
+    CHECK( why( "{\"slide_guide_layout\":2,\"panels\":true}" ) == newer );   // the rest can be anything
+    for( const char* number : { "0", "-1", "1.5", "\"1\"", "\"2\"", "null", "true", "[1]", "1e999" } )
+        CHECK( numbered( number ) == damaged );
+
+    for( const std::string& name : { std::string(), std::string( ",\"name\":\"\"" ), std::string( ",\"name\":\" \"" ), std::string( ",\"name\":5" ), std::string( ",\"name\":\"a\\u0007\"" ), ",\"name\":\"" + std::string( 33, 'x' ) + "\"" } )
+        CHECK( named( name ) == damaged );
+    CHECK( named( ",\"name\":\"" + std::string( 32, 'x' ) + "\"" ).empty() );
+
+    for( const char* none : { "", ",\"stacks\":[]", ",\"stacks\":5", ",\"stacks\":[{\"id\":1,\"panels\":[]}]", ",\"stacks\":[{\"id\":1,\"panels\":[{\"id\":1,\"front\":[{\"graph\":\"new\",\"who\":\"me\"}]}]}]" } )
+        CHECK( why( std::string( "{\"slide_guide_layout\":1,\"name\":\"Race\"" ) + none + "}" ) == empty );
+
+    CHECK( why( good + std::string( MAX_LAYOUT_FILE - good.size(), ' ' ) ).empty() );
+    CHECK( why( good + std::string( MAX_LAYOUT_FILE - good.size() + 1, ' ' ) ) == "This file is too large to be a layout" );
+
+    // No stack overflow
+    const auto nested = [&]( std::string text, const std::string& deeper )
+    {
+        while( text.size() + deeper.size() <= MAX_LAYOUT_FILE )
+            text += deeper;
+        return why( text );
+    };
+    for( const char* deeper : { "[", "{\"\":", "[{\"\":" } )
+    {
+        CHECK( nested( "", deeper ) == other );
+        CHECK( nested( "{\"slide_guide_layout\":1,\"x\":", deeper ) == damaged );
+    }
+
+    // Some editors add a byte order mark
+    CHECK( why( "\xEF\xBB\xBF" + good ).empty() );
+    CHECK( why( "\xEF\xBB\xBF" ) == other && why( "\xEF\xBB\xBF\xEF\xBB\xBF" + good ) == damaged && why( "\xEF\xBB" + good ) == damaged );
+}
+
+static void test_layoutfile_center()
+{
+    std::vector<Stack> stacks = { oneStack( 2 ).stacks[0], oneStack( 1 ).stacks[0] };
+    stacks[1].row = { -300, 41, 333, 77 };
+    stacks[1].vr.posX = 0.5f;
+    const std::string before = stacksText( stacks );
+    centerStacks( stacks, 2560, 1440, 1920, 1080 );
+    CHECK( stacks[0].row.x == 100 - 320 && stacks[0].row.y == 900 - 180 && stacks[1].row.x == -300 - 320 && stacks[1].row.y == 41 - 180 );
+    CHECK( stacks[0].row.w == 800 && stacks[0].row.h == 150 && stacks[1].row.w == 333 && stacks[1].vr.posX == 0.5f );
+    centerStacks( stacks, 1920, 1080, 2560, 1440 );
+    CHECK( stacksText( stacks ) == before );
+    centerStacks( stacks, 1921, 1081, 2560, 1440 );     // odd differences
+    centerStacks( stacks, 2560, 1440, 1921, 1081 );
+    CHECK( stacksText( stacks ) == before );
+
+    // Sizes that can't be
+    const int bad[][4] = { { 0, 0, 1920, 1080 }, { 2560, 0, 1920, 1080 }, { -2560, 1440, 1920, 1080 }, { 2560, 1440, 0, 0 }, { 2147483647, 1440, 1920, 1080 } };
+    for( const auto& b : bad )
+        centerStacks( stacks, b[0], b[1], b[2], b[3] );
+    CHECK( stacksText( stacks ) == before );
+    for( const char* screen : { "", ",\"screen\":[2560]", ",\"screen\":[2560,1440,1]", ",\"screen\":[0,-5]", ",\"screen\":[2560.5,1e300]", ",\"screen\":[\"2560\",null]", ",\"screen\":\"big\"" } )
+    {
+        PortableLayout p;
+        std::string error;
+        CHECK( parseLayoutFile( std::string( "{\"slide_guide_layout\":1,\"name\":\"Race\"" ) + screen + ",\"stacks\":" + before + "}", p, error ) && p.screenW == 0 && p.screenH == 0 );
+    }
+}
+
+static void test_layoutfile_name()
+{
+    const std::pair<const char*, const char*> names[] =
+    {
+        { "Race", "Race" }, { "Race v1.2", "Race v1.2" }, { "J\xc3\xb6rg", "J\xc3\xb6rg" }, { "Race (2)", "Race (2)" },
+        { "<b>a/b\\c:d\"e|f?g*", "babcdefg" }, { "Race...", "Race" }, { "? Race .", "Race" }, { "???", "Layout" }, { "..", "Layout" },
+        { "..\\..\\x", "....x" }, { "CON", "_CON" }, { "nul", "_nul" }, { "Aux.wet", "_Aux.wet" }, { "com1", "_com1" }, { "LPT9 .x", "_LPT9 .x" }, { "Console", "Console" }, { "COM10", "COM10" }
+    };
+    for( const auto& n : names )
+        CHECK( layoutFileName( n.first ) == std::string( n.second ) + ".sglayout" );
+}
+
+static void test_layoutfile_commands()
+{
+    PanelCommand c;
+    CHECK( parsePanelCommand( "{\"cmd\":\"exportLayout\"}", c ) && c.type == PanelCommand::ExportLayout );
+    CHECK( parsePanelCommand( "{\"cmd\":\"importLayout\"}", c ) && c.type == PanelCommand::ImportLayout );
+    PanelState s;
+    s.layoutNote = "\"<b>\" added";
+    CHECK( parsed( panelStateJson( s ) ).get( "layoutNote" ).get<std::string>() == s.layoutNote );
+}
+
 static void test_vr_slot_places()
 {
     // Slot 0 is the header that older builds know. The others never move.
@@ -4122,6 +4298,15 @@ int wmain( int argc, wchar_t** argv )
     test_layouts_commands();
     if( g_failures == beforeLayouts )
         printf( "suite layouts: ok\n" );  // here too
+
+    const int beforeLayoutFile = g_failures;
+    test_layoutfile();
+    test_layoutfile_refused();
+    test_layoutfile_center();
+    test_layoutfile_name();
+    test_layoutfile_commands();
+    if( g_failures == beforeLayoutFile )
+        printf( "suite layoutfile: ok\n" );  // here too
 
     const int beforeWindowSize = g_failures;
     test_window_size();

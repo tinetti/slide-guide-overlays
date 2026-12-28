@@ -27,6 +27,7 @@
     <ClCompile Include="ControlPanel.cpp" />
     <ClCompile Include="PanelMessages.cpp" />
     <ClCompile Include="Layout.cpp" />
+    <ClCompile Include="LayoutFile.cpp" />
     <ClCompile Include="Layouts.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -58,6 +59,7 @@
     <ClInclude Include="PanelMessages.h" />
     <ClInclude Include="LapTrace.h" />
     <ClInclude Include="Layout.h" />
+    <ClInclude Include="LayoutFile.h" />
     <ClInclude Include="Layouts.h" />
     <ClInclude Include="Garage61File.h" />
     <ClInclude Include="IbtFile.h" />
