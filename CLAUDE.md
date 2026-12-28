@@ -48,6 +48,7 @@ Anything else is verified by building and running the exe against a live iRacing
 - The package must run no scripts: Defender's machine-learning detection flagged the exe (`Sabsik.FL.A!ml`) and the script installer before this one (`Wacatac.C!ml`). Files and package are unsigned, so SmartScreen warns about them
 - It is the same for everyone and must never hold the team key, because anyone with it could extract the key and join the relay. Users enter the key in the window
 - Never change `UpgradeCode`. Windows Installer allows no four-part versions, so 2026.12.27.1 is 26.12.27001 there; the real version is in the exe and in the package's description
+- There is no message while iRacing runs, on purpose: Restart Manager is off because it would offer to close iRacing, and the older check can't read the modules of `iRacingSim64DX11`. iRacing keeps the old layer until its next start
 - `RemoveExistingProducts` runs inside the transaction, so a failed update puts the old version back
 
 **Version:** `/p:AppVersion=2026.12.27` (or `2026.12.27.1` for another one on that day; no leading zeros) builds a version into the exe: `appVersion()` (`Version.cpp`) and the `VERSIONINFO` in `app.rc`. Without it the build is `dev`. `build-msi.ps1` takes the version from the exe, and refuses a dev build unless `-AllowDev` is given, because such an app never updates.

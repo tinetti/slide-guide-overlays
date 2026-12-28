@@ -13,7 +13,8 @@
     <Icon Id="AppIcon" SourceFile="$(Root)\icon\app.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
     <Property Id="ARPCOMMENTS" Value="Version $(AppVersion)" />
-    <!-- Else Windows offers to close iRacing, which has the VR layer open. This way it only asks the user to. -->
+    <!-- Else Windows offers to close iRacing, which has the VR layer open. This way it installs without a word, and
+         iRacing keeps the old layer until its next start. -->
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
 
     <!-- The installer before this one, made of scripts. It used the same folder and shortcuts. -->

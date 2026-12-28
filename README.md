@@ -33,6 +33,8 @@ For this fork, download `SlideGuideOverlays.msi` from the [latest release](https
 
 If you have version 2026.12.27 or older, install this one by hand the same way: those can't update to it by themselves. Your settings, laps and team key are kept.
 
+You can run the installer while iRacing is running. iRacing then keeps the VR layer it has loaded and uses the new one the next time you start it.
+
 After that, the app looks for a newer release each time it starts. When there is one, the Slide Guide window has an Update button on the "Settings" tab, which then has an orange dot.
 
 You can also build it yourself (see "Building from source" below).

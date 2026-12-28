@@ -117,6 +117,8 @@ VR
   "VR support" in the window shows whether the layer is registered. Remove
   unregisters it and Install registers it again; both ask for administrator
   rights. Restart iRacing afterwards. New versions leave it as it is.
+  If you run the installer while iRacing is running, iRacing uses the new layer
+  the next time you start it.
   Troubleshooting log: %TEMP%\slide-guide-xr-layer.log
 
 FILES
