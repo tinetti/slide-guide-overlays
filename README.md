@@ -72,6 +72,7 @@ The Slide Guide window can be resized, and opens in the same size the next time.
 | Lap Delta | 2 seconds each way against that driver's **own** best lap; faster goes up |
 | Yaw Rate | 60 degrees per second each way |
 | Gear | A strip at the bottom of the panel, in blue: brighter for lower gears, with the gear's number where it fits. Neutral and reverse are gray, but the neutral of a normal shift isn't shown. The current gear is a large number in a box beside the panel |
+| Corner Delta | A strip at the top of the panel, only for you: a section for each corner with its number and how much longer it took you than the reference lap, in seconds. Green is faster, red slower and gray within 0.05 seconds; the color is full from 0.3 seconds. The corner you are in changes until the next one begins, so the straight after it counts too. Dark gray: no time, for example after an Active Reset into the corner |
 
 - **Gray lines:** every panel has the same three, at 10, 50 and 90% of the graph's height. The middle one is the brightest. Speed, for example, is 100 mph there, and steering is straight.
 - **Two or three gears in one panel:** the second and third go to the background, with a thinner strip and a smaller number below the first one's. Where the first gear in the background is another one than the gear in the foreground, the panel has a tint and the number has its color: white if the gear in the background is lower, pink if it is higher. Differences shorter than 0.3 seconds, from shifting a bit earlier or later, aren't marked.

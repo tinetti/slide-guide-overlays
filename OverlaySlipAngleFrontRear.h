@@ -28,6 +28,8 @@ SOFTWARE.
 #include "Clock.h"
 #include "Config.h"
 #include "iracing.h"
+#include "CornerDisplay.h"
+#include "Corners.h"
 #include "DriverStrip.h"
 #include "Gear.h"
 #include "Opacity.h"
@@ -268,7 +270,7 @@ protected:
         return menu;
     }
 
-    // Every graph for every driver
+    // Every graph for every driver who can have it
     static MenuEntry addMenu( const std::string& label, const Layout& layout, const std::string& at, int panelId )
     {
         MenuEntry menu = entry( label, "" );
@@ -276,7 +278,8 @@ protected:
         {
             MenuEntry driver = entry( driverLabel( layout, who ), "" );
             for( const Graph& g : GRAPHS )
-                driver.children.push_back( dropEntry( g.label, layout, { g.id, who }, 0, at, panelId ) );
+                if( validMetric( { g.id, who } ) )
+                    driver.children.push_back( dropEntry( g.label, layout, { g.id, who }, 0, at, panelId ) );
             menu.children.push_back( driver );
         }
         return menu;
@@ -396,7 +399,19 @@ protected:
         return showsDrivers() && ( std::any_of( p.front.begin(), p.front.end(), isReference ) || std::any_of( p.back.begin(), p.back.end(), isReference ) );
     }
 
-    // Of all gear strips of a panel and the one for the drivers
+    static bool isCornerDelta( const Metric& m ) { return m.graph == "cornerDelta"; }
+
+    // The metric whose strip is at the top of a panel, null without one. There is never a second one.
+    static const Metric* cornerDeltaOf( const Panel& p )
+    {
+        for( const std::vector<Metric>* metrics : { &p.front, &p.back } )
+            for( const Metric& m : *metrics )
+                if( isCornerDelta( m ) )
+                    return &m;
+        return nullptr;
+    }
+
+    // Of the strips at the bottom of a panel: all gears and the drivers
     static float stripsHeight( const Panel& p, float rowHeight )
     {
         return std::count_if( p.front.begin(), p.front.end(), isGear ) * gearStripHeight( rowHeight, false )
@@ -518,6 +533,7 @@ protected:
         std::vector<float> rearSlip;
         std::array<std::vector<float>, 3> values; // The lines of the other graphs, like y above; NAN = no value
         std::vector<int> gears;
+        std::vector<int> passes; // Of corners, by their numbers in CornerBoard: their differences are looked up when drawing
         std::vector<int> drivers; // Ids of driverColors(), only for the team optimum. What is drawn keeps its driver when the optimum changes.
         float lastFrontSlip = 0.0f;
         float lastRearSlip = 0.0f;
@@ -554,7 +570,7 @@ protected:
         std::vector<float> front(n), rear(n);
         std::array<std::vector<float>, 3> values;
         values.fill(std::vector<float>(n, NAN));
-        std::vector<int> gears(n, GEAR_UNKNOWN), drivers(n, NO_DRIVER);
+        std::vector<int> gears(n, GEAR_UNKNOWN), passes(n, NO_PASS), drivers(n, NO_DRIVER);
         const int oldN = (int)t.frontSlip.size();
         for (int i = 0; i < n; ++i)
         {
@@ -567,6 +583,7 @@ protected:
             if (have)
             {
                 gears[i] = t.gears[src];
+                passes[i] = t.passes[src];
                 drivers[i] = t.drivers[src];
             }
         }
@@ -574,6 +591,7 @@ protected:
         t.rearSlip.swap(rear);
         t.values.swap(values);
         t.gears.swap(gears);
+        t.passes.swap(passes);
         t.drivers.swap(drivers);
     }
 
@@ -652,6 +670,7 @@ protected:
         const RowRect in = insidePanel(rowWidth(), height);
         const float h = (float)in.h;
         const auto wholePanel = D2D1::Matrix3x2F::Translation((float)rowLeft(), (float)top);
+        const auto inside = D2D1::Matrix3x2F::Translation((float)(rowLeft() + in.x), (float)(top + in.y));
 
         m_renderTarget->SetTransform(wholePanel);
         // Solid, whatever its fourth number says (0.7 in older settings): only the opacity of the panels lets something through
@@ -661,15 +680,20 @@ protected:
 
         // Everything up to PopLayer() draws in coordinates of the area inside the border and can't leave it
         m_innerWidth = in.w;
-        m_renderTarget->SetTransform(D2D1::Matrix3x2F::Translation((float)(rowLeft() + in.x), (float)(top + in.y)));
+        m_renderTarget->SetTransform(inside);
         m_renderTarget->PushLayer(D2D1::LayerParameters(D2D1::RectF(0, 0, (float)in.w, h), insideShape(in)), nullptr);
 
-        // The strips are at the bottom, and everything else gets the height above them. In a very low row there is none left.
+        // The strip for the corners is at the top and the others are at the bottom. Everything else gets the height between
+        // them. In a very low row there is none left.
+        const Metric* cornerDelta = cornerDeltaOf(p);
+        const float cornerH = cornerDelta ? gearStripHeight(h, false) : 0.0f;
+        const auto belowCorners = inside * D2D1::Matrix3x2F::Translation(0, cornerH);
         const std::vector<GearStrip> strips = gearStrips(p, h);
         const std::vector<GearDifference> differences = gearDifferencesOf(strips);
-        const float graphH = std::max(h - stripsHeight(p, h), lineThickness() + 1.0f);
+        const float graphH = std::max(h - cornerH - stripsHeight(p, h), lineThickness() + 1.0f);
 
         // The first of each row ends up on top
+        m_renderTarget->SetTransform(belowCorners);
         drawGuides(graphH);
         if (!differences.empty())
             drawGearTint(differences, strips[0].gears->size(), graphH);
@@ -677,21 +701,26 @@ protected:
             drawMetric(p.back[i], m_traces[traceKey(p, p.back[i])], true, graphH);
         for (size_t i = p.front.size(); i-- > 0; )
             drawMetric(p.front[i], m_traces[traceKey(p, p.front[i])], false, graphH);
+        m_renderTarget->SetTransform(inside);
         for (size_t i = 0; i < strips.size(); ++i)
             drawGearStrip(strips[i], i == 0, h);
         const bool drivers = hasDrivers(p);
         const std::vector<int> driverIds = drivers ? driversOf(p) : std::vector<int>();
         if (drivers)
             drawDriverStrip(driverIds, strips.empty(), h);
+        if (cornerDelta)
+            drawCornerStrip(m_traces[traceKey(p, *cornerDelta)], cornerH);
+        m_renderTarget->SetTransform(belowCorners);
         const PanelView& view = m_views[p.id];
         if (m_showText)
-            drawTitle(view.front, view.back, h);
+            drawTitle(view.front, view.back, h - cornerH);
 
         // Not the old "show_current_values" key: existing config.json files have its former default (true) saved.
         const auto slip = std::find_if(p.front.begin(), p.front.end(), [](const Metric& m) { return m.graph == "slip"; });
         if (m_showText && slip != p.front.end() && g_cfg.getBool(m_name, "show_readout", false))
-            drawReadout(m_traces[traceKey(p, *slip)], h);
+            drawReadout(m_traces[traceKey(p, *slip)], h - cornerH);
 
+        m_renderTarget->SetTransform(inside);
         m_renderTarget->PopLayer();
 
         m_renderTarget->SetTransform(wholePanel);
@@ -718,6 +747,16 @@ protected:
             s.h = in.h;
         }
         return s.geometry.Get();
+    }
+
+    // Why there are no differences in corners
+    static const char* cornerNote()
+    {
+        const CornerBoard& board = corners_board();
+        return !laps_reference()       ? "no reference lap"
+             : board.corners().empty() ? "no corners found"
+             : !board.hasTimes()       ? "import the reference again"
+             : "";
     }
 
     // Adds this frame's sample to the trace. Without live data that is a resting car, or made-up driving while the
@@ -797,6 +836,9 @@ protected:
                 addNote(slot >= 0 ? "needs the new version" : "no gear in this lap");
         }
 
+        if (live && isCornerDelta(m))
+            addNote(cornerNote());
+
         const bool showSample = !live && m_uiEditEnabled;
         if (!live)
         {
@@ -809,6 +851,8 @@ protected:
             addSlip(t, data.slip, geom);
         else if (isGear(m))
             addGears(t.gears, data.gear, m_newSamples);
+        else if (isCornerDelta(m))
+            addGears(t.passes, showSample ? sampleCornerPass(clock_sec()) : live ? corners_board().pass() : NO_PASS, m_newSamples);
         else
         {
             float sample[3];
@@ -938,18 +982,18 @@ protected:
             drawStripEdge(s.top);
     }
 
-    // At the start of a section, if it fits there
-    void drawStripText(const std::string& utf8, float left, float right, float top, float height, const float4& color)
+    // At the start of a section, if it fits there. Returns whether it did.
+    bool drawStripText(const std::string& utf8, float left, float right, float top, float height, const float4& color)
     {
         if (height < 9 || right - left < 5)
-            return;
+            return false;
         DWRITE_TEXT_METRICS size;
         const auto text = stripLayout(utf8, height * 0.85f, right - left, size);
-        if (text && right - left > size.width + 4)
-        {
-            m_brush->SetColor(color);
-            m_renderTarget->DrawTextLayout(float2(left + 3, top + (height - size.height) / 2), text.Get(), m_brush.Get());
-        }
+        if (!text || right - left <= size.width + 4)
+            return false;
+        m_brush->SetColor(color);
+        m_renderTarget->DrawTextLayout(float2(left + 3, top + (height - size.height) / 2), text.Get(), m_brush.Get());
+        return true;
     }
 
     // Between a strip and the one above it
@@ -999,6 +1043,31 @@ protected:
         }
         if (!first)
             drawStripEdge(top);
+    }
+
+    // At the top of the row: each pass of a corner in the color of its difference, which is live for the last one
+    void drawCornerStrip(const Trace& t, float height)
+    {
+        const size_t count = t.passes.size();
+        const std::vector<DriverSection> sections = driverSections(t.passes);
+        for (size_t i = 0; i < sections.size(); ++i)
+        {
+            const int pass = sections[i].id;
+            const float delta = t.showingSample ? SAMPLE_CORNER_DELTAS[pass % 3] : corners_board().delta(pass);
+            const std::string corner = std::to_string((t.showingSample ? pass % 3 : corners_board().cornerOf(pass)) + 1);
+            const float left = gearX(sections[i].from, count), right = gearX(sections[i].to + 1, count);
+            const unsigned color = cornerColor(delta);
+            m_brush->SetColor(D2D1::ColorF(color));
+            m_renderTarget->FillRectangle(D2D1::RectF(left, 0, right, height), m_brush.Get());
+            if (i > 0 && sections[i - 1].to + 1 == sections[i].from)
+            {
+                m_brush->SetColor(D2D1::ColorF(0x14171c));
+                m_renderTarget->FillRectangle(D2D1::RectF(left, 0, left + 1, height), m_brush.Get());
+            }
+            const float4 textColor = D2D1::ColorF(cornerTextColor(color));
+            if (std::isnan(delta) || !drawStripText(corner + " " + cornerDeltaText(delta), left, right, 0, height, textColor))
+                drawStripText(corner, left, right, 0, height, textColor);
+        }
     }
 
     // White, from nothing at its start to where the strip begins. The caller sets the two points.
@@ -1095,6 +1164,8 @@ protected:
     {
         if (isGear(m))
             return;  // drawGearStrip()
+        if (isCornerDelta(m))
+            return;  // drawCornerStrip()
         if (m.graph == "slip")
         {
             drawSlip(t, back, h);

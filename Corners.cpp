@@ -320,8 +320,8 @@ void CornerBoard::startPass( int corner )
     m_pass = -1;
     if( corner < 0 )
         return;
-    m_pass = (int)m_deltas.size();
-    m_deltas.push_back( NAN );
+    m_pass = (int)m_passes.size();
+    m_passes.push_back( { corner, NAN } );
 }
 
 // The car has just left the corner, after this time
@@ -330,7 +330,7 @@ void CornerBoard::finishPass( double after )
     const int start = m_corners[m_current].start, end = endOf( m_current );
     const std::vector<Pass> passes = m_history.passes( start, end );
     if( m_hasTimes && !passes.empty() && passes[0].end > after - 0.001 )   // or it had no start; rounded
-        m_deltas[m_pass] = passes[0].time - refTime( start, end );
+        m_passes[m_pass].delta = passes[0].time - refTime( start, end );
 }
 
 void CornerBoard::updateDelta()
@@ -343,7 +343,7 @@ void CornerBoard::updateDelta()
         return;
     // Right at the start this isn't a whole lap
     const double place = (double)m_pct * LAP_BINS;
-    m_deltas[m_pass] = since - ( place == start ? 0 : refTime( start, place ) );
+    m_passes[m_pass].delta = since - ( place == start ? 0 : refTime( start, place ) );
 }
 
 void CornerBoard::calculate()

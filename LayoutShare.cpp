@@ -21,6 +21,7 @@ static const struct { char code; Metric metric; } CODES[] =
     { '4', { "brake", "mate2" } }, { '5', { "steering", "mate2" } }, { '6', { "speed", "mate2" } },
     { '7', { "g", "mate2" } }, { '8', { "delta", "mate2" } }, { '9', { "yaw", "mate2" } },
     { 'a', { "gear", "me" } }, { 'b', { "gear", "reference" } }, { 'c', { "gear", "mate1" } }, { 'd', { "gear", "mate2" } },
+    { 'e', { "cornerDelta", "me" } },
 };
 
 // The numbers of a stack, in this order and with the names that layoutFromJson() knows

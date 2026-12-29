@@ -107,7 +107,8 @@ public:
 
     // How much longer than the reference that pass took: live, then final. It stays as it was after a break or with another
     // reference. NAN = none, as without its start.
-    float   delta( int pass ) const { return pass >= 0 && pass < (int)m_deltas.size() ? m_deltas[pass] : NAN; }
+    float   delta( int pass ) const { return pass >= 0 && pass < (int)m_passes.size() ? m_passes[pass].delta : NAN; }
+    int     cornerOf( int pass ) const { return pass >= 0 && pass < (int)m_passes.size() ? m_passes[pass].corner : -1; }    // as it was then
 
 private:
 
@@ -135,7 +136,8 @@ private:
     float       m_pct = -1;                         // where the car is, -1 = not known
     double      m_time = NAN;
     int         m_current = -1, m_pass = -1;
-    std::vector<float> m_deltas;                    // by the number of the pass
+    struct Driven { int corner; float delta; };
+    std::vector<Driven> m_passes;                   // by the number of the pass
     double      m_settles = INFINITY;               // when the next pass can become clean
 };
 

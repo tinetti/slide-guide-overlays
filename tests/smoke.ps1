@@ -276,6 +276,18 @@ public static class Win
         foreach (string d in DriversAt(px, width, y)) if (d != "" && (list.Count == 0 || list[list.Count - 1] != d)) list.Add(d);
         return string.Join(" ", list);
     }
+    // The colors of a strip for corners along one line, from the oldest to the newest, without what is narrower than a letter
+    public static string Corners(int[] px, int width, int y)
+    {
+        var list = new List<string>();
+        for (int from = 0, to; from < width; from = to)
+        {
+            int color = px[y * width + from] & 0xFFFFFF;
+            for (to = from + 1; to < width && (px[y * width + to] & 0xFFFFFF) == color; to++) { }
+            if (to - from > 8) list.Add(color == 0x22e04a ? "green" : color == 0xff3030 ? "red" : color == 0x7d8591 ? "gray" : color == 0x3c424b ? "none" : color == 0 ? "" : color.ToString("x6"));
+        }
+        return string.Join(" ", list.Where(c => c != ""));
+    }
     // The columns of thin lines that are brighter than both sides
     public static string Lines(int[] px, int width, int y)
     {
@@ -3235,6 +3247,7 @@ function Test-Menu {
         $odd = "Zo$([char]0xEB) `"&\"
         $oddItem = "Zo$([char]0xEB) `"&&\"
         $graphs = 'Slip Angle|Inputs|Throttle|Brake|Steering|Speed|G-Forces|Lap Delta|Yaw Rate|Gear'
+        $myGraphs = "$graphs|Corner Delta"  # only for me
         $relay.Drive('Bert', 2)
         $relay.Drive($odd, 0)
         $sim = New-Object FakeSim
@@ -3281,9 +3294,9 @@ function Test-Menu {
         Select-Path $p (Open-Menu $p $three 1) 'Add to foreground', "Teammate 2 ($oddItem)", 'Brake'
         Assert (($script:items -join '|') -ceq $graphs.Replace('Slip Angle', 'Slip Angle-')) "a graph that is in the foreground can't be added there for another driver ($($script:items -join '|'))"
         Wait-Middle 'slip mate1 + brake mate2' 'a second metric in the foreground'
-        Assert-Middle ('Add to foreground', 'Me') $graphs.Replace('Slip Angle', 'Slip Angle-').Replace('Inputs', 'Inputs-').Replace('Brake', 'Brake-') 'Inputs has the brake too'
+        Assert-Middle ('Add to foreground', 'Me') $myGraphs.Replace('Slip Angle', 'Slip Angle-').Replace('Inputs', 'Inputs-').Replace('Brake', 'Brake-') 'Inputs has the brake too'
         Select-Path $p (Open-Menu $p $three 1) 'Add to background', 'Me', 'Speed'
-        Assert (($script:items -join '|') -ceq $graphs) "any graph can go to the background ($($script:items -join '|'))"
+        Assert (($script:items -join '|') -ceq $myGraphs) "any graph can go to the background ($($script:items -join '|'))"
         Wait-Middle 'slip mate1 + brake mate2 / speed me' 'a metric in the background'
         Select-Path $p (Open-Menu $p $three 1) 'Add to background', 'Reference', 'Slip Angle'
         Wait-Middle 'slip mate1 + brake mate2 / speed me + slip reference' 'a second one there'
@@ -3526,10 +3539,10 @@ function Test-Choices {
         Click-Control 'who-me'
         Assert ((Invoke-Page $picks) -ceq 'false|false') 'my own metrics have no such list'
 
-        $ids = 'slip', 'inputs', 'throttle', 'brake', 'steering', 'speed', 'g', 'delta', 'yaw', 'gear'
-        $labels = 'Slip Angle', 'Inputs', 'Throttle', 'Brake', 'Steering', 'Speed', 'G-Forces', 'Lap Delta', 'Yaw Rate', 'Gear'
+        $ids = 'slip', 'inputs', 'throttle', 'brake', 'steering', 'speed', 'g', 'delta', 'yaw', 'gear', 'cornerDelta'
+        $labels = 'Slip Angle', 'Inputs', 'Throttle', 'Brake', 'Steering', 'Speed', 'G-Forces', 'Lap Delta', 'Yaw Rate', 'Gear', 'Corner Delta'
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me')
-        foreach ($i in 9..0) {
+        foreach ($i in 10..0) {
             Set-Metric 11 $ids[$i] 'me'
             Wait-Until { (Get-Layout) -ceq "$($ids[$i]) me" } 3 "$($labels[$i]) is saved"
             Wait-Until { (Get-Choices) -ceq $labels[$i] } 1 'and shown'
@@ -3933,10 +3946,17 @@ function Test-Corners {
         Assert $near "and they start at $starts % ($line)"
     }
     try {
-        Write-Config "{`"General`":{$LapsSetting},`"$Mine`":{`"enabled`":true}}"
+        $wide = '600 300 400 120'; $low = '600 600 248 30'  # with the box for the gear
+        $layout = Get-LayoutJson (New-Stack 1 $wide 'cornerDelta me + throttle me'), (New-Stack 2 '600 600 200 30' 'gear me / cornerDelta me')
+        Write-Config "{`"General`":{$LapsSetting},`"$Mine`":{`"enabled`":true,`"duration_s`":8,`"only_changing_pedals`":false},`"Layout`":$layout}"
         $sim = New-Object FakeSim
         $p = Start-App
         Wait-Text 'status' 'On track' 20
+        Wait-Rects $p $wide, $low 'both stacks'
+        $top = Get-Overlay $p $wide; $bottom = Get-Overlay $p $low
+        # Along the first lines of the strips, above the text
+        function Get-Strip { return [Win]::Corners([Win]::Capture($top), 400, 3) }
+        Assert ((Get-Strip) -ceq '') 'and no strip'
         Assert ((Get-Text 'cornerCount') -ceq 'No reference lap') 'without a lap there are no corners'
         foreach ($rule in @('cornerFull', '1000'), @('cornerOff', '300'), @('cornerBorder', '30')) { Assert ((Get-Value $rule[0]) -eq $rule[1]) "$($rule[0]) is $($rule[1]) to begin with" }
         $sim.SetCornerPlan('12')
@@ -3946,12 +3966,30 @@ function Test-Corners {
         # 30 m at 40 m/s are 0.75 s, of a lap of 11 s
         Wait-Corners '3 corners in the reference lap' 2.3, 34.1, 65.9
 
+        # The strip in the first corner of the next lap, which is 0.5 s faster than the reference
+        Wait-Skipping { $sim.Corners().Finished -eq 2 -and $sim.Corners().Pct -gt 0.035 } 14 'another lap was driven' 0.2
+        Wait-Until { (Get-Strip) -clike '*red gray gray' } 0.4 'a corner begins as fast as the reference'
+        $px = [Win]::Capture($top)
+        # The strip is 16 pixels high, inside a border of 2
+        $last = '{0:x6}' -f ($px[17 * 400 + 370] -band 0xFFFFFF); $below = $px[18 * 400 + 370]
+        Assert ($last -ceq '7d8591' -and ($below -shr 8 -band 255) -gt 180 -and ($below -band 255) -lt 110) "full throttle is right below the strip ($last, $('{0:x6}' -f ($below -band 0xFFFFFF)))"
+        Wait-Skipping { $sim.Corners().Pct -gt 0.27 } 4 'the car is in the corner' 0.2
+        Wait-Until { (Get-Strip) -clike '*gray green' } 0.4 'all of its section is green'
+        Assert ($sim.Corners().Pct -lt 0.34) 'before it ends'
+        # The second one is 0.6 s slower, and the third the same
+        Wait-Skipping { $sim.Corners().Pct -gt 0.78 } 8 'the car is in the third corner' 0.3
+        Wait-Until { (Get-Strip) -ceq 'green red gray' } 0.5 "each corner has its color ($(Get-Strip))"
+        $px = [Win]::Capture($bottom)
+        $is = "$([Win]::Corners($px, 248, 3)), $([Win]::Gears([Win]::Crop($px, 248, 0, 0, 200, 30), 200, 26))"
+        Assert ($is -ceq 'green red gray, 3') "a low row has it too, also behind a gear ($is)"
+
         # Only the straight across the line takes 2 s
         Set-Control 'cornerFull' '1700'
         Wait-Until { (Get-Setting 'General' 'corner_full_ms') -eq 1700 } 3 'a longer full throttle is saved'
         Wait-Corners '1 corner in the reference lap' 2.3
         Set-Control 'cornerFull' '2500'
         Wait-Corners 'No corners found' @()
+        Assert ((Get-Strip) -clike '*red gray*') 'the strip keeps what was driven'
         Set-Control 'cornerFull' '1000'
         Set-Control 'cornerBorder' '999'
         Wait-Until { (Get-Setting 'General' 'corner_border_m') -eq 200 } 3 'a distance that is too long becomes the longest'

@@ -90,6 +90,7 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
     background: var(--recessed); border: 1px solid var(--border); border-radius: 6px;
     white-space: nowrap; cursor: grab; touch-action: none;
 }
+.chip[hidden] { display: none; }
 .chip:hover { border-color: #fff; }
 .chip i { flex: none; width: 8px; height: 14px; border-radius: 2px; }
 .chip i + i { margin-left: -4px; }
@@ -435,9 +436,11 @@ const STATUS = {
 const MAX_PANELS = 5, MAX_STACKS = 4, MAX_FRONT = 5, MAX_BACK = 5;  // as in Layout.h
 const DRIVERS = ["me", "reference", "mate1", "mate2"];
 const GRAPHS = [["slip", "Slip Angle"], ["inputs", "Inputs"], ["throttle", "Throttle"], ["brake", "Brake"], ["steering", "Steering"],
-    ["speed", "Speed"], ["g", "G-Forces"], ["delta", "Lap Delta"], ["yaw", "Yaw Rate"], ["gear", "Gear"]];
+    ["speed", "Speed"], ["g", "G-Forces"], ["delta", "Lap Delta"], ["yaw", "Yaw Rate"], ["gear", "Gear"], ["cornerDelta", "Corner Delta"]];
 const INPUTS = ["throttle", "brake", "steering"];
 
+// As validMetric() in Rows.h: times in corners are only known for the user
+const validMetric = ({ graph, who }) => GRAPHS.some(([id]) => id === graph) && DRIVERS.includes(who) && (graph !== "cornerDelta" || who === "me");
 const sameMetric = (a, b) => a.graph === b.graph && a.who === b.who;
 
 // Not together in the foreground, whoever they are for: the same graph, or "inputs" with one of its lines
@@ -470,7 +473,7 @@ function dropMetric(state, metric, from, at, panel) {
     const added = () => ({ id: newId(panelsOf(state)), front: [metric], back: [] });
 
     const source = from ? find(from) : null, target = find(panel);
-    if (!GRAPHS.some(([id]) => id === metric.graph) || !DRIVERS.includes(metric.who) || from && !(source && hasAny(source))) return refused("Invalid");
+    if (!validMetric(metric) || from && !(source && hasAny(source))) return refused("Invalid");
     let result = "Done";
 
     if (at === "front" || at === "back") {
@@ -553,7 +556,8 @@ const LINES = {
     g: [["turn", "#c39bff", "#c39bff"], ["forward", "#ff7ac6", "#ff7ac6"]],
     delta: [["delta", "#35dcd5", "#35dcd5"]],
     yaw: [["yaw", "#c49a6c", "#c49a6c"]],
-    gear: [["gear", "#769ecb"], ["gear", "#3f6fa6"], ["gear", "#264364"]]  // only for its chip: 1, 3 and 5
+    gear: [["gear", "#769ecb"], ["gear", "#3f6fa6"], ["gear", "#264364"]],  // only for its chip: 1, 3 and 5
+    cornerDelta: [["corner", "#22e04a"], ["corner", "#7d8591"], ["corner", "#ff3030"]]  // faster, equal and slower, as cornerColor() in CornerDisplay.h
 };
 const GEARS = { 2: "#5586be", 3: "#3f6fa6", 4: "#325985", 5: "#264364", 6: "#192d43" };  // as gearColor() in Gear.h
 const CENTERED = ["turn", "forward", "delta", "yaw"];  // values
@@ -581,15 +585,19 @@ function sampleGear(who) {
 const GUIDES = [[0.1, 0.195], [0.5, 0.65], [0.9, 0.195]];
 
 function drawPlot(svg, panel, onlyChanging, gearTint, slipFill) {
-    // Gears are strips at the bottom, the foreground's above the others, and the curves get the rest: as drawPanel() in the overlay
-    const gearOf = ({ graph }) => graph === "gear";
+    // Gears are strips at the bottom, the foreground's above the others, the corners are one at the top, and the curves get
+    // the rest: as drawPanel() in the overlay
+    const gearOf = ({ graph }) => graph === "gear", cornersOf = ({ graph }) => graph === "cornerDelta";
     const frontGear = panel.front.find(gearOf), backGears = panel.back.filter(gearOf);
     const FRONT_STRIP = 9, BACK_STRIP = 3;
-    const HEIGHT = 64 - (frontGear ? FRONT_STRIP : 0) - backGears.length * BACK_STRIP;
+    const TOP = [...panel.front, ...panel.back].some(cornersOf) ? FRONT_STRIP : 0;
+    const HEIGHT = 64 - TOP - (frontGear ? FRONT_STRIP : 0) - backGears.length * BACK_STRIP;
     const paths = [];
+    let down = TOP;  // where the graphs begin
     const add = (d, attributes) => {
         const path = document.createElementNS(svg.namespaceURI, "path");
         for (const [name, value] of Object.entries({ d, fill: "none", ...attributes })) path.setAttribute(name, value);
+        if (down) path.setAttribute("transform", "translate(0 " + down + ")");
         paths.push(path);
     };
     // null where nothing is drawn, as pedalIsChanging() in Rows.h
@@ -636,8 +644,9 @@ function drawPlot(svg, panel, onlyChanging, gearTint, slipFill) {
         for (const [from, to, way] of stretches(x => Math.sign(other(x) - mine(x))))
             if (way && (from === 0 || to - from >= 4)) rect(from, to, 0, HEIGHT, { fill: way > 0 ? "#ff5fc4" : "#ffffff", opacity: gearTint / 100 });
     }
-    for (const m of [...panel.back].reverse()) if (!gearOf(m)) draw(m, true);
-    for (const m of [...panel.front].reverse()) if (!gearOf(m)) draw(m, false);  // the first ends up on top
+    const isCurve = m => !gearOf(m) && !cornersOf(m);
+    for (const m of [...panel.back].reverse()) if (isCurve(m)) draw(m, true);
+    for (const m of [...panel.front].reverse()) if (isCurve(m)) draw(m, false);  // the first ends up on top
     let top = HEIGHT;
     for (const m of frontGear ? [frontGear, ...backGears] : backGears) {
         const back = m !== frontGear, bottom = top + (back ? BACK_STRIP : FRONT_STRIP);
@@ -650,6 +659,12 @@ function drawPlot(svg, panel, onlyChanging, gearTint, slipFill) {
         if (top > HEIGHT) rect(0, 512, top, top + 0.5, { fill: "#14171c" });
         top = bottom;
     }
+    down = 0;
+    if (TOP) LINES.cornerDelta.forEach(([, color], i) => {
+        const from = [0, 170, 320][i];
+        rect(from, [170, 320, 512][i], 0, TOP, { fill: color });
+        if (from) rect(from, from + 1, 0, TOP, { fill: "#14171c" });
+    });
     svg.replaceChildren(...paths);
 }
 
@@ -936,6 +951,7 @@ function renderPalette(s) {
         }
         setValue(person, s.mates[slot]);
     }
+    for (const [graph] of GRAPHS) $("new-" + graph).hidden = !validMetric({ graph, who: driver });
     // The line about teammates above says when sharing isn't set up
     setText("noMates", slotOf(driver) >= 0 && s.teamSetUp && !s.heardFromMate ? "No teammates heard from yet" : "");
 }

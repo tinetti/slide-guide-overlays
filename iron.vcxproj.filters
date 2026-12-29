@@ -74,6 +74,7 @@
     <ClInclude Include="OptimumLap.h" />
     <ClInclude Include="ReferenceLap.h" />
     <ClInclude Include="Gear.h" />
+    <ClInclude Include="CornerDisplay.h" />
     <ClInclude Include="DriverStrip.h" />
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />

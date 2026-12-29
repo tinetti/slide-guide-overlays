@@ -20,6 +20,7 @@
 #include <vector>
 #include "../Clock.h"
 #include "../Config.h"
+#include "../CornerDisplay.h"
 #include "../Corners.h"
 #include "../DriverStrip.h"
 #include "../Garage61File.h"
@@ -675,7 +676,7 @@ static void test_graph_values()
     d.throttle = 0.25f; d.brake = 0.75f; d.slip.steer = 90 * rad;
     CHECK( graphValues( "inputs", d, v ) == 3 && near1( v[0], 0.25f ) && near1( v[1], 0.75f ) && near1( v[2], 0.75f ) );
 
-    CHECK( graphNeedsExtra( "brake" ) && graphNeedsExtra( "delta" ) && !graphNeedsExtra( "slip" ) && !graphNeedsExtra( "speed" ) && !graphNeedsExtra( "steering" ) && !graphNeedsExtra( "yaw" ) );
+    CHECK( graphNeedsExtra( "brake" ) && graphNeedsExtra( "delta" ) && !graphNeedsExtra( "slip" ) && !graphNeedsExtra( "speed" ) && !graphNeedsExtra( "steering" ) && !graphNeedsExtra( "yaw" ) && !graphNeedsExtra( "cornerDelta" ) );
 
     for( const float shown : { 0.02f, 0.021f, 0.5f, 0.979f, 0.98f } )
         CHECK( pedalIsChanging( shown ) );
@@ -685,7 +686,7 @@ static void test_graph_values()
     // The made-up driving moves every graph and stays on it
     for( const Graph& g : GRAPHS )
     {
-        if( std::string( g.id ) == "slip" || std::string( g.id ) == "gear" )
+        if( std::string( g.id ) == "slip" || std::string( g.id ) == "gear" || std::string( g.id ) == "cornerDelta" )
             continue;
         float a[3], b[3];
         const int n = graphValues( g.id, sampleRowData( 1.0 ), a );
@@ -5180,7 +5181,12 @@ static void test_metric_commands()
     }
     for( const Graph& g : GRAPHS )
         for( const char* who : { "me", "reference", "mate1", "mate2" } )
-            CHECK( parsePanelCommand( dropMetricJson( { g.id, who }, 0, "back", MAX_LAYOUT_ID ), c ) && c.metric == Metric( { g.id, who } ) && c.panel == MAX_LAYOUT_ID );
+        {
+            const bool ok = parsePanelCommand( dropMetricJson( { g.id, who }, 0, "back", MAX_LAYOUT_ID ), c );
+            CHECK( ok == validMetric( { g.id, who } ) );
+            if( ok )
+                CHECK( c.metric == Metric( { g.id, who } ) && c.panel == MAX_LAYOUT_ID );
+        }
 
     for( const int slot : { 0, 1 } )
         for( const std::string& name : { std::string(), std::string( "J\xc3\xb6rg \"&\\\" <b>" ), std::string( 128, 'x' ) } )
@@ -5707,7 +5713,7 @@ static void test_sharing_codes()
 {
     // Never change one of these: teammates have other versions. New ones get other characters.
     const std::string table =
-        "A slip me|B inputs me|C throttle me|D brake me|E steering me|F speed me|G g me|H delta me|I yaw me|a gear me|"
+        "A slip me|B inputs me|C throttle me|D brake me|E steering me|F speed me|G g me|H delta me|I yaw me|a gear me|e cornerDelta me|"
         "J slip reference|K inputs reference|L throttle reference|M brake reference|N steering reference|O speed reference|P g reference|Q delta reference|R yaw reference|b gear reference|"
         "S slip mate1|T inputs mate1|U throttle mate1|V brake mate1|W steering mate1|X speed mate1|Y g mate1|Z delta mate1|0 yaw mate1|c gear mate1|"
         "1 slip mate2|2 inputs mate2|3 throttle mate2|4 brake mate2|5 steering mate2|6 speed mate2|7 g mate2|8 delta mate2|9 yaw mate2|d gear mate2|";
@@ -5715,7 +5721,9 @@ static void test_sharing_codes()
     for( const char* who : { "me", "reference", "mate1", "mate2" } )
         for( const Graph& g : GRAPHS )
         {
-            CHECK( metricCode( { g.id, who } ) != 0 );      // a new graph needs one for each driver
+            CHECK( ( metricCode( { g.id, who } ) != 0 ) == validMetric( { g.id, who } ) );  // a new graph needs one for each driver who can have it
+            if( !validMetric( { g.id, who } ) )
+                continue;
             now += std::string( 1, metricCode( { g.id, who } ) ) + " " + g.id + " " + who + "|";
         }
     CHECK( now == table );
@@ -7142,6 +7150,7 @@ static void test_corner_board()
     car.driveTo( 1.01 );
     CHECK( b.current() == 2 && b.pass() == first );     // on over the line
     car.driveTo( 1.1 );
+    CHECK( b.cornerOf( first ) == 2 && b.cornerOf( first + 1 ) == 0 && b.cornerOf( first + 2 ) == -1 && b.cornerOf( -1 ) == -1 );
     CHECK( b.current() == 0 && b.pass() == first + 1 && isnan( b.delta( first ) ) && fabs( b.delta( first + 1 ) ) < 0.003 );
 
     // Slower by a quarter: 0.25 s for each second of the reference
@@ -7289,8 +7298,11 @@ static void test_corner_board_reference()
     car.drive( 16 );
     CHECK( isnan( b.delta( b.pass() - 1 ) ) && isTime( b.times( 1 ).last, 5 ) );
 
+    const int third = b.pass() - ( b.current() + 1 ) % 3;     // the last pass of the third corner
+    CHECK( b.cornerOf( third ) == 2 );
     shown = NULL;
     car.drive( 0.1 );
+    CHECK( b.cornerOf( third ) == 2 );      // as it was then
     CHECK( b.corners().empty() && b.current() == -1 && b.pass() == -1 && !b.hasTimes() );
 }
 
@@ -7428,6 +7440,85 @@ static void test_corner_rules()
     CHECK( corners_readRules().fullMs == 1000 );
 }
 
+static void test_corner_colors()
+{
+    const unsigned equal = cornerColor( 0 ), unknown = cornerColor( NAN );
+    const auto part = []( unsigned rgb, int shift ) { return (int)( rgb >> shift & 255 ); };
+    const auto apart = [&]( unsigned a, unsigned b ) { return abs( part( a, 16 ) - part( b, 16 ) ) + abs( part( a, 8 ) - part( b, 8 ) ) + abs( part( a, 0 ) - part( b, 0 ) ); };
+    CHECK( cornerColor( 0.05f ) == equal && cornerColor( -0.05f ) == equal );
+    CHECK( part( unknown, 16 ) < part( equal, 16 ) && part( unknown, 8 ) < part( equal, 8 ) && apart( unknown, equal ) > 100 );
+    // The weak colors are already another one than gray
+    const unsigned faster = cornerColor( -0.051f ), slower = cornerColor( 0.051f );
+    CHECK( apart( faster, equal ) > 100 && apart( slower, equal ) > 100 && apart( faster, slower ) > 100 );
+    CHECK( part( faster, 8 ) > part( faster, 16 ) + 50 && part( slower, 16 ) > part( slower, 8 ) + 50 );
+    CHECK( cornerColor( -0.3f ) == 0x22e04a && cornerColor( -1 ) == 0x22e04a && cornerColor( -INFINITY ) == 0x22e04a );
+    CHECK( cornerColor( 0.3f ) == 0xff3030 && cornerColor( 1 ) == 0xff3030 );
+    // Evenly from the one to the other, without a jump
+    for( float size = 0.051f; size < 0.35f; size += 0.001f )
+    {
+        CHECK( apart( cornerColor( size ), cornerColor( size + 0.001f ) ) <= 6 && apart( cornerColor( -size ), cornerColor( -size - 0.001f ) ) <= 6 );
+        CHECK( part( cornerColor( size + 0.001f ), 16 ) >= part( cornerColor( size ), 16 ) && part( cornerColor( -size - 0.001f ), 8 ) >= part( cornerColor( -size ), 8 ) );
+    }
+
+    CHECK( cornerTextColor( 0xffffff ) == 0x14171c && cornerTextColor( 0 ) == 0xffffff && cornerTextColor( 0x22e04a ) == 0x14171c && cornerTextColor( unknown ) == 0xffffff );
+    for( float delta = -0.4f; delta < 0.4f; delta += 0.01f )
+    {
+        const unsigned color = cornerColor( delta ), text = cornerTextColor( color ), other = text == 0xffffff ? 0x14171c : 0xffffff;
+        CHECK( colorContrast( color, text ) >= colorContrast( color, other ) && colorContrast( color, text ) > 3.9f );
+    }
+    CHECK( fabsf( colorContrast( 0, 0xffffff ) - 21 ) < 0.01f && colorContrast( 0x123456, 0x123456 ) == 1 );
+}
+
+static void test_corner_texts()
+{
+    CHECK( cornerDeltaText( 0.09f ) == "+0.09" && cornerDeltaText( -0.15f ) == "-0.15" && cornerDeltaText( 12.345f ) == "+12.35" && cornerDeltaText( NAN ) == "" );
+    CHECK( cornerDeltaText( 0 ) == "0.00" && cornerDeltaText( -0.004f ) == "0.00" && cornerDeltaText( 0.004f ) == "0.00" && cornerDeltaText( -0.006f ) == "-0.01" );
+}
+
+static void test_corner_sections()
+{
+    // Of a history of passes: each one is a section, also two of the same corner, and nothing where there is none
+    std::vector<int> passes( 12, NO_PASS );
+    CHECK( driverSections( passes ).empty() );
+    addGears( passes, 4, 3 );
+    addGears( passes, 5, 2 );
+    addGears( passes, NO_PASS, 2 );
+    addGears( passes, 6, 1 );
+    std::string text;
+    for( const DriverSection& s : driverSections( passes ) )
+        text += std::to_string( s.from ) + "-" + std::to_string( s.to ) + ":" + std::to_string( s.id ) + " ";
+    CHECK( text == "4-6:4 7-8:5 11-11:6 " );
+    // More than there are gears
+    addGears( passes, 5000, 12 );
+    CHECK( driverSections( passes ).size() == 1 && driverSections( passes )[0].id == 5000 );
+
+    // The made-up ones are green, gray and red
+    CHECK( SAMPLE_CORNER_DELTAS[0] < -CORNER_EQUAL && cornerColor( SAMPLE_CORNER_DELTAS[1] ) == cornerColor( 0 ) && SAMPLE_CORNER_DELTAS[2] > CORNER_EQUAL );
+    CHECK( sampleCornerPass( 0 ) == 0 && sampleCornerPass( 2.9 ) == 0 && sampleCornerPass( 3.1 ) == 1 && sampleCornerPass( 1e7 ) > 0 );
+}
+
+static void test_corner_metric()
+{
+    CHECK( validMetric( { "cornerDelta", "me" } ) && std::string( graphLabel( "cornerDelta" ) ) == "Corner Delta" );
+    for( const char* who : { "reference", "mate1", "mate2", "" } )
+        CHECK( !validMetric( { "cornerDelta", who } ) );
+    CHECK( metricsClash( { "cornerDelta", "me" }, { "cornerDelta", "me" } ) && !metricsClash( { "cornerDelta", "me" }, { "delta", "me" } ) );
+
+    // Read, from a file and shared: only the user's stays
+    const Layout l = layoutFromText( R"([{"id":1,"x":1,"y":2,"w":300,"h":100,"panels":[
+        {"id":1,"front":[{"graph":"cornerDelta","who":"mate1"},{"graph":"cornerDelta","who":"me"},{"graph":"slip","who":"me"}],"back":[{"graph":"cornerDelta","who":"reference"},{"graph":"gear","who":"me"}]},
+        {"id":2,"front":[{"graph":"slip","who":"me"}],"back":[{"graph":"cornerDelta","who":"me"}]},
+        {"id":3,"front":[{"graph":"cornerDelta","who":"mate2"}],"back":[]}]}])" );
+    CHECK( l.stacks.size() == 1 && panelCodes( l.stacks ) == "eA/a,A/e" );
+    CHECK( metricsText( reread( l ) ) == metricsText( l ) );
+    PortableLayout file;
+    std::string error;
+    CHECK( parseLayoutFile( layoutFileText( portable( l ) ), file, error ) && panelCodes( file.stacks ) == "eA/a,A/e" );
+    Offer o;
+    ShareAnswer a;
+    CHECK( decodeShared( encodeShare( "John", 9, portable( l ), 7, KEY ), o, a ) == Datagram::Layout && panelCodes( o.layout.stacks ) == "eA/a,A/e" );
+}
+
 int wmain( int argc, wchar_t** argv )
 {
     setvbuf( stdout, NULL, _IONBF, 0 );  // a crash must not hide the failures before it
@@ -7522,6 +7613,14 @@ int wmain( int argc, wchar_t** argv )
     test_corner_rules();
     if( g_failures == beforeCorners )
         printf( "suite corners: ok\n" );  // and here
+
+    const int beforeCornerDisplay = g_failures;
+    test_corner_colors();
+    test_corner_texts();
+    test_corner_sections();
+    test_corner_metric();
+    if( g_failures == beforeCornerDisplay )
+        printf( "suite corner-display: ok\n" );  // and here
 
     const int beforeCleanLaps = g_failures;
     test_lap_times();
