@@ -71,7 +71,10 @@
       }
     ]
   },
-  "verify": null,
+  "verify": {
+    "line": "VERIFY panel-layouts: commits=4/4 pass=11 fail=0 judgment=3",
+    "exitCode": 0
+  },
   "notesFiles": [
     "implementation-notes-phase-1.html",
     "implementation-notes-phase-2.html",
