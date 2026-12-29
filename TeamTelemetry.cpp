@@ -817,7 +817,10 @@ LapPos team_myLapPos()
 {
     if( !ir_LapDistPct.isValid() )  // or it would read as 0, the start line
         return LapPos();
-    return makeLapPos( ir_LapDistPct.getFloat(), ir_session.trackName, ir_LapLastLapTime.getFloat(), ir_OnPitRoad.getBool() );
+    LapPos p = makeLapPos( ir_LapDistPct.getFloat(), ir_session.trackName, ir_LapLastLapTime.getFloat(), ir_OnPitRoad.getBool() );
+    if( p.valid && ir_PlayerCarMyIncidentCount.isValid() )
+        p.incidents = ir_PlayerCarMyIncidentCount.getInt();
+    return p;
 }
 
 static void sendPacket( bool driving, const std::string& version )

@@ -648,6 +648,7 @@ public sealed class FakeSim : IDisposable
         AddVar("SessionTime", 5, 48);
         AddVar("DisplayUnits", 2, 56);  // 0, imperial
         AddVar("Gear", 2, 60);
+        AddVar("PlayerCarMyIncidentCount", 2, 64);  // 0, or no lap would count
         SetGear(3);
         Set("VelocityX", 40);
         Set("VelocityY", 1);
@@ -666,7 +667,7 @@ public sealed class FakeSim : IDisposable
         mem.WriteArray(YamlAt, yaml, 0, yaml.Length);
 
         // irsdk_header: ver, status, tickRate, sessionInfo update/length/offset, vars count/offset, buffer count/length, padding, varBuf[0]
-        int[] header = { 2, 1, 60, 1, yaml.Length + 1, YamlAt, vars, VarsAt, 1, 64, 0, 0, 1, RowAt };
+        int[] header = { 2, 1, 60, 1, yaml.Length + 1, YamlAt, vars, VarsAt, 1, 68, 0, 0, 1, RowAt };
         mem.WriteArray(0, header, 0, header.Length);
         timeBeginPeriod(1);
         timer = new Timer(OnTick, null, 0, 16);

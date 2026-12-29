@@ -27,6 +27,7 @@
 #include "../LayoutFile.h"
 #include "../LayoutShare.h"
 #include "../Layouts.h"
+#include "../OptimumLap.h"
 #include "../PanelMessages.h"
 #include "../ReferenceLap.h"
 #include "../Rows.h"
@@ -1615,6 +1616,7 @@ struct TestDrive
     float       lastLap = 25;       // of an earlier lap
     double      publishAt = -1;
     float       publish = 0;
+    int         incidents = -1;
 
     TestDrive( int hz_, double pct_ ) : hz( hz_ ), pct( pct_ + 0.0003 ) {}  // no sample exactly on the line, which rounds to 1: no position
 
@@ -1638,8 +1640,10 @@ struct TestDrive
                 lastLap = publish;
                 publishAt = -1;
             }
+            LapPos pos = makeLapPos( pct, track, lastLap, pit );
+            pos.incidents = incidents;
             for( int k = 0; k < repeat; ++k )
-                completed += rec.add( makeLapPos( pct, track, lastLap, pit ), lapSample( pct ), { 1, 2, 3 }, t );
+                completed += rec.add( pos, lapSample( pct ), { 1, 2, 3 }, t );
         }
         return completed;
     }
@@ -1787,8 +1791,10 @@ static Lap testLap( float time, const char* driver = "", const char* track = "sp
     lap.car = car;
     lap.time = time;
     lap.geom = { 1.1f, 1.2f, 13 };
+    lap.mark = LapMark::Clean;
     for( int i = 0; i < LAP_BINS; ++i )
     {
+        lap.at.push_back( time * i / LAP_BINS );
         RowData d = sampleRowData( i / 100.0 );
         if( i % 3 == 0 )
             d.delta = NAN;
@@ -1868,23 +1874,23 @@ static void test_lap_files()
         const bool rejected = !lapRead( path, lap ) && lap.time == 7 && lap.track.empty();
         return rejected && readBytes( path ) == bytes;  // the file is left as it was
     };
-    // magic 4, bins 4, time 4, geometry 12, "Jo" 3, "spa" 4, "gt3" 4, flags, values, gears
-    const size_t flags = 35, values = flags + LAP_BINS, gears = values + LAP_BINS * 36;
+    // magic 4, bins 4, time 4, geometry 12, "Jo" 3, "spa" 4, "gt3" 4, session 4, mark, times, sources, flags, source per bin, values, gears
+    const size_t flags = 42, values = flags + 2 * LAP_BINS, gears = values + LAP_BINS * 40;
     CHECK( good.size() == gears + LAP_BINS );
     for( const size_t size : { (size_t)0, (size_t)2, (size_t)4, (size_t)6, (size_t)8, (size_t)10, (size_t)12, (size_t)20, (size_t)24, (size_t)25, (size_t)26,
-                               (size_t)27, (size_t)30, (size_t)31, (size_t)33, flags, flags + 9, values, values + 5, gears, good.size() - 1 } )
+                               (size_t)27, (size_t)30, (size_t)31, (size_t)33, (size_t)35, (size_t)38, (size_t)40, (size_t)41, flags, flags + 9, flags + LAP_BINS + 9, values, values + 5, gears, good.size() - 1 } )
         CHECK( bad( good.substr( 0, size ) ) );
     CHECK( bad( good + "x" ) );
     CHECK( bad( good + std::string( 100000, '\0' ) ) );
     const auto with = [&]( size_t at, const void* data, size_t len ) { std::string s = good; s.replace( at, len, (const char*)data, len ); return s; };
-    CHECK( bad( with( 3, "3", 1 ) ) );
+    CHECK( bad( with( 3, "4", 1 ) ) && bad( with( 3, "0", 1 ) ) );
     const int bins = LAP_BINS - 1;
     CHECK( bad( with( 4, &bins, 4 ) ) );
     for( const float f : { 0.0f, -1.0f, (float)NAN, (float)INFINITY } )
         CHECK( bad( with( 8, &f, 4 ) ) );
     const float nan = NAN, inf = INFINITY;
     CHECK( bad( with( 12, &inf, 4 ) ) );
-    CHECK( bad( with( values + 36 * 100, &nan, 4 ) ) );
+    CHECK( bad( with( values + 40 * 100, &nan, 4 ) ) );
     CHECK( bad( with( gears - 4, &inf, 4 ) ) );
     CHECK( bad( with( 24, "\xff", 1 ) ) );
     CHECK( bad( with( 31, "\x7f", 1 ) ) );
@@ -2564,10 +2570,10 @@ static void test_gear_trace()
     between( 3, GEAR_UNKNOWN );
 }
 
-// A lap file as versions without gear write it
-static std::string oldLapBytes( const Lap& lap )
+// A lap file as older versions write it: SGL1, or SGL2 with gears
+static std::string oldLapBytes( const Lap& lap, bool withGears = false )
 {
-    std::string out = "SGL1", values;
+    std::string out = withGears ? "SGL2" : "SGL1", values, gears;
     const auto put = []( std::string& to, const auto& v ) { to.append( (const char*)&v, sizeof(v) ); };
     put( out, (int)LAP_BINS );
     put( out, lap.time );
@@ -2581,8 +2587,10 @@ static std::string oldLapBytes( const Lap& lap )
         out += (char)( ( filled ? 1 : 0 ) + ( d.extra ? 2 : 0 ) + ( delta ? 4 : 0 ) );
         for( const float v : { d.slip.vx, d.slip.vy, d.slip.yawRate, d.slip.steer, d.throttle, d.brake, d.lat, d.lon, delta ? d.delta : 0.0f } )
             put( values, v );
+        if( withGears )
+            gears += (char)d.gear;
     }
-    return out + values;
+    return out + values + gears;
 }
 
 static void test_gear_files()
@@ -2605,12 +2613,13 @@ static void test_gear_files()
         return true;
     };
     CHECK( lapWrite( path, in ) && lapRead( path, out ) && same( true ) );
-    const std::string good = readBytes( path ), old = oldLapBytes( in );
-    CHECK( good.substr( 0, 4 ) == "SGL2" && good.size() == old.size() + LAP_BINS && good.substr( 4, old.size() - 4 ) == old.substr( 4 ) );
+    CHECK( readBytes( path ).substr( 0, 4 ) == "SGL3" );
+    const std::string good = oldLapBytes( in, true ), old = oldLapBytes( in );
 
     const auto reads = [&]( const std::string& bytes ) { writeBytes( path, bytes ); out = Lap(); return lapRead( path, out ); };
     CHECK( reads( old ) && out.time == 99 && out.driver == "Jo" && out.track == "spa" && out.car == "gt3" && same( false ) );
     CHECK( lapWrite( path, out ) && lapRead( path, out ) && same( false ) );
+    CHECK( reads( good ) && out.time == 99 && out.driver == "Jo" && same( true ) );
 
     // The size belongs to the format
     CHECK( !reads( old.substr( 0, old.size() - 1 ) ) && !reads( good.substr( 0, good.size() - 1 ) ) );
@@ -2715,6 +2724,617 @@ static void test_gear_imports()
     CHECK( DeleteFileW( ibt.c_str() ) && DeleteFileW( csv.c_str() ) && RemoveDirectoryW( folder.c_str() ) );
 }
 
+// ---- Corners and optimum laps ----
+
+// Part of a lap at one speed. The lengths of a lap add up to 1.
+struct Piece { double length, seconds; float throttle; };
+
+// `marker` is in every bin, to see which lap a bin of an optimum is from
+static Lap pieceLap( const std::vector<Piece>& pieces, int marker = 0, const char* driver = "", SlipGeom geom = { 1.1f, 1.2f, 13 } )
+{
+    Lap lap;
+    lap.driver = driver;
+    lap.track = "spa";
+    lap.car = "gt3";
+    lap.geom = geom;
+    lap.mark = LapMark::Clean;
+    size_t p = 0;
+    double from = 0, seconds = 0;
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        const double pos = (double)i / LAP_BINS;
+        while( p + 1 < pieces.size() && pos >= from + pieces[p].length - 1e-9 )
+        {
+            from += pieces[p].length;
+            seconds += pieces[p].seconds;
+            ++p;
+        }
+        lap.at.push_back( (float)( seconds + std::max( 0.0, pos - from ) / pieces[p].length * pieces[p].seconds ) );
+        RowData d;
+        d.extra = true;
+        d.throttle = pieces[p].throttle;
+        d.slip.vx = (float)( pieces[p].length / pieces[p].seconds * 1000 );
+        d.slip.steer = (float)marker;
+        d.gear = marker % 8;
+        d.delta = 0.5f;
+        lap.trace.setBin( i, d );
+    }
+    for( size_t i = p; i < pieces.size(); ++i )
+        seconds += pieces[i].seconds;
+    lap.time = (float)seconds;
+    return lap;
+}
+
+static Lap withoutTimes( Lap lap )
+{
+    lap.at.clear();
+    return lap;
+}
+
+static double cornerTime( const Lap& lap, int first, int end )
+{
+    return (double)( end == LAP_BINS ? lap.time : lap.at[end] ) - lap.at[first];
+}
+
+static int markerAt( const Lap& lap, float pct )
+{
+    RowData d;
+    return lap.trace.at( pct, d ) ? (int)d.slip.steer : -1;
+}
+
+// Three corners with two straights between them, which are 4 s each
+static std::vector<Piece> threeCorners( double a, double b, double c )
+{
+    return { { 0.1, a, 0.3f }, { 0.2, 4, 1 }, { 0.1, b, 0.5f }, { 0.2, 4, 0.96f }, { 0.4, c, 0.9f } };
+}
+
+static void test_corner_borders()
+{
+    const auto are = []( const Lap& lap, const std::vector<int>& want )
+    {
+        const std::vector<int> got = cornerBorders( lap );
+        bool ok = got.size() == want.size() && got[0] == 0;
+        for( size_t i = 0; ok && i < got.size(); ++i )
+            ok = abs( got[i] - want[i] ) <= 2;
+        if( !ok )
+            for( const int b : got )
+                printf( "  border at %d\n", b );
+        return ok;
+    };
+    // With times, and with the ones estimated from the speed
+    const auto both = [&]( const std::vector<Piece>& pieces, const std::vector<int>& want )
+    {
+        const Lap lap = pieceLap( pieces );
+        return are( lap, want ) && are( withoutTimes( lap ), want );
+    };
+    CHECK( both( threeCorners( 4, 3, 9 ), { 0, 1600, 4000 } ) );
+    // By time, not by distance: 3 s and 1 s for the same length, so the middle is at two thirds of the slow part
+    CHECK( both( { { 0.2, 5, 0 }, { 0.15, 3, 1 }, { 0.15, 1, 1 }, { 0.5, 11, 0 } }, { 0, 1600 + 800 } ) );
+    // A short lift is no corner, a longer one is
+    CHECK( both( { { 0.2, 5, 0 }, { 0.1, 2, 1 }, { 0.01, 0.2, 0 }, { 0.09, 1.8, 1 }, { 0.6, 11, 0 } }, { 0, 2400 } ) );
+    CHECK( both( { { 0.2, 5, 0 }, { 0.1, 2, 1 }, { 0.02, 0.4, 0 }, { 0.08, 1.6, 1 }, { 0.6, 11, 0 } }, { 0, 2000, 2880 } ) );
+    // A blip is no straight, but two with a short lift between them can be one
+    CHECK( both( { { 0.2, 5, 0 }, { 0.025, 0.5, 1 }, { 0.775, 14.5, 0 } }, { 0 } ) );
+    CHECK( both( { { 0.2, 5, 0 }, { 0.03, 0.6, 1 }, { 0.01, 0.2, 0.5f }, { 0.03, 0.6, 1 }, { 0.73, 13.6, 0 } }, { 0, 1880 } ) );
+    // Across the line there is only the line, also with a lift there
+    CHECK( both( { { 0.1, 2, 1 }, { 0.8, 16, 0 }, { 0.1, 2, 1 } }, { 0 } ) );
+    CHECK( both( { { 0.01, 0.2, 0 }, { 0.09, 2, 1 }, { 0.8, 16, 0 }, { 0.09, 2, 1 }, { 0.01, 0.2, 0 } }, { 0 } ) );
+    CHECK( both( { { 0.1, 2, 1 }, { 0.3, 6, 0 }, { 0.2, 4, 1 }, { 0.3, 6, 0 }, { 0.1, 2, 1 } }, { 0, 4000 } ) );
+    // One corner: no full throttle, nothing else, no lap at all, or no throttle known
+    CHECK( both( { { 0.5, 10, 0.94f }, { 0.5, 12, 0.3f } }, { 0 } ) && both( { { 1, 20, 1 } }, { 0 } ) && are( Lap(), { 0 } ) );
+    Lap lap = pieceLap( threeCorners( 4, 3, 9 ) );
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        RowData d;
+        lap.trace.getBin( i, d );
+        d.extra = false;
+        lap.trace.setBin( i, d );
+    }
+    CHECK( are( lap, { 0 } ) );
+
+    // Positions that aren't known: a few in a straight are like a short lift, also at the start of an old lap
+    const Lap all = pieceLap( threeCorners( 4, 3, 9 ) );
+    lap.trace.clear();
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        RowData d;
+        all.trace.getBin( i, d );
+        if( i >= 60 && ( i < 1200 || i >= 1250 ) )
+            lap.trace.setBin( i, d );
+    }
+    CHECK( are( lap, { 0, 1600, 4000 } ) && are( withoutTimes( lap ), { 0, 1600, 4000 } ) );
+}
+
+static void test_optimum()
+{
+    const Lap best = pieceLap( threeCorners( 4, 4, 8 ), 1 );    // 24 s
+    const std::vector<int> borders = cornerBorders( best );
+    CHECK( borders.size() == 3 );
+    Lap optimum;
+    CHECK( improveOptimum( optimum, best, borders ) );
+    CHECK( optimum.time == best.time && optimum.at == best.at && optimum.track == "spa" && optimum.mark == LapMark::Clean );
+    CHECK( markerAt( optimum, 0.05f ) == 1 && markerAt( optimum, 0.99f ) == 1 );
+    // Equal is not faster
+    CHECK( !improveOptimum( optimum, best, borders ) && !improveOptimum( optimum, pieceLap( threeCorners( 4, 4, 8 ), 2 ), borders ) );
+
+    // Slower overall, faster in the second corner: only that one changes
+    const Lap second = pieceLap( threeCorners( 6, 3, 9 ), 2 );
+    CHECK( second.time > best.time && improveOptimum( optimum, second, borders ) );
+    CHECK( fabs( optimum.time - 23 ) < 1e-4 );
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        const bool theirs = i >= borders[1] && i < borders[2];
+        const Lap& from = theirs ? second : best;
+        RowData d, want;
+        optimum.trace.getBin( i, d );
+        from.trace.getBin( i, want );
+        want.delta = NAN;
+        const double start = theirs ? best.at[borders[1]] - second.at[borders[1]] : i >= borders[2] ? -1 : 0;
+        if( !sameRow( d, want ) || fabs( optimum.at[i] - ( from.at[i] + start ) ) > 1e-4 )
+        {
+            CHECK( !"a bin of the optimum" );
+            break;
+        }
+    }
+
+    // Slower everywhere, or nothing that can be compared
+    CHECK( !improveOptimum( optimum, pieceLap( threeCorners( 5, 5, 9 ), 3 ), borders ) );
+    const Lap fast = pieceLap( threeCorners( 3, 2, 6 ), 4 );
+    const float before = optimum.time;
+    for( int what = 0; what < 5; ++what )
+    {
+        Lap lap = fast;
+        if( what < 2 )
+            lap.mark = what ? LapMark::Incident : LapMark::Unknown;
+        else if( what == 2 )
+            lap.at.clear();
+        else if( what == 3 )
+            lap.track = "spa endurance";
+        else
+        {
+            Lap other;
+            CHECK( improveOptimum( other, fast, borders ) );
+            lap = other;  // an optimum itself
+        }
+        Lap none;
+        CHECK( !improveOptimum( optimum, lap, borders ) && optimum.time == before );
+        CHECK( improveOptimum( none, lap, borders ) == ( what == 3 ) );
+    }
+
+    // Other borders: the first two corners as one. 3 s faster there, 1 s slower in the last one.
+    CHECK( improveOptimum( optimum, pieceLap( threeCorners( 2, 2, 9 ), 5 ), { 0, borders[2] } ) );
+    CHECK( fabs( optimum.time - 20 ) < 1e-4 && markerAt( optimum, 0.05f ) == 5 && markerAt( optimum, 0.35f ) == 5 && markerAt( optimum, 0.8f ) == 1 );
+    // Without full throttle the lap is one corner
+    const Lap wet = pieceLap( { { 1, 19, 0.5f } }, 6 );
+    CHECK( improveOptimum( optimum, wet, cornerBorders( wet ) ) && optimum.time == 19 && markerAt( optimum, 0.5f ) == 6 );
+
+    // Unknown positions are taken over too
+    Lap holes = pieceLap( threeCorners( 1, 1, 1 ), 7 );
+    holes.trace.clear();
+    for( int i = 0; i < LAP_BINS; i += 2 )
+        holes.trace.setBin( i, RowData() );
+    CHECK( improveOptimum( optimum, holes, borders ) && optimum.trace.filled() == LAP_BINS / 2 );
+}
+
+static void test_optimum_random()
+{
+    unsigned seed = 12345;
+    const auto random = [&seed]( double from, double to ) { seed = seed * 1103515245 + 12345; return from + ( to - from ) * ( seed >> 16 & 0x7fff ) / 32767.0; };
+    Lap best, optimum;
+    std::vector<int> borders = { 0 };
+    int moved = 0, improved = 0;
+    for( int n = 1; n <= 200; ++n )
+    {
+        // Straights and corners of random length, in other places each time. Every other lap differs very little from the best one.
+        std::vector<Piece> pieces;
+        double left = 1;
+        for( bool straight = false; left > 0; straight = !straight )
+        {
+            const double length = left < 0.1 ? left : random( 0.03, 0.09 );
+            pieces.push_back( { length, length * random( 85, 100 ), straight ? 1.0f : 0.4f } );
+            left = left < 0.1 ? 0 : left - length;
+        }
+        Lap lap = pieceLap( pieces, n );
+        if( n % 2 == 0 )
+        {
+            lap = best;
+            for( float& at : lap.at )
+                at *= 1 + (float)random( 0, 1e-6 );
+            for( int i = 1; i < LAP_BINS; ++i )
+                lap.at[i] = std::min( lap.time, std::max( lap.at[i - 1], lap.at[i] ) );
+        }
+        if( best.time <= 0 || lap.time < best.time )
+        {
+            best = lap;
+            const std::vector<int> now = cornerBorders( best );
+            moved += now != borders;
+            borders = now;
+            CHECK( std::is_sorted( borders.begin(), borders.end() ) && std::adjacent_find( borders.begin(), borders.end() ) == borders.end() );
+        }
+        const Lap before = optimum;
+        improved += improveOptimum( optimum, lap, borders );
+
+        double sum = 0;
+        for( size_t c = 0; c < borders.size(); ++c )
+        {
+            const int first = borders[c], end = c + 1 < borders.size() ? borders[c + 1] : LAP_BINS;
+            const double was = before.time > 0 ? cornerTime( before, first, end ) : INFINITY;
+            const double quickest = std::min( was, cornerTime( lap, first, end ) );
+            CHECK( fabs( cornerTime( optimum, first, end ) - quickest ) < 1e-4 );
+            sum += quickest;
+        }
+        CHECK( fabs( optimum.time - sum ) < 1e-4 );
+        CHECK( ( n == 1 || optimum.time <= before.time ) && optimum.time <= best.time );
+        CHECK( optimum.at[0] == 0 && std::is_sorted( optimum.at.begin(), optimum.at.end() ) && optimum.at.back() <= optimum.time );
+    }
+    CHECK( moved > 3 && improved > 10 && optimum.time < best.time - 1 );
+}
+
+static void test_optimum_sources()
+{
+    const SlipGeom one = { 1, 1, 10 }, two = { 2, 2, 20 };
+    const Lap a = pieceLap( threeCorners( 4, 4, 8 ), 1, "Ann", one );
+    const std::vector<int> borders = cornerBorders( a );
+    const auto from = []( const Lap& lap, float pct, const char* driver, float ratio )
+    {
+        const LapSource s = lapSourceAt( lap, pct );
+        return s.driver == driver && s.geom.steeringRatio == ratio;
+    };
+    CHECK( from( a, 0.5f, "Ann", 10 ) );    // a lap without sources
+    Lap o;
+    CHECK( improveOptimum( o, a, borders ) && from( o, 0, "Ann", 10 ) );
+    CHECK( improveOptimum( o, pieceLap( threeCorners( 5, 3, 9 ), 2, "Bob", one ), borders ) );
+    CHECK( improveOptimum( o, pieceLap( threeCorners( 5, 5, 7 ), 3, "Ann", two ), borders ) );
+    CHECK( o.sources.size() == 3 && from( o, 0.05f, "Ann", 10 ) && from( o, 0.35f, "Bob", 10 ) && from( o, 0.9f, "Ann", 20 ) && from( o, 0.9999f, "Ann", 20 ) );
+    CHECK( from( o, ( borders[1] - 0.5f ) / LAP_BINS, "Ann", 10 ) && from( o, ( borders[1] + 0.5f ) / LAP_BINS, "Bob", 10 ) );
+    // Known already: used again. No longer used: gone.
+    CHECK( improveOptimum( o, pieceLap( threeCorners( 3, 5, 9 ), 4, "Bob", one ), borders ) );
+    CHECK( o.sources.size() == 2 && from( o, 0.05f, "Bob", 10 ) && from( o, 0.35f, "Bob", 10 ) && from( o, 0.9f, "Ann", 20 ) );
+    for( const float pct : { -1.0f, 1.0f, (float)NAN } )
+        CHECK( lapSourceAt( o, pct ).driver == o.driver );
+
+    // As many drivers as fit in a file, each fastest in one of 300 corners
+    std::vector<int> many;
+    for( int i = 0; i < 300; ++i )
+        many.push_back( i * 25 );
+    Lap full;
+    const Lap slow = pieceLap( { { 1, 30, 0 } }, 0, "0", one );
+    CHECK( improveOptimum( full, slow, many ) );
+    const auto fasterIn = [&]( int corner, int driver )
+    {
+        Lap lap = slow;
+        lap.driver = std::to_string( driver );
+        for( int i = many[corner] + 1; i < LAP_BINS; ++i )
+            lap.at[i] = std::max( lap.at[many[corner]], lap.at[i] - 0.05f );
+        lap.time -= 0.05f;
+        return lap;
+    };
+    for( int n = 1; n < 255; ++n )
+        CHECK( improveOptimum( full, fasterIn( n, n ), many ) );
+    CHECK( full.sources.size() == 255 );
+    const float before = full.time;
+    CHECK( !improveOptimum( full, fasterIn( 270, 999 ), many ) && full.time == before && full.sources.size() == 255 );
+    CHECK( improveOptimum( full, fasterIn( 270, 7 ), many ) && full.time < before && full.sources.size() == 255 );
+    for( const int n : { 0, 1, 100, 254 } )
+        CHECK( lapSourceAt( full, ( many[n] + 5.5f ) / LAP_BINS ).driver == std::to_string( n ) );
+    const std::wstring folder = testFolder(), path = folder + L"\\a.lap";
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    Lap read;
+    CHECK( lapWrite( path, full ) && lapRead( path, read ) && read.sources.size() == 255 && read.source == full.source && read.sources[254].driver == full.sources[254].driver );
+    CHECK( DeleteFileW( path.c_str() ) && RemoveDirectoryW( folder.c_str() ) );
+}
+
+static void test_optimum_files()
+{
+    const std::wstring folder = testFolder(), path = folder + L"\\a.lap";
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    const Lap best = pieceLap( threeCorners( 4, 4, 8 ), 1, "Ann" );
+    const std::vector<int> borders = cornerBorders( best );
+    Lap o, in;
+    CHECK( improveOptimum( o, best, borders ) );
+    CHECK( improveOptimum( o, pieceLap( threeCorners( 5, 3, 9 ), 2, "Bob", { 2, 3, 20 } ), borders ) );
+    CHECK( improveOptimum( o, pieceLap( threeCorners( 5, 5, 7 ), 3, std::string( 128, 'c' ).c_str() ), borders ) );
+    o.session = 12345678;
+    CHECK( lapWrite( path, o ) && lapRead( path, in ) );
+    CHECK( in.time == o.time && in.at == o.at && in.source == o.source && in.sources.size() == 3 && in.session == 12345678 && in.mark == LapMark::Clean );
+    for( const float pct : { 0.0f, 0.05f, 0.35f, 0.9f, 0.9999f } )
+    {
+        const int marker = pct < 0.2f ? 1 : pct < 0.5f ? 2 : 3;
+        const LapSource a = lapSourceAt( o, pct ), b = lapSourceAt( in, pct );
+        RowData d;
+        CHECK( a.driver == ( marker == 1 ? "Ann" : marker == 2 ? "Bob" : std::string( 128, 'c' ) ) && a.geom.cgToFront == ( marker == 2 ? 2 : 1.1f ) );
+        CHECK( b.driver == a.driver && b.geom.cgToFront == a.geom.cgToFront && b.geom.cgToRear == a.geom.cgToRear && b.geom.steeringRatio == a.geom.steeringRatio );
+        for( const Lap* lap : { &o, &in } )
+            CHECK( lap->trace.at( pct, d ) && d.gear == marker && (int)d.slip.steer == marker && isnan( d.delta ) );
+    }
+    // It can be improved after a restart
+    CHECK( improveOptimum( in, pieceLap( threeCorners( 3, 9, 9 ), 4, "Bob", { 2, 3, 20 } ), borders ) && in.sources.size() == 2 && fabs( in.time - ( o.time - 1 ) ) < 1e-4 );
+
+    // A name that is too long isn't cut
+    o.sources[1].driver += std::string( 129, 'x' );
+    CHECK( !lapWrite( path, o ) );
+
+    // Files of older versions have no times, but give borders
+    for( const bool gears : { false, true } )
+    {
+        writeBytes( path, oldLapBytes( best, gears ) );
+        Lap old;
+        RowData d;
+        CHECK( lapRead( path, old ) && old.at.empty() && old.sources.empty() && old.mark == LapMark::Unknown && old.session == 0 && old.time == best.time );
+        CHECK( old.trace.at( 0.5f, d ) && d.gear == ( gears ? 1 : GEAR_UNKNOWN ) );
+        const std::vector<int> theirs = cornerBorders( old );
+        CHECK( theirs.size() == 3 && abs( theirs[1] - borders[1] ) <= 2 && abs( theirs[2] - borders[2] ) <= 2 );
+        Lap none, was = in;
+        CHECK( !improveOptimum( none, old, borders ) && !improveOptimum( was, old, borders ) );
+        old.mark = LapMark::Clean;
+        CHECK( !improveOptimum( none, old, borders ) && !improveOptimum( was, old, borders ) );
+    }
+    CHECK( DeleteFileW( path.c_str() ) && RemoveDirectoryW( folder.c_str() ) );
+}
+
+// ---- Times and marks of recorded laps ----
+
+static void test_lap_times()
+{
+    for( const int hz : { 20, 60 } )
+    {
+        TestDrive d( hz, 0.8 );
+        d.drive( 0.2, 20, 25 );
+        // 0.25 laps in 3 s, 0.25 in 8 s and half a lap in 9 s. iRacing says it was 0.3 s more.
+        d.drive( 0.25, 12, -1 );
+        d.drive( 0.25, 32, -1 );
+        CHECK( d.drive( 0.5, 18, 20.3f ) == 0 && d.drive( 0.05, 20, -1 ) == 1 );
+        const Lap* lap = d.rec.last();
+        CHECK( lap->time == 20.3f && lap->at.size() == LAP_BINS && lap->sources.empty() && lap->mark == LapMark::Unknown );
+        const double k = 20.3 / 20;
+        for( const auto& known : std::vector<std::pair<double,double>>{ { 0, 0 }, { 0.1, 1.2 }, { 0.25, 3 }, { 0.4, 7.8 }, { 0.5, 11 }, { 0.75, 15.5 }, { 0.9, 18.2 } } )
+            CHECK( fabs( lap->at[(int)( known.first * LAP_BINS )] - known.second * k ) < 0.05 );
+        CHECK( lap->at[0] == 0 && std::is_sorted( lap->at.begin(), lap->at.end() ) );
+        CHECK( lap->at.back() <= lap->time && lap->time - lap->at.back() < 0.05 );
+        // The next lap starts where this one ended
+        CHECK( d.drive( 0.95, 20, 20 ) == 0 && d.drive( 0.05, 20, -1 ) == 1 );
+        for( const int i : { 1, 2, 800, 4000, 7999 } )
+            CHECK( fabs( d.rec.last()->at[i] - 20.0 * i / LAP_BINS ) < 0.01 );
+    }
+}
+
+static void test_lap_marks()
+{
+    for( const int hz : { 20, 60 } )
+    {
+        // Into a lap of 20 s that ends as `drive` says
+        const auto start = [hz]()
+        {
+            TestDrive d( hz, 0.8 );
+            d.incidents = 5;
+            d.drive( 0.4, 20, 25 );
+            return d;
+        };
+        const auto seconds = []( TestDrive& d, double s, float official = -1 ) { return d.drive( s / 20, 20, official ); };
+        const auto is = []( const TestDrive& d, LapMark mark ) { return d.rec.last() && d.rec.last()->mark == mark; };
+        const double step = 1.0 / hz;
+
+        // A clean lap waits for its time and for incidents
+        TestDrive d = start();
+        CHECK( seconds( d, 16, 20 ) == 0 && seconds( d, INCIDENT_DELAY - 0.1 ) == 0 && !d.rec.last() );
+        CHECK( seconds( d, 0.2 ) == 1 && is( d, LapMark::Clean ) && d.last() == 20 );
+        CHECK( seconds( d, 2 ) == 0 );
+
+        // In mid-lap. That lap doesn't wait, and the next one is clean again.
+        d = start();
+        seconds( d, 8 );
+        d.incidents = 6;
+        CHECK( seconds( d, 8, 20 ) == 0 && seconds( d, 0.5 ) == 1 && is( d, LapMark::Incident ) );
+        CHECK( seconds( d, 19.5, 20 ) == 0 && seconds( d, 3 ) == 1 && is( d, LapMark::Clean ) );
+
+        // Counted after the line, before and after iRacing gave the time: it can be from either lap
+        for( const double after : { 0.0, 0.1, 0.5, INCIDENT_DELAY - 0.2 } )
+        {
+            d = start();
+            seconds( d, 16 - 2 * step, 20 );
+            int completed = 0;
+            while( d.pct > 0.5 )
+            {
+                if( after == 0 && d.pct + step / 20 >= 1 )
+                    d.incidents = 7;    // in the first sample after the line
+                completed += seconds( d, step, 20 );
+            }
+            if( after > 0 )
+                completed += seconds( d, after );
+            CHECK( completed == 0 );
+            d.incidents = 7;
+            CHECK( seconds( d, 1 ) == 1 && is( d, LapMark::Incident ) );
+            CHECK( seconds( d, 18, 20 ) + seconds( d, 3, 20 ) == 1 && is( d, LapMark::Incident ) );
+            CHECK( seconds( d, 17, 20 ) + seconds( d, 4, 20 ) == 1 && is( d, LapMark::Clean ) );
+        }
+
+        // Later than that it is only the new lap's
+        d = start();
+        CHECK( seconds( d, 16, 20 ) == 0 && seconds( d, INCIDENT_DELAY + 0.1 ) == 1 );
+        d.incidents = 6;
+        CHECK( seconds( d, 1 ) == 0 && is( d, LapMark::Clean ) );
+        CHECK( seconds( d, 17, 20 ) + seconds( d, 3 ) == 1 && is( d, LapMark::Incident ) );
+
+        // Not known from the start, or from halfway. The lap doesn't wait either.
+        d = start();
+        d.incidents = -1;
+        CHECK( seconds( d, 16, 20 ) == 0 && seconds( d, 0.4 ) == 1 && is( d, LapMark::Unknown ) );
+        seconds( d, 10 );
+        d.incidents = 5;
+        CHECK( seconds( d, 9.6, 20.1f ) == 0 && seconds( d, 0.4 ) == 1 && is( d, LapMark::Unknown ) );
+        CHECK( seconds( d, 19.6, 20 ) + seconds( d, 3 ) == 1 && is( d, LapMark::Clean ) );
+        // An incident is one, also if the count wasn't known for a while
+        d.incidents = -1;
+        seconds( d, 2 );
+        d.incidents = 9;
+        CHECK( seconds( d, 16, 20 ) + seconds( d, 2 ) == 1 && is( d, LapMark::Incident ) );
+        // A count that goes down is another count
+        seconds( d, 2 );
+        d.incidents = 0;
+        CHECK( seconds( d, 16, 20 ) + seconds( d, 2 ) == 1 && is( d, LapMark::Incident ) );
+
+        // Out of the car, no position or another session while it waits: the lap still counts for "Use my last lap"
+        for( int what = 0; what < 4; ++what )
+        {
+            d = start();
+            CHECK( seconds( d, 16, 20 ) == 0 && seconds( d, 0.5 ) == 0 );
+            if( what == 0 )
+                CHECK( d.rec.interrupt() && !d.rec.interrupt() );
+            else if( what == 1 )
+                CHECK( d.rec.add( LapPos(), RowData(), SlipGeom(), d.t + step ) );
+            else
+            {
+                d.t -= 500;
+                if( what == 3 )
+                    d.incidents = 0;
+                CHECK( seconds( d, step ) == 1 );
+            }
+            CHECK( d.last() == 20 && is( d, what == 3 ? LapMark::Incident : LapMark::Unknown ) );
+            CHECK( seconds( d, 5 ) == 0 );
+        }
+        // Before it has its time it is dropped only if that doesn't come, as always
+        d = start();
+        CHECK( seconds( d, 16, 20 ) == 0 && !d.rec.interrupt() && seconds( d, 3 ) == 1 && is( d, LapMark::Clean ) );
+
+        // The time comes after the wait
+        d = start();
+        CHECK( d.drive( 16.0 / 20, 20, 20, INCIDENT_DELAY + 0.3 ) == 0 && seconds( d, INCIDENT_DELAY + 0.1 ) == 0 );
+        CHECK( seconds( d, 0.3 ) == 1 && is( d, LapMark::Clean ) );
+    }
+}
+
+static void test_clean_best()
+{
+    LapStore s;
+    s.load( L"", "spa", "gt3" );
+    TestDrive d( 60, 0.8 );
+    d.incidents = 0;
+    d.drive( 0.2, 20, 25 );
+    const auto lap = [&]( float time, int incidents, bool best )
+    {
+        d.drive( 0.5, time, -1 );
+        d.incidents = incidents;
+        d.drive( 0.4, time, -1 );
+        CHECK( d.drive( 0.1, time, time ) + d.drive( 0.2, time, -1 ) == 1 && d.last() == time );
+        CHECK( s.offerBest( *d.rec.last() ) == best );
+        d.drive( 0.8, time, 30 );   // the rest of a lap that isn't timed
+        d.drive( 0.001, time, 30 );
+    };
+    lap( 20, 0, true );
+    lap( 19, 1, false );
+    lap( 18, -1, false );
+    CHECK( s.best()->time == 20 );
+    CHECK( s.save( *d.rec.last() ) && s.reference()->time == 18 );  // "Use my last lap"
+    lap( 17, 1, false );            // not known at the start
+    lap( 19.5f, 1, true );
+    CHECK( s.best()->time == 19.5f );
+}
+
+static void test_clean_files()
+{
+    const std::wstring folder = testFolder(), path = folder + L"\\a.lap";
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    Lap out;
+    const auto reads = [&]( const std::string& bytes ) { writeBytes( path, bytes ); out = Lap(); return lapRead( path, out ); };
+    for( const LapMark mark : { LapMark::Unknown, LapMark::Clean, LapMark::Incident } )
+    {
+        Lap in = testLap( 99 );
+        in.mark = mark;
+        in.session = -7;
+        CHECK( lapWrite( path, in ) && lapRead( path, out ) && out.mark == mark && out.session == -7 && out.at == in.at && out.sources.empty() && out.source.empty() );
+        in.at.clear();
+        CHECK( lapWrite( path, in ) && lapRead( path, out ) && out.mark == mark && out.at.empty() );
+    }
+
+    // magic 4, bins 4, time 4, geometry 12, driver 1, "spa" 4, "gt3" 4, session 4, mark, times, sources, one of "Jo" and geometry 15
+    Lap in = testLap( 99 );
+    in.sources = { { "Jo", { 1, 2, 3 } } };
+    in.source.assign( LAP_BINS, 0 );
+    CHECK( lapWrite( path, in ) );
+    const std::string good = readBytes( path );
+    const size_t mark = 37, sources = 39, flags = 55, source = flags + LAP_BINS, values = source + LAP_BINS;
+    CHECK( good.size() == values + LAP_BINS * 41 && reads( good ) && out.sources.size() == 1 && out.sources[0].driver == "Jo" && out.source == in.source );
+    const auto with = [&]( size_t at, const void* data, size_t len ) { std::string s = good; s.replace( at, len, (const char*)data, len ); return s; };
+    for( const size_t size : { mark, mark + 1, sources, sources + 1, sources + 3, flags - 1, flags, source + 1, values, good.size() - 1 } )
+        CHECK( !reads( good.substr( 0, size ) ) );
+    CHECK( !reads( with( mark, "\x03", 1 ) ) && !reads( with( mark + 1, "\x02", 1 ) ) && !reads( with( sources, "\x02", 1 ) ) && !reads( with( sources, "\0", 1 ) ) );
+    CHECK( !reads( with( sources + 1, "\xff", 1 ) ) );
+    const float nan = NAN;
+    CHECK( !reads( with( sources + 4, &nan, 4 ) ) );
+    for( const int bin : { 0, 50, LAP_BINS - 1 } )
+        CHECK( !reads( with( source + bin, "\x01", 1 ) ) && !reads( with( source + bin, "\xff", 1 ) ) );
+
+    const auto withTime = [&]( int bin, float t ) { return with( values + 40 * bin + 36, &t, 4 ); };
+    CHECK( reads( withTime( 100, in.at[99] ) ) && reads( withTime( LAP_BINS - 1, 99 ) ) );
+    CHECK( !reads( withTime( 100, in.at[98] ) ) && !reads( withTime( 100, in.at[102] ) ) && !reads( withTime( LAP_BINS - 1, 99.1f ) ) );
+    CHECK( !reads( withTime( 0, 0.001f ) ) && !reads( withTime( 0, -1 ) ) && !reads( withTime( 100, NAN ) ) && !reads( withTime( LAP_BINS - 1, INFINITY ) ) );
+
+    // Without sources there is nothing to point at
+    CHECK( lapWrite( path, testLap( 99 ) ) );
+    std::string plain = readBytes( path );
+    plain[40 + LAP_BINS + 5] = 1;
+    CHECK( !reads( plain ) );
+    CHECK( DeleteFileW( path.c_str() ) && RemoveDirectoryW( folder.c_str() ) );
+}
+
+// For --ibt: how long after the car went off track iRacing counts an incident
+static void printIncidents( const wchar_t* path )
+{
+    std::ifstream f( path, std::ios::binary );
+    irsdk_header head;
+    if( !f.read( (char*)&head, sizeof(head) ) || head.numVars <= 0 || head.numVars > 10000 || head.bufLen <= 0 || head.bufLen > 1 << 20 || head.sessionInfoLen <= 0 || head.sessionInfoLen > 16 << 20 )
+        return;
+    std::vector<irsdk_varHeader> vars( head.numVars );
+    std::string yaml( head.sessionInfoLen, '\0' );
+    f.seekg( head.varHeaderOffset );
+    f.read( (char*)vars.data(), vars.size() * sizeof(vars[0]) );
+    f.seekg( head.sessionInfoOffset );
+    f.read( &yaml[0], yaml.size() );
+    const auto offset = [&]( const char* name, int type )
+    {
+        for( const irsdk_varHeader& v : vars )
+            if( strncmp( v.name, name, sizeof(v.name) ) == 0 && v.type == type && v.offset >= 0 && v.offset <= head.bufLen - irsdk_VarTypeBytes[type] )
+                return v.offset;
+        return -1;
+    };
+    const int time = offset( "SessionTime", irsdk_double ), surface = offset( "PlayerTrackSurface", irsdk_int ), incidents = offset( "PlayerCarMyIncidentCount", irsdk_int );
+    const size_t type = yaml.find( "EventType:" );
+    printf( "  %s", type == std::string::npos ? "" : yaml.substr( type, yaml.find( '\n', type ) - type ).c_str() );
+    if( !f || time < 0 || surface < 0 || incidents < 0 )
+    {
+        printf( ", no incident count\n" );
+        return;
+    }
+    std::vector<char> row( head.bufLen );
+    int before = -1, where = irsdk_OnTrack, excursions = 0;
+    double t = 0, offAt = -1, backAt = -1;
+    f.seekg( head.varBuf[0].bufOffset );
+    std::string rises;
+    while( f.read( row.data(), row.size() ) )
+    {
+        int count, now;
+        memcpy( &t, &row[time], sizeof(t) );
+        memcpy( &now, &row[surface], sizeof(now) );
+        memcpy( &count, &row[incidents], sizeof(count) );
+        if( now == irsdk_OffTrack && where != irsdk_OffTrack )
+        {
+            offAt = t;
+            excursions++;
+        }
+        if( now != irsdk_OffTrack && where == irsdk_OffTrack )
+            backAt = t;
+        where = now;
+        if( before >= 0 && count > before )
+        {
+            char s[160];
+            sprintf( s, "    +%d at %.2f s, %.2f s after going off track, %s\n", count - before, t, offAt < 0 ? -1 : t - offAt, now == irsdk_OffTrack ? "still off" : backAt < 0 ? "not off yet" : ( "back for " + std::to_string( t - backAt ) + " s" ).c_str() );
+            rises += s;
+        }
+        before = count;
+    }
+    printf( ", %d times off track, last incident count %d\n%s", excursions, before, rises.c_str() );
+}
+
 // For --ibt and --csv: the share of the lap in each gear
 static void printGears( const Lap& lap )
 {
@@ -2784,6 +3404,7 @@ static int listIbt( int argc, wchar_t** argv )
             printf( "  %s (%d of %d positions)\n", lapTimeText( lap.time, 3 ).c_str(), lap.trace.filled(), LAP_BINS );
             printGears( lap );
         }
+        printIncidents( argv[i] );
         failed += !r.error.empty();
     }
     return failed;
@@ -5250,6 +5871,23 @@ int wmain( int argc, wchar_t** argv )
     test_gear_imports();
     if( g_failures == beforeGear )
         printf( "suite gear-data: ok\n" );  // and here
+
+    const int beforeOptimum = g_failures;
+    test_corner_borders();
+    test_optimum();
+    test_optimum_random();
+    test_optimum_sources();
+    test_optimum_files();
+    if( g_failures == beforeOptimum )
+        printf( "suite optimum: ok\n" );  // and here
+
+    const int beforeCleanLaps = g_failures;
+    test_lap_times();
+    test_lap_marks();
+    test_clean_best();
+    test_clean_files();
+    if( g_failures == beforeCleanLaps )
+        printf( "suite cleanlaps: ok\n" );  // and here
 
     const int beforeStrip = g_failures;
     test_gear_sections();

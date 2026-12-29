@@ -33,6 +33,7 @@ struct LapPos
     std::string track;          // WeekendInfo:TrackName, includes the layout; not empty when valid
     float       lastLap = 0;    // LapLastLapTime in seconds; 0 = none
     bool        onPit = false;
+    int         incidents = -1; // the driver's incident count in this session; negative = not known
 };
 
 inline LapPos makeLapPos( double pct, const std::string& track, float lastLap, bool onPit )

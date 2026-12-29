@@ -69,12 +69,13 @@ public:
         put( i, d );
     }
 
+    static int bin( float pct ) { return std::min( LAP_BINS - 1, (int)( pct * LAP_BINS ) ); }
+
     void clear() { *this = LapTrace(); }
 
 private:
 
     static bool valid( float pct ) { return pct >= 0 && pct < 1; }  // not NAN either
-    static int bin( float pct ) { return std::min( LAP_BINS - 1, (int)( pct * LAP_BINS ) ); }
 
     void allocate()
     {

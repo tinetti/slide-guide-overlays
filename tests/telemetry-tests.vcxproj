@@ -87,6 +87,7 @@
     </ClCompile>
     <ClCompile Include="..\IbtFile.cpp" />
     <ClCompile Include="..\LapImport.cpp" />
+    <ClCompile Include="..\OptimumLap.cpp" />
     <ClCompile Include="..\ReferenceLap.cpp" />
     <ClCompile Include="..\TeamTelemetry.cpp" />
     <ClCompile Include="..\Update.cpp" />
@@ -108,6 +109,7 @@
     <ClInclude Include="..\Garage61File.h" />
     <ClInclude Include="..\IbtFile.h" />
     <ClInclude Include="..\LapImport.h" />
+    <ClInclude Include="..\OptimumLap.h" />
     <ClInclude Include="..\ReferenceLap.h" />
     <ClInclude Include="..\Gear.h" />
     <ClInclude Include="..\Rows.h" />
