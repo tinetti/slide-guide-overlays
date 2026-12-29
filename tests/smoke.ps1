@@ -3966,7 +3966,8 @@ function Test-Corners {
         Wait-Rects $p $wide, $low 'both stacks, and no list'
         Assert ((Invoke-Page "document.getElementById('cornerList').checked") -eq $false -and $null -eq (Get-ConfigJson).CornerList) 'which is off without settings for it'
         Assert ((Invoke-Page "document.getElementById('cornerMarker').checked") -eq $false -and $null -eq (Get-ConfigJson).CornerMarker) 'and so is the marker'
-        Assert ((Get-Value 'cornerMarkerAt') -ceq 'lift' -and (Get-Value 'cornerFlash') -eq '250') 'it flashes at the lift, 250 ms apart, to begin with'
+        Assert ((Get-Value 'cornerMarkerAt') -ceq 'lift' -and (Get-Value 'cornerFlash') -eq '333') 'it flashes at the lift, 333 ms apart, to begin with'
+        Assert ((Invoke-Page "document.getElementById('cornerBell').checked") -eq $true -and $null -eq (Get-ConfigJson).General.corner_bell) 'with a bell'
         $top = Get-Overlay $p $wide; $bottom = Get-Overlay $p $low
         # Along the first lines of the strips, above the text
         function Get-Strip { return [Win]::Corners([Win]::Capture($top), 400, 3) }
@@ -4059,18 +4060,29 @@ function Test-Corners {
         Wait-Slots '0 1 4 5 6' 'each has a slot in VR'
         $left = Get-Overlay $p $markers[0]; $right = Get-Overlay $p $markers[1]
         Skip-Time 11.2
-        Assert-Flashes 4.5, 6.8, 9.1, 36.4, 38.6, 40.9, 68.2, 70.5, 72.7 'the number flashes three times, the last time at the lift'
+        Assert-Flashes 3.0, 6.1, 9.1, 34.9, 37.9, 40.9, 66.7, 69.7, 72.7 'the number flashes three times, the last time at the lift'
+        function Get-Strikes { return @(Select-String -Path $AppLog -Pattern '^bell: (low|high), 100%$' | ForEach-Object { $_.Matches[0].Groups[1].Value }) }
+        $strikes = Get-Strikes
+        Assert ("$($strikes | Select-Object -Last 9 | Sort-Object)" -ceq 'high high high low low low low low low' -and "$($strikes -join ' ')" -clike '*low low high low low high*') "a bell rings with each, higher the last time ($strikes)"
+        Set-Control 'bellVolume' '40'
+        Wait-Until { (Get-Setting 'General' 'corner_bell_volume') -eq 40 -and (Select-String -Path $AppLog -Pattern '^bell: high, 40%$' -Quiet) } 3 'a change of the volume is saved and heard'
+        Click-Control 'cornerBell'
+        Wait-Until { (Get-Setting 'General' 'corner_bell') -eq $false } 3 'it can be switched off'
+        function Get-Strikes { return @(Select-String -Path $AppLog -Pattern '^bell: ') }
+        $strikes = @(Get-Strikes)
+        Wait-Until { (Invoke-Page "document.getElementById('bellVolume').disabled") -eq $true } 3 'and then there is no volume to set'
         Set-Control 'cornerMarkerAt' 'brake'
         Wait-Until { (Get-Setting 'General' 'corner_marker_at') -ceq 'brake' } 3 'the brake point can be chosen'
         Skip-Time 11.2
-        Assert-Flashes 8.2, 10.5, 12.7, 40, 42.3, 44.5, 68.2, 70.5, 72.7 'then the last one is there, or at the lift where the reference does not brake'
+        Assert-Flashes 6.7, 9.7, 12.7, 38.5, 41.5, 44.5, 66.7, 69.7, 72.7 'then the last one is there, or at the lift where the reference does not brake'
+        Assert (@(Get-Strikes).Count -eq $strikes.Count) 'without a bell'
         Set-Control 'cornerMarkerAt' 'lift'
         Set-Control 'cornerFlash' '99999'
         Wait-Until { (Get-Setting 'General' 'corner_flash_ms') -eq 2000 -and (Get-Setting 'General' 'corner_marker_at') -ceq 'lift' } 3 'the longest time between flashes is 2 s'
         foreach ($turn in @('right', 0.409), @('left', 0.727)) {
             $l, $r = Get-FlashHeights $turn[1]
             $large, $small = $(if ($turn[0] -eq 'left') { $l, $r } else { $r, $l })
-            Assert ($large -gt 150 -and [Math]::Abs($small / [Math]::Max(1, $large) - 0.55) -lt 0.03) "in a corner to the $($turn[0]) that side is larger ($l and $r pixels)"
+            Assert ($large -gt 150 -and [Math]::Abs($small / [Math]::Max(1, $large) - 0.5) -lt 0.03) "in a corner to the $($turn[0]) that side is larger ($l and $r pixels)"
         }
 
         # The switches for the panels are for the list and the marker too
@@ -4137,7 +4149,7 @@ function Test-Corners {
         Switch-Move 'Done moving'
         Wait-Rects $p ($four + $moved + $markers) 'but in Move & resize it does'
         $l, $r = [Win]::WaitHeights((Get-Overlay $p $markers[0]), (Get-Overlay $p $markers[1]), 1000) -split ' '
-        Assert ([int]$l -gt 150 -and [Math]::Abs($r / $l - 0.55) -lt 0.03) "with a number on both sides ($l and $r pixels)"
+        Assert ([int]$l -gt 150 -and [Math]::Abs($r / $l - 0.5) -lt 0.03) "with a number on both sides ($l and $r pixels)"
         Click-Control 'cornerList'
         Wait-Rects $p ($four + $markers) 'the list is off'
         Wait-Text 'listNote' 'Restart iRacing to see the corner marker in VR' 3

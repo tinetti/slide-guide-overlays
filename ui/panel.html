@@ -187,6 +187,8 @@ input[type=text], input[type=password], input[type=number] {
 #corners > div { clear: both; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 20px; padding-top: 4px; }
 #corners label { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--text2); font-size: 14px; line-height: 1.25; }
 #corners input { flex: none; }
+#corners .bell { min-width: 0; display: flex; align-items: center; gap: 10px; }
+#corners .bell [type=range] { flex: 1; min-width: 0; }
 #corners select { padding: 3px 8px; font-size: inherit; }
 #listNote { margin-left: 12px; color: var(--front); }
 #corners label.switch { float: right; margin-left: 20px; color: inherit; font-size: inherit; }
@@ -396,6 +398,11 @@ input[type=text], input[type=password], input[type=number] {
             <label>Corner starts before the lift, m <input type="number" id="cornerBorder" min="0" max="200" step="1"></label>
             <label>Last flash at <select id="cornerMarkerAt"><option value="lift">Lift</option><option value="brake">Brake point</option></select></label>
             <label>Time between flashes, ms <input type="number" id="cornerFlash" min="100" max="2000" step="1"></label>
+            <span class="bell">
+                <label for="cornerBell">Bell</label>
+                <input type="range" id="bellVolume" min="5" max="100" step="5" aria-label="Volume of the bell, %">
+                <input type="checkbox" role="switch" id="cornerBell">
+            </span>
         </div>
     </fieldset>
     <div class="row"><label for="name">Your name for teammates</label> <input type="text" id="name" maxlength="32" placeholder="Your iRacing name" autocomplete="off" spellcheck="false"></div>
@@ -1463,6 +1470,10 @@ function render() {
     setText("listNote", noSlot && `Restart iRacing to see the corner ${noSlot} in VR`);
     setValue($("cornerMarkerAt"), state.cornerMarkerAt);
     setValue($("cornerFlash"), String(state.cornerFlash));
+    $("cornerBell").checked = state.cornerBell;
+    setValue($("bellVolume"), String(state.bellVolume));
+    $("bellVolume").title = "Volume: " + $("bellVolume").value + "%";
+    $("bellVolume").disabled = !state.cornerBell;
     setValue($("name"), state.teamName);
     setText("keyStatus", wrongKey ? "That isn't a team key. Copy all 64 characters and paste them again." : state.teamSetUp ? "Set up" : "Not set up");
     $("key").placeholder = state.teamSetUp ? "Paste a new key" : "Paste the key";
@@ -1499,6 +1510,8 @@ $("mine").addEventListener("click", () => {
 sendOnChange($("cornerList"), () => ({ cmd: "toggle", overlay: "CornerList", on: $("cornerList").checked }));
 sendOnChange($("cornerMarker"), () => ({ cmd: "toggle", overlay: "CornerMarker", on: $("cornerMarker").checked }));
 sendOnChange($("cornerMarkerAt"), () => ({ cmd: "cornerMarkerAt", at: $("cornerMarkerAt").value }));
+sendOnChange($("cornerBell"), () => ({ cmd: "cornerBell", on: $("cornerBell").checked }));
+sendOnChange($("bellVolume"), () => ({ cmd: "bellVolume", value: Number($("bellVolume").value) }));
 sendOnChange($("monitors"), () => ({ cmd: "monitors", on: $("monitors").checked }));
 sendOnChange($("vr"), () => ({ cmd: "vr", on: $("vr").checked }));
 sendOnChange($("changingPedals"), () => ({ cmd: "changingPedals", on: $("changingPedals").checked }));
@@ -1565,7 +1578,7 @@ $("key").addEventListener("change", () => {
     render();
 });
 for (const slot of [1, 2]) sendOnChange($("person" + slot), () => ({ cmd: "setMate", slot, name: $("person" + slot).value }));
-for (const id of ["duration", "durationValue", "zoomScreen", "zoomScreenValue", "zoomVr", "zoomVrValue", "textScreen", "textScreenValue", "textVr", "textVrValue", "opacity", "opacityValue", "gearTint", "gearTintValue", "slipFill", "slipFillValue", "border", "borderValue", "cornerFull", "cornerOff", "cornerBorder", "cornerMarkerAt", "cornerFlash", "name", "person1", "person2", "preset"]) renderOnBlur($(id));
+for (const id of ["duration", "durationValue", "zoomScreen", "zoomScreenValue", "zoomVr", "zoomVrValue", "textScreen", "textScreenValue", "textVr", "textVrValue", "opacity", "opacityValue", "gearTint", "gearTintValue", "slipFill", "slipFillValue", "border", "borderValue", "cornerFull", "cornerOff", "cornerBorder", "cornerMarkerAt", "cornerFlash", "bellVolume", "name", "person1", "person2", "preset"]) renderOnBlur($(id));
 sendOnChange($("preset"), () => ({ cmd: "reference", ...JSON.parse($("preset").value) }));
 $("addStack").addEventListener("click", () => send({ cmd: "addPanel", at: "new" }));
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });
@@ -1618,7 +1631,7 @@ if (app) {
     state = {
         iracing: "driving", teamSetUp: true, teammate: "Jörg Müller", outdated: ["Austin"],
         overlays: { OverlaySlipAngleFrontRear: true, CornerList: true, CornerMarker: true },
-        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, zoomScreen: 100, zoomVr: 80, textScreen: 100, textVr: 120, opacity: 100, gearTint: 20, slipFill: 75, border: 90, showText: true, cornerRules: { full: 1000, off: 300, border: 30 }, corners: 17, listNeedsRestart: true, markerNeedsRestart: true, cornerMarkerAt: "lift", cornerFlash: 250, teamName: "",
+        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, zoomScreen: 100, zoomVr: 80, textScreen: 100, textVr: 120, opacity: 100, gearTint: 20, slipFill: 75, border: 90, showText: true, cornerRules: { full: 1000, off: 300, border: 30 }, corners: 17, listNeedsRestart: true, markerNeedsRestart: true, cornerMarkerAt: "lift", cornerFlash: 333, cornerBell: true, bellVolume: 80, teamName: "",
         stacks: [
             { id: 1, canAdd: true, panels: [
                 { id: 1, front: [{ graph: "slip", who: "me" }], back: [{ graph: "slip", who: "reference" }] },
