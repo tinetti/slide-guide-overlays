@@ -149,6 +149,19 @@ public:
         return v.is<double>() ? limitOpacity( v.get<double>(), 0 ) : DEFAULT_BORDER;
     }
 
+    // The height of the strip for corners, percent of its usual one
+    static int readCornerSize()
+    {
+        const picojson::value v = g_cfg.getValue( "General", "corner_delta_size" );
+        return v.is<double>() ? limitCornerSize( v.get<double>() ) : DEFAULT_CORNER_SIZE;
+    }
+
+    // In memory only: callers save
+    static void writeCornerSize( int percent )
+    {
+        g_cfg.setValue( "General", "corner_delta_size", picojson::value( (double)percent ) );
+    }
+
     // In memory only: callers save
     static void writeOpacity( OpacityOf of, int percent )
     {
@@ -475,6 +488,7 @@ protected:
         m_gearTint = readGearTint() / 100.0f;
         m_slipFill = readSlipFill() / 100.0f;
         m_border = readBorder() / 100.0f;
+        m_cornerSize = readCornerSize();
 
         const int n = durationSamples(readDuration());
 
@@ -671,7 +685,7 @@ protected:
         // The strip for the corners is at the top and the others are at the bottom. Everything else gets the height between
         // them. In a very low row there is none left.
         const Metric* cornerDelta = cornerDeltaOf(p);
-        const float cornerH = cornerDelta ? gearStripHeight(h, false) : 0.0f;
+        const float cornerH = cornerDelta ? cornerStripHeight(h, m_cornerSize) : 0.0f;
         const auto belowCorners = inside * D2D1::Matrix3x2F::Translation(0, cornerH);
         const std::vector<GearStrip> strips = gearStrips(p, h);
         const std::vector<GearDifference> differences = gearDifferencesOf(strips);
@@ -694,7 +708,7 @@ protected:
         if (drivers)
             drawDriverStrip(driverIds, strips.empty(), h);
         if (cornerDelta)
-            drawCornerStrip(m_traces[traceKey(p, *cornerDelta)], cornerH);
+            drawCornerStrip(m_traces[traceKey(p, *cornerDelta)], cornerH, cornerStripHeight(h, DEFAULT_CORNER_SIZE));
         m_renderTarget->SetTransform(belowCorners);
         const PanelView& view = m_views[p.id];
         if (m_showText)
@@ -970,11 +984,21 @@ protected:
     // At the start of a section, if it fits there. Returns whether it did.
     bool drawStripText(const std::string& utf8, float left, float right, float top, float height, const float4& color)
     {
+        return drawStripText(utf8, left, right, top, height, color, height);
+    }
+
+    // The same, but smaller if that makes it fit, down to the size for a strip of leastHeight
+    bool drawStripText(const std::string& utf8, float left, float right, float top, float height, const float4& color, float leastHeight)
+    {
         if (height < 9 || right - left < 5)
             return false;
         DWRITE_TEXT_METRICS size;
-        const auto text = stripLayout(utf8, height * 0.85f, right - left, size);
-        if (!text || right - left <= size.width + 4)
+        const float full = height * 0.85f, room = right - left - 4;
+        auto text = stripLayout(utf8, full, 1000, size);
+        const float px = text ? cornerTextPx(full, leastHeight * 0.85f, size.width, room) : 0;
+        if (px == 0)
+            return false;
+        if (px < full && !(text = stripLayout(utf8, px, 1000, size)))
             return false;
         m_brush->SetColor(color);
         m_renderTarget->DrawTextLayout(float2(left + 3, top + (height - size.height) / 2), text.Get(), m_brush.Get());
@@ -1030,9 +1054,11 @@ protected:
             drawStripEdge(top);
     }
 
-    // At the top of the row: each pass of a corner in the color of its difference, which is live for the last one
-    void drawCornerStrip(const Trace& t, float height)
+    // At the top of the row: each pass of a corner in the color of its difference, which is live for the last one.
+    // usual: the height at 100%. Text gets smaller in a narrow section, but not smaller than it would be there.
+    void drawCornerStrip(const Trace& t, float height, float usual)
     {
+        const float least = std::min(height, std::max(9.0f, usual));    // lower strips have no text
         const size_t count = t.passes.size();
         const std::vector<DriverSection> sections = driverSections(t.passes);
         for (size_t i = 0; i < sections.size(); ++i)
@@ -1050,8 +1076,8 @@ protected:
                 m_renderTarget->FillRectangle(D2D1::RectF(left, 0, left + 1, height), m_brush.Get());
             }
             const float4 textColor = D2D1::ColorF(cornerTextColor(color));
-            if (std::isnan(delta) || !drawStripText(corner + " " + cornerDeltaText(delta), left, right, 0, height, textColor))
-                drawStripText(corner, left, right, 0, height, textColor);
+            if (std::isnan(delta) || !drawStripText(corner + " " + cornerDeltaText(delta), left, right, 0, height, textColor, least))
+                drawStripText(corner, left, right, 0, height, textColor, least);
         }
     }
 
@@ -1403,6 +1429,7 @@ protected:
     bool m_showText = true; // The title and the readout. Gears and drivers' names belong to their strips and always show.
     float m_opacity = 1; // Of everything but the marks of Move & resize
     float m_gearTint = DEFAULT_GEAR_TINT / 100.0f;
+    int m_cornerSize = DEFAULT_CORNER_SIZE;
     float m_slipFill = DEFAULT_SLIP_FILL / 100.0f;
     float m_border = DEFAULT_BORDER / 100.0f;
 

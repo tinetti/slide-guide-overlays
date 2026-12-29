@@ -68,6 +68,31 @@ inline std::string cornerDeltaText( float delta )
     return s;
 }
 
+// How high the strip is, percent of its usual height. The least is the default: a lower one would have no room for text.
+static const int MIN_CORNER_SIZE = 100, MAX_CORNER_SIZE = 300, DEFAULT_CORNER_SIZE = 100;
+
+// A setting that may have been edited by hand -> a size
+inline int limitCornerSize( double percent )
+{
+    return (int)lround( std::min( (double)MAX_CORNER_SIZE, std::max( (double)MIN_CORNER_SIZE, percent ) ) );
+}
+
+// Whole pixels. At 100% the same as gearStripHeight(); its least height doesn't grow, so a very low row keeps room for its curves.
+inline float cornerStripHeight( float rowHeight, int percent )
+{
+    const float size = percent / 100.0f;
+    return std::max( 4.0f, std::min( roundf( 20 * size ), roundf( rowHeight * 0.14f * size ) ) );
+}
+
+// The font size for a text that is `width` wide at the size `full`: smaller if there is less room, but not below `least`.
+// 0 = it doesn't fit. Whole pixels when smaller, so that the text of the corner in progress doesn't grow all the time.
+inline float cornerTextPx( float full, float least, float width, float room )
+{
+    if( width < room )
+        return full;
+    return least * width < full * room ? std::max( least, floorf( full * room / width ) ) : 0;
+}
+
 // Made-up passes for Move & resize: three corners of 3 s each, over and over
 static const float SAMPLE_CORNER_DELTAS[3] = { -0.21f, 0.02f, 0.34f };
 

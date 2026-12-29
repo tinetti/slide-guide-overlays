@@ -327,6 +327,31 @@ public static class Win
         }
         return string.Join(" ", list.Where(c => c != ""));
     }
+    // The strip for corners at the top of a panel, inside a border of 2: "its height, the height of its text"
+    public static string CornerStrip(int[] px, int width, int height)
+    {
+        // Its colors are those of its first lines, above the text
+        Func<int, int, bool> same = (x, y) => (px[y * width + x] & 0xFFFFFF) == (px[3 * width + x] & 0xFFFFFF);
+        int first = -1, last = -1;
+        // Where most columns end. In the others there is text, which can reach the end of a section.
+        int end = Enumerable.Range(10, width - 20).Select(x => { int y = 3; while (y < height && same(x, y)) y++; return y; })
+            .GroupBy(y => y).OrderByDescending(g => g.Count()).First().Key;
+        for (int y = 3; y < end; y++)
+            for (int x = 10, n = 0; x < width - 10; x++)
+                if (!same(x, y) && ++n == 3) { if (first < 0) first = y; last = y; break; }
+        return (end - 2) + ", " + (first < 0 ? 0 : last - first + 1);
+    }
+    // Columns with full throttle, in green, on the first line below that strip
+    public static int ThrottleBelow(int[] px, int width, int y)
+    {
+        int n = 0;
+        for (int x = 10; x < width - 10; x++)
+        {
+            int p = px[y * width + x];
+            if ((p >> 8 & 255) > 180 && (p & 255) < 110 && (p >> 16 & 255) < 110) n++;
+        }
+        return n;
+    }
     // The columns of thin lines that are brighter than both sides
     public static string Lines(int[] px, int width, int y)
     {
@@ -4056,6 +4081,27 @@ function Test-Corners {
         Assert ($is -ceq '22e04a ff3030 7d8591') "and their colors ($is)"
         $marked = @(45, 74, 102 | ForEach-Object { ($px[$_ * 320 + 4] -band 255) -gt 200 }) -join ' '
         Assert ($marked -ceq 'False False True') "with a mark at the current one ($marked)"
+
+        # Three times as high: 42% of the 116 pixels inside the border. The panel with a gear has 26.
+        function Get-CornerStrip { return [Win]::CornerStrip([Win]::Capture($top), 400, 120) }
+        function Get-PreviewStrip { return Invoke-Page "[...document.querySelectorAll('#panel-11 .plot path')].map(e => e.getAttribute('d')).find(d => d.startsWith('M0 0H170'))" }
+        $usual = Get-CornerStrip; $usualText = [int]($usual -split ', ')[1]
+        Assert ($usual -clike '16, *' -and $usualText -ge 6) "the strip has its usual height and text ($usual)"
+        Assert ((Get-Value 'cornerSize') -eq '100' -and (Get-PreviewStrip) -ceq 'M0 0H170V9H0Z') 'which is 100%'
+        Set-Control 'cornerSize' '300'
+        Wait-Until { (Get-Setting 'General' 'corner_delta_size') -eq 300 } 3 'corner size saved: 300%'
+        Wait-Until { (Get-CornerStrip) -clike '49, *' } 2 "corner size strip: it is three times as high"
+        $px = [Win]::Capture($top)
+        $is = [Win]::CornerStrip($px, 400, 120)
+        Assert ([int]($is -split ', ')[1] -ge 2 * $usualText) "corner size text: it is larger too ($usual, now $is)"
+        $columns = [Win]::ThrottleBelow($px, 400, 51)
+        Assert ($columns -gt 10) "corner size strip: full throttle is right below it ($columns columns)"
+        $px = [Win]::Crop([Win]::Capture($bottom), 248, 0, 0, 200, 30)
+        $is = "$([Win]::Gears($px, 200, 25)), $([Win]::Gears($px, 200, 23))"    # it is 4 pixels high, above a border of 2
+        Assert ($is -cmatch '^[\d ]*3[\d ]*, $') "corner size gears: their strip is as high as before ($is)"
+        Wait-Until { (Get-PreviewStrip) -ceq 'M0 0H170V27H0Z' } 3 'corner size preview: it has the same size'
+        Set-Control 'cornerSizeValue' '1'
+        Wait-Until { (Get-Setting 'General' 'corner_delta_size') -eq 100 -and (Get-CornerStrip) -clike '16, *' } 3 'corner size back: a typed one that is too small becomes 100%, as before'
 
         # Only the straight across the line takes 2 s
         Set-Control 'cornerFull' '1700'
