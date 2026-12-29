@@ -7,7 +7,7 @@
 // The bell that rings with the flashes of the corner marker. The sound is calculated, so the app needs no file for it.
 
 // Percent. There is a switch to turn it off.
-static const int MIN_BELL_VOLUME = 5, DEFAULT_BELL_VOLUME = 100;
+static const int MIN_BELL_VOLUME = 5, DEFAULT_BELL_VOLUME = 50;
 
 // A setting that may have been edited by hand -> a volume
 inline int limitBellVolume( double percent )
@@ -49,5 +49,5 @@ inline std::string bellWav( bool last, int volume )
     return wav;
 }
 
-// Doesn't wait for the sound, and ends the strike before. A dev build logs it, for the smoke tests: "bell: high, 100%"
+// Doesn't wait for the sound, and ends the strike before. A dev build logs it, for the smoke tests: "bell: high, 50%"
 void bell_ring( bool last, int volume );

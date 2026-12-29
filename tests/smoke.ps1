@@ -4061,7 +4061,7 @@ function Test-Corners {
         $left = Get-Overlay $p $markers[0]; $right = Get-Overlay $p $markers[1]
         Skip-Time 11.2
         Assert-Flashes 3.0, 6.1, 9.1, 34.9, 37.9, 40.9, 66.7, 69.7, 72.7 'the number flashes three times, the last time at the lift'
-        function Get-Strikes { return @(Select-String -Path $AppLog -Pattern '^bell: (low|high), 100%$' | ForEach-Object { $_.Matches[0].Groups[1].Value }) }
+        function Get-Strikes { return @(Select-String -Path $AppLog -Pattern '^bell: (low|high), 50%$' | ForEach-Object { $_.Matches[0].Groups[1].Value }) }
         $strikes = Get-Strikes
         Assert ("$($strikes | Select-Object -Last 9 | Sort-Object)" -ceq 'high high high low low low low low low' -and "$($strikes -join ' ')" -clike '*low low high low low high*') "a bell rings with each, higher the last time ($strikes)"
         Set-Control 'bellVolume' '40'

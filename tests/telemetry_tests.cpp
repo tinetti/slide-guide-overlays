@@ -513,7 +513,7 @@ static void test_panel_state()
     CHECK( v.contains( "cornerMarkerAt" ) && v.get( "cornerMarkerAt" ).get<std::string>() == "brake" );
     CHECK( v.contains( "cornerFlash" ) && v.get( "cornerFlash" ).serialize() == "400" );
     CHECK( v.contains( "cornerBell" ) && !v.get( "cornerBell" ).get<bool>() && PanelState().cornerBell );
-    CHECK( v.contains( "bellVolume" ) && v.get( "bellVolume" ).serialize() == "40" && PanelState().bellVolume == 100 );
+    CHECK( v.contains( "bellVolume" ) && v.get( "bellVolume" ).serialize() == "40" && PanelState().bellVolume == 50 );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
     CHECK( v.contains( "preset" ) && v.get( "preset" ).get<std::string>() == "sessionOptimum" );
