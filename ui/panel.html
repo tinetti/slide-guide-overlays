@@ -176,6 +176,7 @@ button:disabled, input:disabled { opacity: .5; }
 footer { flex: none; padding: 8px 24px; background: var(--recessed); }
 .reference { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; }
+#settings .row { min-height: 36px; }
 .row > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .row > button { flex: none; }
 .row .secondary { display: block; }
@@ -190,11 +191,12 @@ input[type=text], input[type=password], input[type=number] {
 ::placeholder { color: var(--text2); opacity: 1; }
 #corners { margin: 6px 0; padding: 0; border: 0; }
 #corners legend { float: left; margin-right: 12px; padding: 0; }
-#corners > div { clear: both; display: flex; gap: 20px; padding-top: 4px; }
-#corners label { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--text2); font-size: 14px; line-height: 1.25; }
+#corners > div { clear: both; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 20px; padding-top: 4px; }
+#corners label { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--text2); font-size: 14px; line-height: 1.25; }
 #corners input { flex: none; }
+#corners select { padding: 3px 8px; font-size: inherit; }
 #listNote { margin-left: 12px; color: var(--front); }
-#corners label.switch { float: right; color: inherit; font-size: inherit; }
+#corners label.switch { float: right; margin-left: 20px; color: inherit; font-size: inherit; }
 .last { flex-wrap: wrap; gap: 6px 20px; margin-top: auto; }
 .last > :first-child { flex: none; }
 .update { display: flex; align-items: center; gap: 10px; }
@@ -399,12 +401,15 @@ input[type=text], input[type=password], input[type=number] {
     <fieldset id="corners">
         <legend>Corners</legend>
         <label class="switch">Corner list <input type="checkbox" role="switch" id="cornerList"></label>
+        <label class="switch">Corner marker <input type="checkbox" role="switch" id="cornerMarker"></label>
         <span id="cornerCount" class="secondary" role="status">No reference lap</span>
         <span id="listNote" class="secondary" role="status"></span>
         <div>
             <label>Full throttle before a corner, ms <input type="number" id="cornerFull" min="100" max="5000" step="1"></label>
             <label>Off throttle in a corner, ms <input type="number" id="cornerOff" min="50" max="2000" step="1"></label>
             <label>Corner starts before the lift, m <input type="number" id="cornerBorder" min="0" max="200" step="1"></label>
+            <label>Last flash at <select id="cornerMarkerAt"><option value="lift">Lift</option><option value="brake">Brake point</option></select></label>
+            <label>Time between flashes, ms <input type="number" id="cornerFlash" min="100" max="2000" step="1"></label>
         </div>
     </fieldset>
     <div class="row"><label for="name">Your name for teammates</label> <input type="text" id="name" maxlength="32" placeholder="Your iRacing name" autocomplete="off" spellcheck="false"></div>
@@ -1531,7 +1536,11 @@ function render() {
     for (const [id, rule] of CORNER_RULES) setValue($(id), String(state.cornerRules[rule]));
     setText("cornerCount", !state.reference ? "No reference lap" : !state.corners ? "No corners found" : state.corners + (state.corners === 1 ? " corner" : " corners") + " in the reference lap");
     $("cornerList").checked = state.overlays.CornerList;
-    setText("listNote", state.listNeedsRestart ? "Restart iRacing to see the corner list in VR" : "");
+    $("cornerMarker").checked = state.overlays.CornerMarker;
+    const noSlot = [state.listNeedsRestart && "list", state.markerNeedsRestart && "marker"].filter(Boolean).join(" and ");
+    setText("listNote", noSlot && `Restart iRacing to see the corner ${noSlot} in VR`);
+    setValue($("cornerMarkerAt"), state.cornerMarkerAt);
+    setValue($("cornerFlash"), String(state.cornerFlash));
     setValue($("name"), state.teamName);
     setText("keyStatus", wrongKey ? "That isn't a team key. Copy all 64 characters and paste them again." : state.teamSetUp ? "Set up" : "Not set up");
     $("key").placeholder = state.teamSetUp ? "Paste a new key" : "Paste the key";
@@ -1566,6 +1575,8 @@ $("mine").addEventListener("click", () => {
     showAtOnce({ ...state, overlays: { ...state.overlays, OverlaySlipAngleFrontRear: on } });  // or a quick second click would send the same
 });
 sendOnChange($("cornerList"), () => ({ cmd: "toggle", overlay: "CornerList", on: $("cornerList").checked }));
+sendOnChange($("cornerMarker"), () => ({ cmd: "toggle", overlay: "CornerMarker", on: $("cornerMarker").checked }));
+sendOnChange($("cornerMarkerAt"), () => ({ cmd: "cornerMarkerAt", at: $("cornerMarkerAt").value }));
 sendOnChange($("monitors"), () => ({ cmd: "monitors", on: $("monitors").checked }));
 sendOnChange($("vr"), () => ({ cmd: "vr", on: $("vr").checked }));
 sendOnChange($("changingPedals"), () => ({ cmd: "changingPedals", on: $("changingPedals").checked }));
@@ -1599,18 +1610,22 @@ for (const [id, cmd, where] of [["zoomScreen", "zoom", "screen"], ["zoomVr", "zo
         if (app) setTimeout(render, 1000);
     });
 }
-for (const [id, rule] of CORNER_RULES) sendOnChange($(id), () => {
-    const el = $(id);
-    if (!el.value) {  // empty or not a number
-        if (state) el.value = String(state.cornerRules[rule]);
-        return null;
-    }
-    const value = Math.round(Math.min(el.max, Math.max(el.min, Number(el.value))));
-    el.value = String(value);
-    return { cmd: "cornerRule", rule, value };
-});
+// A number field without a slider. saved: the app's value
+function sendNumber(el, saved, command) {
+    sendOnChange(el, () => {
+        if (!el.value) {  // empty or not a number
+            if (state) el.value = String(saved());
+            return null;
+        }
+        const value = Math.round(Math.min(el.max, Math.max(el.min, Number(el.value))));
+        el.value = String(value);
+        return { ...command, value };
+    });
+}
+for (const [id, rule] of CORNER_RULES) sendNumber($(id), () => state.cornerRules[rule], { cmd: "cornerRule", rule });
+sendNumber($("cornerFlash"), () => state.cornerFlash, { cmd: "cornerFlash" });
 // Leaving the field saves the value and lets it follow the hotkeys again
-for (const id of ["durationValue", "zoomScreenValue", "zoomVrValue", "textScreenValue", "textVrValue", "opacityValue", "gearTintValue", "slipFillValue", "borderValue", "cornerFull", "cornerOff", "cornerBorder"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") $(id).blur(); });
+for (const id of ["durationValue", "zoomScreenValue", "zoomVrValue", "textScreenValue", "textVrValue", "opacityValue", "gearTintValue", "slipFillValue", "borderValue", "cornerFull", "cornerOff", "cornerBorder", "cornerFlash"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") $(id).blur(); });
 sendOnChange($("name"), () => ({ cmd: "teamName", value: $("name").value }));
 // The app never sends the key back, so the field is empty unless someone is typing. A pasted key is saved at once.
 $("key").addEventListener("input", () => {
@@ -1628,7 +1643,7 @@ $("key").addEventListener("change", () => {
     render();
 });
 for (const slot of [1, 2]) sendOnChange($("person" + slot), () => ({ cmd: "setMate", slot, name: $("person" + slot).value }));
-for (const id of ["duration", "durationValue", "zoomScreen", "zoomScreenValue", "zoomVr", "zoomVrValue", "textScreen", "textScreenValue", "textVr", "textVrValue", "opacity", "opacityValue", "gearTint", "gearTintValue", "slipFill", "slipFillValue", "border", "borderValue", "cornerFull", "cornerOff", "cornerBorder", "name", "person1", "person2", "preset"]) renderOnBlur($(id));
+for (const id of ["duration", "durationValue", "zoomScreen", "zoomScreenValue", "zoomVr", "zoomVrValue", "textScreen", "textScreenValue", "textVr", "textVrValue", "opacity", "opacityValue", "gearTint", "gearTintValue", "slipFill", "slipFillValue", "border", "borderValue", "cornerFull", "cornerOff", "cornerBorder", "cornerMarkerAt", "cornerFlash", "name", "person1", "person2", "preset"]) renderOnBlur($(id));
 sendOnChange($("preset"), () => ({ cmd: "reference", ...JSON.parse($("preset").value) }));
 $("addStack").addEventListener("click", () => send({ cmd: "addPanel", at: "new" }));
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });
@@ -1681,8 +1696,8 @@ if (app) {
     // Opened in a normal browser: sample state for layout work
     state = {
         iracing: "driving", teamSetUp: true, teammate: "Jörg Müller", outdated: ["Austin"],
-        overlays: { OverlaySlipAngleFrontRear: true, CornerList: true },
-        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, zoomScreen: 100, zoomVr: 80, textScreen: 100, textVr: 120, opacity: 100, gearTint: 20, slipFill: 75, border: 90, showText: true, cornerRules: { full: 1000, off: 300, border: 30 }, corners: 17, listNeedsRestart: true, teamName: "",
+        overlays: { OverlaySlipAngleFrontRear: true, CornerList: true, CornerMarker: true },
+        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, zoomScreen: 100, zoomVr: 80, textScreen: 100, textVr: 120, opacity: 100, gearTint: 20, slipFill: 75, border: 90, showText: true, cornerRules: { full: 1000, off: 300, border: 30 }, corners: 17, listNeedsRestart: true, markerNeedsRestart: true, cornerMarkerAt: "lift", cornerFlash: 250, teamName: "",
         stacks: [
             { id: 1, canAdd: true, panels: [
                 { id: 1, front: [{ graph: "slip", who: "me" }], back: [{ graph: "slip", who: "reference" }] },

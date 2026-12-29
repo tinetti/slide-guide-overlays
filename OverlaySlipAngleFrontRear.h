@@ -445,7 +445,6 @@ protected:
     float4 COLOR_REAR_SLIP = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
     float4 COLOR_GUIDE = D2D1::ColorF(0xaaaaaa);                 // Gray, with the opacity of GUIDE_LINES
     float4 COLOR_BORDER = D2D1::ColorF(0xebf0f5);                // Almost white, with m_border as its opacity
-    float4 COLOR_TEXT_OUTLINE = float4(0.0f, 0.0f, 0.0f, 0.6f);  // Overlaps itself, so it ends up darker
     float4 COLOR_NEUTRAL = float4(0.3f, 0.3f, 1.0f, 0.9f);       // Blue
     float4 COLOR_UNDERSTEER = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
     float4 COLOR_OVERSTEER = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
@@ -1234,17 +1233,6 @@ protected:
             s.px = px;
         }
         return s;
-    }
-
-    // Keeps the text legible on top of the curves. Before the layout gets colors of its own.
-    void drawOutline(IDWriteTextLayout* layout, float2 pos, float px)
-    {
-        const float by = std::max(1.0f, px / 16.0f);
-        m_brush->SetColor(COLOR_TEXT_OUTLINE);
-        for (int y = -1; y <= 1; ++y)
-            for (int x = -1; x <= 1; ++x)
-                if (x != 0 || y != 0)
-                    m_renderTarget->DrawTextLayout(float2(pos.x + x * by, pos.y + y * by), layout, m_brush.Get());
     }
 
     // The names of all metrics on one line, "Speed, Brake / Speed (Reference)". The ones behind are fainter, and so are the ones without data. Cut with an ellipsis at the panel's edge.

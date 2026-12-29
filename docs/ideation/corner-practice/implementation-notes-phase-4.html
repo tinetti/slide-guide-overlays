@@ -1,0 +1,155 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 4 (phase number, twice), Corner Practice, 2026-12-29, Corner marker —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 4</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 4</h1>
+      <p class="doc-meta">Corner Practice · 2026-12-29 · Corner marker</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Default places — the left marker lies on the corner list</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec puts the left side at the left edge in the middle of the height. The corner list has the same place since phase 3.</dd>
+          <dt>Decision</dt>
+          <dd>Kept as the spec says. With both at their default place, the number flashes over the list. The README says to move one of them.</dd>
+          <dt>Alternative</dt>
+          <dd>Another default place for one of the two. John can decide; it is one line in getDefaultPlacement().</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>MarkerTimer — two clocks</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec gives update() only clock_sec().</dd>
+          <dt>Decision</dt>
+          <dd>It also gets iRacing's SessionTime, to judge driving on, and the interval. The app's loop isn't in step with iRacing's rows, so two rows in one short frame would look like a jump and lose flashes. A flash still ends by clock_sec(), also if iRacing's data stops.</dd>
+          <dt>Alternative</dt>
+          <dd>clock_sec() for both.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>MarkerTimer — rolling back</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>A position that goes back slightly must not repeat a flash.</dd>
+          <dt>Decision</dt>
+          <dd>Up to 0.05% of the lap back (3.5 m on Spa) the furthest place is kept, so passing the same spot again shows nothing. More counts as a jump, and then the flashes come again, as after Active Reset.</dd>
+          <dt>Alternative</dt>
+          <dd>Treating every step back as a break, which would repeat the flash.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Outline — at most 6 pixels</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec asks for the outline of the titles, a sixteenth of the text's size. It is made of eight copies of the text.</dd>
+          <dt>Decision</dt>
+          <dd>drawOutline() is in the base class now and limits the width to 6 pixels: at 18 pixels the copies showed as steps on a screenshot. The titles never reach the limit.</dd>
+          <dt>Alternative</dt>
+          <dd>No limit, as the spec has it.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Window class — without CS_OWNDC</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Windows documents that a layered window can't have a class with CS_OWNDC.</dd>
+          <dt>Decision</dt>
+          <dd>Removed for all overlays: nothing in the app uses a device context. WS_EX_LAYERED is set when the window is created, with SetLayeredWindowAttributes(), and only WS_EX_TRANSPARENT changes with Move &amp; resize. It draws, on the screen and in captures, and a real click reaches the window below.</dd>
+          <dt>Alternative</dt>
+          <dd>A second window class, which the smoke tests wouldn't find.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Settings — lower rows</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The new line didn't fit the window without scrolling.</dd>
+          <dt>Decision</dt>
+          <dd>The rows in Settings are 36 instead of 40 pixels high.</dd>
+          <dt>Alternative</dt>
+          <dd>Another tab.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Restart message — list and marker</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The contract wants the window to say what is missing in VR. The spec doesn't mention it for the marker.</dd>
+          <dt>Decision</dt>
+          <dd>One message for both: 'Restart iRacing to see the corner list and marker in VR'. The text for the list alone is unchanged.</dd>
+          <dt>Alternative</dt>
+          <dd>A message of its own, for which there is no room.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke test — sizes</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec wants the sizes compared in real time at 2000 ms. A flash lasts 0.12 s at most whatever the interval.</dd>
+          <dt>Decision</dt>
+          <dd>A loop in C# captures both sides until both show something. Positions come from the log.</dd>
+          <dt>Alternative</dt>
+          <dd>A longer flash for the test.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

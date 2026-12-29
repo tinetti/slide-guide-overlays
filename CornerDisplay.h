@@ -1,8 +1,9 @@
 #pragma once
 
 // How the times in corners are shown: colors and texts of the strip at the top of a panel ("cornerDelta"), whose sections are
-// driverSections() of the numbers of the passes, and of the list (OverlayCornerList.h). Uses no overlay and not the runtime
-// half of Corners.h, so tests/telemetry_tests.cpp can exercise it.
+// driverSections() of the numbers of the passes, and of the list (OverlayCornerList.h). And when the marker
+// (OverlayCornerMarker.h) flashes. Uses no overlay and not the runtime half of Corners.h, so tests/telemetry_tests.cpp can
+// exercise it.
 
 #include <algorithm>
 #include <math.h>
@@ -150,4 +151,116 @@ inline CornerListFit cornerListFit( float w, float h, int corners, float leastPx
     fit.px = std::max( 1.0f, std::min( fit.rowH / line, w / ( CORNER_LIST_CHARS * CORNER_LIST_CHAR ) ) );
     fit.rowH = std::min( fit.rowH, 1.8f * fit.px );     // a high window doesn't tear them apart
     return fit;
+}
+
+// ---- The marker (OverlayCornerMarker.h) ----
+
+static const int MIN_FLASH_MS = 100, MAX_FLASH_MS = 2000, DEFAULT_FLASH_MS = 250;     // from one flash to the next
+
+struct Flash { int bin; int corner; int count; };       // count: 1 to 3
+
+// Where the number of each corner flashes: two intervals and one before the reference's lift, and at it. The intervals are
+// times of the reference, so the third flash is at the right spot at any speed. refTimes: CornerBoard::refTimes(),
+// interval: seconds, atBrake: the brake point instead of the lift, if the corner has one.
+inline std::vector<Flash> cornerFlashes( const std::vector<Corner>& corners, const std::vector<double>& refTimes, double interval, bool atBrake )
+{
+    std::vector<Flash> flashes;
+    const auto target = [&]( size_t i ) { return atBrake && corners[i].brake >= 0 ? corners[i].brake : corners[i].lift; };
+    for( size_t i = 0; i < corners.size(); ++i )
+    {
+        const int bin = target( i ), before = target( ( i + corners.size() - 1 ) % corners.size() );
+        const double lap = refTimes[LAP_BINS];
+        double gap = refTimes[bin] - refTimes[before];      // since the third flash of the corner before
+        if( gap < 0 || gap == 0 && i == 0 )     // that was before the line
+            gap += lap;
+        for( int count = 1; count < 3; ++count )
+        {
+            const double ahead = ( 3 - count ) * interval;
+            if( ahead >= gap )
+                continue;
+            const double at = refTimes[bin] - ahead + ( refTimes[bin] < ahead ? lap : 0 );
+            const int place = (int)( std::upper_bound( refTimes.begin(), refTimes.begin() + LAP_BINS, at ) - refTimes.begin() ) - 1;
+            if( place != before )       // rounded; it would hide that one
+                flashes.push_back( { std::max( 0, place ), (int)i, count } );
+        }
+        flashes.push_back( { bin, (int)i, 3 } );
+    }
+    return flashes;
+}
+
+// Which number shows now
+class MarkerTimer
+{
+public:
+
+    // Each frame. Returns the corner whose number shows, or -1. pct: where the car is, -1 = on pit road or not driving.
+    // driven: the time of that position, by which driving on is judged. t: clock_sec(), by which a flash ends.
+    int update( const std::vector<Flash>& flashes, double interval, float pct, double driven, double t )
+    {
+        m_started = false;
+        if( pct < 0 )
+        {
+            *this = MarkerTimer();
+            return -1;
+        }
+        ++m_updates;
+        if( m_pct < 0 || driven != m_driven )
+            move( flashes, interval, pct, driven, t );
+        if( m_flash.corner >= 0 && m_updates > 2 && t >= m_until )
+            m_flash.corner = -1;
+        return m_flash.corner;
+    }
+
+    // The flash that began in this update, NULL = none
+    const Flash* started() const { return m_started ? &m_flash : NULL; }
+
+private:
+
+    void move( const std::vector<Flash>& flashes, double interval, float pct, double driven, double t )
+    {
+        const double dt = driven - m_driven;
+        m_driven = driven;
+        if( m_pct >= 0 )
+        {
+            double step = (double)pct - m_pct;
+            step -= floor( step + 0.5 );        // the short way around
+            if( step < 0 && step > -0.0005 && dt > 0 )
+                return;     // Rolled back a few meters. It goes on from where it was, or it would pass the same place again.
+        }
+        if( m_pct >= 0 && droveOn( m_pct, pct, dt ) )
+        {
+            const int from = LapTrace::bin( m_pct ), length = ( LapTrace::bin( pct ) - from + LAP_BINS ) % LAP_BINS;
+            int last = 1;
+            for( const Flash& f : flashes )
+            {
+                const int d = ( f.bin - from + LAP_BINS ) % LAP_BINS;
+                if( d < last || d > length )
+                    continue;
+                last = d;
+                m_flash = f;
+                m_started = true;
+            }
+        }
+        else
+            m_flash.corner = -1;
+        m_pct = pct;
+        if( m_started )
+        {
+            m_until = t + std::min( 0.12, interval / 2 );
+            m_updates = 1;
+        }
+    }
+
+    float  m_pct = -1;                  // the last place, -1 = none
+    double m_driven = 0;
+    Flash  m_flash = { 0, -1, 0 };      // corner -1 = none shows
+    bool   m_started = false;
+    double m_until = 0;
+    int    m_updates = 0;               // that it has shown in
+};
+
+// How large the number is on one side, of what fits: largest where the corner goes. turn: as in Corner
+inline float markerShare( int turn, bool left )
+{
+    return turn == 0 ? 0.75f : ( turn > 0 ) == left ? 1.0f : 0.55f;
 }

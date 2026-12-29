@@ -72,6 +72,8 @@ struct VrSharedHeader
 
 // The other overlays have a slot each
 #define VR_SLOT_CORNER_LIST         4
+#define VR_SLOT_CORNER_MARKER_LEFT  5
+#define VR_SLOT_CORNER_MARKER_RIGHT 6
 
 static_assert( sizeof(VrSharedHeader) <= VR_SHARED_SLOT_STRIDE, "VrSharedHeader outgrew its slot" );
 static_assert( VR_SHARED_SLOTS * VR_SHARED_SLOT_STRIDE <= VR_SHARED_MAPPING_SIZE, "The slots outgrew the mapping" );

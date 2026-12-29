@@ -15,6 +15,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -512,6 +513,9 @@ static void test_panel_state()
     s.cornerRules.offMs = 450;
     s.corners = 17;
     s.listNeedsRestart = true;
+    s.markerNeedsRestart = true;
+    s.markerAtBrake = true;
+    s.flashMs = 400;
     s.teamName = "Zo\xc3\xab \"Z\"";
     s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
     s.layout = panelLayout( { { { "brake", "mate2" }, { "speed", "me" } } } );
@@ -549,6 +553,9 @@ static void test_panel_state()
     CHECK( v.contains( "cornerRules" ) && v.get( "cornerRules" ).serialize() == R"({"border":30,"full":1000,"off":450})" );
     CHECK( v.contains( "corners" ) && v.get( "corners" ).serialize() == "17" );
     CHECK( v.contains( "listNeedsRestart" ) && v.get( "listNeedsRestart" ).get<bool>() );
+    CHECK( v.contains( "markerNeedsRestart" ) && v.get( "markerNeedsRestart" ).get<bool>() );
+    CHECK( v.contains( "cornerMarkerAt" ) && v.get( "cornerMarkerAt" ).get<std::string>() == "brake" );
+    CHECK( v.contains( "cornerFlash" ) && v.get( "cornerFlash" ).serialize() == "400" );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
     CHECK( v.contains( "preset" ) && v.get( "preset" ).get<std::string>() == "sessionOptimum" );
@@ -590,7 +597,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 42 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 45 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -6162,7 +6169,8 @@ static void test_vr_eight_slots()
     // Stacks have the slots that every mapping has, and never one of another overlay. The others never have one of a stack.
     CHECK( VR_SHARED_STACK_SLOTS == vrMappedSlots( VR_SHARED_OLD_MAPPING_SIZE ) );
     CHECK( vrFreeSlot( 0x0f ) == -1 && vrFreeSlot( 0xf0 ) == 0 && vrFreeSlot( 0xf7 ) == 3 );
-    CHECK( VR_SLOT_CORNER_LIST >= VR_SHARED_STACK_SLOTS && VR_SLOT_CORNER_LIST < VR_SHARED_SLOTS );
+    const std::set<int> others = { VR_SLOT_CORNER_LIST, VR_SLOT_CORNER_MARKER_LEFT, VR_SLOT_CORNER_MARKER_RIGHT };
+    CHECK( others.size() == 3 && *others.begin() >= VR_SHARED_STACK_SLOTS && *others.rbegin() < VR_SHARED_SLOTS );
 
     // With all of them in use the stacks come first when there isn't room for all
     CHECK( vrQuadRoom( 1, 16, 8 ) == 8 && vrQuadRoom( 12, 16, 8 ) == 4 && vrQuadRoom( 1, 6, 4 ) == 4 );
@@ -7677,6 +7685,226 @@ static void test_corner_list_room()
             }
 }
 
+// "2:1@250" for each flash: the number of the corner, which flash, and its bin
+static std::string flashText( const std::vector<Flash>& flashes )
+{
+    std::string text;
+    for( const Flash& f : flashes )
+        text += ( text.empty() ? "" : " " ) + std::to_string( f.corner + 1 ) + ":" + std::to_string( f.count ) + "@" + std::to_string( f.bin );
+    return text;
+}
+
+static bool nearFlashes( const std::vector<Flash>& got, const std::vector<Flash>& want )
+{
+    bool same = got.size() == want.size();
+    for( size_t i = 0; same && i < got.size(); ++i )
+        same = got[i].corner == want[i].corner && got[i].count == want[i].count && near2( got[i].bin, want[i].bin );
+    if( !same )
+        printf( "flashes: %s\n", flashText( got ).c_str() );
+    return same;
+}
+
+static void test_corner_flashes()
+{
+    // 500 bins a second, lifts at 1, 6 and 11 s, the first one brakes 0.4 s later, the third doesn't
+    Lap lap = sectionLap( threeSections() );
+    const std::vector<Corner> corners = findCorners( lap, CornerRules() );
+    for( const bool times : { true, false } )
+    {
+        if( !times )
+            lap = withoutTimes( lap );
+        const std::vector<double> at = binTimes( lap );
+        CHECK( nearFlashes( cornerFlashes( corners, at, 0.25, false ), { { 250, 0, 1 }, { 375, 0, 2 }, { 500, 0, 3 }, { 2750, 1, 1 }, { 2875, 1, 2 }, { 3000, 1, 3 }, { 5250, 2, 1 }, { 5375, 2, 2 }, { 5500, 2, 3 } } ) );
+        CHECK( nearFlashes( cornerFlashes( corners, at, 0.25, true ), { { 450, 0, 1 }, { 575, 0, 2 }, { 700, 0, 3 }, { 2750, 1, 1 }, { 2875, 1, 2 }, { 3000, 1, 3 }, { 5250, 2, 1 }, { 5375, 2, 2 }, { 5500, 2, 3 } } ) );
+        CHECK( nearFlashes( cornerFlashes( corners, at, 0.1, false ), { { 400, 0, 1 }, { 450, 0, 2 }, { 500, 0, 3 }, { 2900, 1, 1 }, { 2950, 1, 2 }, { 3000, 1, 3 }, { 5400, 2, 1 }, { 5450, 2, 2 }, { 5500, 2, 3 } } ) );
+        // Over the line, 3 s before it
+        CHECK( nearFlashes( cornerFlashes( corners, at, 2, false ), { { 6500, 0, 1 }, { 7500, 0, 2 }, { 500, 0, 3 }, { 1000, 1, 1 }, { 2000, 1, 2 }, { 3000, 1, 3 }, { 3500, 2, 1 }, { 4500, 2, 2 }, { 5500, 2, 3 } } ) );
+        // The first one would come before the third of the corner before
+        CHECK( nearFlashes( cornerFlashes( corners, at, 2.6, false ), { { 5900, 0, 1 }, { 7200, 0, 2 }, { 500, 0, 3 }, { 1700, 1, 2 }, { 3000, 1, 3 }, { 4200, 2, 2 }, { 5500, 2, 3 } } ) );
+    }
+
+    const std::vector<double> at = binTimes( lap );
+    // 0.3 s apart, and one right after the line
+    CHECK( nearFlashes( cornerFlashes( { { 900, 1000, -1, 1 }, { 1100, 1150, -1, -1 } }, at, 0.25, false ), { { 750, 0, 1 }, { 875, 0, 2 }, { 1000, 0, 3 }, { 1025, 1, 2 }, { 1150, 1, 3 } } ) );
+    CHECK( nearFlashes( cornerFlashes( { { 7990, 5, -1, 1 } }, at, 0.25, false ), { { 7755, 0, 1 }, { 7880, 0, 2 }, { 5, 0, 3 } } ) );
+    // At the same spot as the third of the corner before, which must not be hidden by it. The third always stays.
+    const std::vector<Flash> same = cornerFlashes( { { 900, 1000, -1, 1 }, { 1100, 1125, -1, -1 } }, at, 0.25, false );
+    CHECK( same.size() == 4 && same.back().count == 3 );
+    CHECK( nearFlashes( cornerFlashes( { { 900, 1000, 1200, 1 }, { 1100, 1150, 1200, -1 } }, at, 0.25, true ), { { 950, 0, 1 }, { 1075, 0, 2 }, { 1200, 0, 3 }, { 1200, 1, 3 } } ) );
+    // With a single corner the one before is itself, a lap earlier
+    CHECK( cornerFlashes( { { 900, 1000, -1, 1 } }, at, 7.9, false ).size() == 3 && cornerFlashes( { { 900, 1000, -1, 1 } }, at, 8.1, false ).size() == 2 );
+    CHECK( cornerFlashes( {}, at, 0.25, false ).empty() && cornerFlashes( {}, {}, 0.25, false ).empty() );
+}
+
+// Drives with a marker, and notes each flash as "2:1" and for how long and in how many updates it showed
+struct TestMarker
+{
+    std::vector<Flash> flashes;
+    double      interval;
+    MarkerTimer timer;
+    TestDriver  driver;
+    std::string text;
+    int         now = -1, updates = 0;
+    double      since = 0, shortest = 1e9, longest = 0;
+    int         fewest = 1000;
+
+    TestMarker( const std::vector<Flash>& f, double interval, double lap, double hz ) : flashes( f ), interval( interval )
+    {
+        driver.lap = lap;
+        driver.hz = hz;
+        driver.add = [this]( const LapPos& p, double t ) { update( p.pct, t, t ); };
+    }
+    TestMarker( const TestMarker& ) = delete;
+
+    void update( float pct, double driven, double t )
+    {
+        const int before = now;
+        now = timer.update( flashes, interval, pct, driven, t );
+        if( before >= 0 && ( now < 0 || timer.started() ) )
+        {
+            shortest = std::min( shortest, t - since );
+            longest = std::max( longest, t - since );
+            fewest = std::min( fewest, updates );
+        }
+        if( timer.started() )
+        {
+            text += ( text.empty() ? "" : " " ) + std::to_string( timer.started()->corner + 1 ) + ":" + std::to_string( timer.started()->count );
+            since = t;
+            updates = 0;
+            CHECK( now == timer.started()->corner );
+        }
+        if( now >= 0 )
+            ++updates;
+    }
+};
+
+static void test_marker_timer()
+{
+    const Lap lap = sectionLap( threeSections() );
+    const std::vector<Corner> corners = findCorners( lap, CornerRules() );
+    const auto flashes = [&]( double interval ) { return cornerFlashes( corners, binTimes( lap ), interval, false ); };
+    const std::string ahead = "3:1 3:2 3:3 1:1 1:2 1:3 2:1 2:2 2:3";      // a lap from the middle
+
+    // As fast as the reference, faster and slower. Nothing at the start.
+    for( const double seconds : { 16.0, 12.0, 25.0 } )
+        for( const double hz : { 60.0, 30.0, 144.0 } )
+            for( const double interval : { 0.1, 0.25, 2.0 } )
+            {
+                TestMarker m( flashes( interval ), interval, seconds, hz );
+                m.driver.place = 0.4;       // no flash for corner 3 before this one at 2 s
+                m.driver.sample();
+                CHECK( m.now == -1 );
+                m.driver.driveTo( 1.4 );
+                CHECK( m.text == ahead );
+                const double least = std::min( 0.12, interval / 2 );
+                CHECK( m.fewest >= 2 && m.shortest > least - 0.001 && m.longest < std::max( least, 2 / hz ) + 1 / hz + 0.001 );
+            }
+
+    // The next one takes over
+    {
+        TestMarker m( { { 4100, 0, 3 }, { 4130, 1, 2 }, { 4400, 1, 3 } }, 0.25, 16, 60 );
+        m.driver.driveTo( 0.6 );
+        CHECK( m.text == "1:3 2:2 2:3" && m.shortest < 0.08 && m.now == -1 );
+    }
+    // Several in one update: the last one
+    {
+        TestMarker m( { { 4103, 0, 3 }, { 4104, 1, 3 } }, 0.25, 16, 60 );
+        m.driver.driveTo( 0.6 );
+        CHECK( m.text == "2:3" );
+        // Across the line too, whatever their order
+        TestMarker line( { { 2, 0, 3 }, { 7999, 1, 3 } }, 0.25, 16, 60 );
+        line.driver.place = 0.99;
+        line.driver.sample();
+        line.driver.driveTo( 1.01 );
+        CHECK( line.text == "1:3" );
+    }
+    // A jump past flashes shows nothing, and ends one that shows. From where it lands the car drives on.
+    {
+        TestMarker m( flashes( 0.25 ), 0.25, 16, 60 );
+        m.driver.place = 0.3;
+        m.driver.sample();
+        m.driver.reset( 0.66 );
+        CHECK( m.text == "" && m.now == -1 );
+        m.driver.driveTo( 0.675 );
+        CHECK( m.text == "3:2" && m.now == 2 );
+        m.driver.reset( 0.5 );
+        CHECK( m.now == -1 && m.text == "3:2" );
+        m.driver.reset( ( m.flashes[6].bin + 0.5 ) / LAP_BINS );    // onto one
+        CHECK( m.now == -1 && m.text == "3:2" );
+        m.driver.driveTo( 0.7 );
+        CHECK( m.text == "3:2 3:2 3:3" );
+        // Repeating a corner with Active Reset shows them again
+        m.driver.reset( 0.62 );
+        m.driver.driveTo( 0.7 );
+        CHECK( m.text == "3:2 3:2 3:3 3:1 3:2 3:3" );
+    }
+    // On pit road or not driving
+    {
+        TestMarker m( flashes( 0.25 ), 0.25, 16, 60 );
+        m.driver.place = 0.65;
+        m.driver.sample();
+        m.driver.driveTo( 0.657 );
+        CHECK( m.now == 2 );
+        m.update( -1, m.driver.t, m.driver.t );
+        CHECK( m.now == -1 );
+        m.driver.place = 0.69;
+        m.driver.sample();      // past the third
+        CHECK( m.now == -1 && m.text == "3:1" );
+    }
+    // Going back a little and on again doesn't repeat it, also across the line
+    for( const double place : { 0.6, 0.0 } )
+    {
+        TestMarker m( { { (int)( place * LAP_BINS ), 0, 3 } }, 0.25, 16, 60 );
+        const auto at = [&]( double by ) { m.driver.t += 1 / 60.0; const double p = 1 + place + by; m.update( (float)( p - floor( p ) ), m.driver.t, m.driver.t ); };
+        for( const double by : { -0.0006, 0.0001, -0.0001, 0.0001, -0.0002, 0.0002 } )
+            at( by );
+        CHECK( m.text == "1:3" && m.now == 0 );
+        for( int i = 0; i < 20; ++i )
+            at( i % 2 ? 0.0002 : -0.0002 );
+        CHECK( m.text == "1:3" && m.now == -1 );
+    }
+    // It ends by the clock, also when iRacing's data stops or its rows come two at a time
+    {
+        TestMarker m( { { 4100, 0, 3 } }, 0.25, 11, 60 );
+        double t = 50;
+        for( int i = 0; i < 40; ++i )
+        {
+            t += i % 2 ? 0.030 : 0.003;
+            m.update( (float)( 0.5 + 0.0015 * i ), 100 + i / 60.0, t );
+        }
+        CHECK( m.text == "1:3" && m.now == -1 );
+        TestMarker stopped( { { 4100, 0, 3 } }, 0.25, 16, 60 );
+        stopped.driver.sample();
+        stopped.driver.driveTo( 4102.0 / LAP_BINS );
+        CHECK( stopped.now == 0 );
+        for( int i = 1; i < 12; ++i )
+            stopped.update( 4102.0f / LAP_BINS, stopped.driver.t, stopped.driver.t + i / 60.0 );
+        CHECK( stopped.now == -1 && stopped.text == "1:3" );
+    }
+    // Without flashes nothing happens
+    {
+        TestMarker m( {}, 0.25, 16, 60 );
+        m.driver.drive( 20 );
+        CHECK( m.text == "" && m.now == -1 );
+    }
+
+    CHECK( markerShare( 1, true ) == 1 && markerShare( 1, false ) == 0.55f && markerShare( -1, true ) == 0.55f && markerShare( -1, false ) == 1 );
+    CHECK( markerShare( 0, true ) == 0.75f && markerShare( 0, false ) == 0.75f );
+}
+
+static void test_marker_commands()
+{
+    PanelCommand c;
+    CHECK( parsePanelCommand( R"({"cmd":"toggle","overlay":"CornerMarker","on":true})", c ) && c.type == PanelCommand::Toggle && c.overlay == "CornerMarker" && c.on );
+    CHECK( parsePanelCommand( R"({"cmd":"cornerMarkerAt","at":"brake"})", c ) && c.type == PanelCommand::CornerMarkerAt && c.on );
+    CHECK( parsePanelCommand( R"({"cmd":"cornerMarkerAt","at":"lift"})", c ) && c.type == PanelCommand::CornerMarkerAt && !c.on );
+    for( const int ms : { 100, 250, 2000 } )
+        CHECK( parsePanelCommand( R"({"cmd":"cornerFlash","value":)" + std::to_string( ms ) + "}", c ) && c.type == PanelCommand::CornerFlash && c.flashMs == ms );
+    for( const char* bad : { R"("toggle","overlay":"CornerMarkerLeft","on":true)", R"("toggle","overlay":"CornerMarkerRight","on":true)", R"("cornerMarkerAt")", R"("cornerMarkerAt","at":"")", R"("cornerMarkerAt","at":"turn")", R"("cornerMarkerAt","at":true)",
+                             R"("cornerFlash")", R"("cornerFlash","value":99)", R"("cornerFlash","value":2001)", R"("cornerFlash","value":250.5)", R"("cornerFlash","value":"250")", R"("cornerFlash","value":null)" } )
+        CHECK( !parsePanelCommand( std::string( R"({"cmd":)" ) + bad + "}", c ) );
+}
+
 static void test_corner_metric()
 {
     CHECK( validMetric( { "cornerDelta", "me" } ) && std::string( graphLabel( "cornerDelta" ) ) == "Corner Delta" );
@@ -7801,6 +8029,9 @@ int wmain( int argc, wchar_t** argv )
     test_corner_metric();
     test_corner_list_rows();
     test_corner_list_room();
+    test_corner_flashes();
+    test_marker_timer();
+    test_marker_commands();
     if( g_failures == beforeCornerDisplay )
         printf( "suite corner-display: ok\n" );  // and here
 

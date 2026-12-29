@@ -102,6 +102,7 @@ public:
     const std::vector<Corner>& corners() const { return m_corners; }
     CornerTimes times( int corner ) const { return m_times[corner]; }
     bool    hasTimes() const { return m_hasTimes; } // the reference has times by position. Without them there are only corners.
+    const std::vector<double>& refTimes() const { return m_refAt; }     // binTimes() of the reference, so estimated if it has none. Empty without a reference.
     int     current() const { return m_current; }   // the corner the car is in, -1 = not known, as on pit road
     float   running() const { return m_current < 0 ? NAN : m_history.since( m_corners[m_current].start ); }     // seconds since the car entered it. NAN = it didn't drive in, as after a reset.
     int     pass() const { return m_pass; }         // number of the pass in progress, -1 = none. Never used again.

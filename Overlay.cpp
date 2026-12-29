@@ -134,15 +134,19 @@ void Overlay::enable( bool on )
         if( !GetClassInfoEx( 0, wndclassName, &wndclass ) )  // only the first overlay we open registers the window class
         {
             wndclass.cbSize = sizeof(WNDCLASSEX);
-            wndclass.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
+            wndclass.style = CS_HREDRAW | CS_VREDRAW;   // no CS_OWNDC, which layered windows can't have
             wndclass.lpfnWndProc = windowProc;
             wndclass.lpszClassName = wndclassName;
             wndclass.hbrBackground = CreateSolidBrush(0);
             RegisterClassEx(&wndclass);
         }
 
-        m_hwnd = CreateWindowEx( WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOREDIRECTIONBITMAP, wndclassName, m_name.c_str(), WS_POPUP|WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 500, 400, NULL, NULL, NULL, NULL );
+        // Only a layered window lets clicks through to other programs
+        const DWORD clickThrough = isClickThrough() ? WS_EX_LAYERED : 0;
+        m_hwnd = CreateWindowEx( WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOREDIRECTIONBITMAP|clickThrough, wndclassName, m_name.c_str(), WS_POPUP|WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 500, 400, NULL, NULL, NULL, NULL );
         SetWindowLongPtr( m_hwnd, GWLP_USERDATA, (LONG_PTR)this );
+        if( clickThrough )
+            SetLayeredWindowAttributes( m_hwnd, 0, 255, LWA_ALPHA );    // it doesn't show without this
 
         RECT r;
         GetWindowRect( m_hwnd, &r );
@@ -349,6 +353,11 @@ void Overlay::updateOnMonitors()
 {
     if( !m_enabled )
         return;
+    if( isClickThrough() )
+    {
+        const LONG_PTR style = GetWindowLongPtr( m_hwnd, GWL_EXSTYLE );
+        SetWindowLongPtr( m_hwnd, GWL_EXSTYLE, m_uiEditEnabled ? style & ~WS_EX_TRANSPARENT : style | WS_EX_TRANSPARENT );
+    }
     m_onMonitors = m_uiEditEnabled || !canShowInVr() || isMonitorOn();
     if( !IsWindowVisible( m_hwnd ) == m_onMonitors )  // showing it again could put it over an open menu
     {
@@ -465,6 +474,16 @@ void Overlay::draw()
         m_renderTarget->DrawLine( float2(w-0.5f-ResizeBorderWidth,h-0.5f), float2(w-0.5f-ResizeBorderWidth,h-0.5f-ResizeBorderWidth), m_brush.Get(), 2 );
         m_renderTarget->EndDraw();
     }
+}
+
+void Overlay::drawOutline( IDWriteTextLayout* text, float2 pos, float px )
+{
+    const float by = std::min( MAX_OUTLINE, std::max( 1.0f, px / 16 ) );
+    m_brush->SetColor( float4( 0, 0, 0, 0.6f ) );   // it overlaps itself, so it ends up darker
+    for( int y = -1; y <= 1; ++y )
+        for( int x = -1; x <= 1; ++x )
+            if( x != 0 || y != 0 )
+                m_renderTarget->DrawTextLayout( float2( pos.x + x * by, pos.y + y * by ), text, m_brush.Get() );
 }
 
 bool Overlay::prepareVrImage( const VrPlacement& whole )

@@ -44,6 +44,8 @@ struct OverlayPlacement { RowRect row; VrPlacement vr; };
 // The section with the switches for everything that can show in VR: "enabled" ("Hide panels"), "monitor_enabled" and "vr_enabled"
 static const char* const PANELS_SECTION = "OverlaySlipAngleFrontRear";
 
+static const float MAX_OUTLINE = 6;  // pixels around a text; wider, the copies it is made of show
+
 class Overlay
 {
     public:
@@ -113,12 +115,14 @@ class Overlay
         int             rowWidth() const;
         virtual OverlayPlacement readPlacement();                        // from g_cfg, here from the section m_name
         virtual void    writePlacement( const OverlayPlacement& p );     // to g_cfg, in memory only: callers save
+        virtual bool    isClickThrough() const { return false; }     // outside of Move & resize the window never takes the mouse
         virtual int     getVrSlot() const;    // its own slot in VrShared.h, mirrored into VR via the OpenXR layer. -1 = not shown in VR.
         virtual int     getZoom( bool vr ) const;    // percent, on screen or in VR
         virtual int     getTextSize( bool vr ) const;    // the same
         int             minRowHeight() const;        // of the rows in the window
         void            draw();               // everything, into m_renderTarget
         bool            prepareVrImage( const VrPlacement& whole );     // false: there is none to draw into
+        void            drawOutline( IDWriteTextLayout* text, float2 pos, float px );   // keeps text legible on top of anything. Before it gets colors of its own.
         void            updateOnMonitors();   // shows or hides the window; in Move & resize it always shows
 
         std::string     m_name;

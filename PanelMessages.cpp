@@ -112,7 +112,7 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         c.type = PanelCommand::Toggle;
         if( !getStr( o, "overlay", c.overlay ) || !getBool( o, "on", c.on ) )
             return false;
-        if( c.overlay != "OverlaySlipAngleFrontRear" && c.overlay != "CornerList" )
+        if( c.overlay != "OverlaySlipAngleFrontRear" && c.overlay != "CornerList" && c.overlay != "CornerMarker" )
             return false;
     }
     else if( cmd == "moveResize" || cmd == "monitors" || cmd == "vr" )
@@ -185,6 +185,20 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         if( rule == std::end( CORNER_RULES ) || c.ruleValue < rule->least || c.ruleValue > rule->most )
             return false;
         c.rule = (int)( rule - std::begin( CORNER_RULES ) );
+    }
+    else if( cmd == "cornerMarkerAt" )
+    {
+        c.type = PanelCommand::CornerMarkerAt;
+        std::string at;
+        if( !getStr( o, "at", at ) || at != "lift" && at != "brake" )
+            return false;
+        c.on = at == "brake";
+    }
+    else if( cmd == "cornerFlash" )
+    {
+        c.type = PanelCommand::CornerFlash;
+        if( !getIndex( o, "value", c.flashMs ) || c.flashMs < MIN_FLASH_MS || c.flashMs > MAX_FLASH_MS )
+            return false;
     }
     else if( cmd == "teamName" )
     {
@@ -596,6 +610,9 @@ std::string panelStateJson( const PanelState& s )
     o["cornerRules"] = picojson::value( cornerRules );
     o["corners"] = picojson::value( (double)s.corners );
     o["listNeedsRestart"] = picojson::value( s.listNeedsRestart );
+    o["markerNeedsRestart"] = picojson::value( s.markerNeedsRestart );
+    o["cornerMarkerAt"] = picojson::value( s.markerAtBrake ? "brake" : "lift" );
+    o["cornerFlash"] = picojson::value( (double)s.flashMs );
     o["teamName"] = picojson::value( s.teamName );
     o["stacks"] = picojson::value( stacks );
     o["canAddStack"] = picojson::value( s.layout.stacks.size() < MAX_STACKS );

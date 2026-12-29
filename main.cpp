@@ -40,6 +40,7 @@ SOFTWARE.
 #include "OverlayDebug.h"
 #include "OverlaySlipAngleFrontRear.h"
 #include "OverlayCornerList.h"
+#include "OverlayCornerMarker.h"
 #include "ReferenceLap.h"
 #include "TeamTelemetry.h"
 #include "ControlPanel.h"
@@ -547,6 +548,7 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.outdated = team_outdated( version );
     s.overlays.push_back( std::make_pair( "OverlaySlipAngleFrontRear", g_cfg.getBool( "OverlaySlipAngleFrontRear", "enabled", true ) ) );
     s.overlays.push_back( std::make_pair( "CornerList", OverlayCornerList::isOn() ) );
+    s.overlays.push_back( std::make_pair( "CornerMarker", OverlayCornerMarker::isOn() ) );
     s.moveResize = uiEdit;
     s.monitors = Overlay::isMonitorOn();
     s.vr = g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );
@@ -566,6 +568,9 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.cornerRules = corners_readRules();
     s.corners = (int)corners_board().corners().size();
     s.listNeedsRestart = OverlayCornerList::isOn() && Overlay::isVrOn() && !VrPublisher::hasSlot( VR_SLOT_CORNER_LIST );
+    s.markerNeedsRestart = OverlayCornerMarker::isOn() && Overlay::isVrOn() && !VrPublisher::hasSlot( VR_SLOT_CORNER_MARKER_RIGHT );
+    s.markerAtBrake = OverlayCornerMarker::readAtBrake();
+    s.flashMs = OverlayCornerMarker::readFlashMs();
     s.teamName = g_cfg.getString( "General", "team_name", "" );
     s.layout = OverlaySlipAngleFrontRear::readLayout();
     s.layouts = g_layouts;
@@ -670,6 +675,8 @@ int main()
     // handleConfigChange() adds one for each stack in the layout
     std::vector<Overlay*> overlays;
     overlays.push_back( new OverlayCornerList() );
+    overlays.push_back( new OverlayCornerMarker( true ) );
+    overlays.push_back( new OverlayCornerMarker( false ) );
 #ifdef _DEBUG
     overlays.push_back( new OverlayDebug() );
 #endif
@@ -1061,6 +1068,12 @@ int main()
                     break;
                 case PanelCommand::CornerRule:
                     corners_writeRule( cmd.rule, cmd.ruleValue );
+                    break;
+                case PanelCommand::CornerMarkerAt:
+                    g_cfg.setValue( "General", "corner_marker_at", picojson::value( cmd.on ? "brake" : "lift" ) );
+                    break;
+                case PanelCommand::CornerFlash:
+                    g_cfg.setValue( "General", "corner_flash_ms", picojson::value( (double)cmd.flashMs ) );
                     break;
                 case PanelCommand::Reference:
                     g_cfg.setValue( "General", "reference", picojson::value( cmd.preset ) );

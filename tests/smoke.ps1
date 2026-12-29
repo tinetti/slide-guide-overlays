@@ -129,6 +129,25 @@ public static class Win
         finally { b.UnlockBits(data); }
         return px;
     }
+    // The heights of what two windows show in the middle, inside the frame of Move & resize. "0 0" if nothing
+    public static string Heights(IntPtr a, IntPtr b)
+    {
+        int width = Rect(a)[2];
+        return String.Join(" ", CaptureBoth(a, b).Select(px =>
+        {
+            var rows = Enumerable.Range(5, px.Length / width - 10).Where(y => Enumerable.Range(width / 4, width / 2).Any(x => (px[y * width + x] & 255) > 128)).ToArray();
+            return rows.Length == 0 ? 0 : rows[rows.Length - 1] - rows[0] + 1;
+        }));
+    }
+    // The same as soon as both show something. Too short for Wait-Until.
+    public static string WaitHeights(IntPtr a, IntPtr b, int ms)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        string is_;
+        do is_ = Heights(a, b); while (is_.Split(' ').Contains("0") && watch.ElapsedMilliseconds < ms);
+        return is_;
+    }
+    public static void PutBelow(IntPtr h, IntPtr above) { SetWindowPos(h, above, 0, 0, 0, 0, 0x0013); }  // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
     public static int[] Capture(IntPtr h) { return CaptureBoth(h, h, false)[0]; }
     // Two windows at almost the same time: reading the pixels is the slow part, and comes after both
     public static int[][] CaptureBoth(IntPtr a, IntPtr b) { return CaptureBoth(a, b, true); }
@@ -550,6 +569,7 @@ public sealed class FakeWindow : IDisposable
     [DllImport("user32.dll", EntryPoint = "GetMessageW")] static extern int GetMessage(out MSG m, IntPtr h, uint min, uint max);
     [DllImport("user32.dll", EntryPoint = "DispatchMessageW")] static extern IntPtr DispatchMessage(ref MSG m);
     public IntPtr Hwnd;
+    public volatile int Clicks;
     readonly Thread thread;
 
     public FakeWindow(string cls, int x, int y)
@@ -562,7 +582,11 @@ public sealed class FakeWindow : IDisposable
             Hwnd = CreateWindowEx(0x88, cls, cls, 0x90000000, x, y, 150, 100, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);  // topmost tool window, visible popup
             made.Set();
             MSG m;
-            while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0 && m.message != 0x8000) DispatchMessage(ref m);  // the window goes with the thread
+            while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0 && m.message != 0x8000)  // the window goes with the thread
+            {
+                if (m.message == 0x0202) Clicks++;  // WM_LBUTTONUP
+                DispatchMessage(ref m);
+            }
         });
         thread.IsBackground = true;
         thread.Start();
@@ -3958,7 +3982,20 @@ function Test-Corners {
     }
     function Get-Slots { return "$([VrSlot]::Showing() | ForEach-Object { $_.Index })" }
     function Wait-Slots([string]$want, [string]$text) { Wait-Until { (Get-Slots) -ceq $want } 3 "$text ($want)" }
-    $old = $null
+    # The last nine flashes, a lap's worth, by position
+    function Assert-Flashes([double[]]$want, [string]$text) {
+        $got = @(Select-String -Path $AppLog -Pattern '^marker: corner (\d+), flash (\d) at ([\d.]+)%$' | Select-Object -Last 9 |
+            ForEach-Object { $g = $_.Matches[0].Groups; [pscustomobject]@{ Is = "$($g[1].Value):$($g[2].Value)"; At = [double]$g[3].Value } } | Sort-Object At)
+        $far = @(0..8 | Where-Object { $got.Count -ne 9 -or [Math]::Abs($got[$_].At - $want[$_]) -gt 0.4 })
+        Assert ("$($got.Is)" -ceq '1:1 1:2 1:3 2:1 2:2 2:3 3:1 3:2 3:3' -and -not $far) "$text ($(@($got | ForEach-Object { "$($_.Is) $($_.At)%" }) -join ', '))"
+    }
+    # The third flash in a corner, in real time. How high the number is on the left and on the right
+    function Get-FlashHeights([double]$lift) {
+        Wait-Skipping { $at = $sim.Corners().Pct; $at -gt $lift - 0.05 -and $at -lt $lift - 0.01 } 14 'the car is before the corner' 0.2
+        Assert ([Win]::Heights($left, $right) -ceq '0 0') 'where the marker shows nothing'
+        return [Win]::WaitHeights($left, $right, 1000) -split ' ' | ForEach-Object { [int]$_ }
+    }
+    $old = $null; $below = $null
     try {
         $wide = '600 300 400 120'; $low = '600 600 248 30'  # with the box for the gear
         $layout = Get-LayoutJson (New-Stack 1 $wide 'cornerDelta me + throttle me'), (New-Stack 2 '600 600 200 30' 'gear me / cornerDelta me')
@@ -3968,6 +4005,8 @@ function Test-Corners {
         Wait-Text 'status' 'On track' 20
         Wait-Rects $p $wide, $low 'both stacks, and no list'
         Assert ((Invoke-Page "document.getElementById('cornerList').checked") -eq $false -and $null -eq (Get-ConfigJson).CornerList) 'which is off without settings for it'
+        Assert ((Invoke-Page "document.getElementById('cornerMarker').checked") -eq $false -and $null -eq (Get-ConfigJson).CornerMarker) 'and so is the marker'
+        Assert ((Get-Value 'cornerMarkerAt') -ceq 'lift' -and (Get-Value 'cornerFlash') -eq '250') 'it flashes at the lift, 250 ms apart, to begin with'
         $top = Get-Overlay $p $wide; $bottom = Get-Overlay $p $low
         # Along the first lines of the strips, above the text
         function Get-Strip { return [Win]::Corners([Win]::Capture($top), 400, 3) }
@@ -4050,52 +4089,100 @@ function Test-Corners {
         Wait-ListRow '1' '3.50 3.00 3.00 -0.50'
         Wait-ListRow 'LAP' '11.00 11.00 11.10 0.10'
 
-        # The switches for the panels are for the list too
+        # The marker: in a lap of 11 s the lifts are at 1, 4.5 and 8 s, and the first two corners brake 0.4 s later
+        Click-Control 'cornerMarker'
+        $middle = [Math]::Floor(([Win]::Screen()[1] - 220) / 2)
+        $markers = "0 $middle 220 220", "$([Win]::Screen()[0] - 220) $middle 220 220"
+        Wait-Rects $p (@($wide, $low, $list) + $markers) 'both sides of the marker show when it is switched on'
+        Assert ((Get-Setting 'CornerMarker' 'enabled') -eq $true) 'which is saved'
+        Wait-Slots '0 1 4 5 6' 'each has a slot in VR'
+        $left = Get-Overlay $p $markers[0]; $right = Get-Overlay $p $markers[1]
+        Skip-Time 11.2
+        Assert-Flashes 4.5, 6.8, 9.1, 36.4, 38.6, 40.9, 68.2, 70.5, 72.7 'the number flashes three times, the last time at the lift'
+        Set-Control 'cornerMarkerAt' 'brake'
+        Wait-Until { (Get-Setting 'General' 'corner_marker_at') -ceq 'brake' } 3 'the brake point can be chosen'
+        Skip-Time 11.2
+        Assert-Flashes 8.2, 10.5, 12.7, 40, 42.3, 44.5, 68.2, 70.5, 72.7 'then the last one is there, or at the lift where the reference does not brake'
+        Set-Control 'cornerMarkerAt' 'lift'
+        Set-Control 'cornerFlash' '99999'
+        Wait-Until { (Get-Setting 'General' 'corner_flash_ms') -eq 2000 -and (Get-Setting 'General' 'corner_marker_at') -ceq 'lift' } 3 'the longest time between flashes is 2 s'
+        foreach ($turn in @('right', 0.409), @('left', 0.727)) {
+            $l, $r = Get-FlashHeights $turn[1]
+            $large, $small = $(if ($turn[0] -eq 'left') { $l, $r } else { $r, $l })
+            Assert ($large -gt 150 -and [Math]::Abs($small / [Math]::Max(1, $large) - 0.55) -lt 0.03) "in a corner to the $($turn[0]) that side is larger ($l and $r pixels)"
+        }
+
+        # The switches for the panels are for the list and the marker too
         Click-Control 'mine'
-        Wait-Rects $p @() 'Hide panels hides the list'
+        Wait-Rects $p @() 'Hide panels hides them'
         Wait-Slots '' 'also in VR'
         Wait-Text 'mine' 'Show panels' 3
         Click-Control 'mine'
-        Wait-Rects $p $wide, $low, $list 'and it comes back'
+        Wait-Rects $p (@($wide, $low, $list) + $markers) 'and they come back'
         Click-Control 'monitors'
         Wait-Rects $p @() 'off the monitors'
-        Wait-Slots '0 1 4' 'it is still in VR'
+        Wait-Slots '0 1 4 5 6' 'they are still in VR'
         Wait-Until { (Invoke-Page 'state.monitors') -eq $false } 3 'the page knows that they are off'
         Click-Control 'monitors'
-        Wait-Rects $p $wide, $low, $list 'and back on them'
+        Wait-Rects $p (@($wide, $low, $list) + $markers) 'and back on them'
         Wait-Until { (Get-Setting $Mine 'monitor_enabled') -eq $true } 3 'which is saved'  # before the settings are replaced
 
         # With as many stacks as there can be. The keys reach it after them.
         $four = '700 100 240 60', '700 200 240 60', '700 300 240 60', '700 400 240 60'
         Set-Layout (New-Stack 1 $four[0] 'speed me'), (New-Stack 2 $four[1] 'g me'), (New-Stack 3 $four[2] 'yaw me'), (New-Stack 4 $four[3] 'brake me')
-        Wait-Rects $p ($four + $list) 'four stacks and the list'
-        Wait-Slots '0 1 2 3 4' 'each has a slot'
+        Wait-Rects $p ($four + $list + $markers) 'four stacks, the list and the marker'
+        Wait-Slots '0 1 2 3 4 5 6' 'each has a slot'
         Switch-Move 'Done moving'
         $moved = '40 640 400 325'
         Assert ([Win]::Place((Get-Overlay $p $list), 40, 640, 400, 325)) 'the list is moved and resized'
         Wait-Until { $s = (Get-ConfigJson).CornerList; "$($s.window_pos_x) $($s.window_pos_y) $($s.window_size_x) $($s.window_size_y)" -ceq $moved } 3 'which is saved'
-        function Get-ListX { return [Math]::Round(([VrSlot]::Showing() | Where-Object { $_.Index -eq 4 }).X, 3) }
-        Assert ((Get-ListX) -eq -0.35) "in VR it is left of the stacks ($(Get-ListX) m)"
+        function Get-SlotX([int]$slot) { return [Math]::Round(([VrSlot]::Showing() | Where-Object { $_.Index -eq $slot }).X, 3) }
+        Assert ((Get-SlotX 4) -eq -0.35) "in VR it is left of the stacks ($(Get-SlotX 4) m)"
         foreach ($key in 5, 5, 5, 5, 101) { [Win]::PostHotkey((Get-Overlay $p $moved), $key) }  # Select four times, then right
-        Wait-Until { (Get-ListX) -eq -0.34 } 3 'the arrow keys move it when it is selected'
+        Wait-Until { (Get-SlotX 4) -eq -0.34 } 3 'the arrow keys move it when it is selected'
+
+        # Another program's window under the marker, left of the list
+        $left = Get-Overlay $p $markers[0]
+        $below = New-Object FakeWindow 'SlideGuideTestBelow', 0, ($middle + 20)
+        [Win]::PutBelow($below.Hwnd, $left)
+        Assert ("$(Get-SlotX 5) $(Get-SlotX 6)" -ceq '-0.45 0.45') 'in VR the marker is on both sides'
+        [Win]::ClickIn($left, 15, 70)
+        Start-Sleep -Milliseconds 100  # or the key could come before the click
+        [Win]::PostHotkey($left, 101)
+        Wait-Until { (Get-SlotX 5) -eq -0.44 } 3 'a click selects one side of it'
+        Assert ($below.Clicks -eq 0) 'which takes the mouse now'
         Switch-Move 'Move & resize'
         Wait-Until { [Math]::Abs((Get-Setting 'CornerList' 'vr_pos_x') + 0.34) -lt 0.001 } 3 'which is saved too'
+        [Win]::ClickIn($left, 15, 70)
+        Wait-Until { $below.Clicks -eq 1 } 3 'outside of Move & resize clicks go through the marker'
+        $below.Dispose(); $below = $null
         Exit-App $p
 
         # iRacing's layer still holds the shared memory of a version with four slots
         $old = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew('Local\SlideGuideOverlaysVR', 4096)
         $p = Start-App
-        Wait-Rects $p ($four + $moved) 'after a restart the list is where it was'
-        Wait-Slots '0 1 2 3' 'without a slot for the list, all stacks show in VR'
-        Wait-Text 'listNote' 'Restart iRacing to see the corner list in VR' 3
+        Wait-Rects $p ($four + $moved + $markers) 'after a restart the list is where it was'
+        Wait-Slots '0 1 2 3' 'without slots for the others, all stacks show in VR'
+        Wait-Text 'listNote' 'Restart iRacing to see the corner list and marker in VR' 3
         Switch-Vr
         Wait-Text 'listNote' '' 3
         Switch-Vr
-        Wait-Text 'listNote' 'Restart iRacing to see the corner list in VR' 3
+        Wait-Text 'listNote' 'Restart iRacing to see the corner list and marker in VR' 3
         Assert (@(Select-String -Path $AppLog -Pattern '^VR slot 4: ').Count -eq 1) 'and the log says it once'
+
+        # Made-up numbers when not driving
+        $sim.Dispose(); $sim = $null
+        Wait-Rects $p @() 'without iRacing nothing shows'
+        Switch-Move 'Done moving'
+        Wait-Rects $p ($four + $moved + $markers) 'but in Move & resize it does'
+        $l, $r = [Win]::WaitHeights((Get-Overlay $p $markers[0]), (Get-Overlay $p $markers[1]), 1000) -split ' '
+        Assert ([int]$l -gt 150 -and [Math]::Abs($r / $l - 0.55) -lt 0.03) "with a number on both sides ($l and $r pixels)"
+        Click-Control 'cornerList'
+        Wait-Rects $p ($four + $markers) 'the list is off'
+        Wait-Text 'listNote' 'Restart iRacing to see the corner marker in VR' 3
         Exit-App $p
     }
-    finally { if ($sim) { $sim.Dispose() }; if ($old) { $old.Dispose() } }
+    finally { if ($sim) { $sim.Dispose() }; if ($old) { $old.Dispose() }; if ($below) { $below.Dispose() } }
 }
 
 function Get-Pickers($p) { return @([Win]::Find($p.Id, '#32770') | Where-Object { [Win]::IsWindowVisible($_) }) }
