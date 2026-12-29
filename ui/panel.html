@@ -42,6 +42,35 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 #settings { width: 100%; max-width: 720px; padding: 14px 24px; gap: 8px; }
 .editorHead > button { flex: none; }
 
+/* The saved layouts. With many of them only their list scrolls. */
+#layouts { flex: none; margin-top: 10px; padding: 10px 24px 0; border-top: 1px solid var(--line); }
+.bar { display: flex; align-items: flex-start; gap: 8px; }
+.bar > button, .more { flex: none; }
+#layoutNames { flex: 1; min-width: 0; max-height: 99px; display: flex; flex-wrap: wrap; gap: 6px; overflow-y: auto; color-scheme: dark; scrollbar-width: thin; }
+#layoutNames button { max-width: min(230px, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#layoutNames button:focus-visible { outline-offset: -3px; }  /* the list cuts off what reaches out of it */
+#layoutNames [aria-pressed=true], #layoutNames [aria-pressed=true]:hover { color: var(--ground); background: #fff; border-color: #fff; font-weight: 600; }
+#layoutNames .unsaved::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; background: var(--front); border-radius: 50%; vertical-align: 1px; }
+#rename { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+#layoutNames[hidden], #rename[hidden], #ask[hidden], #layoutMenu[hidden] { display: none; }
+#layoutName { flex: 0 1 260px; min-width: 0; }
+.more { position: relative; }
+#layoutMenu { position: absolute; z-index: 5; right: 0; top: 36px; width: 180px; padding: 4px; background: var(--recessed); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 20px #000a; }
+#layoutMenu button { display: block; width: 100%; padding: 5px 10px; text-align: left; border: 0; }
+#layoutMenu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--line); }
+#layoutNote { overflow-wrap: anywhere; }
+#layoutNote:not(:empty) { margin-top: 8px; }
+#shareWhy { padding: 0 10px 4px; }
+#offers { max-height: 132px; overflow-y: auto; color-scheme: dark; scrollbar-width: thin; }  /* three */
+.offer { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 6px 6px 12px; background: var(--recessed); border-radius: 6px; }
+.offer p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.offer button { flex: none; }
+.offer button:focus-visible { outline-offset: -3px; }  /* the list cuts off what reaches out of it */
+#ask { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 6px 6px 12px; background: var(--recessed); border-radius: 6px; box-shadow: inset 0 0 0 1px var(--front); }
+#ask:focus { outline: none; }  /* its first button is one Tab away */
+#ask p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#ask button { flex: none; }
+
 /* What can be dragged onto the panels. A metric dropped here is removed from its panel. */
 #palette { flex: none; margin-top: 10px; padding: 10px 24px; border: solid var(--line); border-width: 1px 0; }
 #drivers { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
@@ -162,7 +191,7 @@ input[type=text], input[type=password], input[type=number] {
 .last > :first-child { flex: none; }
 .update { display: flex; align-items: center; gap: 10px; }
 .update > button { flex: none; }
-#tabSettings.news::after {  /* an update is waiting there */
+#tabSettings.news::after, #tabPanels.news:not([aria-selected=true])::after {  /* an update or a teammate's layout is waiting there */
     content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 8px;
     background: var(--front); border-radius: 50%; vertical-align: 1px;
 }
@@ -182,7 +211,8 @@ input[type=text], input[type=password], input[type=number] {
     input[role=switch]:checked { background: Highlight; forced-color-adjust: none; }
     #dropLine { background: Highlight; forced-color-adjust: none; }
     .plot, .chip i { forced-color-adjust: none; }
-    #drivers [aria-pressed=true] { outline: 2px solid Highlight; }
+    #layoutNames .unsaved::before { forced-color-adjust: none; }
+    #drivers [aria-pressed=true], #layoutNames [aria-pressed=true] { outline: 2px solid Highlight; }
     .hit { outline: 2px solid Highlight; outline-offset: -2px; }
     .tabs [aria-selected=true] { color: Highlight; }
 }
@@ -209,6 +239,40 @@ input[type=text], input[type=password], input[type=number] {
     </div>
     <button type="button" id="mine" class="small" data-overlay="OverlaySlipAngleFrontRear">Hide panels</button>
 </div>
+<section id="layouts" aria-label="Layouts">
+    <div class="bar">
+        <div id="layoutNames" role="group" aria-label="Open a layout"></div>
+        <div id="rename" hidden>
+            <input type="text" id="layoutName" maxlength="32" aria-label="Name of the layout" autocomplete="off" spellcheck="false">
+            <button type="button" id="renameOk" class="primary small">Rename</button>
+            <button type="button" id="renameCancel" class="small">Cancel</button>
+        </div>
+        <button type="button" id="saveLayout" class="small" disabled>Save</button>
+        <button type="button" id="resetLayout" class="small" disabled>Reset</button>
+        <div class="more">
+            <button type="button" id="layoutMore" class="small" aria-label="More for layouts" aria-haspopup="menu" aria-expanded="false" aria-controls="layoutMenu">⋯</button>
+            <div id="layoutMenu" role="menu" aria-labelledby="layoutMore" hidden>
+                <button type="button" id="newLayout" role="menuitem" tabindex="-1">New</button>
+                <button type="button" id="duplicateLayout" role="menuitem" tabindex="-1">Duplicate</button>
+                <button type="button" id="renameLayout" role="menuitem" tabindex="-1">Rename</button>
+                <button type="button" id="deleteLayout" role="menuitem" tabindex="-1">Delete</button>
+                <hr>
+                <button type="button" id="shareLayout" role="menuitem" tabindex="-1" aria-describedby="shareWhy" disabled>Share with teammates</button>
+                <p class="secondary" id="shareWhy"></p>
+                <button type="button" id="exportLayout" role="menuitem" tabindex="-1">Export to file</button>
+                <button type="button" id="importLayout" role="menuitem" tabindex="-1">Import file</button>
+            </div>
+        </div>
+    </div>
+    <div id="ask" role="group" aria-labelledby="askText" tabindex="-1" hidden>
+        <p id="askText"></p>
+        <button type="button" id="askYes" class="primary small"></button>
+        <button type="button" id="askDiscard" class="small">Discard</button>
+        <button type="button" id="askCancel" class="small">Cancel</button>
+    </div>
+    <div id="offers"></div>
+    <p class="secondary" id="layoutNote" role="status"></p>
+</section>
 <section id="palette" aria-label="Metrics" data-at="remove">
     <div id="drivers" role="group" aria-label="Whose metrics">
         <span class="secondary" id="noMates"></span>
@@ -262,6 +326,34 @@ input[type=text], input[type=password], input[type=number] {
             <input type="number" id="durationValue" min="1" max="120" step="1" aria-label="Seconds shown, exact value">
         </span>
     </div>
+    <div class="row">
+        <label for="zoomScreen">Zoom on monitors, %</label>
+        <span class="duration">
+            <input type="range" id="zoomScreen" min="25" max="200" step="5">
+            <input type="number" id="zoomScreenValue" min="25" max="200" step="1" aria-label="Zoom on monitors, exact percentage">
+        </span>
+    </div>
+    <div class="row">
+        <label for="zoomVr">Zoom in VR, %</label>
+        <span class="duration">
+            <input type="range" id="zoomVr" min="25" max="200" step="5">
+            <input type="number" id="zoomVrValue" min="25" max="200" step="1" aria-label="Zoom in VR, exact percentage">
+        </span>
+    </div>
+    <div class="row">
+        <label for="textScreen">Text size on monitors, %</label>
+        <span class="duration">
+            <input type="range" id="textScreen" min="50" max="300" step="5">
+            <input type="number" id="textScreenValue" min="50" max="300" step="1" aria-label="Text size on monitors, exact percentage">
+        </span>
+    </div>
+    <div class="row">
+        <label for="textVr">Text size in VR, %</label>
+        <span class="duration">
+            <input type="range" id="textVr" min="50" max="300" step="5">
+            <input type="number" id="textVrValue" min="50" max="300" step="1" aria-label="Text size in VR, exact percentage">
+        </span>
+    </div>
     <div class="row"><label for="name">Your name for teammates</label> <input type="text" id="name" maxlength="32" placeholder="Your iRacing name" autocomplete="off" spellcheck="false"></div>
     <div class="row">
         <div><label for="key">Team key</label> <span id="keyStatus" class="secondary" role="status"></span></div>
@@ -270,6 +362,7 @@ input[type=text], input[type=password], input[type=number] {
     <div class="row last"><button type="button" id="exit" class="small">Exit Slide Guide</button> <span class="update"><span class="secondary" id="version"></span><button type="button" id="update" class="small" hidden>Update</button></span></div>
 </main>
 <span class="unseen" id="versionSpoken" role="status"></span>
+<span class="unseen" id="offersSpoken" role="status"></span>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -289,7 +382,7 @@ const STATUS = {
 const MAX_PANELS = 5, MAX_STACKS = 4, MAX_FRONT = 3, MAX_BACK = 2;  // as in Layout.h
 const DRIVERS = ["me", "reference", "mate1", "mate2"];
 const GRAPHS = [["slip", "Slip Angle"], ["inputs", "Inputs"], ["throttle", "Throttle"], ["brake", "Brake"], ["steering", "Steering"],
-    ["speed", "Speed"], ["g", "G-Forces"], ["delta", "Lap Delta"], ["yaw", "Yaw Rate"]];
+    ["speed", "Speed"], ["g", "G-Forces"], ["delta", "Lap Delta"], ["yaw", "Yaw Rate"], ["gear", "Gear"]];
 const INPUTS = ["throttle", "brake", "steering"];
 
 const sameMetric = (a, b) => a.graph === b.graph && a.who === b.who;
@@ -406,15 +499,38 @@ const LINES = {
     speed: [["speed", "#ffd84a", "#ffd84a"]],
     g: [["turn", "#c39bff", "#c39bff"], ["forward", "#ff7ac6", "#ff7ac6"]],
     delta: [["delta", "#35dcd5", "#35dcd5"]],
-    yaw: [["yaw", "#c49a6c", "#c49a6c"]]
+    yaw: [["yaw", "#c49a6c", "#c49a6c"]],
+    gear: [["gear", "#769ecb"], ["gear", "#3f6fa6"], ["gear", "#264364"]]  // only for its chip: 1, 3 and 5
 };
-const NO_CENTER = ["slip", "throttle", "brake", "speed"];
+const GEARS = { 2: "#5586be", 3: "#3f6fa6", 4: "#325985", 5: "#264364", 6: "#192d43" };  // as gearColor() in Gear.h
+const NO_CENTER = ["slip", "throttle", "brake", "speed", "gear"];
 const CENTERED = ["turn", "forward", "delta", "yaw"];  // values
 // The others drive a bit differently, or their lines would cover mine: position, strength
 const DRIVES = { me: [0, 1], reference: [-7, 0.88], mate1: [6, 1.06], mate2: [-3, 0.94] };
 
+// Stretches with the same value of f, from left to right: [from, to, value]
+function stretches(f) {
+    const list = [];
+    for (let x = 0; x < 512; x += 2) {
+        const value = f(x), last = list.at(-1);
+        if (last && last[2] === value) last[1] = x + 2;
+        else list.push([x, x + 2, value]);
+    }
+    return list;
+}
+
+// 2 to 6, by the speed
+function sampleGear(who) {
+    const [shift, strength] = DRIVES[who];
+    return x => 2 + Math.min(4, Math.floor(clamp((SAMPLE.speed(x + shift) * strength - 0.3) / 0.6) * 5));
+}
+
 function drawPlot(svg, panel, onlyChanging) {
-    const HEIGHT = 64;
+    // Gears are strips at the bottom, the foreground's above the others, and the curves get the rest: as drawPanel() in the overlay
+    const gearOf = ({ graph }) => graph === "gear";
+    const frontGear = panel.front.find(gearOf), backGears = panel.back.filter(gearOf);
+    const FRONT_STRIP = 9, BACK_STRIP = 3;
+    const HEIGHT = 64 - (frontGear ? FRONT_STRIP : 0) - backGears.length * BACK_STRIP;
     const paths = [];
     const add = (d, attributes) => {
         const path = document.createElementNS(svg.namespaceURI, "path");
@@ -459,8 +575,26 @@ function drawPlot(svg, panel, onlyChanging) {
     };
     if ([...panel.front, ...panel.back].some(({ graph }) => !NO_CENTER.includes(graph)))
         add("M0 " + HEIGHT / 2 + "H512", { stroke: "#7b8697", opacity: 0.5, "vector-effect": "non-scaling-stroke" });
-    for (const m of [...panel.back].reverse()) draw(m, true);
-    for (const m of [...panel.front].reverse()) draw(m, false);  // the first ends up on top
+    const rect = (from, to, top, bottom, attributes) => add(`M${from} ${top}H${to}V${bottom}H${from}Z`, attributes);
+    if (frontGear && backGears.length) {
+        const mine = sampleGear(frontGear.who), other = sampleGear(backGears[0].who);
+        for (const [from, to, way] of stretches(x => Math.sign(other(x) - mine(x))))
+            if (way && (from === 0 || to - from >= 4)) rect(from, to, 0, HEIGHT, { fill: way > 0 ? "#ff5fc4" : "#ffffff", opacity: 0.2 });
+    }
+    for (const m of [...panel.back].reverse()) if (!gearOf(m)) draw(m, true);
+    for (const m of [...panel.front].reverse()) if (!gearOf(m)) draw(m, false);  // the first ends up on top
+    let top = HEIGHT;
+    for (const m of frontGear ? [frontGear, ...backGears] : backGears) {
+        const back = m !== frontGear, bottom = top + (back ? BACK_STRIP : FRONT_STRIP);
+        for (const [from, to, gear] of stretches(sampleGear(m.who))) {
+            rect(from, to, top, bottom, { fill: GEARS[gear] });
+            if (back || !from) continue;
+            for (let i = 0; i < 5; ++i) rect(from, from + 1, top - 5 * (i + 1), top - 5 * i, { fill: "#ffffff", opacity: 0.41 - 0.09 * i });  // fades out
+            rect(from, from + 1, top, bottom, { fill: "#ffffff", opacity: 0.6 });
+        }
+        if (top > HEIGHT) rect(0, 512, top, top + 0.5, { fill: "#14171c" });
+        top = bottom;
+    }
     svg.replaceChildren(...paths);
 }
 
@@ -950,7 +1084,208 @@ window.addEventListener("pointerup", e => {
 });
 window.addEventListener("pointercancel", () => endDrag(false));
 window.addEventListener("blur", () => endDrag(false));
-window.addEventListener("keydown", e => { if (e.key === "Escape") endDrag(false); });
+window.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || e.isComposing) return;
+    if (drag) endDrag(false);
+    else closeLayoutPart();
+});
+
+// ---- The layouts ----
+
+const MAX_LAYOUTS = 20;  // as in Layouts.h
+let ask = null;      // the question on screen: { layout, command }. Without a command: whether to delete `layout`. Else what to do after the changes to it are saved or discarded.
+let renaming = 0;    // id of the layout whose name is being typed
+let leaving = null;  // { layout, command, until }: sent without knowing of changes. The app refuses it if there are any.
+
+const openName = s => s.layouts.find(({ id }) => id === s.openLayout).name;
+
+function renderLayouts(s) {
+    const names = $("layoutNames"), opened = names.dataset.open !== String(s.openLayout);
+    arrange(names, s.layouts.map(({ id }) => $("layout-" + id) || createLayoutButton(id)));
+    for (const { id, name } of s.layouts) {
+        const button = $("layout-" + id), open = id === s.openLayout, text = name + (open && s.unsaved ? ": unsaved changes" : "");
+        setTextOf(button, name);
+        if (button.title !== text) button.title = text;
+        setLabel(button.id, text);
+        button.setAttribute("aria-pressed", open);
+        button.classList.toggle("unsaved", open && s.unsaved);
+    }
+    if (opened) {
+        names.dataset.open = s.openLayout;
+        $("layout-" + s.openLayout).scrollIntoView({ block: "nearest" });
+    }
+    $("saveLayout").disabled = $("resetLayout").disabled = !s.unsaved;
+    $("newLayout").disabled = $("duplicateLayout").disabled = s.layouts.length >= MAX_LAYOUTS;
+    $("deleteLayout").disabled = s.layouts.length < 2;
+    $("shareLayout").disabled = !!s.canShare;
+    setText("shareWhy", s.canShare);
+    setText("layoutNote", s.layoutNote);
+
+    if (renaming !== s.openLayout) renaming = 0;
+    $("rename").hidden = !renaming;
+    names.hidden = !!renaming;
+
+    // Questions that make no sense any more
+    if (ask && (ask.layout !== s.openLayout || (ask.command ? !s.unsaved : s.layouts.length < 2))) ask = null;
+    $("ask").hidden = !ask;
+    if (!ask) return;
+    setText("askText", (ask.command ? "Save the changes to \"" : "Delete \"") + openName(s) + "\"?");
+    setText("askYes", ask.command ? "Save" : "Delete");
+    $("askDiscard").hidden = !ask.command;
+}
+
+function createLayoutButton(id) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = "layout-" + id;
+    button.className = "small";
+    button.addEventListener("click", () => {
+        if (id === state.openLayout) askFirst(null);
+        else leaveLayout({ cmd: "openLayout", layout: id });
+    });
+    return button;
+}
+
+let knownOffers = [];
+
+// What teammates shared. Another layout from the same one is another row, so a click can't add one that wasn't read.
+function renderOffers({ offers }) {
+    arrange($("offers"), offers.map(offer => {
+        const id = "offer-" + offer.id + "-" + offer.from;
+        return $(id) || createOffer(id, offer);
+    }));
+    const text = offers.map(offerText).join(". ");
+    // A screen reader reads all of this when it changes, so only what is new goes in
+    const key = offer => offer.id + "-" + offer.from, fresh = offers.filter(offer => !knownOffers.includes(key(offer)));
+    if (fresh.length || !offers.length) setText("offersSpoken", fresh.map(offerText).join(". "));
+    knownOffers = offers.map(key);
+    $("tabPanels").classList.toggle("news", offers.length > 0);
+    if ($("tabPanels").title !== text) $("tabPanels").title = text;
+}
+
+const offerText = ({ from, name }) => from + " shared \"" + name + "\"";
+
+function createOffer(elementId, offer) {
+    const { from, id } = offer, text = offerText(offer);
+    const row = document.createElement("div");
+    row.id = elementId;
+    row.className = "offer";
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", text);
+    addElement(row, "p", "", text);
+    const add = (cmd, label, className) => {
+        const button = addButton(row, cmd + "-" + id + "-" + from, label, () => {
+            send({ cmd, from, id });
+            $("layoutMore").focus();  // the row goes
+        });
+        button.className = className;
+    };
+    add("addShared", "Add", "primary small");
+    add("dismissShared", "Dismiss", "small");
+    return row;
+}
+
+function askFirst(question) {
+    ask = question;
+    renaming = 0;
+    render();
+    // Not one of its buttons: a key that is still down would press it
+    if (ask) $("ask").focus();
+}
+
+// A command that opens another layout
+function leaveLayout(command) {
+    if (state.unsaved) return askFirst({ layout: state.openLayout, command });
+    askFirst(null);
+    leaving = { layout: state.openLayout, command, until: Date.now() + 2000 };
+    send(command);
+}
+
+// New state from the app: a change just before that click wasn't known here yet
+function askAfterRefusal() {
+    if (!leaving) return;
+    const { layout, command, until } = leaving;
+    if (state.openLayout !== layout || Date.now() > until) leaving = null;
+    else if (state.unsaved) {
+        leaving = null;
+        askFirst({ layout, command });
+    }
+}
+
+function answer(unsaved) {
+    const { layout, command } = ask;
+    ask = null;
+    send(command ? { ...command, unsaved } : { cmd: "deleteLayout", layout });
+    render();
+    $("layoutMore").focus();
+}
+
+function openMenu(open) {
+    $("layoutMenu").hidden = !open;
+    $("layoutMore").setAttribute("aria-expanded", open);
+    if (open) $("layoutMenu").querySelector("button:enabled").focus();
+}
+
+// Escape and Cancel: the menu, the name field or the question
+function closeLayoutPart() {
+    if ($("layoutMenu").hidden) {
+        if (!ask && !renaming) return;
+        ask = null;
+        renaming = 0;
+        render();
+    } else {
+        openMenu(false);
+    }
+    $("layoutMore").focus();
+}
+
+function finishRename() {
+    const layout = renaming, name = $("layoutName").value.trim();
+    if (name && name !== openName(state)) send({ cmd: "renameLayout", layout, name });
+    closeLayoutPart();
+}
+
+$("saveLayout").addEventListener("click", () => send({ cmd: "saveLayout" }));
+$("resetLayout").addEventListener("click", () => send({ cmd: "resetLayout" }));
+$("layoutMore").addEventListener("click", () => { if (state) openMenu($("layoutMenu").hidden); });
+$("layoutMenu").addEventListener("click", e => {
+    if (!e.target.closest("button")) return;
+    openMenu(false);
+    $("layoutMore").focus();
+}, true);  // before the item itself, which can move the focus on
+$("layoutMenu").addEventListener("keydown", e => {
+    const items = [...$("layoutMenu").querySelectorAll("button:enabled")], i = items.indexOf(document.activeElement);
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: -1 }[e.key];
+    if (e.key === "Tab") openMenu(false);
+    if (to === undefined) return;
+    e.preventDefault();
+    items.at(to % items.length).focus();
+});
+window.addEventListener("pointerdown", e => { if (!e.target.closest(".more")) openMenu(false); });
+$("newLayout").addEventListener("click", () => leaveLayout({ cmd: "newLayout" }));
+$("duplicateLayout").addEventListener("click", () => leaveLayout({ cmd: "duplicateLayout" }));
+$("renameLayout").addEventListener("click", () => {
+    ask = null;
+    renaming = state.openLayout;
+    $("layoutName").value = openName(state);
+    render();
+    $("layoutName").focus();
+    $("layoutName").select();
+});
+$("deleteLayout").addEventListener("click", () => askFirst({ layout: state.openLayout }));
+$("shareLayout").addEventListener("click", () => send({ cmd: "shareLayout" }));
+$("exportLayout").addEventListener("click", () => send({ cmd: "exportLayout" }));
+$("importLayout").addEventListener("click", () => send({ cmd: "importLayout" }));
+$("layoutName").addEventListener("keydown", e => {
+    if (e.key !== "Enter" || e.isComposing) return;
+    e.preventDefault();  // or it also presses the button that gets the focus
+    finishRename();
+});
+$("renameOk").addEventListener("click", finishRename);
+$("renameCancel").addEventListener("click", closeLayoutPart);
+$("askYes").addEventListener("click", () => answer("save"));
+$("askDiscard").addEventListener("click", () => answer("discard"));
+$("askCancel").addEventListener("click", closeLayoutPart);
 
 // What differs between a Garage 61 file and the session, "" if nothing or if it can't be compared
 function importDiffers(i) {
@@ -1036,6 +1371,8 @@ function render() {
     setText("move", state.moveResize ? "Done moving" : "Move & resize");
     setText("moveHint", state.moveResize ? "Drag an overlay to move it. Drag its bottom-right corner to resize it." : "");
     if (!drag) {  // everything stays put under a drag; its end catches up
+        renderLayouts(state);
+        renderOffers(state);
         renderStacks(state);
         renderPalette(state);
     } else if (drag.ghost) {
@@ -1055,6 +1392,10 @@ function render() {
     $("duration").max = Math.max(60, state.duration);  // a longer time, typed or from config.json, is shown, not changed
     setValue($("duration"), String(state.duration));
     if (!inUse($("duration"))) setValue($("durationValue"), String(state.duration));  // it follows the slider while that is dragged
+    for (const id of ["zoomScreen", "zoomVr", "textScreen", "textVr"]) {
+        setValue($(id), String(state[id]));
+        if (!inUse($(id))) setValue($(id + "Value"), String(state[id]));
+    }
     setValue($("name"), state.teamName);
     setText("keyStatus", wrongKey ? "That isn't a team key. Copy all 64 characters and paste them again." : state.teamSetUp ? "Set up" : "Not set up");
     $("key").placeholder = state.teamSetUp ? "Paste a new key" : "Paste the key";
@@ -1105,8 +1446,23 @@ $("durationValue").addEventListener("change", () => {
     send({ cmd: "duration", value: seconds });
     if (app) setTimeout(render, 1000);
 });
+for (const [id, cmd, where] of [["zoomScreen", "zoom", "screen"], ["zoomVr", "zoom", "vr"], ["textScreen", "textSize", "screen"], ["textVr", "textSize", "vr"]]) {
+    const slider = $(id), exact = $(id + "Value");
+    sendOnChange(slider, () => ({ cmd, where, value: Number(slider.value) }));
+    slider.addEventListener("input", () => { exact.value = slider.value; });
+    exact.addEventListener("change", () => {
+        if (!exact.value) {  // empty or not a number
+            if (state) exact.value = String(state[id]);
+            return;
+        }
+        const value = Math.round(Math.min(exact.max, Math.max(exact.min, Number(exact.value))));
+        exact.value = String(value);
+        send({ cmd, where, value });
+        if (app) setTimeout(render, 1000);
+    });
+}
 // Leaving the field saves the value and lets it follow the hotkeys again
-$("durationValue").addEventListener("keydown", e => { if (e.key === "Enter") $("durationValue").blur(); });
+for (const id of ["durationValue", "zoomScreenValue", "zoomVrValue", "textScreenValue", "textVrValue"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") $(id).blur(); });
 sendOnChange($("name"), () => ({ cmd: "teamName", value: $("name").value }));
 // The app never sends the key back, so the field is empty unless someone is typing. A pasted key is saved at once.
 $("key").addEventListener("input", () => {
@@ -1124,7 +1480,7 @@ $("key").addEventListener("change", () => {
     render();
 });
 for (const slot of [1, 2]) sendOnChange($("person" + slot), () => ({ cmd: "setMate", slot, name: $("person" + slot).value }));
-for (const id of ["duration", "durationValue", "name", "person1", "person2"]) renderOnBlur($(id));
+for (const id of ["duration", "durationValue", "zoomScreen", "zoomScreenValue", "zoomVr", "zoomVrValue", "textScreen", "textScreenValue", "textVr", "textVrValue", "name", "person1", "person2"]) renderOnBlur($(id));
 $("addStack").addEventListener("click", () => send({ cmd: "addPanel", at: "new" }));
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });
 $("vrLayerSet").addEventListener("click", () => { if (state) send({ cmd: "vrLayer", install: !state.vrLayer.installed }); });
@@ -1151,13 +1507,17 @@ for (const tab of document.querySelectorAll("[role=tab]")) {
 $("exit").addEventListener("click", () => send({ cmd: "exit" }));
 
 if (app) {
-    app.addEventListener("message", e => { state = appState = e.data; render(); });
+    app.addEventListener("message", e => {
+        state = appState = e.data;
+        render();
+        askAfterRefusal();
+    });
 } else {
     // Opened in a normal browser: sample state for layout work
     state = {
         iracing: "driving", teamSetUp: true, teammate: "Jörg Müller", outdated: ["Austin"],
         overlays: { OverlaySlipAngleFrontRear: true },
-        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, teamName: "",
+        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, zoomScreen: 100, zoomVr: 80, textScreen: 100, textVr: 120, teamName: "",
         stacks: [
             { id: 1, canAdd: true, panels: [
                 { id: 1, front: [{ graph: "slip", who: "me" }], back: [{ graph: "slip", who: "reference" }] },
@@ -1170,6 +1530,8 @@ if (app) {
         mates: ["J\u00f6rg M\u00fcller von <b>Hohenstein</b>", ""],
         people: ["Austin", "J\u00f6rg M\u00fcller von <b>Hohenstein</b>"].map(name => ({ name, label: name })).concat({ name: "John", label: "John (relay)" }),
         canAddStack: true,
+        layouts: [{ id: 1, name: "Practice" }, { id: 2, name: "Race" }, { id: 3, name: "Sim night <b>" }, { id: 4, name: "Enduro" }], openLayout: 1, unsaved: true, layoutNote: "Received by Austin. Not received by Pauly.",
+        canShare: "", offers: [{ from: "Austin", id: 1766900000000, name: "Race <b>" }, { from: "J\u00f6rg M\u00fcller", id: 1766900000001, name: "Night" }],
         heardFromMate: true,
         reference: "My best lap 1:47.2",
         import: { id: 1, status: "done", percent: 100, file: "sample.csv", error: "", driver: "Jörg Müller", track: "Road America (Full Course)",

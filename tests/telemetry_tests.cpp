@@ -1,5 +1,5 @@
 // Assert-based tests for the team telemetry codec, the management window messages, the rows and their
-// layout, the stacks of panels, reference laps, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
+// layout, the stacks of panels, the saved layouts, their files and sharing them, the zoom, reference laps, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -10,17 +10,23 @@
 #include <array>
 #include <deque>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 #include "../Config.h"
 #include "../Garage61File.h"
+#include "../Gear.h"
 #include "../IbtFile.h"
 #include "../LapImport.h"
 #include "../LapTrace.h"
 #include "../Layout.h"
+#include "../LayoutFile.h"
+#include "../LayoutShare.h"
+#include "../Layouts.h"
 #include "../PanelMessages.h"
 #include "../ReferenceLap.h"
 #include "../Rows.h"
@@ -30,6 +36,8 @@
 #include "../VrLayerSetup.h"
 #include "../VrShared.h"
 #include "../WindowSize.h"
+#include "../Zoom.h"
+#include "../TextSize.h"
 #include "../irsdk/irsdk_defines.h"
 #include "../picojson.h"
 
@@ -482,6 +490,10 @@ static void test_panel_state()
     s.vrLayerInstalled = true;
     s.vrLayerStatus = "restart";
     s.duration = 12.5f;
+    s.zoomScreen = 75;
+    s.zoomVr = 130;
+    s.textScreen = 150;
+    s.textVr = 50;
     s.teamName = "Zo\xc3\xab \"Z\"";
     s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
     s.layout = panelLayout( { { { "brake", "mate2" }, { "speed", "me" } } } );
@@ -509,6 +521,8 @@ static void test_panel_state()
     CHECK( v.contains( "vrLayer" ) && v.get( "vrLayer" ).contains( "status" ) && v.get( "vrLayer" ).get( "status" ).get<std::string>() == "restart" );
     CHECK( v.contains( "changingPedals" ) && !v.get( "changingPedals" ).get<bool>() );
     CHECK( v.get( "duration" ).get<double>() == 12.5 );
+    CHECK( v.get( "zoomScreen" ).get<double>() == 75 && v.get( "zoomVr" ).get<double>() == 130 );
+    CHECK( v.get( "textScreen" ).get<double>() == 150 && v.get( "textVr" ).get<double>() == 50 );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
     CHECK( v.get( "overlays" ).get( "OverlaySlipAngleFrontRear" ).get<bool>() );
@@ -539,7 +553,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 21 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 31 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -638,7 +652,7 @@ static void test_graph_values()
     // The made-up driving moves every graph and stays on it
     for( const Graph& g : GRAPHS )
     {
-        if( std::string( g.id ) == "slip" )
+        if( std::string( g.id ) == "slip" || std::string( g.id ) == "gear" )
             continue;
         float a[3], b[3];
         const int n = graphValues( g.id, sampleRowData( 1.0 ), a );
@@ -764,6 +778,8 @@ static void test_largest_packet()
     in.data.slip.vx = in.data.slip.vy = in.data.slip.yawRate = in.data.slip.steer = worst;
     in.geom.cgToFront = in.geom.cgToRear = in.geom.steeringRatio = worst;
     in.data.throttle = in.data.brake = in.data.lat = in.data.lon = in.data.delta = worst;
+    in.data.gear = -1;
+    in.shares = true;
     in.lap.pct = 1.23456789e-30f; in.lap.lastLap = 1.23456789e+30f; in.lap.onPit = false;
     in.lap.track = std::string( 64, '"' );  // each takes two bytes
     in.app = "2026.12.27.999";
@@ -772,7 +788,7 @@ static void test_largest_packet()
     Packet out;
     std::string d = encodePacket( in, KEY, &dropped );
     CHECK( d.size() <= TEAM_MAX_DATAGRAM && dropped.empty() );
-    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.lap.valid && out.name == in.name && out.lap.track == in.lap.track && out.app == in.app );
+    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.data.gear == -1 && out.shares && out.lap.valid && out.name == in.name && out.lap.track == in.lap.track && out.app == in.app );
 
     // Only the extra vars are dropped to make it fit
     for( int i = 0; i < 100; ++i )
@@ -823,6 +839,168 @@ static void test_stack_window()
     const RowRect low = stackWindow( { 5, 100, 200, 10 }, 1, 1 );
     CHECK( sameRect( low, { 5, 70, 200, 90 } ) );
     CHECK( sameRect( stackRow( low, 1, 1 ), { 5, 100, 200, 30 } ) );
+}
+
+static void test_zoom_setting()
+{
+    CHECK( limitZoom( 100 ) == 100 && limitZoom( 62.4 ) == 62 && limitZoom( 10 ) == 25 && limitZoom( 1e300 ) == 200 && limitZoom( -1e300 ) == 25 );
+    CHECK( stepZoom( 100, true ) == 105 && stepZoom( 100, false ) == 95 );
+    CHECK( stepZoom( 62, true ) == 65 && stepZoom( 62, false ) == 60 && stepZoom( 64, true ) == 65 && stepZoom( 61, false ) == 60 );
+    CHECK( stepZoom( 200, true ) == 200 && stepZoom( 198, true ) == 200 && stepZoom( 25, false ) == 25 && stepZoom( 27, false ) == 25 );
+}
+
+static void test_zoom_row()
+{
+    const int W = 2560, H = 1440;
+    CHECK( sameRect( zoomRow( { 1280, 720, 200, 100 }, 50, W, H ), { 1280, 720, 100, 50 } ) );  // the middle stays
+    CHECK( sameRect( zoomRow( { 0, 0, 200, 100 }, 50, W, H ), { 640, 360, 100, 50 } ) );
+    CHECK( sameRect( zoomRow( { 1000, 700, 200, 100 }, 200, W, H ), { 720, 680, 400, 200 } ) );
+    CHECK( sameRect( zoomRow( { -1920, 100, 200, 100 }, 50, W, H ), { -320, 410, 100, 50 } ) ); // a second monitor on the left
+    CHECK( sameRect( zoomRow( { 100, 100, 200, 100 }, 25, W, H ), { 985, 565, 50, 25 } ) );     // lower than MIN_ROW_HEIGHT
+    CHECK( minShownRow( 100 ) == MIN_ROW_HEIGHT && minShownRow( 25 ) == 8 );
+    CHECK( zoomRow( { 0, 0, 30, 30 }, 25, W, H ).h == 8 && zoomRow( { 0, 0, 30, 30 }, 25, W, H ).w == 8 );
+
+    // The size doesn't depend on the place
+    for( int x = 0; x < 9; ++x )
+        CHECK( zoomRow( { x, x, 203, 121 }, 75, W, H ).w == 152 && zoomRow( { x, x, 203, 121 }, 75, W, H ).h == 91 );
+
+    for( const int percent : { 25, 50, 62, 75, 100, 135, 200 } )
+    for( const int w : { W, 1367 } )
+    for( const int x : { -1919, -3, 0, 101, 683, 1366, 3001 } )
+    for( const int h : { 30, 100, 121 } )
+    {
+        const RowRect saved = { x, x / 2, 243, h };
+        const RowRect shown = zoomRow( saved, percent, w, H );
+        if( percent == 100 )
+            CHECK( sameRect( shown, saved ) );
+        CHECK( sameRect( unzoomRow( shown, true, saved, percent, w, H ), saved ) );     // dropped where it was
+
+        // Moved: the size stays exactly, and the stack shows where it was dropped
+        const RowRect to = { shown.x + 7, shown.y - 5, shown.w, shown.h };
+        const RowRect moved = unzoomRow( to, false, saved, percent, w, H );
+        CHECK( moved.w == saved.w && moved.h == saved.h );
+        const RowRect again = zoomRow( moved, percent, w, H );
+        const int off = percent > 100 ? 1 : 0;
+        CHECK( abs( again.x - to.x ) <= off && abs( again.y - to.y ) <= off && again.w == to.w && again.h == to.h );
+        const RowRect sideways = unzoomRow( { shown.x + 7, shown.y, shown.w, shown.h }, false, saved, percent, w, H );
+        CHECK( sideways.y == saved.y );
+
+        // Resized
+        const RowRect bigger = unzoomRow( { shown.x, shown.y, shown.w + 20, shown.h }, true, saved, percent, w, H );
+        CHECK( bigger.x == saved.x && bigger.y == saved.y && bigger.h == saved.h && abs( zoomRow( bigger, percent, w, H ).w - shown.w - 20 ) <= off );
+    }
+
+    // A move ignores another size: that of the window can be the smallest one
+    CHECK( sameRect( unzoomRow( { 985, 565, 60, 60 }, false, { 100, 100, 200, 100 }, 25, W, H ), { 100, 100, 200, 100 } ) );
+    CHECK( sameRect( unzoomRow( { 640, 360, 10, 10 }, true, { 0, 0, 200, 100 }, 50, W, H ), { 0, 0, MIN_ROW_HEIGHT, MIN_ROW_HEIGHT } ) );
+    CHECK( sameRect( unzoomRow( { 90000, -90000, 9000, 9000 }, true, { 0, 0, 200, 100 }, 25, W, H ), { 100000, -100000, 16384, 16384 } ) );
+}
+
+// Whole stacks: the anchor row is zoomed, the others follow in whole rows
+static void test_zoom_stack()
+{
+    const int W = 2560, H = 1440;
+    for( const int percent : { 25, 50, 75, 100, 200 } )
+    for( const int h : { 30, 100, 121 } )
+    for( int above = -2; above <= 2; ++above )
+    for( int below = std::max( -2, -above ); below <= 2; ++below )
+    {
+        const RowRect saved = { 301, 203, 243, h };
+        const RowRect row = zoomRow( saved, percent, W, H );
+        const RowRect window = stackWindow( row, above, below, minShownRow( percent ) );
+        CHECK( window.h == row.h * (above + 1 + below) );
+        CHECK( sameRect( stackRow( window, above, below, minShownRow( percent ) ), row ) );
+
+        // The stack below it touches it still, but for half a pixel for each row and place
+        const RowRect next = zoomRow( { saved.x, saved.y + h * (below + 1), saved.w, h }, percent, W, H );
+        CHECK( abs( next.y - window.y - window.h ) <= 1 + (abs( below + 1 ) + 1) / 2 );
+        const RowRect beside = zoomRow( { saved.x + saved.w, saved.y, saved.w, h }, percent, W, H );
+        CHECK( abs( beside.x - window.x - window.w ) <= 1 );
+    }
+}
+
+static void test_zoom_vr()
+{
+    VrPlacement p;
+    p.posX = 0.4f; p.posY = 0.15f; p.posZ = -0.7f; p.yawDeg = -30; p.pitchDeg = 10; p.widthM = 0.3f; p.heightM = 0.1f;
+    const VrPlacement same = zoomVr( p, 100 );
+    CHECK( same.posX == p.posX && same.posY == p.posY && same.widthM == p.widthM && same.heightM == p.heightM );
+    const VrPlacement half = zoomVr( p, 50 );
+    CHECK( fabsf( half.posX - 0.2f ) < 1e-6f && fabsf( half.posY + 0.05f ) < 1e-6f );       // around 0, -0.25
+    CHECK( fabsf( half.widthM - 0.15f ) < 1e-6f && fabsf( half.heightM - 0.05f ) < 1e-6f );
+    CHECK( half.posZ == p.posZ && half.yawDeg == p.yawDeg && half.pitchDeg == p.pitchDeg );
+    p.heightM = 0;
+    CHECK( zoomVr( p, 50 ).heightM == 0 );
+    p.widthM = 0.02f;   // the narrowest one that the keys make
+    CHECK( zoomVr( p, 25 ).widthM > 0.01f );
+    p.widthM = 0.3f;
+    p.heightM = 0.02f;  // the lowest one
+    CHECK( zoomVr( p, 25 ).heightM > 0.01f );
+    p.heightM = 0;
+    CHECK( zoomVr( p, 25 ).heightM == 0 );
+    const VrPlacement start = zoomVr( VrPlacement(), 200 );
+    CHECK( start.posX == VrPlacement().posX && start.posY == VrPlacement().posY );
+
+    // A stack of rows shrinks as a whole: the gap to one above it does too
+    const VrPlacement whole = stackVr( zoomVr( p, 50 ), 200, 100, 1, 0 );
+    CHECK( fabsf( whole.heightM - 0.15f ) < 1e-6f && whole.widthM == 0.15f );
+}
+
+static void test_zoom_commands()
+{
+    PanelCommand c;
+    CHECK( parsePanelCommand( "{\"cmd\":\"zoom\",\"where\":\"screen\",\"value\":75}", c ) && c.type == PanelCommand::Zoom && !c.zoomVr && c.zoom == 75 );
+    CHECK( parsePanelCommand( "{\"cmd\":\"zoom\",\"where\":\"vr\",\"value\":25}", c ) && c.type == PanelCommand::Zoom && c.zoomVr && c.zoom == 25 );
+    CHECK( parsePanelCommand( "{\"cmd\":\"zoom\",\"where\":\"vr\",\"value\":200}", c ) && c.zoom == 200 );
+    for( const char* bad : { "\"where\":\"screen\"", "\"value\":75", "\"where\":\"both\",\"value\":75", "\"where\":true,\"value\":75",
+                             "\"where\":\"vr\",\"value\":24", "\"where\":\"vr\",\"value\":201", "\"where\":\"vr\",\"value\":62.5",
+                             "\"where\":\"vr\",\"value\":\"75\"", "\"where\":\"vr\",\"value\":-75", "\"where\":\"vr\",\"value\":1e999" } )
+        CHECK( !parsePanelCommand( std::string( "{\"cmd\":\"zoom\"," ) + bad + "}", c ) );
+}
+
+static void test_text_size()
+{
+    CHECK( limitTextSize( 100 ) == 100 && limitTextSize( 62.4 ) == 62 && limitTextSize( 10 ) == 50 && limitTextSize( 1e300 ) == 300 && limitTextSize( -1e300 ) == 50 );
+
+    // A title with its margins is 28 pixels high at 16
+    CHECK( fitTextPx( 16, 120 ) == 16 && fitTextPx( 16, 28 ) == 16 && fitTextPx( 48, 120 ) == 48 );
+    CHECK( fitTextPx( 16, 14 ) == 8 && fitTextPx( 48, 56 ) == 32 && fitTextPx( 16, 0 ) == 1 );
+
+    const auto same = []( VrImageSize a, int w, int h ) { return a.w == w && a.h == h; };
+    CHECK( same( vrImageSize( 0.4f, 0.048f, 1 ), 1000, 120 ) && same( vrImageSize( 0.4f, 0.144f, 3 ), 1000, 360 ) );
+    CHECK( same( vrImageSize( 0.2f, 0.024f, 1 ), 500, 60 ) );
+    CHECK( vrImageSize( 0.3f, 0.1f, 3 ).h % 3 == 0 );       // whole rows
+    CHECK( same( vrImageSize( 3.2768f, 0.4f, 1 ), 4096, 500 ) );    // half the resolution
+    for( const float w : { 0.011f, 0.4f, 7.0f, 1000.0f } )
+        for( const float h : { 0.011f, 0.4f, 7.0f, 1000.0f } )
+            for( const int rows : { 1, 3, 5 } )
+            {
+                const VrImageSize s = vrImageSize( w, h, rows );
+                CHECK( s.w >= 1 && s.w <= 4096 && s.h >= rows && s.h <= 4096 && s.h % rows == 0 );
+            }
+
+    // The same size in the headset, however large the panel and its image are
+    CHECK( fabsf( vrTextPx( 1000, 0.4f, 100 ) - 16 ) < 1e-4f && fabsf( vrTextPx( 500, 0.2f, 100 ) - 16 ) < 1e-4f );
+    CHECK( fabsf( vrTextPx( 1000, 0.4f, 250 ) - 40 ) < 1e-4f );
+    CHECK( fabsf( vrTextPx( 4096, 3.2768f, 100 ) - 8 ) < 1e-3f && fabsf( vrTextPx( 1000, 0.8f, 100 ) - 8 ) < 1e-4f );
+
+    // While a key is held the image keeps its size
+    VrImageSettle settle;
+    CHECK( same( settle.due( 1000, { 1000, 120 }, 1 ), 1000, 120 ) );      // the first one at once
+    for( int i = 1; i <= 20; ++i )
+        CHECK( same( settle.due( 1000 + 100 * i, { 1000 + 25 * i, 120 }, 1 ), 1000, 120 ) );
+    CHECK( same( settle.due( 3400, { 1500, 120 }, 1 ), 1000, 120 ) );
+    CHECK( same( settle.due( 3500, { 1500, 120 }, 1 ), 1500, 120 ) );
+    CHECK( same( settle.due( 3600, { 1600, 120 }, 1 ), 1500, 120 ) && same( settle.due( 9000, { 1500, 120 }, 1 ), 1500, 120 ) );
+    CHECK( same( settle.due( 9100, { 1600, 120 }, 1 ), 1500, 120 ) );      // back in between: it counts anew
+    CHECK( same( settle.due( 9200, { 1600, 240 }, 2 ), 1600, 240 ) );   // another number of rows: at once
+
+    PanelCommand c;
+    CHECK( parsePanelCommand( "{\"cmd\":\"textSize\",\"where\":\"screen\",\"value\":50}", c ) && c.type == PanelCommand::TextSize && !c.textVr && c.textSize == 50 );
+    CHECK( parsePanelCommand( "{\"cmd\":\"textSize\",\"where\":\"vr\",\"value\":300}", c ) && c.type == PanelCommand::TextSize && c.textVr && c.textSize == 300 );
+    for( const char* bad : { "\"where\":\"screen\"", "\"value\":75", "\"where\":\"both\",\"value\":75", "\"where\":\"vr\",\"value\":49",
+                             "\"where\":\"vr\",\"value\":301", "\"where\":\"vr\",\"value\":62.5", "\"where\":\"vr\",\"value\":\"75\"" } )
+        CHECK( !parsePanelCommand( std::string( "{\"cmd\":\"textSize\"," ) + bad + "}", c ) );
 }
 
 // Updates let through in 10 s when asked every `step` ms
@@ -964,6 +1142,209 @@ static void test_stack_vr()
         CHECK( fabsf( p.posX + z * sinf( b ) - row.posX ) < 1e-5f );
         CHECK( fabsf( p.posY + y - row.posY ) < 1e-5f );
         CHECK( fabsf( p.posZ + z * cosf( b ) - row.posZ ) < 1e-5f );
+    }
+}
+
+// "3x40 Nx29" -> 40 samples of 3, then 29 of neutral. ? = unknown
+static std::vector<int> gearList( const std::string& text )
+{
+    std::vector<int> gears;
+    std::istringstream in( text );
+    for( std::string part; in >> part; )
+    {
+        const size_t x = part.find( 'x' );
+        const std::string gear = part.substr( 0, x );
+        gears.insert( gears.end(), atoi( part.c_str() + x + 1 ), gear == "?" ? GEAR_UNKNOWN : gear == "N" ? 0 : gear == "R" ? -1 : atoi( gear.c_str() ) );
+    }
+    return gears;
+}
+
+// "3:0-68 4:69-79"
+static std::string sectionText( const std::string& gears )
+{
+    std::string text;
+    for( const GearSection& s : gearSections( gearList( gears ) ) )
+        text += ( text.empty() ? "" : " " ) + gearText( s.gear ) + ":" + std::to_string( s.from ) + "-" + std::to_string( s.to );
+    return text;
+}
+
+static void test_gear_sections()
+{
+    const struct { const char* gears; const char* sections; } CASES[] =
+    {
+        { "", "" },
+        { "3x10", "3:0-9" },
+        { "3x40 Nx29 4x10", "3:0-68 4:69-78" },             // a shift
+        { "3x40 Nx30 4x10", "3:0-39 N:40-69 4:70-79" },
+        { "3x40 Nx29 3x10", "3:0-78" },
+        { "Nx5 3x10", "N:0-4 3:5-14" },                     // nothing before it
+        { "?x5 Nx5 3x10", "N:5-9 3:10-19" },
+        { "3x10 Nx29", "3:0-38" },                          // at the end: N only after half a second, then all of it
+        { "3x10 Nx30", "3:0-9 N:10-39" },
+        { "3x5 ?x5 3x5", "3:0-4 3:10-14" },
+        { "3x5 ?x5 Nx5", "3:0-4 N:10-14" },
+        { "?x9", "" },
+        { "4x5 Rx5 Nx5 1x5", "4:0-4 R:5-14 1:15-19" },
+        { "9x3 15x3", "9:0-2 15:3-5" },
+        { "2x1 3x1 4x1", "2:0-0 3:1-1 4:2-2" },
+    };
+    for( const auto& c : CASES )
+    {
+        CHECK( sectionText( c.gears ) == c.sections );
+        if( sectionText( c.gears ) != c.sections )
+            printf( "  %s: %s\n", c.gears, sectionText( c.gears ).c_str() );
+    }
+
+    const auto newest = []( const std::string& gears ) { return newestGear( gearSections( gearList( gears ) ), (int)gearList( gears ).size() ); };
+    CHECK( newest( "3x10 Nx29" ) == 3 && newest( "3x10 Nx30" ) == 0 && newest( "3x10 4x1" ) == 4 );
+    CHECK( newest( "3x10 ?x1" ) == GEAR_UNKNOWN && newest( "" ) == GEAR_UNKNOWN );
+
+    std::vector<int> gears = gearList( "2x4" );
+    addGears( gears, 3, 0 );
+    CHECK( gears == gearList( "2x4" ) );
+    addGears( gears, 4, 2 );                // never a 3 in between
+    CHECK( gears == gearList( "2x2 4x2" ) );
+    addGears( gears, GEAR_UNKNOWN, 1 );
+    CHECK( gears == gearList( "2x1 4x2 ?x1" ) );
+    addGears( gears, 5, 99 );
+    CHECK( gears == gearList( "5x4" ) );
+    std::vector<int> none;
+    addGears( none, 5, 1 );
+    CHECK( none.empty() );
+}
+
+static void test_gear_differences()
+{
+    const struct { const char* front; const char* back; const char* differences; } CASES[] =    // + = the one behind is higher
+    {
+        { "", "", "" },
+        { "3x50", "3x50", "" },
+        { "3x20 4x17 3x20", "3x57", "" },
+        { "3x20 4x18 3x20", "3x58", "-20-37" },
+        { "3x20 2x18 3x20", "3x58", "+20-37" },
+        { "4x5 3x50", "3x55", "-0-4" },                     // may have started earlier
+        { "3x50 4x17", "3x67", "" },                        // the newest one: not yet
+        { "3x50 4x18", "3x68", "-50-67" },
+        { "4x20 2x20", "3x40", "-0-19 +20-39" },            // lower, then right away higher
+        { "3x20 4x10 2x10 3x20", "3x60", "" },              // each too short
+        { "4x20 5x20", "3x40", "-0-39" },
+        { "Nx40", "3x40", "" },
+        { "Rx40", "3x40", "" },
+        { "?x40", "3x40", "" },
+        { "3x40", "Nx40", "" },
+        { "3x40", "?x40", "" },
+        { "4x20 ?x5 4x20", "3x45", "-0-19 -25-44" },
+        { "4x20 Nx29 3x20", "3x69", "-0-48" },              // as the strip shows it: 4 until the 3
+        { "4x20 Nx30 3x20", "3x70", "-0-19" },
+    };
+    for( const auto& c : CASES )
+    {
+        std::string text;
+        for( const GearDifference& d : gearDifferences( gearList( c.front ), gearList( c.back ) ) )
+            text += std::string( text.empty() ? "" : " " ) + ( d.higher ? "+" : "-" ) + std::to_string( d.from ) + "-" + std::to_string( d.to );
+        CHECK( text == c.differences );
+        if( text != c.differences )
+            printf( "  %s, %s: %s\n", c.front, c.back, text.c_str() );
+    }
+}
+
+static void test_gear_looks()
+{
+    CHECK( gearColor( 1 ) == 0x769ecb && gearColor( 5 ) == 0x264364 && gearColor( 8 ) == 0x0f1b29 && gearColor( 9 ) == 0x0f1b29 && gearColor( 15 ) == 0x0f1b29 );
+    CHECK( gearColor( 0 ) == 0x8a93a0 && gearColor( -1 ) == 0x8a93a0 );
+    CHECK( gearText( -1 ) == "R" && gearText( 0 ) == "N" && gearText( 1 ) == "1" && gearText( 15 ) == "15" && gearText( GEAR_UNKNOWN ) == "-" );
+    CHECK( gearStripHeight( 120, false ) == 17 && gearStripHeight( 120, true ) == 6 );
+    CHECK( gearStripHeight( 8, false ) == 4 && gearStripHeight( 8, true ) == 2 );
+    CHECK( gearStripHeight( 400, false ) == 20 && gearStripHeight( 400, true ) == 8 );
+
+    CHECK( std::string( graphLabel( "gear" ) ) == "Gear" && !graphHasCenter( "gear" ) && !graphNeedsExtra( "gear" ) );
+    CHECK( metricsClash( { "gear", "me" }, { "gear", "reference" } ) && !metricsClash( { "gear", "me" }, { "inputs", "me" } ) );
+}
+
+static void test_side_box()
+{
+    const RowRect window = { 100, 200, 300, 120 };
+    CHECK( sameRect( addBox( window, SideBox() ), window ) && sameRect( removeBox( window, SideBox() ), window ) );
+    SideBox box;
+    box.width = 48;
+    CHECK( sameRect( addBox( window, box ), { 100, 200, 348, 120 } ) );
+    box.left = true;
+    CHECK( sameRect( addBox( window, box ), { 52, 200, 348, 120 } ) );
+
+    CHECK( !boxOnLeft( { 100, 0, 300, 120 }, 48, 0, 1920 ) );
+    CHECK( !boxOnLeft( { 1572, 0, 300, 120 }, 48, 0, 1920 ) );      // just fits
+    CHECK( boxOnLeft( { 1573, 0, 300, 120 }, 48, 0, 1920 ) );
+    CHECK( boxOnLeft( { 1700, 0, 300, 120 }, 48, 0, 1920 ) );       // partly off the screen already
+    CHECK( !boxOnLeft( { 40, 0, 1880, 120 }, 48, 0, 1920 ) );       // fits on neither side
+    CHECK( boxOnLeft( { 48, 0, 1872, 120 }, 48, 0, 1920 ) );
+    CHECK( boxOnLeft( { -300, 0, 300, 120 }, 48, -1920, 0 ) );      // a second monitor on the left
+    CHECK( !boxOnLeft( { -1910, 0, 300, 120 }, 48, -1920, 0 ) );
+}
+
+// The box is never part of what is saved, at any zoom
+static void test_side_box_saved()
+{
+    const int W = 2560, H = 1440;
+    for( int percent = MIN_ZOOM; percent <= MAX_ZOOM; ++percent )
+    for( const bool left : { false, true } )
+    for( const int above : { 0, 2 } )
+    for( const int below : { 0, 2 } )
+    for( const int h : { 30, 121 } )
+    {
+        SideBox box;
+        box.width = zoomLength( GEAR_BOX_WIDTH, percent );
+        box.left = left;
+        const RowRect saved = { 301, 203, 243, h };
+        const int least = minShownRow( percent );
+        const RowRect window = addBox( stackWindow( zoomRow( saved, percent, W, H ), above, below, least ), box );
+        CHECK( sameRect( unzoomRow( stackRow( removeBox( window, box ), above, below, least ), true, saved, percent, W, H ), saved ) );
+
+        // Made 10 pixels wider or moved, it saves the same as without a box
+        const RowRect plain = stackWindow( zoomRow( saved, percent, W, H ), above, below, least );
+        for( const bool resized : { true, false } )
+        {
+            const int dx = resized ? 0 : 7, dw = resized ? 10 : 0;
+            const RowRect with = stackRow( removeBox( { window.x + dx, window.y, window.w + dw, window.h }, box ), above, below, least );
+            const RowRect without = stackRow( { plain.x + dx, plain.y, plain.w + dw, plain.h }, above, below, least );
+            CHECK( sameRect( unzoomRow( with, resized, saved, percent, W, H ), unzoomRow( without, resized, saved, percent, W, H ) ) );
+        }
+    }
+}
+
+// In VR the rows stay where they are, at the same size: their four corners, turned as the VR layer turns them
+static void test_side_box_vr()
+{
+    const auto corner = []( const VrPlacement& p, float x, float y )    // from the center, in meters
+    {
+        const float a = -p.pitchDeg * 3.14159265f / 180, b = p.yawDeg * 3.14159265f / 180;
+        const float z = y * sinf( a );
+        return std::array<float, 3>{ p.posX + x * cosf( b ) + z * sinf( b ), p.posY + y * cosf( a ), p.posZ - x * sinf( b ) + z * cosf( b ) };
+    };
+    for( const float pitch : { 0.0f, 30.0f, -90.0f } )
+    for( const float yaw : { 0.0f, 30.0f, -90.0f } )
+    for( const bool left : { false, true } )
+    for( const int below : { 0, 4 } )
+    {
+        VrPlacement row;
+        row.posX = 0.1f; row.posY = -0.2f; row.posZ = -0.7f;
+        row.pitchDeg = pitch; row.yawDeg = yaw; row.widthM = 0.4f; row.heightM = 0.1f;
+        const VrPlacement was = stackVr( row, 400, 100, 0, below );
+        CHECK( addBoxVr( was, 400, SideBox() ).widthM == was.widthM && addBoxVr( was, 400, SideBox() ).posX == was.posX );
+        SideBox box;
+        box.width = 48;
+        box.left = left;
+        const VrPlacement now = addBoxVr( was, 400, box );
+        CHECK( fabsf( now.widthM - 0.448f ) < 1e-6f && now.heightM == was.heightM && now.yawDeg == yaw && now.pitchDeg == pitch );
+
+        const float rowsLeft = -now.widthM / 2 + ( left ? 0.048f : 0.0f );
+        for( const float side : { 0.0f, 0.4f } )
+        for( const float up : { -0.5f, 0.5f } )
+        {
+            const auto before = corner( was, side - 0.2f, up * was.heightM );
+            const auto after = corner( now, rowsLeft + side, up * now.heightM );
+            for( int i = 0; i < 3; ++i )
+                CHECK( fabsf( before[i] - after[i] ) < 1e-5f );
+        }
     }
 }
 
@@ -1412,6 +1793,7 @@ static Lap testLap( float time, const char* driver = "", const char* track = "sp
         if( i % 3 == 0 )
             d.delta = NAN;
         d.extra = i % 5 != 0;
+        d.gear = i % 11 == 10 ? GEAR_UNKNOWN : i % 11 - 1;  // R, N, 1 to 8, unknown
         if( i % 50 )
             lap.trace.setBin( i, d );
     }
@@ -1420,7 +1802,7 @@ static Lap testLap( float time, const char* driver = "", const char* track = "sp
 
 static bool sameRow( const RowData& a, const RowData& b )
 {
-    return a.slip.vx == b.slip.vx && a.slip.vy == b.slip.vy && a.slip.yawRate == b.slip.yawRate && a.slip.steer == b.slip.steer && a.extra == b.extra &&
+    return a.slip.vx == b.slip.vx && a.slip.vy == b.slip.vy && a.slip.yawRate == b.slip.yawRate && a.slip.steer == b.slip.steer && a.gear == b.gear && a.extra == b.extra &&
            a.throttle == b.throttle && a.brake == b.brake && a.lat == b.lat && a.lon == b.lon && ( a.delta == b.delta || ( isnan( a.delta ) && isnan( b.delta ) ) );
 }
 
@@ -1486,16 +1868,16 @@ static void test_lap_files()
         const bool rejected = !lapRead( path, lap ) && lap.time == 7 && lap.track.empty();
         return rejected && readBytes( path ) == bytes;  // the file is left as it was
     };
-    // magic 4, bins 4, time 4, geometry 12, "Jo" 3, "spa" 4, "gt3" 4, flags, values
-    const size_t flags = 35, values = flags + LAP_BINS;
-    CHECK( good.size() == values + LAP_BINS * 36 );
+    // magic 4, bins 4, time 4, geometry 12, "Jo" 3, "spa" 4, "gt3" 4, flags, values, gears
+    const size_t flags = 35, values = flags + LAP_BINS, gears = values + LAP_BINS * 36;
+    CHECK( good.size() == gears + LAP_BINS );
     for( const size_t size : { (size_t)0, (size_t)2, (size_t)4, (size_t)6, (size_t)8, (size_t)10, (size_t)12, (size_t)20, (size_t)24, (size_t)25, (size_t)26,
-                               (size_t)27, (size_t)30, (size_t)31, (size_t)33, flags, flags + 9, values, values + 5, good.size() - 1 } )
+                               (size_t)27, (size_t)30, (size_t)31, (size_t)33, flags, flags + 9, values, values + 5, gears, good.size() - 1 } )
         CHECK( bad( good.substr( 0, size ) ) );
     CHECK( bad( good + "x" ) );
     CHECK( bad( good + std::string( 100000, '\0' ) ) );
     const auto with = [&]( size_t at, const void* data, size_t len ) { std::string s = good; s.replace( at, len, (const char*)data, len ); return s; };
-    CHECK( bad( with( 3, "2", 1 ) ) );
+    CHECK( bad( with( 3, "3", 1 ) ) );
     const int bins = LAP_BINS - 1;
     CHECK( bad( with( 4, &bins, 4 ) ) );
     for( const float f : { 0.0f, -1.0f, (float)NAN, (float)INFINITY } )
@@ -1503,7 +1885,7 @@ static void test_lap_files()
     const float nan = NAN, inf = INFINITY;
     CHECK( bad( with( 12, &inf, 4 ) ) );
     CHECK( bad( with( values + 36 * 100, &nan, 4 ) ) );
-    CHECK( bad( with( good.size() - 4, &inf, 4 ) ) );
+    CHECK( bad( with( gears - 4, &inf, 4 ) ) );
     CHECK( bad( with( 24, "\xff", 1 ) ) );
     CHECK( bad( with( 31, "\x7f", 1 ) ) );
     writeBytes( path, good );
@@ -1625,6 +2007,7 @@ struct TestIbt
     double nanAt = -1;          // seconds
     bool onTrack = true;
     int badOffset = 0;          // added to the offset of VelocityX
+    int gear = 3;               // one more in the second half of the lap
 
     std::string yaml() const
     {
@@ -1638,7 +2021,7 @@ struct TestIbt
         const std::vector<Var> all = { { "SessionTime", irsdk_double, 8 }, { "LapDistPct", irsdk_float, 4 }, { "LapLastLapTime", irsdk_float, 4 },
             { "VelocityX", irsdk_float, 4 }, { "VelocityY", irsdk_float, 4 }, { "YawRate", irsdk_float, 4 }, { "SteeringWheelAngle", irsdk_float, 4 },
             { "Throttle", irsdk_float, 4 }, { "Brake", irsdk_float, 4 }, { "LatAccel", irsdk_float, 4 }, { "LongAccel", irsdk_float, 4 },
-            { "LapDeltaToBestLap", irsdk_float, 4 }, { "LapDeltaToBestLap_OK", irsdk_bool, 1 }, { "OnPitRoad", irsdk_bool, 1 }, { "IsOnTrack", irsdk_bool, 1 }, { "IsOnTrackCar", irsdk_bool, 1 } };
+            { "LapDeltaToBestLap", irsdk_float, 4 }, { "Gear", irsdk_int, 4 }, { "LapDeltaToBestLap_OK", irsdk_bool, 1 }, { "OnPitRoad", irsdk_bool, 1 }, { "IsOnTrack", irsdk_bool, 1 }, { "IsOnTrackCar", irsdk_bool, 1 } };
         std::string heads;
         int rowSize = 0, count = 0;
         for( const Var& v : all )
@@ -1690,7 +2073,7 @@ struct TestIbt
             put( t ); put( (float)pct ); put( (float)last );
             put( bad ? (float)NAN : 40.0f ); put( (float)lap ); put( 0.1f ); put( 0.2f );
             put( (float)pct ); put( 1 - (float)pct ); put( 5.0f ); put( -5.0f );
-            put( 0.25f ); put( pct > 0.5 ); put( false ); put( onTrack ); put( onTrack );
+            put( 0.25f ); put( pct > 0.5 ? gear + 1 : gear ); put( pct > 0.5 ); put( false ); put( onTrack ); put( onTrack );
             t += 1 / 60.0;
             const double time = lap < todo.size() ? todo[lap] : 20;
             pct += 1 / 60.0 / time;
@@ -1892,7 +2275,7 @@ struct TestCsv
 {
     // Two that aren't used, one of them empty in every row
     std::vector<std::string> columns = { "Speed", "LapDistPct", "VelocityX", "VelocityY", "YawRate", "SteeringWheelAngle", "Throttle", "Brake",
-                                         "LatAccel", "LongAccel", "PositionType", "Gear" };
+                                         "LatAccel", "LongAccel", "PositionType", "Gear", "Clutch" };
     int rows = 1201;            // 60 a second, a lap is 1200: the last one is past the line
     double start = 0.0002;      // position
     std::string eol = "\n", before;
@@ -1910,7 +2293,8 @@ struct TestCsv
             const double pct = fmod( start + row / 1200.0, 1 );
             const std::map<std::string, double> values = { { "Speed", 40 }, { "LapDistPct", pct }, { "VelocityX", 40.05 }, { "VelocityY", -1.25 },
                 { "YawRate", 0.1 }, { "SteeringWheelAngle", -0.2 }, { "Throttle", pct < 0.5 ? 1.0000001 : 0.25 }, { "Brake", pct < 0.5 ? -9e-9 : 0.75 },
-                { "LatAccel", 5.5 }, { "LongAccel", -5.5 }, { "PositionType", pct > 0.6 && pct < 0.61 ? 4 : 3 } };
+                { "LatAccel", 5.5 }, { "LongAccel", -5.5 }, { "PositionType", pct > 0.6 && pct < 0.61 ? 4 : 3 },
+                { "Gear", pct < 0.5 ? 3 : 4 } };
             for( size_t c = 0; c < columns.size(); ++c )
             {
                 char text[40] = "";
@@ -2045,7 +2429,7 @@ static void test_garage61_file()
         for( std::string& c : t.columns )
             if( c == column )
                 c = "Other";
-        CHECK( read( t.bytes() ).error == ( column == "Speed" || column == "Gear" ? "" : DAMAGED ) );
+        CHECK( read( t.bytes() ).error == ( column == "Speed" || column == "Gear" || column == "Clutch" ? "" : DAMAGED ) );
     }
     CHECK( read( good.substr( 0, good.size() - 12 ) ).error == DAMAGED );  // the last line is cut off
     CHECK( read( "" ).error == DAMAGED && read( "\n\n" ).error == DAMAGED && read( std::string( 100000, '\0' ) ).error == DAMAGED && read( std::string( 100000, '\xff' ) ).error == DAMAGED );
@@ -2143,6 +2527,211 @@ static void test_garage61_import()
     CHECK( RemoveDirectoryW( folder.c_str() ) );
 }
 
+// ---- Gear in laps, packets and imports ----
+
+static void test_gear_values()
+{
+    for( int gear = -1; gear <= 15; ++gear )
+        CHECK( validGear( gear ) );
+    for( const double bad : { -2.0, 16.0, 2.5, -0.5, 99.0, 1e300, (double)GEAR_UNKNOWN, (double)NAN, (double)INFINITY } )
+        CHECK( !validGear( bad ) );
+    CHECK( RowData().gear == GEAR_UNKNOWN );
+
+    // The made-up driving: 2 to 5, one every 1.5 s
+    for( int i = 0; i < 9; ++i )
+        CHECK( sampleRowData( i * 1.5 + 0.1 ).gear == 2 + i % 4 && sampleRowData( i * 1.5 + 1.4 ).gear == 2 + i % 4 );
+    CHECK( validGear( sampleRowData( 1e7 ).gear ) );
+}
+
+static void test_gear_trace()
+{
+    const auto between = []( int first, int second )
+    {
+        LapTrace trace;
+        RowData a = lapSample( 0.5 ), b = lapSample( 0.505 ), d;
+        a.gear = first;
+        b.gear = second;
+        trace.add( 0.5f, a, 50 );
+        CHECK( trace.add( 0.505f, b, 50.05 ) );
+        CHECK( trace.at( 0.5f, d ) && d.gear == first && trace.at( 0.505f, d ) && d.gear == second );
+        for( const float pct : { 0.501f, 0.5025f, 0.5045f } )
+            CHECK( trace.at( pct, d ) && d.gear == first );
+    };
+    between( 2, 4 );    // never 3
+    between( 4, 2 );
+    between( 3, 0 );
+    between( GEAR_UNKNOWN, 3 );
+    between( 3, GEAR_UNKNOWN );
+}
+
+// A lap file as versions without gear write it
+static std::string oldLapBytes( const Lap& lap )
+{
+    std::string out = "SGL1", values;
+    const auto put = []( std::string& to, const auto& v ) { to.append( (const char*)&v, sizeof(v) ); };
+    put( out, (int)LAP_BINS );
+    put( out, lap.time );
+    put( out, lap.geom );
+    for( const std::string& text : { lap.driver, lap.track, lap.car } )
+        out += (char)text.size() + text;
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        RowData d;
+        const bool filled = lap.trace.getBin( i, d ), delta = !isnan( d.delta );
+        out += (char)( ( filled ? 1 : 0 ) + ( d.extra ? 2 : 0 ) + ( delta ? 4 : 0 ) );
+        for( const float v : { d.slip.vx, d.slip.vy, d.slip.yawRate, d.slip.steer, d.throttle, d.brake, d.lat, d.lon, delta ? d.delta : 0.0f } )
+            put( values, v );
+    }
+    return out + values;
+}
+
+static void test_gear_files()
+{
+    const std::wstring folder = testFolder(), path = folder + L"\\a.lap";
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    const Lap in = testLap( 99, "Jo" );
+    Lap out;
+    const auto same = [&]( bool gears )
+    {
+        for( int i = 0; i < LAP_BINS; ++i )
+        {
+            RowData a, b;
+            const bool hadIt = in.trace.getBin( i, a );
+            if( !gears )
+                a.gear = GEAR_UNKNOWN;
+            if( out.trace.getBin( i, b ) != hadIt || !sameRow( a, b ) )
+                return false;
+        }
+        return true;
+    };
+    CHECK( lapWrite( path, in ) && lapRead( path, out ) && same( true ) );
+    const std::string good = readBytes( path ), old = oldLapBytes( in );
+    CHECK( good.substr( 0, 4 ) == "SGL2" && good.size() == old.size() + LAP_BINS && good.substr( 4, old.size() - 4 ) == old.substr( 4 ) );
+
+    const auto reads = [&]( const std::string& bytes ) { writeBytes( path, bytes ); out = Lap(); return lapRead( path, out ); };
+    CHECK( reads( old ) && out.time == 99 && out.driver == "Jo" && out.track == "spa" && out.car == "gt3" && same( false ) );
+    CHECK( lapWrite( path, out ) && lapRead( path, out ) && same( false ) );
+
+    // The size belongs to the format
+    CHECK( !reads( old.substr( 0, old.size() - 1 ) ) && !reads( good.substr( 0, good.size() - 1 ) ) );
+    CHECK( !reads( "SGL1" + good.substr( 4 ) ) && !reads( "SGL2" + old.substr( 4 ) ) );
+
+    // Bin 50 has no values, but a bad byte there is damage too
+    for( const int bin : { 0, 50, 51, LAP_BINS - 1 } )
+    {
+        std::string s = good;
+        for( const int gear : { -2, 16, 99, 127, -127 } )
+        {
+            s[old.size() + bin] = (char)gear;
+            CHECK( !reads( s ) );
+        }
+        for( const int gear : { -1, 0, 15, GEAR_UNKNOWN } )
+        {
+            s[old.size() + bin] = (char)gear;
+            RowData d;
+            CHECK( reads( s ) && ( bin % 50 == 0 || out.trace.getBin( bin, d ) && d.gear == gear ) );
+        }
+    }
+    DeleteFileW( path.c_str() );
+    CHECK( RemoveDirectoryW( folder.c_str() ) );
+}
+
+static void test_gear_packets()
+{
+    Packet in = fullSample(), out;
+    for( const int gear : { -1, 0, 1, 8, 15 } )
+    {
+        in.data.gear = gear;
+        CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && out.data.gear == gear && out.data.extra && out.data.delta == in.data.delta );
+    }
+    in.driving = false;
+    CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && out.data.gear == GEAR_UNKNOWN );
+    in.driving = true;
+    in.data.gear = GEAR_UNKNOWN;
+    const std::string without = encodePacket( in, KEY, NULL );
+    CHECK( without.find( "gear" ) == std::string::npos );
+    CHECK( decodeStr( without, KEY, out ) && out.data.extra && out.data.gear == GEAR_UNKNOWN );
+
+    const auto with = [&]( const std::string& gear )
+    {
+        return decodeStr( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":1,\"driving\":true,\"slip\":{\"VelocityX\":7,\"VelocityY\":0,\"YawRate\":0,\"SteeringWheelAngle\":0}"
+                                      ",\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}"
+                                      ",\"inputs\":{\"throttle\":0.5,\"brake\":0,\"lat\":1,\"lon\":2,\"delta\":0.5" + gear + "}}" ), KEY, out ) &&
+               out.data.extra && out.data.throttle == 0.5f && out.data.delta == 0.5f;
+    };
+    CHECK( with( ",\"gear\":3" ) && out.data.gear == 3 );
+    CHECK( with( "" ) && out.data.gear == GEAR_UNKNOWN );
+    for( const char* bad : { "2.5", "99", "-2", "16", "-128", "\"3\"", "null", "true", "[3]", "1e300" } )
+        CHECK( with( std::string( ",\"gear\":" ) + bad ) && out.data.gear == GEAR_UNKNOWN );
+}
+
+static void test_gear_imports()
+{
+    const std::wstring folder = testFolder(), ibt = folder + L"\\a.ibt", csv = folder + L"\\" + CSV_NAME + L".csv";
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    const auto gears = []( const IbtLaps& r, size_t laps, int first, int second )
+    {
+        bool ok = r.error.empty() && r.laps.size() == laps;
+        for( const Lap& lap : r.laps )
+        {
+            RowData d;
+            ok = ok && lap.trace.at( 0.25f, d ) && d.gear == first && lap.trace.at( 0.75f, d ) && d.gear == second;
+        }
+        return ok;
+    };
+
+    const auto readIbt = [&]( const TestIbt& t ) { writeBytes( ibt, t.bytes() ); return ibtReadLaps( ibt, SlipGeom(), always ); };
+    TestIbt t;
+    CHECK( gears( readIbt( t ), 3, 3, 4 ) );
+    t.gear = -1;
+    CHECK( gears( readIbt( t ), 3, -1, 0 ) );
+    t.gear = 99;
+    CHECK( gears( readIbt( t ), 3, GEAR_UNKNOWN, GEAR_UNKNOWN ) );
+    t = TestIbt();
+    t.leaveOut = "Gear";
+    CHECK( gears( readIbt( t ), 3, GEAR_UNKNOWN, GEAR_UNKNOWN ) );  // not neutral
+
+    const auto readCsv = [&]( const TestCsv& c ) { writeBytes( csv, c.bytes() ); return garage61ReadLap( csv, SlipGeom(), always ); };
+    TestCsv c;
+    CHECK( gears( readCsv( c ), 1, 3, 4 ) );
+    c.badRow = 300;     // at a quarter of the lap
+    c.badColumn = "Gear";
+    for( const char* odd : { "99", "2.5", "-2", "-128" } )
+    {
+        c.badText = odd;
+        const IbtLaps r = readCsv( c );
+        RowData d;
+        CHECK( r.laps.size() == 1 && r.laps[0].trace.at( 0.2505f, d ) && d.gear == GEAR_UNKNOWN );
+    }
+    for( const char* bad : { "", "x", "N", "nan" } )
+    {
+        c.badText = bad;
+        CHECK( !readCsv( c ).error.empty() );
+    }
+    c = TestCsv();
+    std::replace( c.columns.begin(), c.columns.end(), std::string( "Gear" ), std::string( "Other" ) );
+    CHECK( gears( readCsv( c ), 1, GEAR_UNKNOWN, GEAR_UNKNOWN ) );
+
+    CHECK( DeleteFileW( ibt.c_str() ) && DeleteFileW( csv.c_str() ) && RemoveDirectoryW( folder.c_str() ) );
+}
+
+// For --ibt and --csv: the share of the lap in each gear
+static void printGears( const Lap& lap )
+{
+    std::map<int, int> count;
+    RowData d;
+    for( int bin = 0; bin < LAP_BINS; ++bin )
+        if( lap.trace.getBin( bin, d ) )
+            count[d.gear]++;
+    printf( "  gears   " );
+    for( const auto& kv : count )
+    {
+        const std::string name = kv.first == GEAR_UNKNOWN ? "unknown" : kv.first == -1 ? "R" : kv.first == 0 ? "N" : std::to_string( kv.first );
+        printf( " %s: %.1f%%", name.c_str(), 100.0 * kv.second / lap.trace.filled() );
+    }
+    printf( "\n" );
+}
+
 // telemetry-tests.exe --csv <file>...: the laps in real Garage 61 files
 static int listCsv( int argc, wchar_t** argv )
 {
@@ -2174,6 +2763,7 @@ static int listCsv( int argc, wchar_t** argv )
             range( "brake", []( const RowData& d ) { return d.brake; } );
             range( "lat", []( const RowData& d ) { return d.lat; } );
             range( "lon", []( const RowData& d ) { return d.lon; } );
+            printGears( lap );
         }
         failed += !r.error.empty();
     }
@@ -2190,7 +2780,10 @@ static int listIbt( int argc, wchar_t** argv )
         const IbtLaps r = ibtReadLaps( argv[i], SlipGeom(), always );
         printf( "%s | %s | %d laps | %llu ms | %s\n", r.track.c_str(), r.car.c_str(), (int)r.laps.size(), GetTickCount64() - start, r.error.c_str() );
         for( const Lap& lap : r.laps )
+        {
             printf( "  %s (%d of %d positions)\n", lapTimeText( lap.time, 3 ).c_str(), lap.trace.filled(), LAP_BINS );
+            printGears( lap );
+        }
         failed += !r.error.empty();
     }
     return failed;
@@ -2214,6 +2807,13 @@ static void test_vr_layer_entry()
 // Stands in for the process that asks for administrator rights: an event that is set when it ends
 static void test_vr_layer_setup()
 {
+    const bool here = vrLayerRegistered();
+    CHECK( vrLayerReader( "dev", "1" )() && !vrLayerReader( "dev", "0" )() );
+    for( const char* other : { "", "real", "2" } )
+        CHECK( vrLayerReader( "dev", other )() == here );
+    for( const char* value : { "1", "0" } )     // a release never takes it
+        CHECK( vrLayerReader( "2026.12.27", value )() == here );
+
     HANDLE process = NULL;
     int installs = 0, removes = 0;
     bool registered = false, canStart = true;
@@ -2474,7 +3074,7 @@ static void test_layout_damaged()
     const VrPlacement vr;
     const auto isDefault = [&]( const Stack& s )
     {
-        return sameRect( s.row, { 0, 0, 800, 200 } ) && s.top == 0 && s.vr.posX == vr.posX && s.vr.posY == vr.posY && s.vr.posZ == vr.posZ
+        return sameRect( s.row, { 0, 0, 1000, 120 } ) && s.top == 0 && s.vr.posX == vr.posX && s.vr.posY == vr.posY && s.vr.posZ == vr.posZ
             && s.vr.yawDeg == vr.yawDeg && s.vr.pitchDeg == vr.pitchDeg && s.vr.widthM == vr.widthM && s.vr.heightM == vr.heightM;
     };
     CHECK( isDefault( layoutFromText( "[" + stack( "1", panel( "1" ) ) + "]" ).stacks.at( 0 ) ) );
@@ -2769,7 +3369,7 @@ static void test_layout_new_stack()
     {
         for( size_t i = 0; i < l.stacks.size(); ++i )
             for( size_t j = 0; j < i; ++j )
-                if( overlap( windowOf( l.stacks[i] ), windowOf( l.stacks[j] ) ) || fabsf( l.stacks[i].vr.posX - l.stacks[j].vr.posX ) < 0.3f )
+                if( overlap( windowOf( l.stacks[i] ), windowOf( l.stacks[j] ) ) || fabsf( l.stacks[i].vr.posX - l.stacks[j].vr.posX ) < 0.4f )
                     return false;
         return true;
     };
@@ -2783,41 +3383,54 @@ static void test_layout_new_stack()
         CHECK( l.stacks[i].vr.posY == VrPlacement().posY && l.stacks[i].vr.posZ == VrPlacement().posZ );
         l = reread( l );    // rounded numbers must still count as used
     }
-    CHECK( sameRect( l.stacks[0].row, { 40, 40, 800, 200 } ) && sameRect( l.stacks[1].row, { 880, 40, 800, 200 } ) && sameRect( l.stacks[2].row, { 40, 280, 800, 200 } ) );
-    CHECK( l.stacks[0].vr.posX == 0 && l.stacks[1].vr.posX == 0.33f && l.stacks[2].vr.posX == -0.33f && l.stacks[3].vr.posX == 0.66f );
+    CHECK( sameRect( l.stacks[0].row, { 40, 40, 1000, 120 } ) && sameRect( l.stacks[1].row, { 40, 200, 1000, 120 } ) && sameRect( l.stacks[2].row, { 40, 360, 1000, 120 } ) );
+    CHECK( l.stacks[0].vr.posX == 0 && l.stacks[1].vr.posX == 0.44f && l.stacks[2].vr.posX == -0.44f && l.stacks[3].vr.posX == 0.88f );
     const std::string text = layoutText( l );
     CHECK( !addStack( l, me, 1920, 1080 ) && layoutText( l ) == text );
 
     // The spot of a removed one is free again
     CHECK( removePanel( l, 2 ) && addStack( l, me, 1920, 1080 ) );
-    CHECK( sameRect( l.stacks[3].row, { 880, 40, 800, 200 } ) && l.stacks[3].vr.posX == 0.33f );
+    CHECK( sameRect( l.stacks[3].row, { 40, 200, 1000, 120 } ) && fabsf( l.stacks[3].vr.posX - 0.44f ) < 1e-6f );
+
+    // In VR next to stacks as wide as new ones used to be
+    l = Layout();
+    CHECK( addStack( l, me, 1920, 1080 ) && addStack( l, me, 1920, 1080 ) );
+    l.stacks[0].vr.widthM = l.stacks[1].vr.widthM = 0.3f;
+    l.stacks[1].vr.posX = 0.33f;
+    CHECK( addStack( l, me, 1920, 1080 ) && fabsf( l.stacks[2].vr.posX + 0.44f ) < 1e-6f );
+
+    // One so wide that only the outer places are free
+    l = Layout();
+    CHECK( addStack( l, me, 1920, 1080 ) );
+    l.stacks[0].vr.widthM = 1.5f;
+    CHECK( addStack( l, me, 1920, 1080 ) && fabsf( l.stacks[1].vr.posX - 1.32f ) < 1e-6f );
 
     // The whole window counts, not only the anchor row
     l = Layout();
     CHECK( addStack( l, me, 1920, 1080 ) );
-    l.stacks[0].row.y = 700;
+    l.stacks[0].row.y = 460;
     for( int i = 1; i <= 3; ++i )
         CHECK( addPanel( l, i, true, me ) );
-    CHECK( addStack( l, me, 1920, 1080 ) && separate( l ) && sameRect( l.stacks[1].row, { 880, 40, 800, 200 } ) );
+    CHECK( addStack( l, me, 1920, 1080 ) && separate( l ) && sameRect( l.stacks[1].row, { 40, 680, 1000, 120 } ) );
 
     // Nothing free: next to the newest, and on screen
     l = Layout();
     for( size_t i = 0; i < MAX_STACKS; ++i )
     {
-        CHECK( addStack( l, me, 1000, 360 ) );
-        CHECK( onScreen( l.stacks[i].row, 1000, 360 ) );
+        CHECK( addStack( l, me, 1200, 300 ) );
+        CHECK( onScreen( l.stacks[i].row, 1200, 300 ) );
     }
-    CHECK( sameRect( l.stacks[1].row, { 80, 80, 800, 200 } ) );
+    CHECK( sameRect( l.stacks[1].row, { 80, 80, 1000, 120 } ) );
     l.stacks.resize( 1 );
     l.stacks[0].row = { -3000, -3000, 5000, 5000 };
-    CHECK( addStack( l, me, 1920, 1080 ) && sameRect( l.stacks[1].row, { 0, 0, 800, 200 } ) );
-    l.stacks[1].row = { 5000, 5000, 800, 200 };
-    CHECK( addStack( l, me, 1920, 1080 ) && sameRect( l.stacks[2].row, { 1120, 880, 800, 200 } ) );
+    CHECK( addStack( l, me, 1920, 1080 ) && sameRect( l.stacks[1].row, { 0, 0, 1000, 120 } ) );
+    l.stacks[1].row = { 5000, 5000, 1000, 120 };
+    CHECK( addStack( l, me, 1920, 1080 ) && sameRect( l.stacks[2].row, { 920, 960, 1000, 120 } ) );
 
     // A screen smaller than a stack
     l = Layout();
     CHECK( addStack( l, me, 640, 100 ) && addStack( l, me, 640, 100 ) );
-    CHECK( sameRect( l.stacks[0].row, { 0, 0, 800, 200 } ) && sameRect( l.stacks[1].row, { 0, 0, 800, 200 } ) );
+    CHECK( sameRect( l.stacks[0].row, { 0, 0, 1000, 120 } ) && sameRect( l.stacks[1].row, { 0, 0, 1000, 120 } ) );
 }
 
 static void test_layout_commands()
@@ -3202,6 +3815,797 @@ static void test_config_file()
     DeleteFileA( "config.json" );
     SetCurrentDirectoryA( old );
     RemoveDirectoryA( folder.c_str() );
+}
+
+// ---- Saved layouts ----
+
+static picojson::value parsed( const std::string& json )
+{
+    picojson::value v;
+    CHECK( picojson::parse( v, json ).empty() );
+    return v;
+}
+
+// "1 Race*|2 Practice": the ids and names, with a * for the open one
+static std::string layoutsText( const Layouts& l )
+{
+    std::string text;
+    for( const SavedLayout& s : l.all )
+        text += ( text.empty() ? "" : "|" ) + std::to_string( s.id ) + " " + s.name + ( s.id == l.open ? "*" : "" );
+    return text;
+}
+
+// As they are after saving and loading
+static Layouts reread( const Layouts& l )
+{
+    return layoutsFromJson( parsed( layoutsToJson( l ).serialize( true ) ), parsed( picojson::value( (double)l.open ).serialize() ) );
+}
+
+// Practice has 1 panel, Race 2 and Enduro 3
+static Layouts threeLayouts()
+{
+    Layouts l;
+    CHECK( addLayout( l, "Practice", oneStack( 1 ).stacks ) && addLayout( l, "Race", oneStack( 2 ).stacks ) && addLayout( l, "Enduro", oneStack( 3 ).stacks ) );
+    return l;
+}
+
+static size_t panelCount( const Layout& l )
+{
+    return l.stacks.empty() ? 0 : l.stacks[0].panels.size();
+}
+
+static void test_layouts()
+{
+    // The first one
+    Layouts l;
+    Layout inUse = oneStack( 2 );
+    inUse.mates[0] = "Austin";
+    CHECK( !findLayout( l, 1 ) && !hasUnsaved( l, inUse ) && !saveLayout( l, inUse ) );
+    CHECK( ensureLayouts( l, inUse ) && layoutsText( l ) == "1 My layout*" && !hasUnsaved( l, inUse ) );
+    CHECK( !ensureLayouts( l, oneStack( 1 ) ) && panelCount( layoutFromJson( layoutsToJson( l ).get( 0 ).get( "stacks" ), picojson::value() ) ) == 2 );
+
+    // Opening
+    l = threeLayouts();
+    inUse.stacks = findLayout( l, 1 )->stacks;
+    CHECK( layoutsText( l ) == "1 Practice*|2 Race|3 Enduro" && !hasUnsaved( l, inUse ) );
+    CHECK( openLayout( l, 3, inUse ) && l.open == 3 && panelCount( inUse ) == 3 && !hasUnsaved( l, inUse ) );
+    CHECK( inUse.mates[0] == "Austin" );
+    CHECK( !openLayout( l, 4, inUse ) && !openLayout( l, 0, inUse ) && l.open == 3 && panelCount( inUse ) == 3 );
+
+    // Save and Reset
+    CHECK( removePanel( inUse, 1 ) && hasUnsaved( l, inUse ) );
+    CHECK( openLayout( l, l.open, inUse ) && panelCount( inUse ) == 3 && !hasUnsaved( l, inUse ) );
+    CHECK( removePanel( inUse, 1 ) && saveLayout( l, inUse ) && !hasUnsaved( l, inUse ) );
+    CHECK( findLayout( l, 3 )->stacks[0].panels.size() == 2 && findLayout( l, 2 )->stacks[0].panels[0].id == 1 );
+    CHECK( !saveLayout( l, Layout() ) && findLayout( l, 3 )->stacks.size() == 1 );
+
+    // Adding doesn't open it
+    CHECK( addLayout( l, "Race", inUse.stacks ) && layoutsText( l ) == "1 Practice|2 Race|3 Enduro*|4 Race (2)" );
+    CHECK( !addLayout( l, "", inUse.stacks ) && !addLayout( l, "Empty", {} ) && l.all.size() == 4 );
+
+    // Deleting: another one, the open one in the middle, the first, and the only one
+    CHECK( deleteLayout( l, 4, inUse ) && l.open == 3 && panelCount( inUse ) == 2 );
+    CHECK( !deleteLayout( l, 4, inUse ) );
+    l = threeLayouts();
+    CHECK( openLayout( l, 2, inUse ) && deleteLayout( l, 2, inUse ) && layoutsText( l ) == "1 Practice*|3 Enduro" && panelCount( inUse ) == 1 );
+    CHECK( deleteLayout( l, 1, inUse ) && layoutsText( l ) == "3 Enduro*" && panelCount( inUse ) == 3 && !hasUnsaved( l, inUse ) );
+    CHECK( !deleteLayout( l, 3, inUse ) && layoutsText( l ) == "3 Enduro*" );
+
+    // The limit, and an id that is free
+    while( l.all.size() < MAX_LAYOUTS )
+        CHECK( addLayout( l, "Race", inUse.stacks ) );
+    CHECK( l.all.back().name == "Race (19)" && !addLayout( l, "One more", inUse.stacks ) && l.all.size() == 20 );
+    CHECK( layoutsText( reread( l ) ) == layoutsText( l ) );
+    l = threeLayouts();
+    l.all[1].id = MAX_LAYOUT_ID;
+    CHECK( addLayout( l, "Next", inUse.stacks ) && l.all.back().id == 2 );
+}
+
+static void test_layouts_file()
+{
+    size_t leftOut = 99;
+    for( const char* none : { "null", "[]", "{}", "3", "\"x\"" } )
+        CHECK( layoutsFromJson( parsed( none ), parsed( "1" ), &leftOut ).all.empty() && leftOut == 0 );
+
+    Layouts l = threeLayouts();
+    Layout inUse;
+    CHECK( openLayout( l, 2, inUse ) );
+    const Layouts again = reread( l );
+    CHECK( layoutsText( again ) == "1 Practice|2 Race*|3 Enduro" && layoutsToJson( again ).serialize() == layoutsToJson( l ).serialize() );
+    for( const char* open : { "null", "4", "2.5", "\"2\"", "-1" } )
+        CHECK( layoutsFromJson( layoutsToJson( l ), parsed( open ) ).open == 1 );
+
+    // Each of these between two good ones is left out, and nothing else
+    const std::string stacks = layoutText( oneStack( 1 ) );
+    const auto entry = [&]( const std::string& id, const std::string& name, const std::string& s ) { return "{\"id\":" + id + ",\"name\":" + name + ",\"stacks\":" + s + "}"; };
+    for( const std::string& bad : { std::string( "null" ), std::string( "7" ), std::string( "{}" ),
+        entry( "0", "\"X\"", stacks ), entry( "1.5", "\"X\"", stacks ), entry( "\"3\"", "\"X\"", stacks ), entry( "100001", "\"X\"", stacks ), entry( "1", "\"X\"", stacks ),
+        entry( "3", "\"\"", stacks ), entry( "3", "\"  \"", stacks ), entry( "3", "5", stacks ), entry( "3", "\"A\"", stacks ), entry( "3", "\"a\\nb\"", stacks ),
+        entry( "3", "\"" + std::string( 33, 'x' ) + "\"", stacks ),
+        entry( "3", "\"X\"", "[]" ), entry( "3", "\"X\"", "null" ), entry( "3", "\"X\"", "[{\"id\":1,\"panels\":[]}]" ), entry( "3", "\"X\"", "{}" ) } )
+    {
+        l = layoutsFromJson( parsed( "[" + entry( "1", "\"A\"", stacks ) + "," + bad + "," + entry( "2", "\"B\"", stacks ) + "]" ), parsed( "2" ), &leftOut );
+        CHECK( layoutsText( l ) == "1 A|2 B*" && leftOut == 1 );
+    }
+
+    std::string many;
+    for( int i = 1; i <= 22; ++i )
+        many += ( i > 1 ? "," : "" ) + entry( std::to_string( i ), "\"L" + std::to_string( i ) + "\"", stacks );
+    l = layoutsFromJson( parsed( "[" + many + "]" ), parsed( "21" ), &leftOut );
+    CHECK( l.all.size() == 20 && leftOut == 2 && l.open == 1 );
+}
+
+static void test_layouts_names()
+{
+    CHECK( layoutName( " \t Race wet \r\n" ) == "Race wet" && layoutName( " \n" ).empty() && layoutName( "a\tb" ).empty() && layoutName( "a\x7f" ).empty() );
+    CHECK( layoutName( "a\xc2\x85" ).empty() && layoutName( "a\xc2\xa9" ) == "a\xc2\xa9" );     // U+0085 and the copyright sign
+    std::string flags;      // 32 characters of 4 bytes
+    for( int i = 0; i < 32; ++i )
+        flags += "\xf0\x9f\x8f\x81";
+    CHECK( layoutName( flags ) == flags && layoutName( flags + "x" ).empty() && layoutName( std::string( 32, 'x' ) ).size() == 32 );
+
+    Layouts l;
+    const std::vector<Stack> stacks = oneStack( 1 ).stacks;
+    CHECK( freeLayoutName( l, "Race" ) == "Race" );
+    CHECK( addLayout( l, " Race ", stacks ) && addLayout( l, "Race", stacks ) && addLayout( l, "Race", stacks ) && addLayout( l, "race", stacks ) );
+    CHECK( layoutsText( l ) == "1 Race*|2 Race (2)|3 Race (3)|4 race" );
+    CHECK( freeLayoutName( l, "Race (2)" ) == "Race (2) (2)" );
+
+    CHECK( addLayout( l, flags, stacks ) && addLayout( l, flags, stacks ) );
+    CHECK( l.all.back().name == flags.substr( 0, 28 * 4 ) + " (2)" && layoutName( l.all.back().name ) == l.all.back().name );
+    const std::string words = std::string( 27, 'x' ) + " yyyy";     // the space would be the last character before the number
+    CHECK( addLayout( l, words, stacks ) && addLayout( l, words, stacks ) && l.all.back().name == std::string( 27, 'x' ) + " (2)" );
+
+    // Renaming
+    CHECK( renameLayout( l, 1, " Race " ) && l.all[0].name == "Race" );      // its own name is free
+    CHECK( renameLayout( l, 1, "Race (2)" ) && l.all[0].name == "Race (2) (2)" );
+    CHECK( renameLayout( l, 3, "Wet" ) && l.all[2].name == "Wet" && l.open == 1 );
+    CHECK( !renameLayout( l, 99, "Dry" ) && !renameLayout( l, 3, " " ) && !renameLayout( l, 3, flags + "x" ) && l.all[2].name == "Wet" );
+}
+
+static void test_layouts_unsaved()
+{
+    // A number is another text in memory than in the file, and for some a third one when that is written again
+    for( const float x : { 0.123f, 0.997f, -0.997f, -0.003f, 0.0f, -0.0f, 0.125f, 12.3456f } )
+    {
+        Layout inUse = oneStack( 2, -1, 0.123f );
+        inUse.stacks[0].vr.posX = inUse.stacks[0].vr.yawDeg = x;
+        Layouts l;
+        CHECK( ensureLayouts( l, inUse ) );
+        Layout fileInUse = inUse;
+        for( int i = 0; i < 3; ++i )
+        {
+            CHECK( !hasUnsaved( l, inUse ) && !hasUnsaved( reread( l ), inUse ) && !hasUnsaved( l, fileInUse ) && !hasUnsaved( reread( l ), fileInUse ) );
+            fileInUse = reread( fileInUse );
+            l = reread( l );
+        }
+    }
+
+    Layouts l;
+    Layout inUse = oneStack( 2 );
+    CHECK( ensureLayouts( l, inUse ) );
+    const Layout before = inUse;
+    const auto changed = [&]( const std::function<void( Layout& )>& change )
+    {
+        inUse = before;
+        change( inUse );
+        return hasUnsaved( l, inUse ) && hasUnsaved( reread( l ), reread( inUse ) );
+    };
+    CHECK( changed( []( Layout& c ) { c.stacks[0].row.x++; } ) );
+    CHECK( changed( []( Layout& c ) { c.stacks[0].row.h++; } ) );
+    CHECK( changed( []( Layout& c ) { c.stacks[0].vr.posX += 0.01f; } ) );
+    CHECK( changed( []( Layout& c ) { c.stacks[0].vr.pitchDeg++; } ) );
+    CHECK( changed( []( Layout& c ) { addPanel( c, 1, true, { "slip", "me" } ); } ) );
+    CHECK( changed( []( Layout& c ) { c.stacks[0].panels[0].back.push_back( { "yaw", "me" } ); } ) );
+    CHECK( changed( []( Layout& c ) { addStack( c, { "slip", "me" }, 1920, 1080 ); } ) );
+
+    // Undone by hand
+    CHECK( changed( []( Layout& c ) { movePanel( c, 1, false ); } ) && movePanel( inUse, 1, true ) && !hasUnsaved( l, inUse ) );
+    CHECK( addPanel( inUse, 1, true, { "yaw", "me" } ) && hasUnsaved( l, inUse ) && removePanel( inUse, 3 ) && !hasUnsaved( l, inUse ) );
+
+    // The teammates are the same in all layouts
+    CHECK( setMate( inUse, 0, "Austin" ) && !hasUnsaved( l, inUse ) );
+}
+
+// "My layout" without unsaved changes, from the panel format of today and the one with a graph for each panel
+static void test_layouts_old_formats()
+{
+    const std::string place = "\"id\":1,\"x\":100,\"y\":900,\"w\":640,\"h\":150,\"top\":-1,\"vr_yaw\":30,\"vr_pos_x\":0.12,";
+    const picojson::value old = parsed( "[{" + place + "\"panels\":[{\"id\":1,\"graph\":\"slip\",\"who\":\"me\"},{\"id\":2,\"graph\":\"brake\",\"who\":\"mate\",\"name\":\"Austin\",\"lined_up\":\"off\"}]}]" );
+    const picojson::value now = parsed( "[{" + place + "\"panels\":[{\"id\":1,\"front\":[{\"graph\":\"slip\",\"who\":\"me\"}],\"back\":[]},{\"id\":2,\"front\":[{\"graph\":\"brake\",\"who\":\"mate1\"}],\"back\":[]}]}]" );
+    Layout converted;
+    std::vector<std::string> leftOut;
+    CHECK( convertOldLayout( old, "Own", converted, leftOut ) );
+    const Layout current = layoutFromJson( now, picojson::value() );
+    CHECK( layoutText( converted ) == layoutText( current ) );
+    for( const Layout& inUse : { converted, current, orStartLayout( Layout() ) } )
+    {
+        Layouts l = layoutsFromJson( picojson::value(), picojson::value() );
+        CHECK( ensureLayouts( l, inUse ) && layoutsText( l ) == "1 My layout*" && !hasUnsaved( l, inUse ) );
+        CHECK( layoutsText( reread( l ) ) == "1 My layout*" && !hasUnsaved( reread( l ), reread( inUse ) ) );
+        Layout opened;
+        CHECK( openLayout( l, 1, opened ) && layoutText( opened ) == layoutText( inUse ) );
+    }
+}
+
+static void test_layouts_commands()
+{
+    PanelCommand c;
+    const std::pair<const char*, PanelCommand::Type> leaving[] = { { "openLayout", PanelCommand::OpenLayout }, { "newLayout", PanelCommand::NewLayout }, { "duplicateLayout", PanelCommand::DuplicateLayout } };
+    for( const auto& cmd : leaving )
+    {
+        const std::string start = std::string( "{\"cmd\":\"" ) + cmd.first + "\",\"layout\":2";
+        CHECK( parsePanelCommand( start + "}", c ) && c.type == cmd.second && c.unsaved.empty() );
+        CHECK( parsePanelCommand( start + ",\"unsaved\":\"save\"}", c ) && c.unsaved == "save" );
+        CHECK( parsePanelCommand( start + ",\"unsaved\":\"discard\"}", c ) && c.unsaved == "discard" );
+        for( const char* bad : { "\"\"", "\"keep\"", "true", "null" } )
+            CHECK( !parsePanelCommand( start + ",\"unsaved\":" + bad + "}", c ) );
+    }
+    CHECK( parsePanelCommand( "{\"cmd\":\"newLayout\"}", c ) && parsePanelCommand( "{\"cmd\":\"duplicateLayout\"}", c ) );
+    CHECK( parsePanelCommand( "{\"cmd\":\"openLayout\",\"layout\":2}", c ) && c.layout == 2 );
+    CHECK( parsePanelCommand( "{\"cmd\":\"saveLayout\"}", c ) && c.type == PanelCommand::SaveLayout );
+    CHECK( parsePanelCommand( "{\"cmd\":\"resetLayout\"}", c ) && c.type == PanelCommand::ResetLayout );
+    CHECK( parsePanelCommand( "{\"cmd\":\"deleteLayout\",\"layout\":3}", c ) && c.type == PanelCommand::DeleteLayout && c.layout == 3 );
+    CHECK( parsePanelCommand( "{\"cmd\":\"renameLayout\",\"layout\":2,\"name\":\" Race wet \"}", c ) && c.type == PanelCommand::RenameLayout && c.layout == 2 && c.text == "Race wet" );
+    for( const char* cmd : { "openLayout", "deleteLayout", "renameLayout" } )
+        for( const char* id : { "", ",\"layout\":0", ",\"layout\":1.5", ",\"layout\":\"2\"", ",\"layout\":-1", ",\"layout\":100001" } )
+            CHECK( !parsePanelCommand( std::string( "{\"cmd\":\"" ) + cmd + "\",\"name\":\"X\"" + id + "}", c ) );
+    for( const std::string& name : { std::string(), std::string( ",\"name\":\" \"" ), std::string( ",\"name\":5" ), std::string( ",\"name\":\"a\\u0007\"" ), ",\"name\":\"" + std::string( 33, 'x' ) + "\"" } )
+        CHECK( !parsePanelCommand( "{\"cmd\":\"renameLayout\",\"layout\":2" + name + "}", c ) );
+
+    PanelState s;
+    s.layouts = threeLayouts();
+    s.layouts.open = 2;
+    s.unsaved = true;
+    const picojson::value v = parsed( panelStateJson( s ) );
+    const picojson::array layouts = v.get( "layouts" ).get<picojson::array>();
+    CHECK( layouts.size() == 3 && layouts[1].get( "id" ).get<double>() == 2 && layouts[1].get( "name" ).get<std::string>() == "Race" && layouts[1].get<picojson::object>().size() == 2 );
+    CHECK( v.get( "openLayout" ).get<double>() == 2 && v.get( "unsaved" ).get<bool>() );
+}
+
+// ---- Layout files ----
+
+static PortableLayout portable( const Layout& l, const std::string& name = "Race" )
+{
+    PortableLayout p;
+    p.name = name;
+    p.screenW = 2560;
+    p.screenH = 1440;
+    p.stacks = l.stacks;
+    return p;
+}
+
+static std::string stacksText( const std::vector<Stack>& stacks )
+{
+    Layout l;
+    l.stacks = stacks;
+    return layoutText( l );
+}
+
+// Every stack, panel and metric there can be, with the longest name
+static PortableLayout largestLayout()
+{
+    std::string name;
+    for( size_t i = 0; i < MAX_LAYOUT_NAME; ++i )
+        name += "\xf0\x9f\x8f\x81";
+    PortableLayout p = portable( Layout(), name );
+    for( int i = 0; i < (int)MAX_STACKS; ++i )
+    {
+        Stack s = oneStack( MAX_PANELS, -2, 0.123f ).stacks[0];
+        s.id = MAX_LAYOUT_ID - i;
+        s.row = { -100000, 100000, 16384, 16384 };
+        for( Panel& panel : s.panels )
+        {
+            panel.id += 90000 + 10 * i;
+            panel.front = { { "throttle", "reference" }, { "steering", "reference" }, { "brake", "reference" } };
+            panel.back = { { "throttle", "me" }, { "steering", "mate1" } };
+        }
+        p.stacks.push_back( s );
+    }
+    return p;
+}
+
+static void test_layoutfile()
+{
+    Layout l = oneStack( 3, -1, 0.12f );
+    l.stacks[0].panels[1].back = { { "slip", "reference" } };
+    CHECK( setMate( l, 0, "Austin" ) );
+    for( const PortableLayout& p : { portable( l ), portable( l, "J\xc3\xb6rg \"<b>\\" ), largestLayout() } )
+    {
+        const std::string text = layoutFileText( p );
+        PortableLayout read;
+        std::string error;
+        CHECK( text.size() <= MAX_LAYOUT_FILE && text.find( "Austin" ) == std::string::npos );
+        CHECK( parseLayoutFile( text, read, error ) && error.empty() );
+        CHECK( read.name == p.name && read.screenW == 2560 && read.screenH == 1440 && read.stacks.size() == p.stacks.size() );
+        Layout same;
+        same.stacks = p.stacks;
+        CHECK( stacksText( read.stacks ) == layoutText( reread( same ) ) );
+        CHECK( parseLayoutFile( text + "\r\n", read, error ) );
+    }
+    const picojson::value v = parsed( layoutFileText( portable( l ) ) );
+    CHECK( v.get<picojson::object>().size() == 4 && v.get( "slide_guide_layout" ).get<double>() == 1 );
+}
+
+static void test_layoutfile_refused()
+{
+    const std::string stacks = ",\"stacks\":" + layoutText( oneStack( 1 ) ) + "}";
+    const std::string good = "{\"slide_guide_layout\":1,\"name\":\"Race\"" + stacks;
+    const std::string other = "This isn't a Slide Guide layout", damaged = "This layout file is damaged",
+        newer = "This layout was made by a newer version of Slide Guide", empty = "This layout has no panels that can be shown";
+    const auto why = []( const std::string& text )
+    {
+        PortableLayout p;
+        p.name = "unchanged";
+        std::string error;
+        if( parseLayoutFile( text, p, error ) )
+            return std::string();
+        CHECK( p.name == "unchanged" && p.stacks.empty() );
+        return error;
+    };
+    const auto numbered = [&]( const std::string& number ) { return why( "{\"slide_guide_layout\":" + number + ",\"name\":\"Race\"" + stacks ); };
+    const auto named = [&]( const std::string& name ) { return why( "{\"slide_guide_layout\":1" + name + stacks ); };
+    CHECK( why( good ).empty() );
+
+    const std::string config = "{\"General\":{\"team_key\":\"\"},\"Layout\":{\"mates\":[\"\",\"\"]" + stacks + "}";
+    for( const std::string& text : { std::string(), std::string( " \n" ), std::string( "not json" ), std::string( "\x00\xff\x01", 3 ), std::string( "[]" ), std::string( "1e999" ), std::string( "\"slide_guide\"" ), config } )
+        CHECK( why( text ) == other );
+    for( size_t cut = 25; cut < good.size(); cut += 7 )
+        CHECK( why( good.substr( 0, cut ) ) == damaged );
+    CHECK( why( good + "x" ) == damaged && why( good + good ) == damaged );
+
+    for( const char* number : { "2", "99" } )
+        CHECK( numbered( number ) == newer );
+    CHECK( why( "{\"slide_guide_layout\":2,\"panels\":true}" ) == newer );   // the rest can be anything
+    for( const char* number : { "0", "-1", "1.5", "\"1\"", "\"2\"", "null", "true", "[1]", "1e999" } )
+        CHECK( numbered( number ) == damaged );
+
+    for( const std::string& name : { std::string(), std::string( ",\"name\":\"\"" ), std::string( ",\"name\":\" \"" ), std::string( ",\"name\":5" ), std::string( ",\"name\":\"a\\u0007\"" ), ",\"name\":\"" + std::string( 33, 'x' ) + "\"" } )
+        CHECK( named( name ) == damaged );
+    CHECK( named( ",\"name\":\"" + std::string( 32, 'x' ) + "\"" ).empty() );
+
+    for( const char* none : { "", ",\"stacks\":[]", ",\"stacks\":5", ",\"stacks\":[{\"id\":1,\"panels\":[]}]", ",\"stacks\":[{\"id\":1,\"panels\":[{\"id\":1,\"front\":[{\"graph\":\"new\",\"who\":\"me\"}]}]}]" } )
+        CHECK( why( std::string( "{\"slide_guide_layout\":1,\"name\":\"Race\"" ) + none + "}" ) == empty );
+
+    CHECK( why( good + std::string( MAX_LAYOUT_FILE - good.size(), ' ' ) ).empty() );
+    CHECK( why( good + std::string( MAX_LAYOUT_FILE - good.size() + 1, ' ' ) ) == "This file is too large to be a layout" );
+
+    // No stack overflow
+    const auto nested = [&]( std::string text, const std::string& deeper )
+    {
+        while( text.size() + deeper.size() <= MAX_LAYOUT_FILE )
+            text += deeper;
+        return why( text );
+    };
+    for( const char* deeper : { "[", "{\"\":", "[{\"\":" } )
+    {
+        CHECK( nested( "", deeper ) == other );
+        CHECK( nested( "{\"slide_guide_layout\":1,\"x\":", deeper ) == damaged );
+    }
+
+    // Some editors add a byte order mark
+    CHECK( why( "\xEF\xBB\xBF" + good ).empty() );
+    CHECK( why( "\xEF\xBB\xBF" ) == other && why( "\xEF\xBB\xBF\xEF\xBB\xBF" + good ) == damaged && why( "\xEF\xBB" + good ) == damaged );
+}
+
+static void test_layoutfile_center()
+{
+    std::vector<Stack> stacks = { oneStack( 2 ).stacks[0], oneStack( 1 ).stacks[0] };
+    stacks[1].row = { -300, 41, 333, 77 };
+    stacks[1].vr.posX = 0.5f;
+    const std::string before = stacksText( stacks );
+    centerStacks( stacks, 2560, 1440, 1920, 1080 );
+    CHECK( stacks[0].row.x == 100 - 320 && stacks[0].row.y == 900 - 180 && stacks[1].row.x == -300 - 320 && stacks[1].row.y == 41 - 180 );
+    CHECK( stacks[0].row.w == 800 && stacks[0].row.h == 150 && stacks[1].row.w == 333 && stacks[1].vr.posX == 0.5f );
+    centerStacks( stacks, 1920, 1080, 2560, 1440 );
+    CHECK( stacksText( stacks ) == before );
+    centerStacks( stacks, 1921, 1081, 2560, 1440 );     // odd differences
+    centerStacks( stacks, 2560, 1440, 1921, 1081 );
+    CHECK( stacksText( stacks ) == before );
+
+    // Sizes that can't be
+    const int bad[][4] = { { 0, 0, 1920, 1080 }, { 2560, 0, 1920, 1080 }, { -2560, 1440, 1920, 1080 }, { 2560, 1440, 0, 0 }, { 2147483647, 1440, 1920, 1080 } };
+    for( const auto& b : bad )
+        centerStacks( stacks, b[0], b[1], b[2], b[3] );
+    CHECK( stacksText( stacks ) == before );
+    for( const char* screen : { "", ",\"screen\":[2560]", ",\"screen\":[2560,1440,1]", ",\"screen\":[0,-5]", ",\"screen\":[2560.5,1e300]", ",\"screen\":[\"2560\",null]", ",\"screen\":\"big\"" } )
+    {
+        PortableLayout p;
+        std::string error;
+        CHECK( parseLayoutFile( std::string( "{\"slide_guide_layout\":1,\"name\":\"Race\"" ) + screen + ",\"stacks\":" + before + "}", p, error ) && p.screenW == 0 && p.screenH == 0 );
+    }
+}
+
+static void test_layoutfile_name()
+{
+    const std::pair<const char*, const char*> names[] =
+    {
+        { "Race", "Race" }, { "Race v1.2", "Race v1.2" }, { "J\xc3\xb6rg", "J\xc3\xb6rg" }, { "Race (2)", "Race (2)" },
+        { "<b>a/b\\c:d\"e|f?g*", "babcdefg" }, { "Race...", "Race" }, { "? Race .", "Race" }, { "???", "Layout" }, { "..", "Layout" },
+        { "..\\..\\x", "....x" }, { "CON", "_CON" }, { "nul", "_nul" }, { "Aux.wet", "_Aux.wet" }, { "com1", "_com1" }, { "LPT9 .x", "_LPT9 .x" }, { "Console", "Console" }, { "COM10", "COM10" }
+    };
+    for( const auto& n : names )
+        CHECK( layoutFileName( n.first ) == std::string( n.second ) + ".sglayout" );
+}
+
+static void test_layoutfile_commands()
+{
+    PanelCommand c;
+    CHECK( parsePanelCommand( "{\"cmd\":\"exportLayout\"}", c ) && c.type == PanelCommand::ExportLayout );
+    CHECK( parsePanelCommand( "{\"cmd\":\"importLayout\"}", c ) && c.type == PanelCommand::ImportLayout );
+    PanelState s;
+    s.layoutNote = "\"<b>\" added";
+    CHECK( parsed( panelStateJson( s ) ).get( "layoutNote" ).get<std::string>() == s.layoutNote );
+}
+
+// ---- Sharing layouts ----
+
+// As in the packets: "A/J,CD" for each stack
+static std::string panelCodes( const std::vector<Stack>& stacks )
+{
+    PortableLayout p;
+    p.stacks = stacks;
+    const picojson::value share = shareToJson( p, 1 );
+    std::string text;
+    for( const picojson::value& stack : share.get( "k" ).get<picojson::array>() )
+        text += ( text.empty() ? "" : " " ) + stack.get<picojson::array>()[12].get<std::string>();
+    return text;
+}
+
+static void test_sharing_codes()
+{
+    // Never change one of these: teammates have other versions. New ones get other characters.
+    const std::string table =
+        "A slip me|B inputs me|C throttle me|D brake me|E steering me|F speed me|G g me|H delta me|I yaw me|a gear me|"
+        "J slip reference|K inputs reference|L throttle reference|M brake reference|N steering reference|O speed reference|P g reference|Q delta reference|R yaw reference|b gear reference|"
+        "S slip mate1|T inputs mate1|U throttle mate1|V brake mate1|W steering mate1|X speed mate1|Y g mate1|Z delta mate1|0 yaw mate1|c gear mate1|"
+        "1 slip mate2|2 inputs mate2|3 throttle mate2|4 brake mate2|5 steering mate2|6 speed mate2|7 g mate2|8 delta mate2|9 yaw mate2|d gear mate2|";
+    std::string now;
+    for( const char* who : { "me", "reference", "mate1", "mate2" } )
+        for( const Graph& g : GRAPHS )
+        {
+            CHECK( metricCode( { g.id, who } ) != 0 );      // a new graph needs one for each driver
+            now += std::string( 1, metricCode( { g.id, who } ) ) + " " + g.id + " " + who + "|";
+        }
+    CHECK( now == table );
+    CHECK( metricCode( { "fuel", "me" } ) == 0 );
+}
+
+// The largest there can be: also the names, and numbers with as many characters as possible
+static PortableLayout largestShared()
+{
+    PortableLayout p = largestLayout();
+    p.screenW = p.screenH = 100000;
+    for( Stack& s : p.stacks )
+    {
+        s.row.y = -99999;
+        s.top = -1000;
+        s.vr.posX = s.vr.posY = s.vr.posZ = -999.99f;
+        s.vr.yawDeg = s.vr.pitchDeg = -89.99f;
+        s.vr.widthM = s.vr.heightM = 999.99f;
+    }
+    return p;
+}
+
+static Datagram decodeShared( const std::string& d, Offer& offer, ShareAnswer& answer )
+{
+    Packet p;
+    return decodeDatagram( (const uint8_t*)d.data(), d.size(), KEY, p, offer, answer );
+}
+
+static bool isTelemetry( const std::string& d )
+{
+    Packet p;
+    p.name = "unchanged";
+    const bool ok = decodeStr( d, KEY, p );
+    CHECK( ok || p.name == "unchanged" );
+    return ok;
+}
+
+static void test_sharing_packets()
+{
+    const uint64_t most = 9007199254740991;
+    std::string longest;
+    for( int i = 0; i < 32; ++i )
+        longest += "\xf0\x9f\x8f\x81";
+    const std::string largest = encodeShare( longest, most, largestShared(), most, KEY );
+    printf( "largest shared layout: %d of %d bytes\n", (int)largest.size(), (int)TEAM_MAX_DATAGRAM );
+    CHECK( !largest.empty() && largest.size() <= TEAM_MAX_DATAGRAM );
+
+    Layout l = oneStack( 3, -1, 0.12f );
+    l.stacks[0].panels[0].front = { { "slip", "me" } };
+    l.stacks[0].panels[0].back = { { "slip", "reference" } };
+    l.stacks[0].panels[1].front = { { "throttle", "me" }, { "brake", "me" } };
+    l.stacks[0].panels[2].front = { { "yaw", "mate2" } };
+    CHECK( panelCodes( l.stacks ) == "A/J,CD,9" );
+    CHECK( setMate( l, 0, "Austin" ) );
+    for( const PortableLayout& p : { portable( l ), portable( l, "J\xc3\xb6rg \"<b>\\/" ), largestShared() } )
+    {
+        const std::string d = encodeShare( "John", 9, p, 7, KEY );
+        Offer o;
+        ShareAnswer a;
+        CHECK( d.find( "Austin" ) == std::string::npos && !isTelemetry( d ) );
+        CHECK( decodeShared( d, o, a ) == Datagram::Layout && o.from == "John" && o.id == 7 );
+        CHECK( o.layout.name == p.name && o.layout.screenW == p.screenW && o.layout.screenH == p.screenH && o.layout.stacks.size() == p.stacks.size() );
+        // The same as from a file, but for the ids
+        PortableLayout file;
+        std::string error;
+        CHECK( parseLayoutFile( layoutFileText( p ), file, error ) );
+        int panel = 1;
+        for( size_t i = 0; i < file.stacks.size(); ++i )
+        {
+            file.stacks[i].id = (int)i + 1;
+            for( Panel& q : file.stacks[i].panels )
+                q.id = panel++;
+        }
+        CHECK( stacksText( o.layout.stacks ) == stacksText( file.stacks ) );
+
+        for( const size_t at : { (size_t)0, (size_t)31, (size_t)32, d.size() - 1 } )
+        {
+            std::string damaged = d;
+            damaged[at] ^= 1;
+            CHECK( decodeShared( damaged, o, a ) == Datagram::Invalid );
+        }
+    }
+
+    // Numbers that JSON can't hold
+    Layout odd = oneStack( 1 );
+    odd.stacks[0].vr.posX = INFINITY;
+    odd.stacks[0].vr.heightM = NAN;
+    Offer o;
+    ShareAnswer a;
+    CHECK( decodeShared( encodeShare( "John", 9, portable( odd ), 9, KEY ), o, a ) == Datagram::Layout && o.layout.stacks[0].vr.posX == 0 && o.layout.stacks[0].vr.heightM == 0 );
+
+    // The size
+    CHECK( encodeShare( std::string( 900, 'x' ), 9, portable( l ), 9, KEY ).size() > 1000 );
+    CHECK( encodeShare( std::string( 1200, 'x' ), 9, portable( l ), 9, KEY ).empty() );
+    const std::string body = encodeShare( "John", 9, portable( l ), 9, KEY ).substr( 32 );
+    const auto padded = [&]( size_t size ) { return signedBody( body + std::string( size - 32 - body.size(), ' ' ) ); };
+    CHECK( padded( 1200 ).size() == 1200 && decodeShared( padded( 1200 ), o, a ) == Datagram::Layout );
+    CHECK( decodeShared( padded( 1201 ), o, a ) == Datagram::Invalid );
+
+    // Answers
+    a = ShareAnswer();
+    const std::string got = encodeAnswer( { "Austin", "J\xc3\xb6rg \"", most }, 7, KEY );
+    CHECK( decodeShared( got, o, a ) == Datagram::Answer && a.by == "Austin" && a.from == "J\xc3\xb6rg \"" && a.id == most && !isTelemetry( got ) );
+    for( const char* bad : { "null", "{}", "{\"from\":\"John\"}", "{\"from\":5,\"id\":9}", "{\"from\":\"John\",\"id\":0}", "{\"from\":\"John\",\"id\":1.5}", "{\"from\":\"John\",\"id\":\"9\"}", "{\"from\":\"John\",\"id\":1e999}" } )
+        CHECK( decodeShared( signedBody( std::string( "{\"v\":1,\"name\":\"A\",\"seq\":1,\"got\":" ) + bad + "}" ), o, a ) == Datagram::Invalid );
+
+    // Telemetry says who can receive them. An echo is an echo, and nothing else with a layout is telemetry.
+    Packet in = sample(), out;
+    CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && !out.shares );
+    for( const bool driving : { true, false } )
+    {
+        in.shares = true;
+        in.driving = driving;
+        CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && out.shares && out.driving == driving );
+    }
+    const std::string telemetry = encodePacket( in, KEY, NULL ).substr( 32 );
+    const auto with = [&]( const std::string& more ) { return signedBody( telemetry.substr( 0, telemetry.size() - 1 ) + more + "}" ); };
+    CHECK( isTelemetry( with( "" ) ) && isTelemetry( with( ",\"later\":{}" ) ) );
+    CHECK( !isTelemetry( with( ",\"share\":5" ) ) && !isTelemetry( with( ",\"got\":{}" ) ) );
+    CHECK( isTelemetry( signedBody( "{\"v\":1,\"echo\":true,\"name\":\"A\",\"seq\":5,\"share\":{},\"got\":{}}" ) ) );
+    in.shares = false;
+    const std::string without = encodePacket( in, KEY, NULL ).substr( 32 );
+    for( const char* bad : { "1", "\"true\"", "null", "{}" } )
+        CHECK( decodeStr( signedBody( without.substr( 0, without.size() - 1 ) + ",\"shares\":" + bad + "}" ), KEY, out ) && !out.shares );
+}
+
+static void test_sharing_damaged()
+{
+    // What is left of the stacks in `k`, or "-"
+    const auto read = []( const std::string& k, const std::string& rest = ",\"n\":\"Race\",\"id\":9" )
+    {
+        Offer o;
+        ShareAnswer a;
+        o.from = "unchanged";
+        if( decodeShared( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":9,\"share\":{\"k\":" + k + rest + "}}" ), o, a ) == Datagram::Layout )
+            return panelCodes( o.layout.stacks );
+        CHECK( o.from == "unchanged" && o.layout.stacks.empty() );
+        return std::string( "-" );
+    };
+    const std::string numbers = "[1,2,300,100,-1,0,0,0,0,0,0.3,0,";
+    const auto panels = [&]( const std::string& text ) { return read( "[" + numbers + "\"" + text + "\"]]" ); };
+    CHECK( panels( "A/J,CD" ) == "A/J,CD" );
+    CHECK( panels( "/J" ) == "J" && panels( "A/J/K" ) == "A/J" && panels( "A/" ) == "A" );
+    CHECK( panels( "xA?/*J" ) == "A/J" && panels( "x,A,/,B" ) == "A,B" );           // unknown characters
+    CHECK( panels( "" ) == "-" && panels( "x/y,," ) == "-" && panels( "\\u0000" ) == "-" );
+    CHECK( panels( "AAB/AJ" ) == "AB/J" && panels( "BC/CDJ" ) == "B/CD" );          // there twice, a clash, too many
+    CHECK( panels( "A,A,A,A,A,A,A" ) == "A,A,A,A,A" );
+
+    const std::string good = numbers + "\"A\"]";
+    CHECK( read( "[" + good + "," + good + "," + good + "," + good + "," + good + "]" ) == "A A A A" );
+    CHECK( read( "[" + numbers + "\"A\",5,\"later\"]]" ) == "A" );
+    // One that can't be read is left out
+    for( const char* bad : { "5", "[]", "[1,2,3]", "[1,2,300,100,-1,0,0,0,0,0,0.3,\"A\"]", "[1,2,300,100,-1,0,0,0,0,0,0.3,0,5]", "[1,2,\"300\",100,-1,0,0,0,0,0,0.3,0,\"A\"]", "[1,2,null,100,-1,0,0,0,0,0,0.3,0,\"A\"]" } )
+        CHECK( read( std::string( "[" ) + bad + "," + good + "]" ) == "A" && read( std::string( "[" ) + bad + "]" ) == "-" );
+    CHECK( read( "[[1e999,2,300,100,-1,0,0,0,0,0,0.3,0,\"A\"]]" ) == "-" );
+    for( const char* k : { "[]", "5", "null", "{}" } )
+        CHECK( read( k ) == "-" );
+    for( const std::string& rest : { std::string(), std::string( ",\"id\":9" ), std::string( ",\"n\":\"Race\"" ), std::string( ",\"n\":\" \",\"id\":9" ), std::string( ",\"n\":5,\"id\":9" ), ",\"n\":\"" + std::string( 33, 'x' ) + "\",\"id\":9",
+                                     std::string( ",\"n\":\"Race\",\"id\":0" ), std::string( ",\"n\":\"Race\",\"id\":-1" ), std::string( ",\"n\":\"Race\",\"id\":1.5" ), std::string( ",\"n\":\"Race\",\"id\":9007199254740992" ) } )
+        CHECK( read( "[" + good + "]", rest ) == "-" );
+
+    // The limits of a layout, and panels that stay where they are when one above them is left out
+    Offer o;
+    ShareAnswer a;
+    CHECK( decodeShared( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":9,\"share\":{\"id\":9,\"n\":\"Race\",\"s\":[0,\"x\"],\"k\":[[1e300,2,1,100,-1,0,0,0,500,0,0.3,0,\"x,A,y,B\"]]}}" ), o, a ) == Datagram::Layout );
+    const Stack& s = o.layout.stacks[0];
+    CHECK( s.row.x == 100000 && s.row.w == MIN_ROW_HEIGHT && s.vr.yawDeg == 90 && s.top == 0 && s.panels.size() == 2 && o.layout.screenW == 0 && o.layout.screenH == 0 );
+}
+
+// What the relay does with a datagram: drops one whose seq isn't higher than the last of that name
+struct TestRelay
+{
+    std::map<std::string, double> last;
+    int refused = 0;
+
+    bool passes( const std::string& d )
+    {
+        const picojson::value v = parsed( d.substr( 32 ) );
+        double& seq = last[v.get( "name" ).get<std::string>()];
+        const bool ok = d.size() <= 1200 && signedBody( d.substr( 32 ) ) == d && v.get( "seq" ).get<double>() > seq;
+        if( ok )
+            seq = v.get( "seq" ).get<double>();
+        else
+            refused++;
+        return ok;
+    }
+};
+
+static void test_sharing()
+{
+    typedef std::vector<std::string> Names;
+    // John shares with Austin and Pauly for 12 s. lostLayouts, lostAnswers: how many of the first ones don't arrive.
+    struct Run { std::string first, last; int sent = 0, offers = 0; double done = -1; };
+    const auto share = []( const Names& to, const Names& old, const Names& answering, int lostLayouts, int lostAnswers )
+    {
+        Run run;
+        TestRelay relay;
+        ShareSender sender;
+        std::map<std::string, ShareInbox> inbox;
+        uint64_t seq = 1000, answerSeq = 5000;
+        sender.start( portable( oneStack( 2 ) ), to, old, 100 );
+        run.first = sender.line( 100 );
+        for( double now = 100; now < 112; now += 0.25 )
+        {
+            CHECK( relay.passes( encodePacket( [&]() { Packet p = sample(); p.name = "John"; p.seq = ++seq; return p; }(), KEY, NULL ) ) );
+            if( !sender.due( now ) )
+                continue;
+            ++seq;
+            if( !sender.id )
+                sender.id = seq;
+            run.sent++;
+            const std::string d = encodeShare( "John", seq, sender.layout, sender.id, KEY );
+            Offer o;
+            ShareAnswer a;
+            if( !relay.passes( d ) || lostLayouts-- > 0 || decodeShared( d, o, a ) != Datagram::Layout )
+                continue;
+            for( const std::string& name : answering )
+            {
+                run.offers += inbox[name].receive( o );
+                const std::string answer = encodeAnswer( { name, o.from, o.id }, ++answerSeq, KEY );
+                if( relay.passes( answer ) && lostAnswers-- <= 0 && decodeShared( answer, o, a ) == Datagram::Answer )
+                    sender.got( a.by, a.id );
+            }
+            if( run.done < 0 && sender.line( now ).compare( 0, 8, "Received" ) == 0 )
+                run.done = now - 100;
+        }
+        CHECK( relay.refused == 0 );
+        run.last = sender.line( 112 );
+        return run;
+    };
+
+    Run r = share( { "Austin", "Pauly" }, {}, { "Austin", "Pauly" }, 0, 0 );
+    CHECK( r.first == "Sharing \"Race\"..." && r.last == "Received by Austin and Pauly." && r.sent == 1 && r.offers == 2 && r.done == 0 );
+    r = share( { "Austin", "Pauly" }, {}, { "Austin", "Pauly" }, 3, 0 );
+    CHECK( r.last == "Received by Austin and Pauly." && r.sent == 4 && r.offers == 2 && r.done == 3 );
+    r = share( { "Austin", "Pauly" }, {}, { "Austin", "Pauly" }, 1, 3 );   // both answers, then Austin's
+    CHECK( r.last == "Received by Pauly and Austin." && r.sent == 4 && r.offers == 2 );
+    r = share( { "Austin", "Pauly" }, { "Zoe" }, { "Austin" }, 0, 0 );
+    CHECK( r.first == "Sharing \"Race\"... Zoe needs a newer version of Slide Guide." );
+    CHECK( r.last == "Received by Austin. Not received by Pauly. Zoe needs a newer version of Slide Guide." && r.sent == 10 && r.offers == 1 );
+    r = share( { "Austin", "Bea", "Pauly" }, {}, {}, 0, 0 );
+    CHECK( r.last == "Not received by Austin, Bea and Pauly." && r.sent == 10 );
+    r = share( {}, { "Bea", "Zoe" }, {}, 0, 0 );
+    CHECK( r.first == "Bea and Zoe need a newer version of Slide Guide." && r.last == r.first && r.sent == 0 );
+    r = share( { "Austin" }, { "Zoe" }, { "Austin", "Zoe", "New" }, 0, 0 );     // who weren't expected
+    CHECK( r.last == "Received by Austin, Zoe and New." );
+
+    // Answers that don't count, and a second layout in place of the first
+    ShareSender s;
+    CHECK( s.line( 5 ).empty() && !s.due( 5 ) );
+    s.start( portable( oneStack( 1 ) ), { "Austin", "Pauly" }, {}, 5 );
+    s.got( "Austin", 0 );
+    CHECK( s.line( 5 ) == "Sharing \"Race\"..." && s.due( 5 ) && !s.due( 5.9 ) );
+    s.id = 70;
+    s.got( "Austin", 69 );
+    CHECK( s.line( 6 ) == "Sharing \"Race\"..." );
+    s.got( "Austin", 70 );
+    s.got( "Austin", 70 );
+    CHECK( s.line( 6 ) == "Received by Austin. Waiting for Pauly." && s.line( 15 ) == "Received by Austin. Not received by Pauly." && !s.due( 15 ) );
+    s.got( "Pauly", 70 );
+    CHECK( s.line( 16 ) == "Received by Austin and Pauly." );
+    s.start( portable( oneStack( 1 ), "Wet" ), { "Austin" }, {}, 20 );
+    s.got( "Austin", 70 );
+    CHECK( s.id == 0 && s.line( 20 ) == "Sharing \"Wet\"..." && s.due( 20 ) );
+}
+
+static void test_sharing_inbox()
+{
+    ShareInbox inbox;
+    const auto offer = []( const std::string& from, uint64_t id, const std::string& name )
+    {
+        Offer o;
+        o.from = from;
+        o.id = id;
+        o.layout = portable( oneStack( 1 ), name );
+        return o;
+    };
+    const auto text = [&]()
+    {
+        std::string t;
+        for( const Offer& o : inbox.offers )
+            t += o.from + " " + std::to_string( o.id ) + " " + o.layout.name + "|";
+        return t;
+    };
+    CHECK( inbox.receive( offer( "Austin", 7, "Race" ) ) && !inbox.receive( offer( "Austin", 7, "Race" ) ) && !inbox.receive( offer( "Austin", 6, "Old" ) ) );
+    CHECK( inbox.receive( offer( "Pauly", 3, "Wet" ) ) && text() == "Austin 7 Race|Pauly 3 Wet|" );
+    CHECK( inbox.receive( offer( "Austin", 8, "Race 2" ) ) && text() == "Austin 8 Race 2|Pauly 3 Wet|" );     // one for each
+    CHECK( !inbox.find( "Austin", 7 ) && !inbox.remove( "Austin", 7 ) && !inbox.remove( "Bea", 8 ) );
+    CHECK( inbox.find( "Austin", 8 ) && inbox.remove( "Austin", 8 ) && !inbox.remove( "Austin", 8 ) && text() == "Pauly 3 Wet|" );
+    CHECK( !inbox.receive( offer( "Austin", 8, "Race 2" ) ) && text() == "Pauly 3 Wet|" );      // not again after Add or Dismiss
+    CHECK( inbox.receive( offer( "Austin", 9, "Race 3" ) ) && text() == "Pauly 3 Wet|Austin 9 Race 3|" );
+}
+
+static void test_sharing_online()
+{
+    PeerTable peers;
+    const auto hear = [&]( const char* name, bool shares, double now )
+    {
+        Packet p = sample();
+        p.name = name;
+        p.shares = shares;
+        p.driving = false;
+        p.seq = (uint64_t)( now * 10 );
+        CHECK( peerAccept( peers, p, now ) );
+    };
+    const auto online = [&]( bool shares, double now )
+    {
+        std::string t;
+        for( const std::string& name : onlinePeers( peers, "Me", shares, now ) )
+            t += name + " ";
+        return t;
+    };
+    CHECK( online( true, 1 ).empty() && online( false, 1 ).empty() );
+    hear( "Pauly", true, 100 );
+    hear( "Austin", true, 105 );
+    hear( "Old", false, 105 );
+    hear( "Me", true, 105 );
+    CHECK( online( true, 109.9 ) == "Austin Pauly " && online( false, 109.9 ) == "Old " );
+    CHECK( online( true, 110 ) == "Austin " && online( true, 115 ).empty() && online( false, 115 ).empty() );
+    hear( "Old", true, 116 );   // updated
+    CHECK( online( true, 116 ) == "Old " && online( false, 116 ).empty() );
+}
+
+static void test_sharing_commands()
+{
+    PanelCommand c;
+    CHECK( parsePanelCommand( "{\"cmd\":\"shareLayout\"}", c ) && c.type == PanelCommand::ShareLayout );
+    CHECK( parsePanelCommand( "{\"cmd\":\"addShared\",\"from\":\"Austin\",\"id\":1766900000001}", c ) && c.type == PanelCommand::AddShared && c.text == "Austin" && c.share == 1766900000001 );
+    CHECK( parsePanelCommand( "{\"cmd\":\"dismissShared\",\"from\":\"<b>\",\"id\":9007199254740991}", c ) && c.type == PanelCommand::DismissShared && c.text == "<b>" && c.share == 9007199254740991 );
+    for( const char* cmd : { "addShared", "dismissShared" } )
+        for( const char* bad : { "", ",\"id\":5", ",\"from\":\"A\"", ",\"from\":\"\",\"id\":5", ",\"from\":5,\"id\":5", ",\"from\":\"A\",\"id\":0", ",\"from\":\"A\",\"id\":-5", ",\"from\":\"A\",\"id\":1.5", ",\"from\":\"A\",\"id\":\"5\"", ",\"from\":\"A\",\"id\":9007199254740992" } )
+            CHECK( !parsePanelCommand( std::string( "{\"cmd\":\"" ) + cmd + "\"" + bad + "}", c ) );
+
+    PanelState s;
+    s.canShare = "No teammate is online";
+    s.offers = { { "J\xc3\xb6rg", 1766900000001, "<b>" }, { "Austin", 9007199254740991, "Race" } };
+    const picojson::value v = parsed( panelStateJson( s ) );
+    const picojson::array offers = v.get( "offers" ).get<picojson::array>();
+    CHECK( v.get( "canShare" ).get<std::string>() == s.canShare && offers.size() == 2 && offers[0].get<picojson::object>().size() == 3 );
+    CHECK( offers[0].get( "from" ).get<std::string>() == s.offers[0].from && offers[0].get( "id" ).get<double>() == 1766900000001.0 && offers[0].get( "name" ).get<std::string>() == "<b>" );
+    CHECK( panelStateJson( s ).find( "9007199254740991" ) != std::string::npos );
 }
 
 static void test_vr_slot_places()
@@ -3838,6 +5242,25 @@ int wmain( int argc, wchar_t** argv )
     if( g_failures == beforeLaps )
         printf( "suite laps: ok\n" );  // here too
 
+    const int beforeGear = g_failures;
+    test_gear_values();
+    test_gear_trace();
+    test_gear_files();
+    test_gear_packets();
+    test_gear_imports();
+    if( g_failures == beforeGear )
+        printf( "suite gear-data: ok\n" );  // and here
+
+    const int beforeStrip = g_failures;
+    test_gear_sections();
+    test_gear_differences();
+    test_gear_looks();
+    test_side_box();
+    test_side_box_saved();
+    test_side_box_vr();
+    if( g_failures == beforeStrip )
+        printf( "suite gear-strip: ok\n" );  // and here
+
     const int beforeLayout = g_failures;
     test_layout_json();
     test_layout_damaged();
@@ -3864,6 +5287,49 @@ int wmain( int argc, wchar_t** argv )
     test_panel_state();
     if( g_failures == beforeMetrics )
         printf( "suite metrics: ok\n" );  // here too
+
+    const int beforeLayouts = g_failures;
+    test_layouts();
+    test_layouts_file();
+    test_layouts_names();
+    test_layouts_unsaved();
+    test_layouts_old_formats();
+    test_layouts_commands();
+    if( g_failures == beforeLayouts )
+        printf( "suite layouts: ok\n" );  // here too
+
+    const int beforeLayoutFile = g_failures;
+    test_layoutfile();
+    test_layoutfile_refused();
+    test_layoutfile_center();
+    test_layoutfile_name();
+    test_layoutfile_commands();
+    if( g_failures == beforeLayoutFile )
+        printf( "suite layoutfile: ok\n" );  // here too
+
+    const int beforeSharing = g_failures;
+    test_sharing_codes();
+    test_sharing_packets();
+    test_sharing_damaged();
+    test_sharing();
+    test_sharing_inbox();
+    test_sharing_online();
+    test_sharing_commands();
+    if( g_failures == beforeSharing )
+        printf( "suite sharing: ok\n" );
+
+    const int beforeZoom = g_failures;
+    test_zoom_setting();
+    test_zoom_row();
+    test_zoom_stack();
+    test_zoom_vr();
+    test_zoom_commands();
+    if( g_failures == beforeZoom )
+        printf( "suite zoom: ok\n" );
+    const int beforeTextSize = g_failures;
+    test_text_size();
+    if( g_failures == beforeTextSize )
+        printf( "suite text size: ok\n" );
 
     const int beforeWindowSize = g_failures;
     test_window_size();

@@ -96,14 +96,15 @@ void LapRecorder::clear()
 }
 
 // ---------------------------------------------------------------------------------------------
-// Files: "SGL1", LAP_BINS, time, geometry, driver, track and car (a length byte, then the text), one byte of
-// flags per bin, then nine floats per bin
+// Files: "SGL2", LAP_BINS, time, geometry, driver, track and car (a length byte, then the text), one byte of
+// flags per bin, then nine floats per bin, then the gear as one signed byte per bin. "SGL1" is the same without gears.
 // ---------------------------------------------------------------------------------------------
 
-static const char   MAGIC[4] = { 'S', 'G', 'L', '1' };
+static const char   MAGIC[4] = { 'S', 'G', 'L', '2' };
+static const char   MAGIC_NO_GEAR[4] = { 'S', 'G', 'L', '1' };
 static const size_t MAX_TEXT = 128;
 static const int    VALUES = 9;
-static const size_t MAX_FILE = 4 + 4 + 4 * 4 + 3 * ( 1 + MAX_TEXT ) + LAP_BINS * ( 1 + VALUES * 4 );
+static const size_t MAX_FILE = 4 + 4 + 4 * 4 + 3 * ( 1 + MAX_TEXT ) + LAP_BINS * ( 1 + VALUES * 4 + 1 );
 enum { FILLED = 1, EXTRA = 2, DELTA = 4 };
 
 static void put( std::string& out, const void* data, size_t len )
@@ -128,8 +129,9 @@ bool lapWrite( const std::wstring& path, const Lap& lap )
         out += *text;
     }
 
-    std::string values;
+    std::string values, gears;
     values.reserve( LAP_BINS * VALUES * 4 );
+    gears.reserve( LAP_BINS );
     for( int i = 0; i < LAP_BINS; ++i )
     {
         RowData d;
@@ -138,8 +140,10 @@ bool lapWrite( const std::wstring& path, const Lap& lap )
         out += (char)( ( filled ? FILLED : 0 ) | ( d.extra ? EXTRA : 0 ) | ( delta ? DELTA : 0 ) );
         const float v[VALUES] = { d.slip.vx, d.slip.vy, d.slip.yawRate, d.slip.steer, d.throttle, d.brake, d.lat, d.lon, delta ? d.delta : 0.0f };
         put( values, v, sizeof(v) );
+        gears += (char)d.gear;
     }
     out += values;
+    out += gears;
 
     const std::wstring temp = path + L".tmp";
     FILE* f = _wfopen( temp.c_str(), L"wb" );
@@ -176,7 +180,10 @@ static bool parseLap( const std::string& file, Lap& out )
     char magic[4];
     int bins = 0;
     float head[4];
-    if( !get( magic, 4 ) || memcmp( magic, MAGIC, 4 ) != 0 || !get( &bins, 4 ) || bins != LAP_BINS )
+    if( !get( magic, 4 ) )
+        return false;
+    const bool hasGear = memcmp( magic, MAGIC, 4 ) == 0;
+    if( !hasGear && memcmp( magic, MAGIC_NO_GEAR, 4 ) != 0 || !get( &bins, 4 ) || bins != LAP_BINS )
         return false;
     if( !get( head, sizeof(head) ) || !finite( head, 4 ) || head[0] <= 0 )
         return false;
@@ -193,7 +200,7 @@ static bool parseLap( const std::string& file, Lap& out )
         at += len;
     }
 
-    if( file.size() - at != (size_t)LAP_BINS * ( 1 + VALUES * 4 ) )
+    if( file.size() - at != (size_t)LAP_BINS * ( 1 + VALUES * 4 + ( hasGear ? 1 : 0 ) ) )
         return false;
     std::string flags( LAP_BINS, '\0' );
     get( &flags[0], flags.size() );
@@ -201,12 +208,14 @@ static bool parseLap( const std::string& file, Lap& out )
     {
         float v[VALUES];
         get( v, sizeof(v) );
-        if( !finite( v, VALUES ) )
+        const int gear = hasGear ? (signed char)file[file.size() - LAP_BINS + i] : GEAR_UNKNOWN;
+        if( !finite( v, VALUES ) || gear != GEAR_UNKNOWN && !validGear( gear ) )
             return false;
         if( !( flags[i] & FILLED ) )
             continue;
         RowData d;
         d.slip.vx = v[0]; d.slip.vy = v[1]; d.slip.yawRate = v[2]; d.slip.steer = v[3];
+        d.gear = gear;
         d.extra = ( flags[i] & EXTRA ) != 0;
         d.throttle = v[4]; d.brake = v[5]; d.lat = v[6]; d.lon = v[7];
         if( flags[i] & DELTA )

@@ -13,8 +13,8 @@ struct VrPlacement
     float posZ = -0.6f;
     float yawDeg = 0.0f;
     float pitchDeg = 20.0f;
-    float widthM = 0.3f;
-    float heightM = 0.0f;  // <= 0: follow the overlay window's aspect ratio
+    float widthM = 0.4f;
+    float heightM = 0.0f;  // <= 0: follow the shape of the saved row
 };
 
 // Publishes one overlay's rendered frames to the OpenXR API layer (xr_layer/) through its slot in a

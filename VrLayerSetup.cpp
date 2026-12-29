@@ -24,6 +24,13 @@ bool vrLayerEntryCounts( const VrLayerEntry& e, const std::function<bool(const s
     return e.type == REG_DWORD && e.value == 0 && isOurs( e.name ) && exists( e.name );
 }
 
+std::function<bool()> vrLayerReader( const std::string& appVersion, const std::string& testValue )
+{
+    if( appVersion == "dev" && ( testValue == "1" || testValue == "0" ) )
+        return [testValue]() { return testValue == "1"; };
+    return vrLayerRegistered;
+}
+
 bool vrLayerRegistered()
 {
     HKEY key;

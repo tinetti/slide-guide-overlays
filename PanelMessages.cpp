@@ -1,8 +1,11 @@
 #include <algorithm>
 #include <set>
 #include <stdexcept>
+#include "LayoutShare.h"
 #include "PanelMessages.h"
 #include "WindowSize.h"
+#include "Zoom.h"
+#include "TextSize.h"
 #include "picojson.h"
 
 static bool getStr( const picojson::object& o, const char* k, std::string& out )
@@ -135,6 +138,26 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         if( !getFloat( o, "value", c.seconds ) || !( c.seconds >= MIN_DURATION && c.seconds <= MAX_DURATION ) )
             return false;
     }
+    else if( cmd == "zoom" )
+    {
+        c.type = PanelCommand::Zoom;
+        std::string where;
+        if( !getStr( o, "where", where ) || where != "screen" && where != "vr" )
+            return false;
+        c.zoomVr = where == "vr";
+        if( !getIndex( o, "value", c.zoom ) || c.zoom < MIN_ZOOM || c.zoom > MAX_ZOOM )
+            return false;
+    }
+    else if( cmd == "textSize" )
+    {
+        c.type = PanelCommand::TextSize;
+        std::string where;
+        if( !getStr( o, "where", where ) || where != "screen" && where != "vr" )
+            return false;
+        c.textVr = where == "vr";
+        if( !getIndex( o, "value", c.textSize ) || c.textSize < MIN_TEXT_SIZE || c.textSize > MAX_TEXT_SIZE )
+            return false;
+    }
     else if( cmd == "teamName" )
     {
         c.type = PanelCommand::TeamName;
@@ -210,6 +233,50 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         if( !getStr( o, "name", c.text ) || !c.text.empty() && !validDriverName( c.text ) )
             return false;
         c.slot = slot - 1;
+    }
+    else if( cmd == "openLayout" || cmd == "newLayout" || cmd == "duplicateLayout" )
+    {
+        c.type = cmd == "openLayout" ? PanelCommand::OpenLayout : cmd == "newLayout" ? PanelCommand::NewLayout : PanelCommand::DuplicateLayout;
+        if( cmd == "openLayout" && !getPanelId( o, c.layout, "layout" ) )
+            return false;
+        if( o.count( "unsaved" ) && ( !getStr( o, "unsaved", c.unsaved ) || c.unsaved != "save" && c.unsaved != "discard" ) )
+            return false;
+    }
+    else if( cmd == "saveLayout" || cmd == "resetLayout" )
+    {
+        c.type = cmd == "saveLayout" ? PanelCommand::SaveLayout : PanelCommand::ResetLayout;
+    }
+    else if( cmd == "exportLayout" || cmd == "importLayout" )
+    {
+        c.type = cmd == "exportLayout" ? PanelCommand::ExportLayout : PanelCommand::ImportLayout;
+    }
+    else if( cmd == "shareLayout" )
+    {
+        c.type = PanelCommand::ShareLayout;
+    }
+    else if( cmd == "addShared" || cmd == "dismissShared" )
+    {
+        c.type = cmd == "addShared" ? PanelCommand::AddShared : PanelCommand::DismissShared;
+        if( !getStr( o, "from", c.text ) || !validDriverName( c.text ) )
+            return false;
+        c.share = shareId( v.get( "id" ) );     // too large for getIndex()
+        if( !c.share )
+            return false;
+    }
+    else if( cmd == "renameLayout" )
+    {
+        c.type = PanelCommand::RenameLayout;
+        if( !getPanelId( o, c.layout, "layout" ) || !getStr( o, "name", c.text ) )
+            return false;
+        c.text = layoutName( c.text );
+        if( c.text.empty() )
+            return false;
+    }
+    else if( cmd == "deleteLayout" )
+    {
+        c.type = PanelCommand::DeleteLayout;
+        if( !getPanelId( o, c.layout, "layout" ) )
+            return false;
     }
     else if( cmd == "useLap" )
     {
@@ -371,6 +438,25 @@ std::string panelStateJson( const PanelState& s )
         stacks.push_back( picojson::value( o ) );
     }
 
+    picojson::array layouts;
+    for( const SavedLayout& l : s.layouts.all )
+    {
+        picojson::object o;
+        o["id"] = picojson::value( (double)l.id );
+        o["name"] = picojson::value( l.name );
+        layouts.push_back( picojson::value( o ) );
+    }
+
+    picojson::array offers;
+    for( const PanelOffer& offer : s.offers )
+    {
+        picojson::object o;
+        o["from"] = picojson::value( offer.from );
+        o["id"] = picojson::value( (double)offer.id );
+        o["name"] = picojson::value( offer.name );
+        offers.push_back( picojson::value( o ) );
+    }
+
     picojson::array people;
     for( const PersonEntry& e : s.people )
     {
@@ -429,9 +515,19 @@ std::string panelStateJson( const PanelState& s )
     o["vrLayer"] = picojson::value( vrLayer );
     o["changingPedals"] = picojson::value( s.changingPedals );
     o["duration"] = picojson::value( (double)s.duration );
+    o["zoomScreen"] = picojson::value( (double)s.zoomScreen );
+    o["zoomVr"] = picojson::value( (double)s.zoomVr );
+    o["textScreen"] = picojson::value( (double)s.textScreen );
+    o["textVr"] = picojson::value( (double)s.textVr );
     o["teamName"] = picojson::value( s.teamName );
     o["stacks"] = picojson::value( stacks );
     o["canAddStack"] = picojson::value( s.layout.stacks.size() < MAX_STACKS );
+    o["layouts"] = picojson::value( layouts );
+    o["openLayout"] = picojson::value( (double)s.layouts.open );
+    o["unsaved"] = picojson::value( s.unsaved );
+    o["layoutNote"] = picojson::value( s.layoutNote );
+    o["canShare"] = picojson::value( s.canShare );
+    o["offers"] = picojson::value( offers );
     o["mates"] = matesToJson( s.layout );
     o["people"] = picojson::value( people );
     o["heardFromMate"] = picojson::value( s.heardFromMate );

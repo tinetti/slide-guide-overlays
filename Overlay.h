@@ -35,6 +35,8 @@ SOFTWARE.
 #include "util.h"
 #include "StackLayout.h"
 #include "VrPublisher.h"
+#include "Zoom.h"
+#include "TextSize.h"
 
 // What is saved about where an overlay is: its row on screen (StackLayout.h) and in VR
 struct OverlayPlacement { RowRect row; VrPlacement vr; };
@@ -59,6 +61,10 @@ class Overlay
         void            configChanged();
         void            sessionChanged();
 
+        // Whether anything can show overlays in VR on this PC. Without it nothing is drawn for that. Takes effect with configChanged().
+        static void     setVrAvailable( bool on ) { vrAvailable() = on; }
+        static bool     isVrOn( const std::string& name );   // available, and switched on in the settings
+
         void            update();
 
         // Buttons drawn by the overlay, in client coordinates. They work in and outside of Move & resize.
@@ -66,7 +72,9 @@ class Overlay
         virtual void    onButton( int x, int y, bool down ) {}  // pressed or released on one
 
         void            setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindowPos=true );
-        void            saveWindowPosAndSize();  // saves the anchor row, not the whole window
+        // The user moved or resized the window to `window`: saves the anchor row, not the whole window
+        void            placedByUser( const RECT& window, bool resized );
+        bool            isPlacing() const;       // the app places the window itself: nothing to save
         void            applySavedPos();         // after a drag: whole rows, and what depends on the size. Not from the window procedure.
 
         // The mouse was pressed on it in Move & resize. Called from its window procedure, so only take note of it.
@@ -79,23 +87,40 @@ class Overlay
 
     protected:
 
+        static bool&    vrAvailable() { static bool on = false; return on; }
+
         virtual void    onEnable();
         virtual void    onDisable();
-        virtual void    onUpdate();
+        virtual void    onSample();           // once in each update, before anything is drawn
+        virtual void    onUpdate();           // draws into m_renderTarget: in one update for the window, for VR or for both
         virtual void    onConfigChanged();
         virtual void    onSessionChanged();
         virtual float2  getDefaultSize();
         virtual bool    hasCustomBackground();
         virtual void    getStack( int& above, int& below ) const;  // rows on each side of the anchor row, from g_cfg
+        virtual int     getSideBox() const;   // width of what is beside the rows, in pixels as shown, from g_cfg. 0 = nothing
+        int             rowLeft() const;      // where the rows are in what is drawn now: all of it but the box
+        int             rowWidth() const;
         virtual OverlayPlacement readPlacement();                        // from g_cfg, here from the section m_name
         virtual void    writePlacement( const OverlayPlacement& p );     // to g_cfg, in memory only: callers save
         virtual int     getVrSlot() const;    // its own slot in VrShared.h, mirrored into VR via the OpenXR layer. -1 = not shown in VR.
+        virtual int     getZoom( bool vr ) const;    // percent, on screen or in VR
+        virtual int     getTextSize( bool vr ) const;    // the same
+        int             minRowHeight() const;        // of the rows in the window
         bool            canShowInVr() const;
+        void            draw();               // everything, into m_renderTarget
+        bool            prepareVrImage( const VrPlacement& whole );     // false: there is none to draw into
         void            updateOnMonitors();   // shows or hides the window; in Move & resize it always shows
 
         std::string     m_name;
         VrPublisher*    m_vr = nullptr;
-        VrPlacement     m_vrPlacement;
+        VrPlacement     m_vrPlacement;        // as saved, without the zoom
+        RowRect         m_savedRow = {};      // the same
+        RowRect         m_placedRow = {};     // what it was when configChanged() placed the window: a drag is calculated from there
+        int             m_zoomScreen = 100;   // since configChanged()
+        int             m_zoomVr = 100;
+        int             m_textScreen = 100;   // percent, the same
+        int             m_textVr = 100;
         HWND            m_hwnd = 0;
         bool            m_enabled = false;
         bool            m_uiEditEnabled = false;
@@ -103,17 +128,30 @@ class Overlay
         FramePace       m_vrPace;             // used then
         bool            m_selected = false;
         bool            m_posSaved = false;  // since applySavedPos()
+        bool            m_placing = false;   // see isPlacing()
         int             m_xpos = 0;
         int             m_ypos = 0;
         int             m_width = 0;
         int             m_height = 0;
+        bool            m_drawVr = false;  // what onUpdate() draws now: the image for VR, else the window
+        int             m_drawWidth = 0;   // its size
+        int             m_drawHeight = 0;
+        SideBox         m_drawBox;         // m_box, in its pixels
+        float           m_textPx = TEXT_PX;
+        VrImageSettle   m_vrSettle;
+        VrImageSize     m_vrImage = { 0, 0 };
+        int             m_vrImageText = 0; // m_textVr when the image was last logged
         int             m_stackAbove = 0;  // stack that m_ypos and m_height include
         int             m_stackBelow = 0;
+        SideBox         m_box;             // that m_xpos and m_width include
 
         Microsoft::WRL::ComPtr<ID3D11Device>            m_d3dDevice;
         Microsoft::WRL::ComPtr<IDXGISwapChain1>         m_swapChain;
         Microsoft::WRL::ComPtr<ID2D1Factory2>           m_d2dFactory;
-        Microsoft::WRL::ComPtr<ID2D1RenderTarget>       m_renderTarget;
+        Microsoft::WRL::ComPtr<ID2D1RenderTarget>       m_renderTarget;     // one of the next two; the window's except while drawing for VR
+        Microsoft::WRL::ComPtr<ID2D1RenderTarget>       m_windowTarget;
+        Microsoft::WRL::ComPtr<ID2D1RenderTarget>       m_vrTarget;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D>         m_vrTexture;
         Microsoft::WRL::ComPtr<IDCompositionDevice>     m_compositionDevice;
         Microsoft::WRL::ComPtr<IDCompositionTarget>     m_compositionTarget;
         Microsoft::WRL::ComPtr<IDCompositionVisual>     m_compositionVisual;

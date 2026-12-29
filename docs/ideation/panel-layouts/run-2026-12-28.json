@@ -1,0 +1,84 @@
+{
+  "projectName": "Panel Layouts",
+  "slug": "panel-layouts",
+  "date": "2026-12-28",
+  "branch": null,
+  "baseBranch": null,
+  "strict": false,
+  "summary": {
+    "completed": [
+      "Layouts, Save and Reset",
+      "Layout files",
+      "Zoom",
+      "Share with teammates"
+    ],
+    "noops": [],
+    "failed": [],
+    "skipped": [],
+    "results": [
+      {
+        "title": "Layouts, Save and Reset",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "f7063ca30073f3e7ffece3b38218708ff8976d08",
+        "summary": "Named layouts are in: pure rules in Layouts.h/.cpp, the seven layout commands and state in main.cpp and PanelMessages, the bar with Save, Reset, the \"...\" menu, the question and the rename field in ui/panel.html, plus unit suite `layouts`, smoke case `layouts` and the docs. Build, unit tests and all eight smoke cases named in the spec pass; `smoke all` and the installer check were not run, and nothing was tried in a real headset. One deviation: unsaved changes compare the text after a write-read-write round trip, because one serialization isn't stable for values like 0.997. One known gap: a panel's menu left open during a layout switch isn't guarded against repeated panel ids. Seven decisions are in implementation-notes-phase-1.html; that file and context-map.md are also registered with git add -N but are left out of filesChanged. — The implementation follows the spec closely: pure rules in Layouts.h/.cpp in the style of Layout.h, a refusal when unsaved changes would be lost, new overlays on every switch, and a bar that matches the mockup, with broad unit and smoke coverage. The one deviation, comparing a normalized text in hasUnsaved(), is justified and documented. No critical or high findings, so it is ready to commit from a code-reading standpoint, ideally after the two README fixes; I reviewed only the diff and surrounding code and did not run the build, unit tests or smoke cases, so their results need to come from the validation commands.",
+        "findings": [
+          "medium/spec-deviation README.md:151 — The VR section still says that leaving Move & resize \"saves the placement\". Now that only keeps it in the panels in use; the layout has the orange dot, and Reset undoes the nudge. The contract requires that no doc still says panel changes are kept without Save. → Reword it, for example: leaving the mode keeps the placement as an unsaved change, and \"Save\" on the Panels tab keeps it in the layout.",
+          "medium/spec-deviation README.md:64 — The new \"#### Layouts\" heading was inserted before the graph table and the bullets about teammates, \"Lined up\" and so on. All of those now fall under \"Layouts\", although they describe metrics and panels. → Move the Layouts section below that table and its bullets, just before \"#### The reference lap\", or give the table and bullets a heading of their own.",
+          "low/testing tests/smoke.ps1:3077 — For New and Duplicate with unsaved changes, the smoke case only tests that they ask and that Cancel stays. Save and Discard are only tested for switching (lines 3085 and 3093). The command handling in changeLayouts() is in main.cpp, which the unit tests don't cover, so \"Duplicate, Save\" (the copy must have the change) and \"New, Discard\" are untested end to end. → Answer one of them with Save and the other with Discard and check the resulting panels, if the case stays under 120 seconds.",
+          "low/logic ui/panel.html:1051 — After a switch or Reset, the page shows the old layout's panels until the next state arrives (built at most every 250 ms). Panel ids repeat between layouts, so a quick click on remove, move or add in that time changes the panel with the same id in the newly opened layout. The implementation notes list the same gap for a panel's menu that is open during a switch, as untested. Reset undoes the damage, so it isn't blocking. → Ignore panel controls until the new state arrives, or send the layout id with panel commands and refuse a mismatch; otherwise mention the page's case in the notes too."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Layout files",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "c1a2a72774dc09227a8794248661194f09d484fc",
+        "summary": "Layouts can be exported to and imported from .sglayout files through the \"...\" menu, with a line under the layout bar that says what happened. The build, the unit tests and the smoke cases layoutfile, layouts, import, move and settings pass on the Sim PC. The new smoke case showed that the app hung at exit while Windows asked whether to replace a file; that is fixed and tested. Judgment calls are in implementation-notes-phase-2.html, including one case left unhandled: a network drive that stops responding blocks the Slide Guide window and exit. — All three cycle 1 findings are fixed, and none was refuted. [FIXED] high/security: picojson.h default_parse_context::parse_object_start() now decrements depths_, balanced by parse_object_stop(), and new tests cover 64 KB of nested '[', '{\\\"\\\":' and '[{\\\"\\\":', each also after a valid start. [FIXED] medium/logic: implementation-notes-phase-2.html now has the full page shell, no open comment, and a note about these fixes. [FIXED] low/logic: a leading byte order mark is skipped in parseJson(), with tests. The implementation matches the spec (portable form, dialogs, layoutNote, temporary file then rename, textContent only), and I found no regressions from the fixes. By reading alone it is ready to commit. I did not build it or run the unit or smoke tests, so confirm that `tests/sim-pc.sh unit` and `tests/sim-pc.sh smoke layoutfile layouts import` passed after the picojson.h change, which affects every JSON parse in the app.",
+        "findings": [
+          "low/logic ControlPanel.cpp:writeWhole — The temporary file always has the name <chosen file>.tmp and is opened with \"wb\". A file that already has that name is overwritten without a question, and deleted if the export fails. This is unlikely with .sglayout files. → Optionally open it with \"wbx\" and try another name if it exists, or leave it as a known limit."
+        ],
+        "warnings": [],
+        "reviewCycles": 2
+      },
+      {
+        "title": "Zoom",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "84e9958bfe1d92c438d9f42573803d008c576d05",
+        "summary": "Added a zoom for all stacks, separate for monitors and VR (25-200%), with ctrl and shift-ctrl plus +/- in Move & resize, two rows in Settings and a `zoom` command; saved placements never change with it, and only moves and resizes by the user are saved now. All validation commands pass (build, unit, all 21 smoke cases, installer); not tested: a real headset, a physical number pad with shift, and a zoom key that arrives just after the mode ends. Judgment calls are in docs/ideation/panel-layouts/implementation-notes-phase-4.html. — The implementation follows the spec: zoom is pure code in Zoom.h in the style of StackLayout.h, app-made placements no longer save, a move leaves the saved size alone, and keys, command, state, Settings rows, docs, unit suite and smoke case are all there. The one real defect is a corner case: a low pinned VR height at a small zoom falls under the VR layer's 1 cm limit and shows with the wrong height. Nothing blocks the commit, though that small fix is worth making first; this was a review by reading only, so I did not run the build, unit or smoke checks.",
+        "findings": [
+          "medium/logic Zoom.h:76 — zoomVr() keeps the width above the VR layer's 1 cm 'not set' limit, but not the height. xr_layer/layer.cpp:528 has the same limit for heightM (`h->heightM > 0.01f ? h->heightM : widthM * swapHeight / swapWidth`). A pinned vr_height of 2 to 4 cm (nudgeVr() allows 2 cm) in a one-panel stack at 25% is published as 0.5 to 1 cm. The layer then ignores it and uses the shape of the window's picture. Example: 0.30 x 0.03 m at 25% should show 7.5 mm high, but with a 2:1 window it shows about 37 mm high. → When saved.heightM > 0, limit the zoomed height to the same minimum as the width (rename MIN_VR_WIDTH to cover both) and leave 0 as 0.",
+          "low/testing tests/telemetry_tests.cpp:test_zoom_vr — The smallest-size check covers only the width (`p.widthM = 0.02f` at 25%), with heightM at 0, so the height case above goes unnoticed. → Add a check that zoomVr() with heightM = 0.02f at 25% returns more than 0.01f, and that heightM = 0 still returns 0.",
+          "low/logic Overlay.cpp:471 — The comment 'first: placing the window can save again' is no longer true: the m_placing flag now stops WM_SIZE from saving while the app places its own window. → Remove or reword the comment."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Share with teammates",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "f2be56cfebfaf5655031945ef76a170886badcbe",
+        "summary": "Layouts can now be shared with online teammates as one signed packet of their own: it is repeated until everyone has answered or 10 seconds are up, with a line saying who received it, and a received layout is offered with Add or Dismiss and never opens by itself. The largest layout measures 916 of 1200 bytes. All spec validation commands pass, as do the other smoke cases that use the simulated relay, which now applies the real relay's checks; a deliberate run where repeats kept the same seq failed as expected. Sharing was only tested with simulated teammates and not between two real PCs. The gap decisions are in implementation-notes-phase-3.html. — By reading the diff, the implementation matches the phase 3 spec: separate signed packets with a fixed 36-entry code table, one g_seq counter for telemetry, repeats and answers, reading through layoutFromJson(), one offer per teammate that is never shown twice, and Add without opening. FakeRelay applies the same checks as verify() and handle() in relay/src/lib.rs, and all nine smoke cases that use it end with Assert-Relay. There is one low, non-blocking accessibility finding, so it is ready to commit as far as the code shows. I did not run any builds or tests (cargo, unit or smoke), so those results, including the 916-byte largest layout given in the build notes, still need confirming with the spec's validation commands.",
+        "findings": [
+          "low/logic ui/panel.html:1083 — offersSpoken (role=status) holds the text of all current offers, so when one is added or dismissed while others remain, a screen reader announces the remaining, already known offers again as if they were new → Announce only offers whose from and id weren't in the previous state, and leave the text alone when one is only removed"
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      }
+    ]
+  },
+  "verify": {
+    "line": "VERIFY panel-layouts: commits=4/4 pass=11 fail=0 judgment=3",
+    "exitCode": 0
+  },
+  "notesFiles": [
+    "implementation-notes-phase-1.html",
+    "implementation-notes-phase-2.html",
+    "implementation-notes-phase-3.html",
+    "implementation-notes-phase-4.html"
+  ]
+}
