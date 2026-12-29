@@ -1859,7 +1859,8 @@ function Test-Toggles {
     finally { $sim.Dispose() }
 
     $files = @(Get-ChildItem $Work -Recurse -Force | ForEach-Object { $_.Name })
-    Assert ("$files" -eq 'config.json') "only config.json is in the settings folder ($files)"
+    Assert ("$files" -eq 'config.damaged.json config.json') "only config.json and the damaged one are in the settings folder ($files)"
+    Assert ((Get-Content (Join-Path $Work 'config.damaged.json') -Raw).Trim() -eq '{ broken') 'which was kept as it was'
     Exit-App $p
 }
 
