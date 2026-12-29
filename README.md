@@ -35,7 +35,7 @@ If you have version 2026.12.27 or older, install this one by hand the same way: 
 
 You can run the installer while iRacing is running. iRacing then keeps the VR layer it has loaded and uses the new one the next time you start it.
 
-After that, the app looks for a newer release each time it starts. When there is one, the Slide Guide window has an Update button on the "Settings" tab, which then has an orange dot.
+After that, the app looks for a newer release each time it starts. When there is one, the "Settings" tab of the Slide Guide window has an orange dot. The Update button there looks again each time you click it. It says so if you have the newest version; otherwise it shows the new version and asks before it installs it. Close iRacing before you update.
 
 You can also build it yourself (see "Building from source" below).
 
@@ -47,7 +47,7 @@ Shows the front and rear axle slip angles separately, so you can see which end o
 
 #### Panels and stacks
 
-A panel shows one or more metrics. A metric is a graph for one driver: "Brake" is your own brake, "Brake (Austin)" is Austin's. Up to 3 metrics are in the foreground and up to 2 in the background, where they are fainter. Panels directly above each other form a stack, which moves and resizes as one. You can have up to 4 stacks of up to 5 panels each, anywhere on the screen.
+A panel shows one or more metrics. A metric is a graph for one driver: "Brake" is your own brake, "Brake (Austin)" is Austin's. Up to 5 metrics are in the foreground and up to 5 in the background, where they are fainter. An older version of the app shows only the first 3 and 2 of a layout that you share or export. Panels directly above each other form a stack, which moves and resizes as one. You can have up to 4 stacks of up to 5 panels each, anywhere on the screen.
 
 1. To begin with there is one panel: your own slip angle. Click "Move & resize" in the Slide Guide window, drag the panel to where you want it, drag its bottom-right corner to resize it, and click "Done moving".
 2. On the "Panels" tab the window draws your stacks as they look on the screen, with sample curves instead of live ones. Above them are the metrics. Choose whose they are ("Me", "Reference", "Teammate 1" or "Teammate 2"), and drag one onto a panel: onto its top half for the foreground, or its bottom half for the background.
@@ -142,13 +142,13 @@ To place and resize your panels, click "Move & resize" in the Slide Guide window
 
 If all your panels are too big or too small on this PC, for example with a layout from a teammate, change the zoom instead. It makes all stacks smaller or bigger together, around the middle of your main screen, from 25% to 200%. Your monitors and VR have a zoom each (see [VR](#vr-openxr)). In "Move & resize", hold ctrl and press + or - for your monitors, or shift-ctrl and + or - for VR; the keys on the number pad work too. On a keyboard where + needs shift, such as a US one, press ctrl and that key without shift for your monitors. In normal mode these keys belong to your other programs. Both zooms are also on the "Settings" tab. A zoom belongs to this PC, not to a layout: it never changes what is saved about your stacks, and isn't in a file you export. The text on the panels keeps its size, which you set with "Text size on monitors" and "Text size in VR" on the "Settings" tab, from 50% to 300%. In a panel too low for it, the text gets smaller. "Show text on the panels" switches the names at the top of the panels off, on your monitors and in VR at once, and the slip angle readout if you have it. The gears and the names of the quickest drivers stay.
 
-Two more sliders are on the same tab. "Opacity of the panels" lets iRacing show through everything on the panels, on your monitors and in VR, from 10% to 100%. "Opacity of the gear mismatch" is for the white or pink tint where two gears differ, from 0% (no tint) to 100%; to begin with it is 20%.
+Two more sliders are on the same tab. "Opacity of the panels" lets iRacing show through everything on the panels, on your monitors and in VR, from 10% to 100%. At 100% they are solid. "Opacity of the gear mismatch" is for the white or pink tint where two gears differ, from 0% (no tint) to 100%; to begin with it is 20%.
 
 All panels can be shown and hidden at runtime with "Hide panels" and "Show panels" in the Slide Guide window or with shift-ctrl-s, on your monitors and in VR at once. On the "Settings" tab, "Show on monitors" and "Show in VR headset" choose where they show. Without the VR layer (see [VR](#vr-openxr)) nothing is drawn for a headset, whatever the second one says. With only the second one on, they are in the headset and not on your desktop, except during "Move & resize". Change them in the Slide Guide window then, because the menu on the panels is out of reach. All hotkeys are configurable.
 
 "Show throttle and brake only from 2 to 98%", on the same tab, is on to begin with. Switch it off to see the line of the Throttle and Brake graphs all the time. The Inputs graph always shows everything.
 
-The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "Seconds shown" (how much time all graphs show, whatever their width: fewer seconds scroll faster; drag the slider, type a value from 1 to 120 or use shift-ctrl-] for less and shift-ctrl-[ for more), the two zooms (`zoom_screen` and `zoom_vr` under `General` in config.json), the two text sizes (`text_screen` and `text_vr`), the two opacities (`opacity` and `gear_tint`) and "Your name for teammates" (leave it empty to use your iRacing name).
+The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "Seconds shown" (how much time all graphs show, whatever their width: fewer seconds scroll faster; drag the slider, type a value from 1 to 120 or use shift-ctrl-] for less and shift-ctrl-[ for more), the two zooms (`zoom_screen` and `zoom_vr` under `General` in config.json), the two text sizes (`text_screen` and `text_vr`), the four opacities (`opacity` for the panels, `slip_fill` for the area between the lines of a slip angle in the foreground, `border` and `gear_tint`) and "Your name for teammates" (leave it empty to use your iRacing name).
 
 Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that the application created and experiment by editing the (hopefully mostly self-explanatory) parameters. Exit the app first: it reads the file only when it starts, and overwrites your edits when it saves a setting.
 

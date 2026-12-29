@@ -9,11 +9,12 @@
 #include <utility>
 #include <vector>
 #include "Layouts.h"
+#include "Opacity.h"
 #include "ReferenceLap.h"
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, Opacity, ShowText, TeamName, TeamKey, Reference, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, ShareLayout, AddShared, DismissShared, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, Opacity, ShowText, TeamName, TeamKey, Reference, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, ShareLayout, AddShared, DismissShared, CheckUpdate, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals, ShowText. VrLayer: install, else remove. MovePanel: up, else down
     float       seconds = 0;    // Duration: MIN_DURATION to MAX_DURATION
@@ -21,7 +22,7 @@ struct PanelCommand
     int         zoom = 0;   // Zoom: percent, within the limits in Zoom.h
     bool        textVr = false; // TextSize: in VR, else on screen
     int         textSize = 0;   // TextSize: percent, within the limits in TextSize.h
-    bool        gearTint = false;   // Opacity: of the tint where two gears differ, else of whole panels
+    OpacityOf   opacityOf = OpacityOf::Panels;
     int         opacity = 0;    // Opacity: percent, within the limits in Opacity.h
     std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. SetMate: the teammate, empty = nobody. RenameLayout: as layoutName() gives it. AddShared, DismissShared: the teammate. TeamKey: 64 hex characters, never print it
     std::string from;       // UseLap: "mine" or "teammate"
@@ -70,10 +71,13 @@ struct PanelImport
 // Whether there is a newer version (Update.h)
 struct PanelUpdate
 {
-    std::string status = "none";    // or "available", "downloading", "failed": installing it didn't work and can be tried again
-    std::string version;            // the newer one
+    // "none": nothing to say. "available", "downloading", "failed": installing it didn't work.
+    // Only after the user asked: "checking", "current": there is no newer one, "unchecked": the check failed.
+    std::string status = "none";
+    std::string version;            // the newer one, empty if none is known
+    int         checks = 0;         // finished ones that the user asked for
     int         percent = 0;        // while downloading
-    std::string error;              // why it failed, for the user
+    std::string error;              // why it, or the check, failed, for the user
 };
 
 struct PanelState
@@ -92,7 +96,7 @@ struct PanelState
     float       duration = 0;       // seconds that a graph shows; finite
     int         zoomScreen = 100, zoomVr = 100;     // percent
     int         textScreen = 100, textVr = 100;     // the same
-    int         opacity = 100, gearTint = 20;       // the same, Opacity.h
+    int         opacity = 100, gearTint = 20, slipFill = 75, border = 90;       // the same, Opacity.h
     bool        showText = true;    // the titles and the readout, on screen and in VR
     std::string teamName;           // as set by the user, UTF-8
     Layout      layout;
@@ -121,7 +125,7 @@ struct PanelState
 //   {"cmd":"duration","value":40}           seconds that a graph shows
 //   {"cmd":"zoom","where":"screen","value":75}      or "vr"; percent, whole numbers from 25 to 200
 //   {"cmd":"textSize","where":"screen","value":120}  or "vr"; percent, whole numbers from 50 to 300
-//   {"cmd":"opacity","where":"panels","value":80}  percent, whole numbers from 10 to 100. Or "gearTint", from 0
+//   {"cmd":"opacity","where":"panels","value":80}  percent, whole numbers from 10 to 100. Or "gearTint", "slipFill" or "border", from 0
 //   {"cmd":"showText","on":true}
 //   {"cmd":"teamName","value":"Jane"}
 //   {"cmd":"teamKey","value":"<64 hex characters>"}      spaces and line breaks around it are ignored
@@ -156,7 +160,8 @@ struct PanelState
 //   {"cmd":"useImported","import":1,"lap":0,"session":"..."}      PanelImport::id, position in its laps; session: only for a Garage 61 file
 //   {"cmd":"closeImport"}
 //   {"cmd":"vrLayer","install":true}
-//   {"cmd":"installUpdate"}
+//   {"cmd":"checkUpdate"}
+//   {"cmd":"installUpdate","version":"2026.12.28"}      the one that the user confirmed
 //   {"cmd":"windowSize","w":960,"h":1000}       the user resized the window; whole numbers from 100 to 10000
 //   {"cmd":"loadSettings"}              read config.json again, without saving. Only the smoke tests send it.
 //   {"cmd":"exit"}

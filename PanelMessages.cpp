@@ -163,10 +163,10 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
     {
         c.type = PanelCommand::Opacity;
         std::string where;
-        if( !getStr( o, "where", where ) || where != "panels" && where != "gearTint" )
+        if( !getStr( o, "where", where ) || where != "panels" && where != "gearTint" && where != "slipFill" && where != "border" )
             return false;
-        c.gearTint = where == "gearTint";
-        if( !getIndex( o, "value", c.opacity ) || c.opacity < ( c.gearTint ? 0 : MIN_OPACITY ) || c.opacity > 100 )
+        c.opacityOf = where == "gearTint" ? OpacityOf::GearTint : where == "slipFill" ? OpacityOf::SlipFill : where == "border" ? OpacityOf::Border : OpacityOf::Panels;
+        if( !getIndex( o, "value", c.opacity ) || c.opacity < ( c.opacityOf == OpacityOf::Panels ? MIN_OPACITY : 0 ) || c.opacity > 100 )
             return false;
     }
     else if( cmd == "showText" )
@@ -321,9 +321,15 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
     {
         c.type = cmd == "importLap" ? PanelCommand::ImportLap : cmd == "importGarage61" ? PanelCommand::ImportGarage61 : PanelCommand::CloseImport;
     }
+    else if( cmd == "checkUpdate" )
+    {
+        c.type = PanelCommand::CheckUpdate;
+    }
     else if( cmd == "installUpdate" )
     {
         c.type = PanelCommand::InstallUpdate;
+        if( !getStr( o, "version", c.text ) || c.text.empty() )
+            return false;
     }
     else if( cmd == "windowSize" )
     {
@@ -547,6 +553,7 @@ std::string panelStateJson( const PanelState& s )
     picojson::object update;
     update["status"] = picojson::value( s.update.status );
     update["version"] = picojson::value( s.update.version );
+    update["checks"] = picojson::value( (double)s.update.checks );
     update["percent"] = picojson::value( (double)s.update.percent );
     update["error"] = picojson::value( s.update.error );
 
@@ -568,6 +575,8 @@ std::string panelStateJson( const PanelState& s )
     o["textVr"] = picojson::value( (double)s.textVr );
     o["opacity"] = picojson::value( (double)s.opacity );
     o["gearTint"] = picojson::value( (double)s.gearTint );
+    o["slipFill"] = picojson::value( (double)s.slipFill );
+    o["border"] = picojson::value( (double)s.border );
     o["showText"] = picojson::value( s.showText );
     o["teamName"] = picojson::value( s.teamName );
     o["stacks"] = picojson::value( stacks );

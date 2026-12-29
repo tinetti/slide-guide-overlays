@@ -44,19 +44,21 @@ NEW VERSIONS
   starts, it looks on GitHub for a newer one. If there is one, that line and the
   menu of the icon near the clock say so. Nothing is installed by itself, and
   nothing about you or your PC is sent along.
-  To install it, close iRacing and click Update next to that line. The app
+  Click Update next to that line to look again at any time. It says so if you
+  have the newest version. If there is a newer one, close iRacing first: Update
+  then shows the version and asks whether to install it. If you say yes, the app
   downloads the new version, checks it and exits, Windows asks for administrator
   rights, and the app starts again. Your settings, laps, team key and VR support
   stay as they are. If you say no, or something goes wrong, you keep the version
   you have and can click Update again.
-  To switch this off, exit the app and set "check_updates" to false in the
+  To switch off the check at the start, exit the app and set "check_updates" to false in the
   "General" part of config.json (see FILES).
 
 PANELS
   A panel shows one or more metrics. A metric is a graph for one driver: "Brake"
   is your own brake, "Brake (Austin)" is Austin's. The graphs are Slip Angle,
   Inputs, Throttle, Brake, Steering, Speed, G-Forces, Lap Delta and Yaw Rate.
-  A panel has up to 3 metrics in the foreground and up to 2 in the background,
+  A panel has up to 5 metrics in the foreground and up to 5 in the background,
   where they are fainter. Panels directly above each other form a stack, which
   moves and resizes as one. You can have up to 4 stacks of up to 5 panels each.
   To begin with there is one panel: your slip angle.

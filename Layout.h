@@ -16,7 +16,7 @@
 static const size_t MAX_STACKS = 4, MAX_PANELS = 5;
 static const int MAX_LAYOUT_ID = 100000;    // the largest whole number that parsePanelCommand() accepts
 
-static const size_t MAX_FRONT = 3, MAX_BACK = 2;    // metrics of a panel
+static const size_t MAX_FRONT = 5, MAX_BACK = 5;    // metrics of a panel
 
 struct Panel
 {
