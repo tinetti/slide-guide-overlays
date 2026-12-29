@@ -1,14 +1,25 @@
 #pragma once
 
 // Where the rows of a stack go. What is saved always describes its anchor row (Layout.h); the whole
-// window and VR panel are calculated from it here. No Overlay or config dependency, so
+// window and VR panel are calculated from it here. No Overlay, config or Windows dependency, so
 // tests/telemetry_tests.cpp can exercise it.
 
 #include <algorithm>
 #include <math.h>
-#include "VrPublisher.h"
 
 struct RowRect { int x, y, w, h; };
+
+// Placement of the overlay's quad in VR (see VrSharedHeader in VrShared.h for the coordinate conventions)
+struct VrPlacement
+{
+    float posX = 0.0f;
+    float posY = -0.25f;
+    float posZ = -0.6f;
+    float yawDeg = 0.0f;
+    float pitchDeg = 20.0f;
+    float widthM = 0.4f;
+    float heightM = 0.0f;  // <= 0: follow the shape of the saved row
+};
 
 static const int MIN_ROW_HEIGHT = 30;
 
