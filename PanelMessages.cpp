@@ -174,6 +174,12 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         if( !getBool( o, "on", c.on ) )
             return false;
     }
+    else if( cmd == "cornerBell" )
+    {
+        c.type = PanelCommand::CornerBell;
+        if( !getBool( o, "on", c.on ) )
+            return false;
+    }
     else if( cmd == "cornerRule" )
     {
         c.type = PanelCommand::CornerRule;
@@ -192,6 +198,12 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         if( !getStr( o, "at", at ) || at != "lift" && at != "brake" )
             return false;
         c.on = at == "brake";
+    }
+    else if( cmd == "bellVolume" )
+    {
+        c.type = PanelCommand::BellVolume;
+        if( !getIndex( o, "value", c.bellVolume ) || c.bellVolume < MIN_BELL_VOLUME || c.bellVolume > 100 )
+            return false;
     }
     else if( cmd == "cornerFlash" )
     {
@@ -587,6 +599,8 @@ std::string panelStateJson( const PanelState& s )
     o["markerNeedsRestart"] = picojson::value( s.markerNeedsRestart );
     o["cornerMarkerAt"] = picojson::value( s.markerAtBrake ? "brake" : "lift" );
     o["cornerFlash"] = picojson::value( (double)s.flashMs );
+    o["cornerBell"] = picojson::value( s.cornerBell );
+    o["bellVolume"] = picojson::value( (double)s.bellVolume );
     o["teamName"] = picojson::value( s.teamName );
     o["stacks"] = picojson::value( stacks );
     o["canAddStack"] = picojson::value( s.layout.stacks.size() < MAX_STACKS );

@@ -21,6 +21,7 @@
 #include <vector>
 #include "../Clock.h"
 #include "../Config.h"
+#include "../Bell.h"
 #include "../CornerDisplay.h"
 #include "../Corners.h"
 #include "../DriverStrip.h"
@@ -469,6 +470,8 @@ static void test_panel_state()
     s.markerNeedsRestart = true;
     s.markerAtBrake = true;
     s.flashMs = 400;
+    s.cornerBell = false;
+    s.bellVolume = 40;
     s.teamName = "Zo\xc3\xab \"Z\"";
     s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
     s.layout = panelLayout( { { { "brake", "mate2" }, { "speed", "me" } } } );
@@ -509,6 +512,8 @@ static void test_panel_state()
     CHECK( v.contains( "markerNeedsRestart" ) && v.get( "markerNeedsRestart" ).get<bool>() );
     CHECK( v.contains( "cornerMarkerAt" ) && v.get( "cornerMarkerAt" ).get<std::string>() == "brake" );
     CHECK( v.contains( "cornerFlash" ) && v.get( "cornerFlash" ).serialize() == "400" );
+    CHECK( v.contains( "cornerBell" ) && !v.get( "cornerBell" ).get<bool>() && PanelState().cornerBell );
+    CHECK( v.contains( "bellVolume" ) && v.get( "bellVolume" ).serialize() == "40" && PanelState().bellVolume == 50 );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
     CHECK( v.contains( "preset" ) && v.get( "preset" ).get<std::string>() == "sessionOptimum" );
@@ -550,7 +555,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 43 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 45 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -7709,7 +7714,8 @@ struct TestMarker
     TestDriver  driver;
     std::string text;
     int         now = -1, updates = 0;
-    double      since = 0, shortest = 1e9, longest = 0;
+    double      since = 0, shortest = 1e9, longest = 0, shortestLast = 1e9, longestLast = 0;     // the last: the third flashes
+    bool        third = false;
     int         fewest = 1000;
 
     TestMarker( const std::vector<Flash>& f, double interval, double lap, double hz ) : flashes( f ), interval( interval )
@@ -7726,8 +7732,10 @@ struct TestMarker
         now = timer.update( flashes, interval, pct, driven, t );
         if( before >= 0 && ( now < 0 || timer.started() ) )
         {
-            shortest = std::min( shortest, t - since );
-            longest = std::max( longest, t - since );
+            double& least = third ? shortestLast : shortest;
+            double& most = third ? longestLast : longest;
+            least = std::min( least, t - since );
+            most = std::max( most, t - since );
             fewest = std::min( fewest, updates );
         }
         if( timer.started() )
@@ -7735,6 +7743,7 @@ struct TestMarker
             text += ( text.empty() ? "" : " " ) + std::to_string( timer.started()->corner + 1 ) + ":" + std::to_string( timer.started()->count );
             since = t;
             updates = 0;
+            third = timer.started()->count == 3;
             CHECK( now == timer.started()->corner );
         }
         if( now >= 0 )
@@ -7760,15 +7769,18 @@ static void test_marker_timer()
                 CHECK( m.now == -1 );
                 m.driver.driveTo( 1.4 );
                 CHECK( m.text == ahead );
-                const double least = std::min( 0.12, interval / 2 );
+                const double least = std::min( 0.175, interval * 0.6 );
                 CHECK( m.fewest >= 2 && m.shortest > least - 0.001 && m.longest < std::max( least, 2 / hz ) + 1 / hz + 0.001 );
+                // The third stays for a second, or until the next corner's first one: the reference takes 5 s from lift to lift, and 6 s over the line
+                const double last = std::min( 1.0, ( 5 - 2 * interval ) * seconds / 16 );
+                CHECK( m.shortestLast > last - 1 / hz - 0.005 && m.longestLast > 1 - 0.005 && m.longestLast < 1 + 1 / hz + 0.005 );
             }
 
     // The next one takes over
     {
         TestMarker m( { { 4100, 0, 3 }, { 4130, 1, 2 }, { 4400, 1, 3 } }, 0.25, 16, 60 );
-        m.driver.driveTo( 0.6 );
-        CHECK( m.text == "1:3 2:2 2:3" && m.shortest < 0.08 && m.now == -1 );
+        m.driver.driveTo( 0.63 );
+        CHECK( m.text == "1:3 2:2 2:3" && m.shortestLast < 0.08 && m.now == -1 );
     }
     // Several in one update: the last one
     {
@@ -7823,7 +7835,7 @@ static void test_marker_timer()
         for( const double by : { -0.0006, 0.0001, -0.0001, 0.0001, -0.0002, 0.0002 } )
             at( by );
         CHECK( m.text == "1:3" && m.now == 0 );
-        for( int i = 0; i < 20; ++i )
+        for( int i = 0; i < 70; ++i )
             at( i % 2 ? 0.0002 : -0.0002 );
         CHECK( m.text == "1:3" && m.now == -1 );
     }
@@ -7831,7 +7843,7 @@ static void test_marker_timer()
     {
         TestMarker m( { { 4100, 0, 3 } }, 0.25, 11, 60 );
         double t = 50;
-        for( int i = 0; i < 40; ++i )
+        for( int i = 0; i < 90; ++i )
         {
             t += i % 2 ? 0.030 : 0.003;
             m.update( (float)( 0.5 + 0.0015 * i ), 100 + i / 60.0, t );
@@ -7841,7 +7853,7 @@ static void test_marker_timer()
         stopped.driver.sample();
         stopped.driver.driveTo( 4102.0 / LAP_BINS );
         CHECK( stopped.now == 0 );
-        for( int i = 1; i < 12; ++i )
+        for( int i = 1; i < 65; ++i )
             stopped.update( 4102.0f / LAP_BINS, stopped.driver.t, stopped.driver.t + i / 60.0 );
         CHECK( stopped.now == -1 && stopped.text == "1:3" );
     }
@@ -7852,8 +7864,10 @@ static void test_marker_timer()
         CHECK( m.text == "" && m.now == -1 );
     }
 
-    CHECK( markerShare( 1, true ) == 1 && markerShare( 1, false ) == 0.55f && markerShare( -1, true ) == 0.55f && markerShare( -1, false ) == 1 );
+    CHECK( markerShare( 1, true ) == 1 && markerShare( 1, false ) == 0.5f && markerShare( -1, true ) == 0.5f && markerShare( -1, false ) == 1 );
     CHECK( markerShare( 0, true ) == 0.75f && markerShare( 0, false ) == 0.75f );
+    CHECK( markerBrightness( 1 ) == 1 && markerBrightness( 0.75f ) == 1 && markerBrightness( 0.5f ) > 0.75f && markerBrightness( 0.5f ) < 0.9f );
+    CHECK( DEFAULT_FLASH_MS == 333 );
 
     // Digits of 40 x 60 at 100 px, with 6 px around them. DirectWrite refuses a size of 0 or less, which would close the app.
     CHECK( near2( markerTextPx( 212, 132, 40, 60, 6, 1 ), 200 ) && near2( markerTextPx( 52, 500, 40, 60, 6, 1 ), 100 ) && near2( markerTextPx( 212, 132, 40, 60, 6, 0.55f ), 110 ) );
@@ -7861,9 +7875,57 @@ static void test_marker_timer()
         CHECK( markerTextPx( 375, flat, 40, 60, 6, 0.55f ) == 1 && markerTextPx( flat, 375, 40, 60, 6, 0.55f ) == 1 );
 }
 
+static void test_bell()
+{
+    double pitch[2];
+    for( const bool last : { false, true } )
+    {
+        const std::string wav = bellWav( last, 100 );
+        const auto number = [&]( size_t at, int bytes ) { unsigned n = 0; for( int i = bytes; i-- > 0; ) n = n << 8 | (unsigned char)wav[at + i]; return n; };
+        const size_t count = ( wav.size() - 44 ) / 2;
+        CHECK( wav.substr( 0, 4 ) == "RIFF" && wav.substr( 8, 8 ) == "WAVEfmt " && wav.substr( 36, 4 ) == "data" );
+        CHECK( number( 4, 4 ) == wav.size() - 8 && number( 40, 4 ) == wav.size() - 44 && number( 16, 4 ) == 16 );
+        CHECK( number( 20, 2 ) == 1 && number( 22, 2 ) == 1 && number( 24, 4 ) == 44100 && number( 28, 4 ) == 88200 && number( 32, 2 ) == 2 && number( 34, 2 ) == 16 );
+        // Loud, not cut off, without a click at either end, and most of it over before the usual next flash
+        const auto sample = [&]( size_t i ) { return (int)(short)number( 44 + 2 * i, 2 ); };
+        int peak = 0, late = 0, crossings = 0;
+        for( size_t i = 0; i < count; ++i )
+        {
+            peak = std::max( peak, abs( sample( i ) ) );
+            if( i > 44100 / 4 )
+                late = std::max( late, abs( sample( i ) ) );
+            if( i > 44100 / 4 && ( sample( i ) < 0 ) != ( sample( i - 1 ) < 0 ) )
+                crossings++;    // only the lowest tone is left
+        }
+        CHECK( peak > 16000 && peak < 32000 && late < peak / 4 );
+        CHECK( abs( sample( 0 ) ) < 50 && abs( sample( count - 1 ) ) < 50 );
+        pitch[last] = crossings / 2.0 / ( ( count - 44100 / 4 ) / 44100.0 );
+    }
+    // Quieter as it sounds to the ear: half the volume is a quarter of the height
+    const auto peak = []( int volume )
+    {
+        const std::string wav = bellWav( true, volume );
+        int most = 0;
+        for( size_t i = 44; i < wav.size(); i += 2 )
+            most = std::max( most, abs( (int)(short)( (unsigned char)wav[i] | (unsigned char)wav[i + 1] << 8 ) ) );
+        return most;
+    };
+    CHECK( abs( peak( 50 ) - peak( 100 ) / 4 ) < 5 && peak( MIN_BELL_VOLUME ) > 20 && peak( MIN_BELL_VOLUME ) < peak( 10 ) );
+    CHECK( limitBellVolume( 0 ) == MIN_BELL_VOLUME && limitBellVolume( 1e99 ) == 100 && limitBellVolume( 42.4 ) == 42 );
+    CHECK( fabs( pitch[0] - 880 ) < 15 && fabs( pitch[1] - 1320 ) < 15 );
+}
+
 static void test_marker_commands()
 {
     PanelCommand c;
+    CHECK( parsePanelCommand( R"({"cmd":"cornerBell","on":true})", c ) && c.type == PanelCommand::CornerBell && c.on );
+    CHECK( parsePanelCommand( R"({"cmd":"cornerBell","on":false})", c ) && c.type == PanelCommand::CornerBell && !c.on );
+    CHECK( !parsePanelCommand( R"({"cmd":"cornerBell"})", c ) && !parsePanelCommand( R"({"cmd":"cornerBell","on":1})", c ) );
+    for( const int volume : { 5, 42, 100 } )
+        CHECK( parsePanelCommand( R"({"cmd":"bellVolume","value":)" + std::to_string( volume ) + "}", c ) && c.type == PanelCommand::BellVolume && c.bellVolume == volume );
+    for( const char* bad : { "4", "101", "50.5", "\"50\"", "null" } )
+        CHECK( !parsePanelCommand( std::string( R"({"cmd":"bellVolume","value":)" ) + bad + "}", c ) );
+    CHECK( !parsePanelCommand( R"({"cmd":"bellVolume"})", c ) );
     CHECK( parsePanelCommand( R"({"cmd":"toggle","overlay":"CornerMarker","on":true})", c ) && c.type == PanelCommand::Toggle && c.overlay == "CornerMarker" && c.on );
     CHECK( parsePanelCommand( R"({"cmd":"cornerMarkerAt","at":"brake"})", c ) && c.type == PanelCommand::CornerMarkerAt && c.on );
     CHECK( parsePanelCommand( R"({"cmd":"cornerMarkerAt","at":"lift"})", c ) && c.type == PanelCommand::CornerMarkerAt && !c.on );
@@ -8003,6 +8065,7 @@ int wmain( int argc, wchar_t** argv )
     test_corner_list_room();
     test_corner_flashes();
     test_marker_timer();
+    test_bell();
     test_marker_commands();
     if( g_failures == beforeCornerDisplay )
         printf( "suite corner-display: ok\n" );  // and here

@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "Bell.h"
 #include "CornerDisplay.h"
 #include "Corners.h"
 #include "Layouts.h"
@@ -16,9 +17,9 @@
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, Opacity, ShowText, CornerRule, CornerMarkerAt, CornerFlash, TeamName, TeamKey, Reference, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, UndoLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, CheckUpdate, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, Opacity, ShowText, CornerRule, CornerMarkerAt, CornerFlash, CornerBell, BellVolume, TeamName, TeamKey, Reference, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, UndoLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, CheckUpdate, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
-    bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals, ShowText. VrLayer: install, else remove. MovePanel: up, else down. CornerMarkerAt: the brake point, else the lift
+    bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals, ShowText, CornerBell. VrLayer: install, else remove. MovePanel: up, else down. CornerMarkerAt: the brake point, else the lift
     float       seconds = 0;    // Duration: MIN_DURATION to MAX_DURATION
     bool        zoomVr = false; // Zoom: in VR, else on screen
     int         zoom = 0;   // Zoom: percent, within the limits in Zoom.h
@@ -28,6 +29,7 @@ struct PanelCommand
     int         opacity = 0;    // Opacity: percent, within the limits in Opacity.h
     int         rule = 0;       // CornerRule: position in CORNER_RULES
     int         ruleValue = 0;  // CornerRule: within its limits
+    int         bellVolume = 0; // BellVolume: percent, from MIN_BELL_VOLUME
     int         flashMs = 0;    // CornerFlash: from MIN_FLASH_MS to MAX_FLASH_MS
     std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. SetMate: the teammate, empty = nobody. RenameLayout: as layoutName() gives it. TeamKey: 64 hex characters, never print it
     std::string from;       // UseLap: "mine" or "teammate"
@@ -104,6 +106,8 @@ struct PanelState
     bool        markerNeedsRestart = false;     // the same for the corner marker
     bool        markerAtBrake = false;  // its third flash is at the brake point, not at the lift
     int         flashMs = DEFAULT_FLASH_MS;
+    bool        cornerBell = true;      // rings with each flash
+    int         bellVolume = DEFAULT_BELL_VOLUME;
     std::string teamName;           // as set by the user, UTF-8
     Layout      layout;
     Layouts     layouts;
@@ -134,6 +138,8 @@ struct PanelState
 //   {"cmd":"cornerRule","rule":"full","value":1000}     or "off" or "border"; whole numbers within the limits in Corners.h
 //   {"cmd":"cornerMarkerAt","at":"lift"}    or "brake"
 //   {"cmd":"cornerFlash","value":250}       milliseconds, whole numbers from 100 to 2000
+//   {"cmd":"cornerBell","on":true}
+//   {"cmd":"bellVolume","value":80}         percent, whole numbers from 5 to 100. The bell rings once with it
 //   {"cmd":"teamName","value":"Jane"}
 //   {"cmd":"teamKey","value":"<64 hex characters>"}      spaces and line breaks around it are ignored
 //   {"cmd":"addPanel","at":"new"}       a new stack

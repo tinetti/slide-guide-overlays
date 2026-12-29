@@ -581,6 +581,8 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.markerNeedsRestart = OverlayCornerMarker::isOn() && Overlay::isVrOn() && !VrPublisher::hasSlot( VR_SLOT_CORNER_MARKER_RIGHT );
     s.markerAtBrake = OverlayCornerMarker::readAtBrake();
     s.flashMs = OverlayCornerMarker::readFlashMs();
+    s.cornerBell = OverlayCornerMarker::readBell();
+    s.bellVolume = OverlayCornerMarker::readBellVolume();
     s.teamName = g_cfg.getString( "General", "team_name", "" );
     s.layout = OverlaySlipAngleFrontRear::readLayout();
     s.layouts = g_layouts;
@@ -1048,6 +1050,13 @@ int main()
                     break;
                 case PanelCommand::CornerFlash:
                     g_cfg.setValue( "General", "corner_flash_ms", picojson::value( (double)cmd.flashMs ) );
+                    break;
+                case PanelCommand::CornerBell:
+                    g_cfg.setValue( "General", "corner_bell", picojson::value( cmd.on ) );
+                    break;
+                case PanelCommand::BellVolume:
+                    g_cfg.setValue( "General", "corner_bell_volume", picojson::value( (double)cmd.bellVolume ) );
+                    bell_ring( true, cmd.bellVolume );  // to hear it without driving
                     break;
                 case PanelCommand::Reference:
                     g_cfg.setValue( "General", "reference", picojson::value( cmd.preset ) );
