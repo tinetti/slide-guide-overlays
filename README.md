@@ -47,7 +47,7 @@ Shows the front and rear axle slip angles separately, so you can see which end o
 
 #### Panels and stacks
 
-A panel shows one or more metrics. A metric is a graph for one driver: "Brake" is your own brake, "Brake (Austin)" is Austin's. Up to 5 metrics are in the foreground and up to 5 in the background, where they are fainter. An older version of the app shows only the first 3 and 2 of a layout that you share or export. Panels directly above each other form a stack, which moves and resizes as one. You can have up to 4 stacks of up to 5 panels each, anywhere on the screen.
+A panel shows one or more metrics. A metric is a graph for one driver: "Brake" is your own brake, "Brake (Austin)" is Austin's. Up to 5 metrics are in the foreground and up to 5 in the background, where they are fainter. An older version of the app shows only the first 3 and 2 of a layout that you export. Panels directly above each other form a stack, which moves and resizes as one. You can have up to 4 stacks of up to 5 panels each, anywhere on the screen.
 
 1. To begin with there is one panel: your own slip angle. Click "Move & resize" in the Slide Guide window, drag the panel to where you want it, drag its bottom-right corner to resize it, and click "Done moving".
 2. On the "Panels" tab the window draws your stacks as they look on the screen, with sample curves instead of live ones. Above them are the metrics. Choose whose they are ("Me", "Reference", "Teammate 1" or "Teammate 2"), and drag one onto a panel: onto its top half for the foreground, or its bottom half for the background.

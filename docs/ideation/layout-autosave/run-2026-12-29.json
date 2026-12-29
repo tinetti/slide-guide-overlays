@@ -1,0 +1,52 @@
+{
+  "projectName": "Layout auto-save",
+  "slug": "layout-autosave",
+  "date": "2026-12-29",
+  "branch": "feat/layout-autosave",
+  "baseBranch": "main",
+  "strict": true,
+  "summary": {
+    "completed": [
+      "Remove sharing over the relay",
+      "Auto-save, Undo and the bar"
+    ],
+    "noops": [],
+    "failed": [],
+    "skipped": [],
+    "results": [
+      {
+        "title": "Remove sharing over the relay",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "4c33fd86217aeccf7ff9624d838c4802f2b3a674",
+        "summary": "Removed layout sharing over the relay from the page, commands, state, main loop, TeamTelemetry, project files, smoke case and docs, and deleted LayoutShare.h/.cpp. decodeDatagram() is now the only decoder. New unit tests, which failed first where behaviour changes, show that old share/got packets are dropped without touching the peer, the shares flag is ignored, and the three commands are rejected. All validation commands pass (bun, check-test, Sim PC build and unit, smoke layouts/layoutfile/lineup/drivers/status, the contract's grep), and ui/panel.html was checked in headless Chrome: no errors, and the menu keys work. Only those five smoke cases were run, not the full smoke run. — The removal is complete and matches the spec: page, commands, state, main loop, telemetry, project files, tests and smoke case are gone, the contract's identifier grep finds nothing, and FakeRelay's own checks are untouched. The new tests cover old share and got packets (including the peer table), the ignored flag and the three rejected commands. Two small non-blocking leftovers remain. It is ready to commit from reading the diff alone; I ran no build, unit, smoke or browser check, so those results must come from the builder.",
+        "findings": [
+          "medium/spec-deviation README.md:50 — \"An older version of the app shows only the first 3 and 2 of a layout that you share or export\" still describes sharing over the relay, which the spec says to remove from README.md; the contract's grep doesn't match this wording → Change \"share or export\" to \"export\"",
+          "low/logic LayoutFile.h:26 — screenSide() was public only because LayoutShare.cpp used it too; now its only callers are in LayoutFile.cpp:80-81 → Remove the declaration from LayoutFile.h, move its comment to LayoutFile.cpp and make the function static there"
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Auto-save, Undo and the bar",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "4de1cf270fd055f10ee3d3edbc6fc19fc40f7f17",
+        "summary": "Every change to the open layout is now kept in it at once, and an Undo button takes changes back one step at a time (up to 50, in memory only). Save, Reset, the dot and the save/discard question are gone, and Export and Import are on the bar; unit tests, smoke tests and docs are updated. All validation commands pass, including the full smoke run (259 s, limit 300 s), saved as x64/smoke-full-a873aa832a9a0428.txt; any later source change needs a new full run. One choice beyond the spec: Undo, Export and Import hide while a layout is being renamed, because at the smallest window the name field was only 66 px wide. — The diff matches the spec. keepChange(), undoChange() and settleLayouts() follow the described rules, keepLayout() is called at every required place (with a sensible extra call that keeps a drag separate from a key press right after it), Undo goes through handleConfigChange(), and the old Save/Reset/unsaved code is gone from the commands, the state and the page. The unit tests cover each row of the loading table and the key-press timing. The saved full smoke log shows all 23 cases passing in 259 s and is newer than the source files, but I ran no tests myself and did not check that the hash in its name matches the current sources. Ready to commit with two low, non-blocking findings; fixing either one changes a source file and so needs a new full smoke run.",
+        "findings": [
+          "low/testing tests/smoke.ps1:Test-Layouts — The spec says Rename, deleting another layout, and openLayout with the open id must not empty the undo steps. The code does this (main.cpp:changeLayouts sets `opened = l.open != g_layouts.open`), but no test covers it: every rename in the case happens while there is nothing to undo, so clearing g_undo for these commands would go unnoticed → While a step exists, rename the open layout and send openLayout with its own id, then assert that Undo is still enabled and works",
+          "low/pattern-mismatch Layouts.h:hasUnsaved — The changed comment above hasUnsaved() is one line of about 150 characters, while the other comments in this header wrap at about 120 → Wrap it onto two lines"
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      }
+    ]
+  },
+  "verify": {
+    "line": "VERIFY layout-autosave: commits=2/2 pass=8 fail=0 judgment=1",
+    "exitCode": 0
+  },
+  "notesFiles": [
+    "implementation-notes-phase-2.html"
+  ]
+}

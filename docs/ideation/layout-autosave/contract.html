@@ -2566,7 +2566,7 @@ body {
           </li>
           <li class="crit">
             <span class="crit-n">08</span>
-            <span class="crit-text">Every smoke case passed in one full run of exactly these files, within the limit of 300 s. Phase 2 runs it and saves its output in x64/ (ignored by git) under a hash of the tested files<code class="crit-check">bash -c 'f=&quot;x64/smoke-full-$(git ls-files -coz --exclude-standard -- . &quot;:!docs&quot; &quot;:!*.md&quot; | LC_ALL=C sort -z | xargs -0 shasum 2&gt;/dev/null | shasum | cut -c1-16).txt&quot;; tr -d &quot;\r&quot; &lt; &quot;$f&quot; | awk &quot;/^== TOTAL [0-9]+ s, limit 300 s\$/{n++} /^PASS: smoke /{p++} /^(== )?FAIL/{bad=1} END{exit !(n==1 &amp;&amp; p==1 &amp;&amp; !bad)}&quot;'</code></span>
+            <span class="crit-text">Every smoke case passed in one full run of exactly these files, within the limit of 300 s. Phase 2 runs it and saves its output in x64/ (ignored by git) under a hash of the tested files<code class="crit-check">bash -c 'f=&quot;x64/smoke-full-$(git ls-files -coz --exclude-standard -- . &quot;:!docs&quot; &quot;:!*.md&quot; | LC_ALL=C sort -z | xargs -0 shasum 2&gt;/dev/null | shasum | cut -c1-16).txt&quot;; LC_ALL=C tr -d &quot;\r&quot; &lt; &quot;$f&quot; | LC_ALL=C awk &quot;/^== TOTAL [0-9]+ s, limit 300 s\$/{n++} /^PASS: smoke /{p++} /^(== )?FAIL/{bad=1} END{exit !(n==1 &amp;&amp; p==1 &amp;&amp; !bad)}&quot;'</code></span>
           </li>
         </ul>
       </div>
