@@ -1,0 +1,180 @@
+{
+  "projectName": "Corner Marker Gear",
+  "slug": "corner-marker-gear",
+  "date": "2026-12-29",
+  "status": "Approved",
+  "gates": {
+    "dimensions": [
+      {
+        "key": "problem",
+        "label": "Problem Clarity",
+        "status": "ready",
+        "evidence": "John's request: today the marker flashes the number of the corner, on both sides, so it says which corner comes but not which gear to take, and between flashes it says nothing."
+      },
+      {
+        "key": "goals",
+        "label": "Goal Definition",
+        "status": "ready",
+        "evidence": "John chose what each part shows, on which side, in which color, and that the number changes at 2x the corner's start distance before the lift."
+      },
+      {
+        "key": "criteria",
+        "label": "Success Criteria",
+        "status": "ready",
+        "evidence": "Every goal has a unit or smoke check with a command; only readability on track and in the headset is left to John."
+      },
+      {
+        "key": "scope",
+        "label": "Scope Boundaries",
+        "status": "ready",
+        "evidence": "Only what the existing marker shows changes; flash times, bell, switches, places and VR slots were stated as unchanged and John didn't object."
+      },
+      {
+        "key": "consistency",
+        "label": "Consistency",
+        "status": "ready",
+        "evidence": "A first flash earlier than the change of the number would show a gear under the wrong corner; the earlier of the two places wins."
+      }
+    ]
+  },
+  "problem": [
+    "In iRacing, John's corner marker flashes the number of the upcoming corner three times before the reference lap lifts, large on the side the corner turns to and smaller on the other. At that moment he needs to know which gear to take, and the marker doesn't say. Between flashes it is empty, so for most of the lap he can't see which corner he is at."
+  ],
+  "goals": [
+    "While the user drives on track with a reference lap that has corners, a small corner number always shows at the top of both sides of the marker: green on the side the corner turns to, gray on the other.",
+    "The number changes to the next corner at twice the distance 'Corner starts before the lift' before that corner's lift (60 m by default), but not before the full-throttle straight that leads to it begins, or at the corner's first flash if that comes earlier.",
+    "The three flashes show the lowest forward gear that the reference uses in the corner, large and white below the number, only on the side the corner turns to. When an optimum that is the reference improves, its gears are used at once."
+  ],
+  "successCriteria": [
+    {
+      "criterion": "The app and the VR layer build in Release x64 on the Sim PC",
+      "check": {
+        "cmd": "tests/sim-pc.sh build",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests in a new suite pass: the lowest gear of a corner, also across the line, with neutral, reverse and unknown gears left out, and '-' as the text if the reference has none; an optimum that improves while it is the reference updates the gears and places; the corner whose number shows, at the 2x distance, with a distance of 0, across the line, not before the corner's own straight, and with a first flash that comes earlier; the colors and the flashing side for left, right and no direction; and the room for the number and the gear in square, flat and tiny windows",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite marker-gear: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "In the real app with a simulated session whose reference has other gears at the lift than its lowest in each corner: the small number shows on both sides between flashes, green on the turn's side and gray on the other; it changes at 2x the distance, also after that setting changed; the reference's lowest gear flashes only on the turn's side, for a left and a right corner; nothing shows without a reference or on pit road; Move & resize without driving shows a made-up number and gear; and flash places, bell, switches, moving and VR slots work as before",
+      "check": {
+        "cmd": "for t in 'marker colors:' 'marker change:' 'marker gear:' 'marker side:' 'marker hidden:' 'marker sample:'; do grep -q \"$t\" tests/smoke.ps1 || exit 1; done; tests/sim-pc.sh smoke corners",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Everything else still works, and the whole smoke run stays within its limit of 300 s. The run on the final code is saved in x64/ (ignored by git) under a hash of the tested files",
+      "check": {
+        "cmd": "bash -c 'f=\"x64/smoke-full-$(git ls-files -coz --exclude-standard -- . \":!docs\" \":!*.md\" | LC_ALL=C sort -z | xargs -0 shasum 2>/dev/null | shasum | cut -c1-16).txt\"; LC_ALL=C tr -d \"\\r\" < \"$f\" | LC_ALL=C awk \"/^== TOTAL [0-9]+ s, limit 300 s\\$/{n++} /^PASS: smoke /{p++} /^== PASS corners \\(/{c++} /^(== )?FAIL/{bad=1} END{exit !(n==1 && p==1 && c==1 && !bad)}\"'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "On track, John reads the gear without looking away from the road, and the small number doesn't distract, on the monitor and in the VR headset",
+      "check": {
+        "judgment": "John drives a few laps with a reference lap, on the monitor and in VR"
+      }
+    }
+  ],
+  "scope": {
+    "mvp": [
+      {
+        "item": "Corner number that always shows, small, on both sides, green or gray",
+        "reason": "John's request, and his choice of colors"
+      },
+      {
+        "item": "The number changes at 2x the corner's start distance, not before its straight, or at an earlier first flash",
+        "reason": "John's choice; the straight limits today's corner start the same way, and the flash rule keeps a gear from flashing under the wrong number"
+      },
+      {
+        "item": "The reference's lowest gear flashes on the turn's side only",
+        "reason": "John's request"
+      },
+      {
+        "item": "'-' flashes if the reference has no gear; without a direction both sides flash and both numbers are gray",
+        "reason": "Laps saved by old versions and some imports have no gear, and a corner number there could be taken for a gear"
+      },
+      {
+        "item": "Made-up number and gear in Move & resize, unit tests, the corners smoke case, CLAUDE.md and README.md",
+        "reason": "The marker must be visible to be placed, and the docs describe today's look"
+      }
+    ],
+    "outOfScope": [
+      {
+        "item": "A switch back to the flashing corner number",
+        "reason": "John said 'instead of'; one look is less to maintain"
+      },
+      {
+        "item": "New settings for size, colors or the distance",
+        "reason": "The distance follows the existing corner setting, and the windows can be resized"
+      },
+      {
+        "item": "When and how often it flashes, the bell, and the VR layer",
+        "reason": "Not part of the request"
+      },
+      {
+        "item": "Warning if the user is in another gear than the reference",
+        "reason": "Not asked for"
+      }
+    ],
+    "full": [],
+    "stretch": [],
+    "future": []
+  },
+  "decisions": [
+    {
+      "decision": "The gear is the lowest one the reference uses in the corner",
+      "rejected": "The gear at its slowest point, or after the first downshifts",
+      "reason": "John's choice. A short or mistaken downshift in the reference counts too"
+    },
+    {
+      "decision": "The small number shows on both sides, green where the corner turns to and gray on the other",
+      "rejected": "Only on the turn's side",
+      "reason": "John's choice; nothing jumps, and the color gives the direction before the flashes"
+    },
+    {
+      "decision": "The number changes at 2x the corner's start distance before the lift",
+      "rejected": "At the exit of the corner before, at the corner list's own border, or right after the last flash",
+      "reason": "John's choice"
+    },
+    {
+      "decision": "If the first flash comes before that place, the number changes with it",
+      "rejected": "Always at 2x the distance",
+      "reason": "At very high speed or with long times between flashes, a gear would flash under the number of the corner before"
+    },
+    {
+      "decision": "An unknown gear flashes as '-'",
+      "rejected": "Flashing the corner number, or nothing",
+      "reason": "A corner number could be taken for a gear, and the moment to lift is still useful"
+    },
+    {
+      "decision": "Gears and places are calculated again whenever the reference's time changes",
+      "rejected": "Only when another lap is the reference, like the corners",
+      "reason": "Critic: an optimum improves in place, so the marker would keep flashing an old gear"
+    },
+    {
+      "decision": "The simulated laps get gears that change within each corner",
+      "rejected": "Keeping the simulator's constant gear 3",
+      "reason": "Critic: any gear in the corner would pass as the lowest"
+    }
+  ],
+  "execution": {
+    "strategy": "Sequential",
+    "phases": [
+      {
+        "title": "Corner number and gear in the marker",
+        "risk": "low",
+        "blocking": false,
+        "specPath": "docs/ideation/corner-marker-gear/spec.md",
+        "notes": "Gear and place of the number per corner, the marker's drawing, unit tests, gears in the simulated laps, new helpers that measure number and gear by area and color, and the docs. The smoke case reuses its laps, because a full run already takes about 267 of 300 s. Last step: a full smoke run on the final code, saved under its hash"
+      }
+    ]
+  },
+  "approvalMode": "express",
+  "branch": "ideation/corner-marker-gear"
+}
