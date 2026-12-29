@@ -24,6 +24,13 @@ bool lapComplete( const LapTrace& trace )
 
 bool LapRecorder::add( const LapPos& pos, const RowData& d, const SlipGeom& geom, double t )
 {
+    m_dropped.clear();
+    const auto drop = [this]( const char* format, auto... values )
+    {
+        char text[128];
+        snprintf( text, sizeof(text), format, values... );
+        m_dropped = text;
+    };
     if( !pos.valid )
         return interrupt();
     if( pos.track != m_track )
@@ -50,6 +57,8 @@ bool LapRecorder::add( const LapPos& pos, const RowData& d, const SlipGeom& geom
         for( int i = (int)( (double)m_prevPct * LAP_BINS ) + 1; i < LAP_BINS && ( line || i <= (double)pos.pct * LAP_BINS ); ++i )
             m_at[i] = (float)( passedAt( (double)i / LAP_BINS ) - m_startedAt );
 
+    if( m_started && !continues && !pos.onPit )
+        drop( "the car went from %.2f%% to %.2f%% in %.3f s", m_prevPct * 100.0, pos.pct * 100.0, t - m_prevTime );
     if( !continues || pos.onPit )
         m_started = false;
     else if( line )
@@ -62,7 +71,9 @@ bool LapRecorder::add( const LapPos& pos, const RowData& d, const SlipGeom& geom
             if( m_trace.getBin( i, start ) )
                 next.setBin( i, start );
         next.add( pos.pct, d, t );
-        if( m_started && lapComplete( m_trace ) )
+        if( m_started && !lapComplete( m_trace ) )
+            drop( "only %.1f%% of it is known", m_trace.filled() * 100.0 / LAP_BINS );
+        else if( m_started )
         {
             m_finished = Lap();
             m_finished.track = m_track;
@@ -109,6 +120,7 @@ bool LapRecorder::add( const LapPos& pos, const RowData& d, const SlipGeom& geom
     {
         if( waited < 0 || waited > 3 )
         {
+            drop( "it took %.3f s, but iRacing's last lap time is %.3f", (double)m_measured, (double)pos.lastLap );
             m_waiting = false;
             return false;
         }
@@ -793,6 +805,8 @@ void laps_tick( ConnectionStatus status )
     }
     if( g_recorder.add( pos, d, readSlipGeom( "OverlaySlipAngleFrontRear" ), ir_SessionTime.getDouble() ) )
         g_store.offer( *g_recorder.last() );
+    if( !g_recorder.dropped().empty() )
+        printf( "laps: a lap doesn't count: %s\n", g_recorder.dropped().c_str() );
 }
 
 const Lap* laps_reference()
