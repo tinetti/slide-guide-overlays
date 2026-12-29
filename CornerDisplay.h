@@ -159,7 +159,7 @@ static const int MIN_FLASH_MS = 100, MAX_FLASH_MS = 2000, DEFAULT_FLASH_MS = 333
 
 struct Flash { int bin; int corner; int count; };       // count: 1 to 3
 
-// Where the number of each corner flashes: two intervals and one before the reference's lift, and at it. The intervals are
+// Where the gear of each corner flashes: two intervals and one before the reference's lift, and at it. The intervals are
 // times of the reference, so the third flash is at the right spot at any speed. refTimes: CornerBoard::refTimes(),
 // interval: seconds, atBrake: the brake point instead of the lift, if the corner has one.
 inline std::vector<Flash> cornerFlashes( const std::vector<Corner>& corners, const std::vector<double>& refTimes, double interval, bool atBrake )
@@ -188,12 +188,12 @@ inline std::vector<Flash> cornerFlashes( const std::vector<Corner>& corners, con
     return flashes;
 }
 
-// Which number shows now
+// Which corner's gear shows now
 class MarkerTimer
 {
 public:
 
-    // Each frame. Returns the corner whose number shows, or -1. pct: where the car is, -1 = on pit road or not driving.
+    // Each frame. Returns the corner whose gear shows, or -1. pct: where the car is, -1 = on pit road or not driving.
     // driven: the time of that position, by which driving on is judged. t: clock_sec(), by which a flash ends.
     int update( const std::vector<Flash>& flashes, double interval, float pct, double driven, double t )
     {
@@ -259,21 +259,58 @@ private:
     int    m_updates = 0;               // that it has shown in
 };
 
-// How large the number is on one side, of what fits: largest where the corner goes. turn: as in Corner
-inline float markerShare( int turn, bool left )
+// The bin where each corner's number appears: the place of its mark, or its first flash if that comes earlier, so that no gear
+// flashes under the number of the corner before
+inline std::vector<int> numberPlaces( const std::vector<CornerMark>& marks, const std::vector<Flash>& flashes )
 {
-    return turn == 0 ? 0.75f : ( turn > 0 ) == left ? 1.0f : 0.5f;
+    std::vector<int> places;
+    for( const CornerMark& m : marks )
+        places.push_back( m.place );
+    for( const Flash& f : flashes )
+    {
+        int& place = places[f.corner];
+        const int ahead = ( place - f.bin + LAP_BINS ) % LAP_BINS;  // more than half a lap: it comes after it
+        if( ahead < LAP_BINS / 2 )
+            place = f.bin;
+    }
+    return places;
 }
 
-// White, or light gray for the smaller number
-inline float markerBrightness( float share )
+// The corner whose number shows here: the one whose place the car passed last. -1 without corners.
+inline int numberAt( const std::vector<int>& places, float pct )
 {
-    return share < 0.75f ? 0.83f : 1.0f;
+    int best = -1, distance = LAP_BINS;
+    for( int i = 0; i < (int)places.size(); ++i )
+    {
+        const int d = ( LapTrace::bin( pct ) - places[i] + LAP_BINS ) % LAP_BINS;
+        if( d < distance )
+        {
+            distance = d;
+            best = i;
+        }
+    }
+    return best;
 }
 
-// The font size for a number of inkW x inkH at 100, to take `share` of what fits in w x h with an outline around it.
-// At least 1, because DirectWrite refuses less, which would close the app: the image in VR can be flatter than the outline.
-inline float markerTextPx( float w, float h, float inkW, float inkH, float outline, float share )
+// Only where the corner goes. turn: as in Corner; without a direction on both sides
+inline bool gearFlashesOn( int turn, bool left )
 {
-    return std::max( 1.0f, share * 100 * std::min( ( w - 2 * outline ) / inkW, ( h - 2 * outline ) / inkH ) );
+    return turn == 0 || ( turn > 0 ) == left;
+}
+
+// 0xRRGGBB: green where the corner goes, gray on the other side, and on both without a direction
+inline unsigned numberColor( int turn, bool left )
+{
+    return turn != 0 && gearFlashesOn( turn, left ) ? 0x22e04a : 0xaab2bd;
+}
+
+static const float NUMBER_SHARE = 0.25f;    // of the height, at the top. The gear has the rest.
+
+// The font size for a text of inkW x inkH at 100, to fill w x h with an outline around it. outline: the widest there is; in a
+// low area it is less, as in Overlay::drawOutline(). At least 1, because DirectWrite refuses less, which would close the app:
+// the image in VR can be flatter than the outline.
+inline float markerTextPx( float w, float h, float inkW, float inkH, float outline )
+{
+    outline = std::min( outline, h / 8 );
+    return std::max( 1.0f, 100 * std::min( ( w - 2 * outline ) / inkW, ( h - 2 * outline ) / inkH ) );
 }

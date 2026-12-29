@@ -8498,15 +8498,132 @@ static void test_marker_timer()
         CHECK( m.text == "" && m.now == -1 );
     }
 
-    CHECK( markerShare( 1, true ) == 1 && markerShare( 1, false ) == 0.5f && markerShare( -1, true ) == 0.5f && markerShare( -1, false ) == 1 );
-    CHECK( markerShare( 0, true ) == 0.75f && markerShare( 0, false ) == 0.75f );
-    CHECK( markerBrightness( 1 ) == 1 && markerBrightness( 0.75f ) == 1 && markerBrightness( 0.5f ) > 0.75f && markerBrightness( 0.5f ) < 0.9f );
     CHECK( DEFAULT_FLASH_MS == 333 );
+}
 
-    // Digits of 40 x 60 at 100 px, with 6 px around them. DirectWrite refuses a size of 0 or less, which would close the app.
-    CHECK( near2( markerTextPx( 212, 132, 40, 60, 6, 1 ), 200 ) && near2( markerTextPx( 52, 500, 40, 60, 6, 1 ), 100 ) && near2( markerTextPx( 212, 132, 40, 60, 6, 0.55f ), 110 ) );
-    for( const float flat : { 1.0f, 8.0f, 12.0f, 12.1f } )
-        CHECK( markerTextPx( 375, flat, 40, 60, 6, 0.55f ) == 1 && markerTextPx( flat, 375, 40, 60, 6, 0.55f ) == 1 );
+// A lap with these gears, in parts of the same length
+static Lap withGears( Lap lap, const std::vector<int>& gears )
+{
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        RowData d;
+        lap.trace.getBin( i, d );
+        d.gear = gears[i * gears.size() / LAP_BINS];
+        lap.trace.setBin( i, d );
+    }
+    return lap;
+}
+
+static void test_marker_marks()
+{
+    // 500 bins and 40 m a second, lifts at bins 500, 3000 and 5500. Their straights are 3, 2 and 2 s.
+    const Lap lap = sectionLap( threeSections() );
+    const auto marks = []( const Lap& l, int border )
+    {
+        const CornerRules rules = cornerRules( 1000, 300, border );
+        return cornerMarks( l, findCorners( l, rules ), rules );
+    };
+    const auto places = [&]( const Lap& l, int border, int a, int b, int c )
+    {
+        const std::vector<CornerMark> m = marks( l, border );
+        const bool same = m.size() == 3 && near2( m[0].place, a ) && near2( m[1].place, b ) && near2( m[2].place, c );
+        if( !same )
+            for( const CornerMark& k : m )
+                printf( "place %d, gear %d\n", k.place, k.gear );
+        return same;
+    };
+    CHECK( places( lap, 10, 250, 2750, 5250 ) );        // 20 m are 0.5 s
+    CHECK( places( lap, 30, 7750, 2250, 4750 ) );       // over the line
+    CHECK( places( withoutTimes( lap ), 30, 7750, 2250, 4750 ) );
+    CHECK( places( lap, 0, 500, 3000, 5500 ) );
+    CHECK( places( lap, 200, 7000, 2000, 4500 ) );      // where the straights begin
+    CHECK( marks( lap, 30 )[0].gear == GEAR_UNKNOWN && marks( lap, 30 )[2].gear == GEAR_UNKNOWN );
+
+    // 16 parts of 1 s. The corners start 0.75 s before the lifts, so they have the parts 1 to 5, 6 to 10 and 11 to 0 for their gears.
+    const std::vector<int> gears = { 5, 6, 0, 3, 4, 6, 5, -1, 4, 5, 6, GEAR_UNKNOWN, 7, 7, 6, 6 };
+    std::vector<CornerMark> m = marks( withGears( lap, gears ), 30 );
+    CHECK( m.size() == 3 && m[0].gear == 3 && m[1].gear == 4 && m[2].gear == 5 );
+    m = marks( withGears( lap, { 0 } ), 30 );
+    CHECK( m.size() == 3 && m[0].gear == GEAR_UNKNOWN );
+    m = marks( withGears( lap, { -1 } ), 30 );
+    CHECK( m.size() == 3 && m[1].gear == GEAR_UNKNOWN && gearText( m[1].gear ) == "-" );
+
+    // A single corner has the whole lap
+    const CornerRules one = cornerRules( 2500, 300, 0 );
+    const Lap geared = withGears( lap, gears );
+    m = cornerMarks( geared, findCorners( geared, one ), one );
+    CHECK( m.size() == 1 && m[0].gear == 3 && near2( m[0].place, 500 ) );
+    CHECK( cornerMarks( lap, {}, CornerRules() ).empty() );
+
+    // An optimum that gets better while it is the reference
+    CornerBoard board;
+    CHECK( board.marks().empty() );
+    board.setReference( &geared, 1, CornerRules() );
+    CHECK( board.marks().size() == 3 && board.marks()[0].gear == 3 && near2( board.marks()[1].place, 2250 ) );
+    Lap better = withGears( lap, { 2 } );
+    for( float& at : better.at )
+        at *= 0.8f;
+    better.time *= 0.8f;
+    board.setReference( &better, 1, CornerRules() );
+    CHECK( board.corners().size() == 3 && board.marks().size() == 3 && board.marks()[0].gear == 2 );
+    CHECK( near2( board.marks()[1].place, 3000 - 750 / 0.8 ) );     // as many meters take less time there
+    board.setReference( &better, 1, cornerRules( 1000, 300, 0 ) );
+    CHECK( near2( board.marks()[1].place, 3000 ) );
+    board.setReference( NULL, 2, CornerRules() );
+    CHECK( board.marks().empty() );
+}
+
+static void test_marker_number()
+{
+    const Lap lap = sectionLap( threeSections() );
+    const CornerRules rules;
+    const std::vector<Corner> corners = findCorners( lap, rules );
+    const std::vector<double> at = binTimes( lap );
+    const auto places = [&]( int border, double interval, bool atBrake, int a, int b, int c )
+    {
+        const std::vector<int> p = numberPlaces( cornerMarks( lap, corners, cornerRules( 1000, 300, border ) ), cornerFlashes( corners, at, interval, atBrake ) );
+        const bool same = p.size() == 3 && near2( p[0], a ) && near2( p[1], b ) && near2( p[2], c );
+        if( !same && p.size() == 3 )
+            printf( "places: %d %d %d\n", p[0], p[1], p[2] );
+        return same;
+    };
+    CHECK( places( 30, 0.333, false, 7750, 2250, 4750 ) && places( 30, 0.1, false, 7750, 2250, 4750 ) );
+    CHECK( places( 0, 0.25, false, 250, 2750, 5250 ) );     // the first flash is earlier
+    CHECK( places( 30, 2, false, 6500, 1000, 3500 ) );      // also over the line
+    CHECK( places( 0, 0.1, true, 500, 2900, 5400 ) );       // the first one brakes 0.4 s after the lift, so its flashes come after the place
+    CHECK( numberPlaces( {}, {} ).empty() );
+
+    const std::vector<int> p = { 7750, 2250, 4750 };
+    const auto shows = [&]( int bin ) { return numberAt( p, ( bin + 0.5f ) / LAP_BINS ); };
+    CHECK( shows( 7749 ) == 2 && shows( 7750 ) == 0 && shows( 7751 ) == 0 && shows( 7999 ) == 0 && shows( 0 ) == 0 );
+    CHECK( shows( 2249 ) == 0 && shows( 2250 ) == 1 && shows( 4749 ) == 1 && shows( 4750 ) == 2 );
+    CHECK( numberAt( {}, 0.5f ) == -1 && numberAt( { 100 }, 0 ) == 0 && numberAt( { 100 }, 0.9f ) == 0 );
+
+    CHECK( gearFlashesOn( 1, true ) && !gearFlashesOn( 1, false ) && !gearFlashesOn( -1, true ) && gearFlashesOn( -1, false ) );
+    CHECK( gearFlashesOn( 0, true ) && gearFlashesOn( 0, false ) );
+    const unsigned green = 0x22e04a, gray = 0xaab2bd;
+    CHECK( numberColor( 1, true ) == green && numberColor( 1, false ) == gray && numberColor( -1, true ) == gray && numberColor( -1, false ) == green );
+    CHECK( numberColor( 0, true ) == gray && numberColor( 0, false ) == gray );
+}
+
+static void test_marker_room()
+{
+    // Digits of 40 x 60 at 100 px, with up to 6 px around them. DirectWrite refuses a size of 0 or less, which would close the app.
+    CHECK( near2( markerTextPx( 212, 132, 40, 60, 6 ), 200 ) && near2( markerTextPx( 52, 500, 40, 60, 6 ), 100 ) );
+    for( const float size : { 0.0f, 1.0f, 5.0f, 8.0f, 12.0f, 12.1f } )
+        CHECK( markerTextPx( 375, size, 40, 60, 6 ) >= 1 && markerTextPx( size, 375, 40, 60, 6 ) == 1 && markerTextPx( size, size, 40, 60, 6 ) >= 1 );
+    // Number and gear in windows of several shapes: both can be read, fit with their outlines, and the number is the small one
+    const float shapes[][2] = { { 220, 220 }, { 400, 40 }, { 40, 400 } };
+    for( const auto& s : shapes )
+    {
+        const float top = s[1] * NUMBER_SHARE, number = markerTextPx( s[0], top, 40, 60, 6 ), gear = markerTextPx( s[0], s[1] - top, 40, 60, 6 );
+        CHECK( number > 10 && gear >= number );
+        for( const auto& is : { std::make_pair( number, top ), std::make_pair( gear, s[1] - top ) } )
+        {
+            const float outline = std::min( 6.0f, std::max( 1.0f, is.first / 16 ) );
+            CHECK( is.first * 0.6f + 2 * outline <= is.second + 0.1f && is.first * 0.4f + 2 * outline <= s[0] + 0.1f );
+        }
+    }
 }
 
 static void test_bell()
@@ -8703,6 +8820,13 @@ int wmain( int argc, wchar_t** argv )
     test_marker_commands();
     if( g_failures == beforeCornerDisplay )
         printf( "suite corner-display: ok\n" );  // and here
+
+    const int beforeMarkerGear = g_failures;
+    test_marker_marks();
+    test_marker_number();
+    test_marker_room();
+    if( g_failures == beforeMarkerGear )
+        printf( "suite marker-gear: ok\n" );  // and here
 
     const int beforeCleanLaps = g_failures;
     test_lap_times();

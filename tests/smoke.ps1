@@ -131,23 +131,41 @@ public static class Win
         finally { b.UnlockBits(data); }
         return px;
     }
-    // The heights of what two windows show in the middle, inside the frame of Move & resize. "0 0" if nothing
-    public static string Heights(IntPtr a, IntPtr b)
+    // What both sides of the corner marker show in the middle, inside the frame of Move & resize: the color of the number in
+    // the upper quarter and the height of the white gear below it, like "green 140 gray 0". "none" and 0 if nothing
+    public static string Marker(IntPtr a, IntPtr b)
     {
         int width = Rect(a)[2];
         return String.Join(" ", CaptureBoth(a, b).Select(px =>
         {
-            var rows = Enumerable.Range(5, px.Length / width - 10).Where(y => Enumerable.Range(width / 4, width / 2).Any(x => (px[y * width + x] & 255) > 128)).ToArray();
-            return rows.Length == 0 ? 0 : rows[rows.Length - 1] - rows[0] + 1;
+            int height = px.Length / width, green = 0, gray = 0;
+            var rows = new List<int>();
+            for (int y = 5; y < height - 5; y++)
+            {
+                bool white = false;
+                for (int x = width / 4; x < width * 3 / 4; x++)
+                {
+                    int p = px[y * width + x], r = p >> 16 & 255, g = p >> 8 & 255, b_ = p & 255;
+                    if (y >= height / 4) white |= Math.Min(r, Math.Min(g, b_)) > 200;
+                    else if (g > 200 && r < 60 && b_ < 100) green++;
+                    else if (Math.Abs(r - 0xaa) < 8 && Math.Abs(g - 0xb2) < 8 && Math.Abs(b_ - 0xbd) < 8) gray++;
+                }
+                if (white) rows.Add(y);
+            }
+            return (green > 20 && gray > 20 ? "both" : green > 20 ? "green" : gray > 20 ? "gray" : "none") + " " + (rows.Count == 0 ? 0 : rows[rows.Count - 1] - rows[0] + 1);
         }));
     }
-    // The same as soon as both show something. Too short for Wait-Until.
-    public static string WaitHeights(IntPtr a, IntPtr b, int ms)
+    // The same as soon as a gear shows on one side. Too short for Wait-Until. Captured again, because it can have begun between
+    // the two sides.
+    public static string WaitGear(IntPtr a, IntPtr b, int ms)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        string is_;
-        do is_ = Heights(a, b); while (is_.Split(' ').Contains("0") && watch.ElapsedMilliseconds < ms);
-        return is_;
+        while (watch.ElapsedMilliseconds < ms)
+        {
+            var is_ = Marker(a, b).Split(' ');
+            if (is_[1] != "0" || is_[3] != "0") break;
+        }
+        return Marker(a, b);
     }
     public static void PutBelow(IntPtr h, IntPtr above) { SetWindowPos(h, above, 0, 0, 0, 0, 0x0013); }  // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
     public static int[] Capture(IntPtr h) { return CaptureBoth(h, h, false)[0]; }
@@ -759,6 +777,7 @@ public sealed class CornerPlan
     public double Pct;
     public int Finished;            // whole laps so far
     public float Throttle, Brake, YawRate, Last;
+    public int Gear;
     string laps;
     double lapStart;                // when the lap `lap` began, or would have after a reset
     int lap = 0;
@@ -801,6 +820,9 @@ public sealed class CornerPlan
         Throttle = corner ? 0 : 1;
         Brake = corner && part != 5 && inPart >= 0.2 && inPart < 0.5 ? 1 : 0;
         YawRate = !corner ? 0 : part == 3 ? -0.3f : 0.3f;
+        // Down to 4, 3 and 2 after the lift, through neutral, and up again before the exit. None is the number of its corner.
+        int lowest = 4 - part / 2;
+        Gear = !corner || inPart < 0.2 ? 5 : inPart < 0.25 ? 0 : inPart < 0.7 ? lowest : lowest + 1;
         Last = last;
         return this;
     }
@@ -1092,6 +1114,7 @@ public sealed class FakeSim : IDisposable
                 Set("Throttle", cornerPlan.Throttle);
                 Set("Brake", cornerPlan.Brake);
                 Set("YawRate", cornerPlan.YawRate);
+                SetGear(cornerPlan.Gear);
             }
             Publish();
             ready.Set();
@@ -3944,18 +3967,21 @@ function Test-Corners {
     }
     function Get-Slots { return "$([VrSlot]::Showing() | ForEach-Object { $_.Index })" }
     function Wait-Slots([string]$want, [string]$text) { Wait-Until { (Get-Slots) -ceq $want } 3 "$text ($want)" }
-    # The last nine flashes, a lap's worth, by position
+    # The last nine flashes, a lap's worth, by position. Each has the lowest gear of the reference in its corner.
     function Assert-Flashes([double[]]$want, [string]$text) {
-        $got = @(Select-String -Path $AppLog -Pattern '^marker: corner (\d+), flash (\d) at ([\d.]+)%$' | Select-Object -Last 9 |
-            ForEach-Object { $g = $_.Matches[0].Groups; [pscustomobject]@{ Is = "$($g[1].Value):$($g[2].Value)"; At = [double]$g[3].Value } } | Sort-Object At)
+        $got = @(Select-String -Path $AppLog -Pattern '^marker: corner (\d+), flash (\d) at ([\d.]+)%, gear (\S+)$' | Select-Object -Last 9 |
+            ForEach-Object { $g = $_.Matches[0].Groups; [pscustomobject]@{ Is = "$($g[1].Value):$($g[2].Value)"; At = [double]$g[3].Value; Gear = $g[4].Value } } | Sort-Object At)
         $far = @(0..8 | Where-Object { $got.Count -ne 9 -or [Math]::Abs($got[$_].At - $want[$_]) -gt 0.4 })
         Assert ("$($got.Is)" -ceq '1:1 1:2 1:3 2:1 2:2 2:3 3:1 3:2 3:3' -and -not $far) "$text ($(@($got | ForEach-Object { "$($_.Is) $($_.At)%" }) -join ', '))"
+        Assert ("$($got.Gear)" -ceq '4 4 4 3 3 3 2 2 2') "marker gear: it is the lowest of the reference in the corner ($($got.Gear))"
     }
-    # The third flash in a corner, in real time. How high the number is on the left and on the right
-    function Get-FlashHeights([double]$lift) {
-        Wait-Skipping { $at = $sim.Corners().Pct; $at -gt $lift - 0.05 -and $at -lt $lift - 0.01 } 14 'the car is before the corner' 0.2
-        Assert ([Win]::Heights($left, $right) -ceq '0 0') 'where the marker shows nothing'
-        return [Win]::WaitHeights($left, $right, 1000) -split ' ' | ForEach-Object { [int]$_ }
+    # Where the numbers 1 to 3 appeared last
+    function Assert-Numbers([double[]]$want, [string]$text) {
+        $got = @(Select-String -Path $AppLog -Pattern '^marker: number (\d) at ([\d.]+)%$' | Select-Object -Last 3 |
+            ForEach-Object { $g = $_.Matches[0].Groups; [pscustomobject]@{ Is = $g[1].Value; At = [double]$g[2].Value } } | Sort-Object Is)
+        # 99.9% is as near to 0 as 0.1%
+        $far = @(0..2 | Where-Object { $got.Count -ne 3 -or [Math]::Abs([Math]::IEEERemainder($got[$_].At - $want[$_], 100)) -gt 0.5 })
+        Assert ("$($got.Is)" -ceq '1 2 3' -and -not $far) "marker change: $text ($(@($got | ForEach-Object { "$($_.Is) $($_.At)%" }) -join ', '))"
     }
     $old = $null; $below = $null
     try {
@@ -3976,6 +4002,19 @@ function Test-Corners {
         Assert ((Get-Strip) -ceq '') 'and no strip'
         Assert ((Get-Text 'cornerCount') -ceq 'No reference lap') 'without a lap there are no corners'
         foreach ($rule in @('cornerFull', '1000'), @('cornerOff', '300'), @('cornerBorder', '30')) { Assert ((Get-Value $rule[0]) -eq $rule[1]) "$($rule[0]) is $($rule[1]) to begin with" }
+        # The marker has no corners yet
+        $middle = [Math]::Floor(([Win]::Screen()[1] - 220) / 2)
+        $markers = "0 $middle 220 220", "$([Win]::Screen()[0] - 220) $middle 220 220"
+        Click-Control 'cornerMarker'
+        Wait-Rects $p (@($wide, $low) + $markers) 'both sides of the marker show when it is switched on'
+        $left = Get-Overlay $p $markers[0]; $right = Get-Overlay $p $markers[1]
+        Start-Sleep -Milliseconds 200
+        $is = [Win]::Marker($left, $right)
+        Assert ($is -ceq 'none 0 none 0') "marker hidden: without a reference there is nothing to see ($is)"
+        Wait-Until { (Invoke-Page 'state.overlays.CornerMarker') -eq $true } 3 'the page knows that it is on'
+        Click-Control 'cornerMarker'
+        Wait-Rects $p $wide, $low 'and it goes when it is switched off'
+        Wait-Until { (Invoke-Page 'state.overlays.CornerMarker') -eq $false } 3 'the page knows that too'
         $sim.SetCornerPlan('12')
         $script:flip = [bool]$ForceFail
         Wait-Skipping { $sim.Corners().Finished -eq 1 } 14 'a lap was driven' 2
@@ -3994,8 +4033,8 @@ function Test-Corners {
         Wait-Until { (Get-Strip) -clike '*red gray gray' } 0.4 'a corner begins as fast as the reference'
         $px = [Win]::Capture($top)
         # The strip is 16 pixels high, inside a border of 2
-        $last = '{0:x6}' -f ($px[17 * 400 + 370] -band 0xFFFFFF); $below = $px[18 * 400 + 370]
-        Assert ($last -ceq '7d8591' -and ($below -shr 8 -band 255) -gt 180 -and ($below -band 255) -lt 110) "full throttle is right below the strip ($last, $('{0:x6}' -f ($below -band 0xFFFFFF)))"
+        $last = '{0:x6}' -f ($px[17 * 400 + 370] -band 0xFFFFFF); $under = $px[18 * 400 + 370]
+        Assert ($last -ceq '7d8591' -and ($under -shr 8 -band 255) -gt 180 -and ($under -band 255) -lt 110) "full throttle is right below the strip ($last, $('{0:x6}' -f ($under -band 0xFFFFFF)))"
         Wait-Skipping { $sim.Corners().Pct -gt 0.27 } 4 'the car is in the corner' 0.2
         Wait-Until { (Get-Strip) -clike '*gray green' } 0.4 'all of its section is green'
         Assert ($sim.Corners().Pct -lt 0.34) 'before it ends'
@@ -4004,7 +4043,7 @@ function Test-Corners {
         Wait-Until { (Get-Strip) -ceq 'green red gray' } 0.5 "each corner has its color ($(Get-Strip))"
         $px = [Win]::Capture($bottom)
         $is = "$([Win]::Corners($px, 248, 3)), $([Win]::Gears([Win]::Crop($px, 248, 0, 0, 200, 30), 200, 26))"
-        Assert ($is -ceq 'green red gray, 3') "a low row has it too, also behind a gear ($is)"
+        Assert ($is -clike 'green red gray, *4 5 3 4 5*') "a low row has it too, also behind a gear ($is)"
 
         # Their times, with the 0.75 s before the lift
         Wait-ListRow '1' '3.50 3.00 3.00 -0.50'
@@ -4055,14 +4094,14 @@ function Test-Corners {
 
         # The marker: in a lap of 11 s the lifts are at 1, 4.5 and 8 s, and the first two corners brake 0.4 s later
         Click-Control 'cornerMarker'
-        $middle = [Math]::Floor(([Win]::Screen()[1] - 220) / 2)
-        $markers = "0 $middle 220 220", "$([Win]::Screen()[0] - 220) $middle 220 220"
-        Wait-Rects $p (@($wide, $low, $list) + $markers) 'both sides of the marker show when it is switched on'
+        Wait-Rects $p (@($wide, $low, $list) + $markers) 'both sides of the marker show again'
         Assert ((Get-Setting 'CornerMarker' 'enabled') -eq $true) 'which is saved'
         Wait-Slots '0 1 4 5 6' 'each has a slot in VR'
         $left = Get-Overlay $p $markers[0]; $right = Get-Overlay $p $markers[1]
         Skip-Time 11.2
-        Assert-Flashes 3.0, 6.1, 9.1, 34.9, 37.9, 40.9, 66.7, 69.7, 72.7 'the number flashes three times, the last time at the lift'
+        Assert-Flashes 3.0, 6.1, 9.1, 34.9, 37.9, 40.9, 66.7, 69.7, 72.7 'the gear flashes three times, the last time at the lift'
+        # 60 m are 1.5 s
+        Assert-Numbers 95.5, 27.3, 59.1 'the number changes at twice the distance before the lift'
         function Get-Strikes { return @(Select-String -Path $AppLog -Pattern '^bell: (low|high), 50%$' | ForEach-Object { $_.Matches[0].Groups[1].Value }) }
         $strikes = Get-Strikes
         Assert ("$($strikes | Select-Object -Last 9 | Sort-Object)" -ceq 'high high high low low low low low low' -and "$($strikes -join ' ')" -clike '*low low high low low high*') "a bell rings with each, higher the last time ($strikes)"
@@ -4073,19 +4112,30 @@ function Test-Corners {
         function Get-Strikes { return @(Select-String -Path $AppLog -Pattern '^bell: ') }
         $strikes = @(Get-Strikes)
         Wait-Until { (Invoke-Page "document.getElementById('bellVolume').disabled") -eq $true } 3 'and then there is no volume to set'
+        Set-Control 'cornerBorder' '20'
         Set-Control 'cornerMarkerAt' 'brake'
         Wait-Until { (Get-Setting 'General' 'corner_marker_at') -ceq 'brake' } 3 'the brake point can be chosen'
         Skip-Time 11.2
         Assert-Flashes 6.7, 9.7, 12.7, 38.5, 41.5, 44.5, 66.7, 69.7, 72.7 'then the last one is there, or at the lift where the reference does not brake'
+        Assert-Numbers 0, 31.8, 63.6 'and follows the setting'
         Assert (@(Get-Strikes).Count -eq $strikes.Count) 'without a bell'
+        Set-Control 'cornerBorder' '30'
         Set-Control 'cornerMarkerAt' 'lift'
         Set-Control 'cornerFlash' '99999'
         Wait-Until { (Get-Setting 'General' 'corner_flash_ms') -eq 2000 -and (Get-Setting 'General' 'corner_marker_at') -ceq 'lift' } 3 'the longest time between flashes is 2 s'
         foreach ($turn in @('right', 0.409), @('left', 0.727)) {
-            $l, $r = Get-FlashHeights $turn[1]
-            $large, $small = $(if ($turn[0] -eq 'left') { $l, $r } else { $r, $l })
-            Assert ($large -gt 150 -and [Math]::Abs($small / [Math]::Max(1, $large) - 0.5) -lt 0.03) "in a corner to the $($turn[0]) that side is larger ($l and $r pixels)"
+            Wait-Skipping { $at = $sim.Corners().Pct; $at -gt $turn[1] - 0.05 -and $at -lt $turn[1] - 0.01 } 14 'the car is before the corner' 0.2
+            $want = $(if ($turn[0] -eq 'left') { 'green 0 gray 0' } else { 'gray 0 green 0' })
+            $is = [Win]::Marker($left, $right)
+            Assert ($is -ceq $want) "marker colors: the number is green on the $($turn[0]), where the corner goes, and gray on the other side ($is)"
+            $is = [Win]::WaitGear($left, $right, 1000)
+            $high = [int]($is -split ' ')[$(if ($turn[0] -eq 'left') { 1 } else { 3 })]
+            Assert ($high -gt 120 -and $is -ceq ($want -replace '(?<=green )0', $high)) "marker side: the gear flashes only on the side of the turn ($is)"
         }
+        $sim.Set('OnPitRoad', 1)
+        Wait-Until { [Win]::Marker($left, $right) -ceq 'none 0 none 0' } 2 'marker hidden: nothing shows on pit road'
+        $sim.Set('OnPitRoad', 0)
+        Wait-Until { [Win]::Marker($left, $right) -clike 'g* g*' } 2 'and the number is back after it'
 
         # The switches for the panels are for the list and the marker too
         Click-Control 'mine'
@@ -4150,8 +4200,8 @@ function Test-Corners {
         Wait-Rects $p @() 'without iRacing nothing shows'
         Switch-Move 'Done moving'
         Wait-Rects $p ($four + $moved + $markers) 'but in Move & resize it does'
-        $l, $r = [Win]::WaitHeights((Get-Overlay $p $markers[0]), (Get-Overlay $p $markers[1]), 1000) -split ' '
-        Assert ([int]$l -gt 150 -and [Math]::Abs($r / $l - 0.5) -lt 0.03) "with a number on both sides ($l and $r pixels)"
+        $is = [Win]::WaitGear((Get-Overlay $p $markers[0]), (Get-Overlay $p $markers[1]), 1000)
+        Assert ($is -cmatch '^green (\d+) gray 0$' -and [int]$Matches[1] -gt 120) "marker sample: with a number on both sides and a gear on the left ($is)"
         Click-Control 'cornerList'
         Wait-Rects $p ($four + $markers) 'the list is off'
         Wait-Text 'listNote' 'Restart iRacing to see the corner marker in VR' 3

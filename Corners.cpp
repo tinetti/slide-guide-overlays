@@ -18,44 +18,66 @@ static int binOf( float pct ) { return (int)( (double)pct * LAP_BINS ); }   // a
 // Corners
 // ---------------------------------------------------------------------------------------------
 
-std::vector<Corner> findCorners( const Lap& lap, const CornerRules& rules )
+// For each bin. Where nothing is known the last known values go on, or a gap in a straight would be a lift.
+static std::vector<RowData> filledRows( const Lap& lap )
 {
-    // Where nothing is known the last known values go on, or a gap in a straight would be a lift
     std::vector<RowData> rows( LAP_BINS );
     RowData d;
     for( int i = 0; i < LAP_BINS; ++i )
         lap.trace.getBin( i, d );       // the last known ones are before the line
-    std::vector<bool> full( LAP_BINS );
     for( int i = 0; i < LAP_BINS; ++i )
     {
         lap.trace.getBin( i, d );
         rows[i] = d;
-        full[i] = d.extra && d.throttle >= FULL_THROTTLE;
     }
+    return rows;
+}
+
+// Of a bin, also over the line. at: binTimes()
+static double secondsIn( const std::vector<double>& at, int bin )
+{
+    return at[bin % LAP_BINS + 1] - at[bin % LAP_BINS];
+}
+
+// The bin this far before `bin`, but not before `first`. Both can be over the line, so at least LAP_BINS.
+static int metersBefore( const std::vector<RowData>& rows, const std::vector<double>& at, int bin, int first, int distance )
+{
+    for( double meters = 0; bin > first && meters < distance; )
+    {
+        --bin;
+        const SlipInputs& slip = rows[bin % LAP_BINS].slip;
+        meters += hypotf( slip.vx, slip.vy ) * secondsIn( at, bin );
+    }
+    return bin;
+}
+
+// From the lift to where the next corner starts, for a single one the whole lap
+static int binsAfterLift( const std::vector<Corner>& corners, size_t c )
+{
+    const int length = ( corners[( c + 1 ) % corners.size()].start - corners[c].lift + LAP_BINS ) % LAP_BINS;
+    return length ? length : LAP_BINS;
+}
+
+std::vector<Corner> findCorners( const Lap& lap, const CornerRules& rules )
+{
+    const std::vector<RowData> rows = filledRows( lap );
+    std::vector<bool> full( LAP_BINS );
+    for( int i = 0; i < LAP_BINS; ++i )
+        full[i] = rows[i].extra && rows[i].throttle >= FULL_THROTTLE;
 
     const std::vector<double> at = binTimes( lap );
-    const auto seconds = [&]( int i ) { return at[i % LAP_BINS + 1] - at[i % LAP_BINS]; };    // of a bin, also over the line
+    const auto seconds = [&]( int i ) { return secondsIn( at, i ); };
     std::vector<Stretch> straights = fullThrottleStretches( full, at, rules.offMs / 1000.0, rules.fullMs / 1000.0, true );
     std::sort( straights.begin(), straights.end(), []( const Stretch& a, const Stretch& b ) { return a.end % LAP_BINS < b.end % LAP_BINS; } );
     std::vector<Corner> corners;
     for( const Stretch& s : straights )
-    {
-        int start = s.end;
-        for( double meters = 0; start > s.first && meters < rules.borderM; )
-        {
-            --start;
-            const SlipInputs& slip = rows[start % LAP_BINS].slip;
-            meters += hypotf( slip.vx, slip.vy ) * seconds( start );
-        }
-        corners.push_back( { start % LAP_BINS, s.end % LAP_BINS, -1, 0 } );
-    }
+        corners.push_back( { metersBefore( rows, at, s.end, s.first, rules.borderM ) % LAP_BINS, s.end % LAP_BINS, -1, 0, s.end - s.first } );
 
     const auto brakes = [&]( int i ) { return rows[i % LAP_BINS].extra && rows[i % LAP_BINS].brake >= BRAKING; };
     for( size_t c = 0; c < corners.size(); ++c )
     {
         Corner& corner = corners[c];
-        const int lift = straights[c].end, length = ( corners[( c + 1 ) % corners.size()].start - corner.lift + LAP_BINS ) % LAP_BINS;
-        const int end = lift + ( length ? length : LAP_BINS );
+        const int lift = straights[c].end, end = lift + binsAfterLift( corners, c );
 
         // Braking that has already begun at the lift counts from where it began
         int brake = lift;
@@ -84,6 +106,24 @@ std::vector<Corner> findCorners( const Lap& lap, const CornerRules& rules )
             corner.turn = turned > 0 ? 1 : -1;
     }
     return corners;
+}
+
+std::vector<CornerMark> cornerMarks( const Lap& lap, const std::vector<Corner>& corners, const CornerRules& rules )
+{
+    const std::vector<RowData> rows = filledRows( lap );
+    const std::vector<double> at = binTimes( lap );
+    std::vector<CornerMark> marks;
+    for( size_t c = 0; c < corners.size(); ++c )
+    {
+        const int lift = corners[c].lift + LAP_BINS;
+        CornerMark mark = { metersBefore( rows, at, lift, lift - corners[c].straight, 2 * rules.borderM ) % LAP_BINS, GEAR_UNKNOWN };
+        RowData d;
+        for( int i = lift; i < lift + binsAfterLift( corners, c ); ++i )
+            if( lap.trace.getBin( i % LAP_BINS, d ) && d.gear > 0 && ( mark.gear == GEAR_UNKNOWN || d.gear < mark.gear ) )
+                mark.gear = d.gear;
+        marks.push_back( mark );
+    }
+    return marks;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -248,6 +288,7 @@ void CornerBoard::setReference( const Lap* lap, unsigned version, const CornerRu
         m_corners = lap ? findCorners( *lap, rules ) : std::vector<Corner>();
         startPass( m_pct < 0 ? -1 : cornerAt( binOf( m_pct ) ) );
     }
+    m_marks = lap ? cornerMarks( *lap, m_corners, rules ) : std::vector<CornerMark>();
     updateDelta();
     calculate();
 }
