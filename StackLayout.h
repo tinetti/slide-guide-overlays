@@ -29,17 +29,17 @@ struct FramePace
     }
 };
 
-// The anchor row -> the whole window
-inline RowRect stackWindow( RowRect row, int above, int below )
+// The anchor row -> the whole window. minHeight: of a row, lower when they show smaller than saved (Zoom.h)
+inline RowRect stackWindow( RowRect row, int above, int below, int minHeight = MIN_ROW_HEIGHT )
 {
-    const int h = std::max( row.h, MIN_ROW_HEIGHT );
+    const int h = std::max( row.h, minHeight );
     return { row.x, row.y - above * h, row.w, h * (above + 1 + below) };
 }
 
 // The whole window -> the anchor row
-inline RowRect stackRow( RowRect window, int above, int below )
+inline RowRect stackRow( RowRect window, int above, int below, int minHeight = MIN_ROW_HEIGHT )
 {
-    const int h = std::max( window.h / (above + 1 + below), MIN_ROW_HEIGHT );
+    const int h = std::max( window.h / (above + 1 + below), minHeight );
     return { window.x, window.y + above * h, window.w, h };
 }
 

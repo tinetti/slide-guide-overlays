@@ -100,6 +100,19 @@ public:
         g_cfg.setFloat( "OverlaySlipAngleFrontRear", "duration_s", std::min( MAX_DURATION, std::max( MIN_DURATION, seconds ) ) );
     }
 
+    // The zoom of all stacks on this PC, percent
+    static int readZoom( bool vr )
+    {
+        const picojson::value v = g_cfg.getValue( "General", vr ? "zoom_vr" : "zoom_screen" );
+        return v.is<double>() ? limitZoom( v.get<double>() ) : 100;
+    }
+
+    // In memory only: callers save
+    static void writeZoom( bool vr, int percent )
+    {
+        g_cfg.setValue( "General", vr ? "zoom_vr" : "zoom_screen", picojson::value( (double)percent ) );
+    }
+
     // To watch teammates. Reads the config, because this is asked before onConfigChanged() and while the overlay is disabled.
     virtual bool canEnableWhileNotDriving() const
     {
@@ -134,7 +147,7 @@ protected:
     // Lower left corner of a panel, from the same rows as onUpdate(). Never over the panel above.
     RECT buttonRect( int row ) const
     {
-        const RowRect r = stackRow( { 0, 0, m_width, m_height }, 0, (int)m_panels.size() - 1 );
+        const RowRect r = stackRow( { 0, 0, m_width, m_height }, 0, (int)m_panels.size() - 1, minRowHeight() );
         const LONG top = row * r.h, bottom = top + r.h - 5;
         return { 5, std::max( top, bottom - 28 ), 33, bottom };
     }
@@ -291,6 +304,8 @@ protected:
         return menu;
     }
 
+    virtual int getZoom( bool vr ) const { return readZoom( vr ); }
+
     virtual void getStack( int& above, int& below ) const
     {
         const Layout layout = readLayout();
@@ -441,12 +456,11 @@ protected:
 
     virtual void onUpdate()
     {
-        // From the panels read in onConfigChanged(): a frame drawn while the window is being resized for a
-        // new number of rows still shows the old ones, squeezed or stretched
+        // From the panels read in onConfigChanged(), which also places the window for them
         if (m_panels.empty())
             return;
         const int rows = (int)m_panels.size();
-        const int rowH = stackRow({ 0, 0, m_width, m_height }, 0, rows - 1).h;
+        const int rowH = stackRow({ 0, 0, m_width, m_height }, 0, rows - 1, minRowHeight()).h;
         m_newSamples = m_sampleClock.due(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count());
 
         if (!m_textFormat)

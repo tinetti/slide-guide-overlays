@@ -1,0 +1,155 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 4 (phase number, twice), Panel Layouts, 2026-12-28, Zoom —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 4</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 4</h1>
+      <p class="doc-meta">Panel Layouts · 2026-12-28 · Zoom</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Keys: from a value between two steps</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec has steps of 5% and lets the window set any whole percent, but doesn't say what a key does from 62%.</dd>
+          <dt>Decision</dt>
+          <dd>It goes to the next multiple of 5 in that direction: 65% or 60%.</dd>
+          <dt>Alternative</dt>
+          <dd>Always adding 5, which would keep odd values.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smallest window: 30 pixels at the zoom</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec wants rows of at least 8 pixels. The window itself had a limit of 30 in both directions, which would have made low rows and their window disagree.</dd>
+          <dt>Decision</dt>
+          <dd>One limit for the height of a row and the width of a window: 30 at the zoom, which is 8 at 25% and today's 30 at 100%.</dd>
+          <dt>Alternative</dt>
+          <dd>A fixed 8 at every zoom. At 100% that would have changed what a resize to a tiny window does.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>VR height is always sent</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>A VR height of 0 was sent as 0, and the layer then took the shape of the window's picture. The zoom on screen changes that shape a little by rounding.</dd>
+          <dt>Decision</dt>
+          <dd>The app now sends the height it calculates from the saved row. At 100% that is the same size as before.</dd>
+          <dt>Alternative</dt>
+          <dd>Sending 0 at 100% and a height otherwise: two ways to the same result.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>VR: never 1 cm wide or less</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Not in the spec. The VR layer takes a width up to 1 cm as not set and shows the panel 30 cm wide, so a 2 to 4 cm wide stack at 25% would have become huge.</dd>
+          <dt>Decision</dt>
+          <dd><code>zoomVr()</code> stops at 1.1 cm.</dd>
+          <dt>Alternative</dt>
+          <dd>Changing the layer, which can't help those who still have an older one.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>A drag is calculated from where it began</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>At a small zoom, one pixel on screen stands for several saved ones.</dd>
+          <dt>Decision</dt>
+          <dd>Every step of a drag is calculated from the saved place before the drag, and a value that shows as it did before stays exactly as saved. Dragging a stack back to where it was leaves no unsaved change.</dd>
+          <dt>Alternative</dt>
+          <dd>Calculating from the step before, which can end some pixels off.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Largest window: 16384 pixels</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Not in the spec. A window larger than the largest texture ends the app with an error, and a zoom of 200% makes that easier to reach with a hand-edited or received layout.</dd>
+          <dt>Decision</dt>
+          <dd>The window is limited to that size.</dd>
+          <dt>Alternative</dt>
+          <dd>Leaving it: the app would fail again at each start.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Number pad with shift</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec says to drop these keys if Windows sends others when shift is down.</dd>
+          <dt>Decision</dt>
+          <dd>They are offered. The smoke case presses them and they work, but with simulated key presses, so a real number pad hasn't been tried.</dd>
+          <dt>Alternative</dt>
+          <dd>Only the main keys for VR.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Not tested: a key that arrives after the mode has ended</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>A key press can still be waiting when Move &amp; resize ends.</dd>
+          <dt>Decision</dt>
+          <dd>The app ignores it then. No test covers this, because nothing outside the app can reach its main thread while no panel shows.</dd>
+          <dt>Alternative</dt>
+          <dd>A test hook in the app.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

@@ -6,6 +6,7 @@
 #include <thread>
 #include <windows.h>
 #include <windowsx.h>
+#include <commctrl.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wrl.h>
@@ -27,7 +28,8 @@ namespace
     const UINT WM_PANEL_RECREATE = WM_APP + 5;   // web view process died, wParam = its generation
     const UINT WM_PANEL_QUIT     = WM_APP + 6;
     const UINT WM_PANEL_STACK    = WM_APP + 7;   // show the overlay's menu
-    const UINT WM_PANEL_PICK     = WM_APP + 8;   // show the file picker, wParam = whether it is for Garage 61 files
+    const UINT WM_PANEL_PICK     = WM_APP + 8;   // show the file picker, wParam = PickFor
+    const UINT WM_PANEL_SAVE     = WM_APP + 9;   // ask where to save a layout
 
     const UINT  TRAY_ID    = 1;
     const UINT_PTR QUIT_TIMER = 1;
@@ -39,11 +41,14 @@ namespace
     struct Panel
     {
         std::thread             thread;
-        std::mutex              mutex;           // guards state, commands, stackMenu, picked and trayUpdate
+        std::mutex              mutex;           // guards state, commands, stackMenu, picked, toSave, saved and trayUpdate
         std::string             state;
         std::deque<std::string> commands;
         std::vector<MenuEntry>  stackMenu;
-        std::wstring            picked;          // file chosen in the picker
+        PickedFile              picked;          // no path = none
+        std::string             toSaveName, toSave;  // for the save dialog
+        bool                    saved = false;   // there is a result, in saveError
+        std::string             saveError;
         std::string             trayUpdate;      // line in the tray menu, empty = none
         HWND                    hwnd = NULL;     // set before panel_start() returns
         std::atomic<bool>       menuOpen = false;
@@ -61,7 +66,7 @@ namespace
         bool                    recreated = false;
         bool                    failedBoxOpen = false;
         HWND                    menuOwner = NULL;    // never shown, see showStackMenu()
-        ComPtr<IFileOpenDialog> picker;          // while it is open
+        ComPtr<IFileDialog>     picker;          // while it is open, also to save a file
         WindowSize              size = {};       // as saved; the window is smaller if that doesn't fit the screen
         WindowSize              sizeBefore = {}; // client area in pixels when the user started moving or resizing
         bool                    resizing = false;
@@ -524,44 +529,120 @@ static void showStackMenu()
         giveFocusToIracing();
 }
 
-// Asked for by the page. Here and not on the main thread, which the picker would block.
-static void showPicker( bool garage61 )
+static std::wstring knownFolder( REFKNOWNFOLDERID id )
+{
+    PWSTR path = NULL;
+    const std::wstring folder = SUCCEEDED( SHGetKnownFolderPath( id, 0, NULL, &path ) ) ? path : L"";
+    CoTaskMemFree( path );
+    return folder;
+}
+
+// Lets the user choose a file, to open or to save. Empty if they didn't. folder: where to start, empty = where Windows was
+// last. name: suggestion for a file to save. Here and not on the main thread, which the dialog would block.
+static std::wstring chooseFile( bool save, const COMDLG_FILTERSPEC& type, const wchar_t* title, const std::wstring& folder, const std::wstring& name = L"" )
 {
     Panel* p = g_panel;
     if( p->picker )
-        return;
-    HRESULT hr = CoCreateInstance( CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS( &p->picker ) );
+        return std::wstring();
+    HRESULT hr = CoCreateInstance( save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS( &p->picker ) );
     if( FAILED(hr) )
     {
         printf( "window: could not open the file picker (0x%08x)\n", (unsigned)hr );
-        return;
+        return std::wstring();
     }
-    const COMDLG_FILTERSPEC ibt = { L"iRacing telemetry (*.ibt)", L"*.ibt" }, csv = { L"Garage 61 lap (*.csv)", L"*.csv" };
-    p->picker->SetFileTypes( 1, garage61 ? &csv : &ibt );
-    p->picker->SetTitle( garage61 ? L"Import a Garage 61 lap" : L"Import a lap" );
+    p->picker->SetFileTypes( 1, &type );
+    p->picker->SetTitle( title );
     DWORD options = 0;
     p->picker->GetOptions( &options );
     // The working directory must stay: it is the settings folder
-    p->picker->SetOptions( options | FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST );
-
-    // Every time: that is where the files are
-    PWSTR known = NULL;
-    ComPtr<IShellItem> folder;
-    if( SUCCEEDED( SHGetKnownFolderPath( garage61 ? FOLDERID_Downloads : FOLDERID_Documents, 0, NULL, &known ) ) &&
-        SUCCEEDED( SHCreateItemFromParsingName( ( std::wstring( known ) + ( garage61 ? L"" : L"\\iRacing\\telemetry" ) ).c_str(), NULL, IID_PPV_ARGS( &folder ) ) ) )
-        p->picker->SetFolder( folder.Get() );
-    CoTaskMemFree( known );
+    p->picker->SetOptions( options | FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM | ( save ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST ) );
+    if( save )
+    {
+        p->picker->SetDefaultExtension( type.pszSpec + 2 );     // after "*."
+        p->picker->SetFileName( name.c_str() );
+    }
+    ComPtr<IShellItem> start;
+    if( !folder.empty() && SUCCEEDED( SHCreateItemFromParsingName( folder.c_str(), NULL, IID_PPV_ARGS( &start ) ) ) )
+        p->picker->SetFolder( start.Get() );
 
     hr = p->picker->Show( p->hwnd );  // messages for wndProc keep arriving
+    std::wstring chosen;
     ComPtr<IShellItem> item;
     PWSTR path = NULL;
     if( SUCCEEDED(hr) && SUCCEEDED( p->picker->GetResult( &item ) ) && SUCCEEDED( item->GetDisplayName( SIGDN_FILESYSPATH, &path ) ) )
-    {
-        std::lock_guard<std::mutex> lock( p->mutex );
-        p->picked = path;
-    }
+        chosen = path;
     CoTaskMemFree( path );
     p->picker.Reset();
+    return chosen;
+}
+
+static const COMDLG_FILTERSPEC LAYOUT_FILES = { L"Slide Guide layout (*.sglayout)", L"*.sglayout" };
+
+// Here too, because a network drive can be slow. Only the main thread looks at what is in it.
+static void readPicked( PickedFile& f )
+{
+    FILE* file = _wfopen( f.path.c_str(), L"rb" );
+    bool ok = file != NULL;
+    if( file )
+    {
+        f.text.resize( PANEL_MAX_TEXT + 1 );
+        f.text.resize( fread( &f.text[0], 1, f.text.size(), file ) );
+        ok = !ferror( file );
+        fclose( file );
+    }
+    if( !ok )
+        f.error = "The file couldn't be read";
+}
+
+// First next to it, so that a full disk doesn't leave half a file
+static bool writeWhole( const std::wstring& path, const std::string& text )
+{
+    const std::wstring temp = path + L".tmp";
+    FILE* f = _wfopen( temp.c_str(), L"wb" );
+    if( !f )
+        return false;
+    const bool written = fwrite( text.data(), 1, text.size(), f ) == text.size();
+    const bool closed = fclose( f ) == 0;
+    if( written && closed && MoveFileExW( temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING ) )
+        return true;
+    DeleteFileW( temp.c_str() );
+    return false;
+}
+
+static void showPicker( PickFor what )
+{
+    PickedFile f;
+    f.what = what;
+    // The folder every time: that is where the files are
+    if( what == PickFor::Ibt )
+        f.path = chooseFile( false, { L"iRacing telemetry (*.ibt)", L"*.ibt" }, L"Import a lap", knownFolder( FOLDERID_Documents ) + L"\\iRacing\\telemetry" );
+    else if( what == PickFor::Garage61 )
+        f.path = chooseFile( false, { L"Garage 61 lap (*.csv)", L"*.csv" }, L"Import a Garage 61 lap", knownFolder( FOLDERID_Downloads ) );
+    else
+        f.path = chooseFile( false, LAYOUT_FILES, L"Import a layout", knownFolder( FOLDERID_Downloads ) );
+    if( f.path.empty() )
+        return;
+    if( what == PickFor::Layout )
+        readPicked( f );
+    std::lock_guard<std::mutex> lock( g_panel->mutex );
+    g_panel->picked = f;
+}
+
+static void showSaveDialog()
+{
+    std::string name, text;     // copies: another command can replace them while the dialog is open
+    {
+        std::lock_guard<std::mutex> lock( g_panel->mutex );
+        name = g_panel->toSaveName;
+        text = g_panel->toSave;
+    }
+    const std::wstring path = chooseFile( true, LAYOUT_FILES, L"Export a layout", L"", utf8ToWide( name ) );
+    if( path.empty() )
+        return;
+    const bool ok = writeWhole( path, text );
+    std::lock_guard<std::mutex> lock( g_panel->mutex );
+    g_panel->saved = true;
+    g_panel->saveError = ok ? "" : "The file couldn't be saved";
 }
 
 static LRESULT CALLBACK wndProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
@@ -612,7 +693,10 @@ static LRESULT CALLBACK wndProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         showStackMenu();
         return 0;
     case WM_PANEL_PICK:
-        showPicker( wParam != 0 );
+        showPicker( (PickFor)wParam );
+        return 0;
+    case WM_PANEL_SAVE:
+        showSaveDialog();
         return 0;
     case WM_CANCELMODE:
         EndMenu();  // whichever window owns it
@@ -625,12 +709,16 @@ static LRESULT CALLBACK wndProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         }
         return 0;
     case WM_PANEL_QUIT:
-        if( p->picker )  // it runs inside showPicker(), which has to return first
+        if( p->picker )  // it runs inside chooseFile(), which has to return first
         {
             // Its Close() only works in its own callbacks. Again until it's gone: it can have a message box open.
             const HWND popup = GetLastActivePopup( hwnd );
             if( popup != hwnd )
                 PostMessageA( popup, WM_COMMAND, IDCANCEL, 0 );
+            // The question whether to replace a file is a task dialog without Cancel. Not to the file dialog itself,
+            // where this number is another message.
+            if( popup != hwnd && GetWindow( popup, GW_OWNER ) != hwnd )
+                PostMessageA( popup, TDM_CLICK_BUTTON, IDNO, 0 );
             SetTimer( hwnd, QUIT_TIMER, 100, NULL );
             return 0;
         }
@@ -784,19 +872,40 @@ void panel_showStackMenu( const std::vector<MenuEntry>& menu )
         PostMessageA( g_panel->hwnd, WM_PANEL_STACK, 0, 0 );
 }
 
-void panel_pickFile( bool garage61 )
+void panel_pickFile( PickFor what )
 {
     if( g_panel->hwnd )
-        PostMessageA( g_panel->hwnd, WM_PANEL_PICK, garage61, 0 );
+        PostMessageA( g_panel->hwnd, WM_PANEL_PICK, (WPARAM)what, 0 );
 }
 
-bool panel_pickedFile( std::wstring& path )
+bool panel_pickedFile( PickedFile& f )
 {
     std::lock_guard<std::mutex> lock( g_panel->mutex );
-    if( g_panel->picked.empty() )
+    if( g_panel->picked.path.empty() )
         return false;
-    path = std::move( g_panel->picked );
-    g_panel->picked.clear();
+    f = std::move( g_panel->picked );
+    g_panel->picked = PickedFile();
+    return true;
+}
+
+void panel_saveFile( const std::string& name, const std::string& text )
+{
+    {
+        std::lock_guard<std::mutex> lock( g_panel->mutex );
+        g_panel->toSaveName = name;
+        g_panel->toSave = text;
+    }
+    if( g_panel->hwnd )
+        PostMessageA( g_panel->hwnd, WM_PANEL_SAVE, 0, 0 );
+}
+
+bool panel_savedFile( std::string& error )
+{
+    std::lock_guard<std::mutex> lock( g_panel->mutex );
+    if( !g_panel->saved )
+        return false;
+    g_panel->saved = false;
+    error = g_panel->saveError;
     return true;
 }
 

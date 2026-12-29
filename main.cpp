@@ -43,6 +43,9 @@ SOFTWARE.
 #include "ControlPanel.h"
 #include "Garage61File.h"
 #include "LapImport.h"
+#include "LayoutFile.h"
+#include "LayoutShare.h"
+#include "Layouts.h"
 #include "PanelMessages.h"
 #include "Update.h"
 #include "Version.h"
@@ -58,7 +61,8 @@ enum class Hotkey
 
     // Only registered while UI edit mode is on. The nudge keys take the arrow keys from every app.
     SelectStack,
-    VrFirst = 100
+    VrFirst = 100,
+    ZoomFirst = 200
 };
 
 // UI edit mode keys for the selected stack's VR panel: arrows move it, ctrl-up/down move it away/closer,
@@ -85,8 +89,31 @@ static const VrNudgeKey VrNudgeKeys[] =
 };
 static const int VrNudgeKeyCount = (int)(sizeof(VrNudgeKeys) / sizeof(VrNudgeKeys[0]));
 
-static void registerVrNudgeHotkeys( bool on )
+// UI edit mode keys for the zoom of all stacks. By key code, because parseHotkey() takes + and - as separators.
+struct ZoomKey { UINT mod; UINT vk; bool vr, in; const char* label; };
+static const ZoomKey ZoomKeys[] =
 {
+    { MOD_CONTROL,           VK_OEM_PLUS,  false, true,  "ctrl and +" },
+    { MOD_CONTROL,           VK_OEM_MINUS, false, false, "ctrl and -" },
+    { MOD_CONTROL,           VK_ADD,       false, true,  "ctrl and + on the number pad" },
+    { MOD_CONTROL,           VK_SUBTRACT,  false, false, "ctrl and - on the number pad" },
+    { MOD_SHIFT|MOD_CONTROL, VK_OEM_PLUS,  true,  true,  "shift-ctrl and +" },
+    { MOD_SHIFT|MOD_CONTROL, VK_OEM_MINUS, true,  false, "shift-ctrl and -" },
+    { MOD_SHIFT|MOD_CONTROL, VK_ADD,       true,  true,  "shift-ctrl and + on the number pad" },
+    { MOD_SHIFT|MOD_CONTROL, VK_SUBTRACT,  true,  false, "shift-ctrl and - on the number pad" },
+};
+static const int ZoomKeyCount = (int)(sizeof(ZoomKeys) / sizeof(ZoomKeys[0]));
+
+static void registerUiEditHotkeys( bool on )
+{
+    for( int i = 0; i < ZoomKeyCount; ++i )
+    {
+        UnregisterHotKey( NULL, (int)Hotkey::ZoomFirst + i );
+        // Repeats too
+        if( on && !RegisterHotKey( NULL, (int)Hotkey::ZoomFirst + i, ZoomKeys[i].mod, ZoomKeys[i].vk ) )
+            printf( "Could not register %s for the zoom (in use by another app?)\n", ZoomKeys[i].label );
+    }
+
     for( int i = 0; i < VrNudgeKeyCount; ++i )
     {
         UnregisterHotKey( NULL, (int)Hotkey::VrFirst + i );
@@ -136,6 +163,8 @@ static void stepDuration( bool faster )
     OverlaySlipAngleFrontRear::writeDuration( next );
     printf( "Graphs show %.1f s\n", OverlaySlipAngleFrontRear::readDuration() );
 }
+
+static_assert( PANEL_MAX_TEXT == MAX_LAYOUT_FILE, "The window must read enough of a layout file" );
 
 // The change that a window command asks for, in memory only. False, without a change, when it's impossible.
 static bool changeLayout( const PanelCommand& cmd )
@@ -198,6 +227,120 @@ static void convertLayout()
     for( const std::string& name : leftOut )
         names += ( names.empty() ? "" : ", " ) + name;
     printf( "layout: converted%s%s\n", names.empty() ? "" : ", left out panels for ", names.c_str() );
+}
+
+// The saved layouts, as in Layout.saved and Layout.open
+static Layouts g_layouts;
+
+// In memory only: callers save
+static void setLayouts( const Layouts& l )
+{
+    g_layouts = l;
+    g_cfg.setValue( "Layout", "saved", layoutsToJson( l ) );
+    g_cfg.setValue( "Layout", "open", picojson::value( (double)l.open ) );
+}
+
+// Doesn't save the first layout, made from the panels in use: until something else is saved, the next start makes the same.
+// Must run after convertLayout().
+static void loadLayouts()
+{
+    size_t leftOut = 0;
+    Layouts l = layoutsFromJson( g_cfg.getValue( "Layout", "saved" ), g_cfg.getValue( "Layout", "open" ), &leftOut );
+    if( leftOut )
+        printf( "layouts: left out %d in config.json that can't be used\n", (int)leftOut );
+    ensureLayouts( l, OverlaySlipAngleFrontRear::readLayout() );
+    setLayouts( l );
+}
+
+static bool isLayoutsCommand( const PanelCommand& cmd )
+{
+    return cmd.type == PanelCommand::OpenLayout || cmd.type == PanelCommand::NewLayout || cmd.type == PanelCommand::DuplicateLayout ||
+           cmd.type == PanelCommand::SaveLayout || cmd.type == PanelCommand::ResetLayout ||
+           cmd.type == PanelCommand::RenameLayout || cmd.type == PanelCommand::DeleteLayout;
+}
+
+// What a window command asks for, in memory only. opened: the panels in use are now others, or as they were saved.
+// False, without a change, when it's impossible, or would lose changes that the page didn't know about yet.
+static bool changeLayouts( const PanelCommand& cmd, bool& opened )
+{
+    Layouts l = g_layouts;
+    Layout inUse = OverlaySlipAngleFrontRear::readLayout();
+    const bool leaves = cmd.type == PanelCommand::OpenLayout || cmd.type == PanelCommand::NewLayout || cmd.type == PanelCommand::DuplicateLayout;
+    if( leaves && hasUnsaved( l, inUse ) )
+    {
+        if( cmd.unsaved.empty() || cmd.unsaved == "save" && !saveLayout( l, inUse ) )
+            return false;
+    }
+    bool ok = false;
+    opened = leaves || cmd.type == PanelCommand::ResetLayout || cmd.type == PanelCommand::DeleteLayout && cmd.layout == l.open;
+    switch( cmd.type )
+    {
+    case PanelCommand::OpenLayout:
+        ok = openLayout( l, cmd.layout, inUse );
+        break;
+    case PanelCommand::NewLayout:
+        ok = addLayout( l, "New layout", orStartLayout( Layout() ).stacks ) && openLayout( l, l.all.back().id, inUse );
+        break;
+    case PanelCommand::DuplicateLayout:
+    {
+        const SavedLayout from = *findLayout( l, l.open );
+        ok = addLayout( l, from.name, from.stacks ) && openLayout( l, l.all.back().id, inUse );
+        break;
+    }
+    case PanelCommand::SaveLayout:
+        ok = saveLayout( l, inUse );
+        break;
+    case PanelCommand::ResetLayout:
+        ok = openLayout( l, l.open, inUse );
+        break;
+    case PanelCommand::RenameLayout:
+        ok = renameLayout( l, cmd.layout, cmd.text );
+        break;
+    case PanelCommand::DeleteLayout:
+        ok = deleteLayout( l, cmd.layout, inUse );
+        break;
+    }
+    if( !ok )
+        return false;
+    setLayouts( l );
+    if( opened )
+        OverlaySlipAngleFrontRear::writeLayout( inUse );
+    return true;
+}
+
+static const char* const NO_ROOM_FOR_LAYOUT = "Delete a layout first";
+
+// The panels in use, also with unsaved changes, under the open layout's name
+static PortableLayout portableLayout()
+{
+    PortableLayout p;
+    p.name = findLayout( g_layouts, g_layouts.open )->name;
+    p.screenW = GetSystemMetrics( SM_CXSCREEN );
+    p.screenH = GetSystemMetrics( SM_CYSCREEN );
+    p.stacks = OverlaySlipAngleFrontRear::readLayout().stacks;
+    return p;
+}
+
+static void exportLayout()
+{
+    const PortableLayout p = portableLayout();
+    panel_saveFile( layoutFileName( p.name ), layoutFileText( p ) );
+}
+
+// Adds a layout from elsewhere without opening it, so that nothing is lost. In memory only. False if there is no room.
+// note: what happened, for the user.
+static bool addPortableLayout( PortableLayout p, std::string& note )
+{
+    Layouts l = g_layouts;
+    centerStacks( p.stacks, p.screenW, p.screenH, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
+    if( !addLayout( l, p.name, p.stacks ) )
+    {
+        note = NO_ROOM_FOR_LAYOUT;
+        return false;
+    }
+    setLayouts( l );
+    note = "\"" + l.all.back().name + "\" added";
+    return true;
 }
 
 // One overlay for each stack in the layout. Returns the new ones. Not from a window procedure: a drag runs
@@ -290,7 +433,7 @@ static void handleConfigChange( std::vector<Overlay*>& overlays, ConnectionStatu
         o->configChanged();
     }
 
-    // Only now that they are in place: in this mode a window saves its position whenever its size changes
+    // Only now that they are in place: this shows them
     if( uiEdit )
         for( Overlay* o : added )
             o->enableUiEdit( true );
@@ -370,7 +513,7 @@ static std::string lapSession( ConnectionStatus status )
 }
 
 static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const VrLayerSetup& vrLayer, const LapImport& lapImport,
-                                    const std::string& version, const Updater& updater )
+                                    const std::string& layoutNote, const std::string& version, const Updater& updater )
 {
     PanelState s;
     s.iracing = status == ConnectionStatus::DRIVING ? "driving" : status == ConnectionStatus::CONNECTED ? "connected" : "disconnected";
@@ -385,8 +528,16 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.vrLayerStatus = vrLayer.status();
     s.changingPedals = g_cfg.getBool( "OverlaySlipAngleFrontRear", "only_changing_pedals", true );
     s.duration = OverlaySlipAngleFrontRear::readDuration();
+    s.zoomScreen = OverlaySlipAngleFrontRear::readZoom( false );
+    s.zoomVr = OverlaySlipAngleFrontRear::readZoom( true );
     s.teamName = g_cfg.getString( "General", "team_name", "" );
     s.layout = OverlaySlipAngleFrontRear::readLayout();
+    s.layouts = g_layouts;
+    s.unsaved = hasUnsaved( g_layouts, s.layout );
+    s.layoutNote = layoutNote;
+    s.canShare = team_cantShare();
+    for( const Offer& o : team_offers() )
+        s.offers.push_back( { o.from, o.id, o.layout.name } );
     const std::vector<std::string> names = team_names();
     s.people = peopleEntries( names, s.layout, team_myName() );
     s.heardFromMate = heardFromMate( names, team_myName() );
@@ -440,6 +591,7 @@ int main()
 
     g_cfg.load();
     convertLayout();
+    loadLayouts();
     team_init();
 
     // Once per start: a changed setting counts from the next one
@@ -464,6 +616,7 @@ int main()
     printf("    Move & resize:                %s\n", g_cfg.getString("General","ui_edit_hotkey","").c_str() );
     printf("      (in this mode, select:      %s chooses which stack the next keys move in VR)\n", g_cfg.getString("General","vr_select_hotkey","ctrl-shift-n").c_str() );
     printf("      (in this mode, VR panel:    arrows move, ctrl-up/down away/closer, shift-left/right width, shift-up/down height, shift-ctrl-up/down tilt, shift-ctrl-left/right turn)\n" );
+    printf("      (in this mode, zoom:        ctrl and + or - for all stacks on screen, shift-ctrl and + or - in VR)\n" );
     printf("    Toggle slip F/R overlay:      %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","").c_str() );
     printf("    Scroll faster (less time):    %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_faster_hotkey","").c_str() );
     printf("    Scroll slower (more time):    %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_slower_hotkey","").c_str() );
@@ -489,16 +642,24 @@ int main()
 
     ConnectionStatus  status   = ConnectionStatus::UNKNOWN;
     bool              uiEdit   = false;
-    bool              vrNudged = false;  // VR panel moved in edit mode but not yet saved
+    bool              keysUnsaved = false;  // VR panel moved or zoom changed by keys in edit mode, but not yet saved
     bool              quit     = false;
     unsigned          frameCnt = 0;
     std::string       panelState;
+    std::string       layoutNote;        // what happened to a layout from elsewhere, until the next layout command
+    bool              sharing  = false;  // team_shareLine() shows instead of it
     ULONGLONG         nextPanelState = 0;
+
+    const auto setLayoutNote = [&]( const std::string& text )
+    {
+        layoutNote = text;
+        sharing = false;
+    };
 
     const auto exitApp = [&]()
     {
-        if( vrNudged )
-            g_cfg.save();  // don't lose VR panel placement made in move & resize mode
+        if( keysUnsaved )
+            g_cfg.save();  // don't lose VR panel placement and zoom made in move & resize mode
         quit = true;
     };
 
@@ -508,33 +669,50 @@ int main()
             return;
         uiEdit = on;
 
-        // Create overlays that are only shown for this mode before turning it on for them: in this
-        // mode a window saves its position whenever its size changes, including on creation
+        // Create and place overlays that are only shown for this mode before turning it on for them
         if( on )
             handleConfigChange( overlays, status, uiEdit );
 
         for( Overlay* o : overlays )
             o->enableUiEdit( on );
 
-        registerVrNudgeHotkeys( on );
+        registerUiEditHotkeys( on );
 
         if( on )
         {
-            printf( "Move & resize mode: arrows move the selected stack in VR, ctrl-up/down move it away/closer, shift-left/right set its width, shift-up/down its height, shift-ctrl-up/down tilt it, shift-ctrl-left/right turn it\n" );
+            printf( "Move & resize mode: arrows move the selected stack in VR, ctrl-up/down move it away/closer, shift-left/right set its width, shift-up/down its height, shift-ctrl-up/down tilt it, shift-ctrl-left/right turn it. ctrl and + or - zoom all stacks on screen, with shift in VR\n" );
             return;
         }
 
-        // Persist VR panel nudges once, on leaving edit mode, instead of writing the file on every key press
-        if( vrNudged )
+        // Persist VR panel nudges and the zoom once, on leaving edit mode, instead of writing the file on every key press
+        if( keysUnsaved )
         {
             g_cfg.save();
-            vrNudged = false;
+            keysUnsaved = false;
         }
         handleConfigChange( overlays, status, uiEdit );
 
         // Attempt to make iRacing the foreground window again for best perf without the user having
         // to manually click into iRacing.
         giveFocusToIracing();
+    };
+
+    // Shows the panels of the layout that was just opened. New overlays for all of them: ids are the same in a layout and its
+    // copy, and an overlay that stays would keep its curves. Only from the main loop, like syncStacks().
+    const auto openPanels = [&]()
+    {
+        for( size_t i = 0; i < overlays.size(); )
+        {
+            if( !dynamic_cast<OverlaySlipAngleFrontRear*>( overlays[i] ) )  // OverlayDebug
+            {
+                ++i;
+                continue;
+            }
+            delete overlays[i];
+            overlays.erase( overlays.begin() + i );
+        }
+        g_selectedStack = 0;
+        handleConfigChange( overlays, status, uiEdit );
     };
 
     VrLayerSetup vrLayer( vrLayerLaunch, vrLayerRegistered );
@@ -615,10 +793,29 @@ int main()
         for( Overlay* o : overlays )
             o->applySavedPos();
 
-        // A file to import laps from
-        std::wstring lapFile;
-        if( panel_pickedFile( lapFile ) )
-            lapImport.start( lapFile, readSlipGeom( "OverlaySlipAngleFrontRear" ) );
+        // A file to import laps or a layout from
+        PickedFile picked;
+        if( panel_pickedFile( picked ) )
+        {
+            PortableLayout p;
+            std::string note;
+            if( picked.what != PickFor::Layout )
+                lapImport.start( picked.path, readSlipGeom( "OverlaySlipAngleFrontRear" ) );
+            else if( !picked.error.empty() )
+                setLayoutNote( picked.error );
+            else
+            {
+                if( parseLayoutFile( picked.text, p, note ) && addPortableLayout( p, note ) )
+                {
+                    g_cfg.save();
+                    keysUnsaved = false;   // saved too
+                }
+                setLayoutNote( note );
+            }
+        }
+        std::string saveError;
+        if( panel_savedFile( saveError ) )
+            setLayoutNote( saveError.empty() ? "Layout exported" : saveError );
         lapImport.tick();
 
         const bool updateKnown = updater.state().status == "available";
@@ -633,7 +830,8 @@ int main()
         while( panel_poll( json ) )
         {
             PanelCommand cmd;
-            if( !parsePanelCommand( json, cmd ) || isLayoutCommand( cmd ) && !changeLayout( cmd ) )
+            bool opened = false;
+            if( !parsePanelCommand( json, cmd ) || isLayoutCommand( cmd ) && !changeLayout( cmd ) || isLayoutsCommand( cmd ) && !changeLayouts( cmd, opened ) )
             {
                 printf( "Ignored an invalid window command: %s\n", loggedCommand( json ).c_str() );
             }
@@ -646,6 +844,50 @@ int main()
                 if( cmd.at == "new" )
                     setUiEdit( true );  // to drag it to where it should be
             }
+            else if( isLayoutsCommand( cmd ) )
+            {
+                setLayoutNote( "" );
+                g_cfg.save();
+                keysUnsaved = false;   // saved too
+                if( opened )
+                    openPanels();
+            }
+            else if( cmd.type == PanelCommand::ExportLayout )  // changes no setting
+            {
+                setLayoutNote( "" );
+                exportLayout();
+            }
+            else if( cmd.type == PanelCommand::ImportLayout )
+            {
+                const bool room = g_layouts.all.size() < MAX_LAYOUTS;
+                setLayoutNote( room ? "" : NO_ROOM_FOR_LAYOUT );
+                if( room )
+                    panel_pickFile( PickFor::Layout );
+            }
+            else if( cmd.type == PanelCommand::ShareLayout )  // changes no setting
+            {
+                if( team_share( portableLayout() ) )
+                    sharing = true;
+                else
+                    printf( "Ignored a layout to share: %s\n", team_cantShare().c_str() );
+            }
+            else if( cmd.type == PanelCommand::AddShared || cmd.type == PanelCommand::DismissShared )
+            {
+                const bool add = cmd.type == PanelCommand::AddShared, room = g_layouts.all.size() < MAX_LAYOUTS;
+                Offer offer;
+                if( add && !room )
+                    setLayoutNote( NO_ROOM_FOR_LAYOUT );    // the offer stays
+                else if( !team_takeOffer( cmd.text, cmd.share, offer ) )
+                    printf( "Ignored a shared layout that isn't offered any more\n" );
+                else if( add )
+                {
+                    std::string note;
+                    addPortableLayout( offer.layout, note );
+                    setLayoutNote( note );
+                    g_cfg.save();
+                    keysUnsaved = false;   // saved too
+                }
+            }
             else if( cmd.type == PanelCommand::Exit )
             {
                 exitApp();
@@ -655,6 +897,7 @@ int main()
                 if( g_cfg.load() )
                 {
                     convertLayout();
+                    loadLayouts();
                     handleConfigChange( overlays, status, uiEdit );
                 }
             }
@@ -671,7 +914,7 @@ int main()
             }
             else if( cmd.type == PanelCommand::ImportLap || cmd.type == PanelCommand::ImportGarage61 )
             {
-                panel_pickFile( cmd.type == PanelCommand::ImportGarage61 );
+                panel_pickFile( cmd.type == PanelCommand::ImportGarage61 ? PickFor::Garage61 : PickFor::Ibt );
             }
             else if( cmd.type == PanelCommand::UseImported )  // changes files, not settings
             {
@@ -734,6 +977,9 @@ int main()
                 case PanelCommand::Duration:
                     OverlaySlipAngleFrontRear::writeDuration( cmd.seconds );
                     break;
+                case PanelCommand::Zoom:
+                    OverlaySlipAngleFrontRear::writeZoom( cmd.zoomVr, cmd.zoom );
+                    break;
                 case PanelCommand::TeamName:
                     g_cfg.setString( "General", "team_name", cmd.text );
                     break;
@@ -751,7 +997,7 @@ int main()
         if( GetTickCount64() >= nextPanelState )
         {
             nextPanelState = GetTickCount64() + 250;
-            const std::string s = buildPanelState( status, uiEdit, vrLayer, lapImport, updates.version, updater );
+            const std::string s = buildPanelState( status, uiEdit, vrLayer, lapImport, sharing ? team_shareLine() : layoutNote, updates.version, updater );
             if( s != panelState )
             {
                 panelState = s;
@@ -789,7 +1035,19 @@ int main()
                     {
                         const OverlaySlipAngleFrontRear* stack = dynamic_cast<OverlaySlipAngleFrontRear*>( o );
                         if( stack && stack->stackId() == g_selectedStack && o->nudgeVr( k.dx * move, k.dy * move, k.dz * move, k.dw * size, k.dh * size, k.dpitch * turn, k.dyaw * turn ) )
-                            vrNudged = true;
+                            keysUnsaved = true;
+                    }
+                }
+                else if( msg.wParam >= (int)Hotkey::ZoomFirst && msg.wParam < (int)Hotkey::ZoomFirst + ZoomKeyCount )
+                {
+                    const ZoomKey& k = ZoomKeys[msg.wParam - (int)Hotkey::ZoomFirst];
+                    const int zoom = OverlaySlipAngleFrontRear::readZoom( k.vr );
+                    const int next = stepZoom( zoom, k.in );
+                    if( uiEdit && next != zoom )  // the key can arrive after the mode has ended
+                    {
+                        OverlaySlipAngleFrontRear::writeZoom( k.vr, next );
+                        keysUnsaved = true;
+                        handleConfigChange( overlays, status, uiEdit );
                     }
                 }
                 else

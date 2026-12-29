@@ -25,6 +25,10 @@ THE WINDOW
     pressed. The Inputs graph always shows everything.
   - Seconds shown: how much time the graphs show, 40 to begin with. With fewer
     seconds they move faster. Drag the slider, or type a number from 1 to 120.
+  - Zoom on monitors, Zoom in VR: makes all your panels on this PC smaller or
+    bigger together, from 25 to 200%. Your layouts stay as they are. The headset
+    shows the picture from your desktop: if you only use VR, leave the zoom on
+    monitors at 100%, or the panels get coarser.
   - Your name for teammates: leave it empty to use your iRacing name.
   - Team key: see TEAM KEY below.
   Closing the window only hides it; the overlays keep running. Click the Slide
@@ -91,6 +95,29 @@ PANELS
     earlier versions are kept, but only the first two teammates in them: panels
     for anyone else are removed.
 
+LAYOUTS
+  A layout is a set of panels with their places on screen and in VR, for example
+  one for practice and one for the race. The buttons above the metrics on the
+  "Panels" tab are your layouts: click one to switch. You start with "My
+  layout", which has the panels you already had.
+  - An orange dot means that you changed panels or moved a stack since you last
+    saved the layout. "Save" keeps the changes, "Reset" goes back to what you
+    saved last. Unsaved changes are still there after a restart.
+  - If you switch with unsaved changes, the window asks whether to save or
+    discard them.
+  - The "..." button has New, Duplicate, Rename and Delete. You can have up to 20
+    layouts.
+  - It also has "Export to file", which writes the panels as you see them now to
+    a file (.sglayout) that you can send to someone, and "Import file", which
+    adds the layout in such a file to yours without opening it.
+  - "Share with teammates", also there, sends the panels as you see them now to
+    every teammate who is running the app. A line says who received it.
+  - A layout that a teammate shares is offered on the "Panels" tab, with "Add"
+    and "Dismiss". "Add" puts it with your layouts without opening it. Nothing
+    changes on your screen by itself.
+  - The two teammates and everything on the "Settings" tab are the same for all
+    layouts.
+
 REFERENCE LAP
   Add metrics from "Reference" to compare with a whole lap, also when you drive
   alone. They show what was done on that lap at the spot on track where you are
@@ -118,6 +145,9 @@ HOTKEYS
                      shift-ctrl-left/right turn it.
   ctrl-shift-n       In that mode: select the next stack for these keys. It has
                      a thick orange outline. A click on a stack selects it too.
+  ctrl and + or -    In that mode: zoom all panels on your monitors. With
+                     shift-ctrl: in VR. Also on the number pad. If + needs
+                     shift on your keyboard, press ctrl and that key only.
   shift-ctrl-s       Show/hide your panels
   shift-ctrl-]  [    Scroll faster / slower: show less / more time
   ctrl-shift-w       Exit
