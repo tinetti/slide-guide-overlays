@@ -419,7 +419,7 @@ static void handleConfigChange( std::vector<Overlay*>& overlays, ConnectionStatu
     ir_handleConfigChange();
     team_init();
 
-    const bool somewhere = g_cfg.getBool( "OverlaySlipAngleFrontRear", "monitor_enabled", true ) || g_cfg.getBool( "OverlaySlipAngleFrontRear", "vr_enabled", true );
+    const bool somewhere = g_cfg.getBool( "OverlaySlipAngleFrontRear", "monitor_enabled", true ) || Overlay::isVrOn( "OverlaySlipAngleFrontRear" );
     for( Overlay* o : overlays )
     {
         const bool shows = somewhere || !dynamic_cast<OverlaySlipAngleFrontRear*>( o );
@@ -717,7 +717,9 @@ int main()
         handleConfigChange( overlays, status, uiEdit );
     };
 
-    VrLayerSetup vrLayer( vrLayerLaunch, vrLayerRegistered );
+    const char* testLayer = getenv( "SLIDE_GUIDE_TEST_VR_LAYER" );
+    VrLayerSetup vrLayer( vrLayerLaunch, vrLayerReader( appVersion(), testLayer ? testLayer : "" ) );
+    Overlay::setVrAvailable( vrLayer.installed() );
     LapImport lapImport;
 
     panel_start( savedWindowSide( "window_w" ), savedWindowSide( "window_h" ) );
@@ -734,7 +736,13 @@ int main()
         team_tick( status, updates.version );
         laps_tick( status );
         const bool simRunning = status != ConnectionStatus::DISCONNECTED;
+        const bool hadVrLayer = vrLayer.installed();
         vrLayer.tick( simRunning );
+        if( vrLayer.installed() != hadVrLayer )
+        {
+            Overlay::setVrAvailable( vrLayer.installed() );
+            handleConfigChange( overlays, status, uiEdit );
+        }
         if( status != prevStatus )
         {
             if( status == ConnectionStatus::DISCONNECTED )

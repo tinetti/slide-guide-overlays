@@ -20,6 +20,10 @@ bool vrLayerEntryCounts( const VrLayerEntry& e, const std::function<bool(const s
 // Reads the registry
 bool vrLayerRegistered();
 
+// How the app finds that out. Only a dev build takes a fixed answer from SLIDE_GUIDE_TEST_VR_LAYER, "1" or "0", so that
+// the smoke tests don't depend on the PC.
+std::function<bool()> vrLayerReader( const std::string& appVersion, const std::string& testValue );
+
 // Registers this manifest in machine (HKLM) instead of our layer in any other folder, or removes every
 // registration of our layer from machine and user (HKCU). False if anything failed.
 bool vrLayerWrite( HKEY machine, HKEY user, const std::wstring& manifest, bool install );

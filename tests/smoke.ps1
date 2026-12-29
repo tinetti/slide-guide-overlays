@@ -985,6 +985,7 @@ function Start-App([hashtable]$vars = @{}) {
     $p.StartInfo.FileName = $Exe
     $p.StartInfo.WorkingDirectory = $Work
     $p.StartInfo.UseShellExecute = $false  # inherits the environment set below
+    $p.StartInfo.EnvironmentVariables['SLIDE_GUIDE_TEST_VR_LAYER'] = '1'  # as if the VR layer is registered, whatever this PC has
     foreach ($name in $vars.Keys) { $p.StartInfo.EnvironmentVariables[$name] = $vars[$name] }
     [void]$p.Start()
     $script:started += $p
@@ -2983,7 +2984,7 @@ function Test-VrLayer {
     $row = "(() => { const b = document.getElementById('vrLayerSet'), v = document.getElementById('vr'); return [document.getElementById('vrLayer').textContent, b.textContent, b.disabled, v.disabled, v.checked].join('|'); })()"
 
     Write-Config "{`"$Mine`":{`"enabled`":true,`"vr_enabled`":true}}"
-    $p = Start-App
+    $p = Start-App @{ SLIDE_GUIDE_TEST_VR_LAYER = 'real' }
     Wait-Page
     $script:flip = [bool]$ForceFail
     $want = if ($registered) { 'VR support: installed|Remove|false|false|true' } else { 'VR support: not installed|Install|false|true|true' }
@@ -3009,6 +3010,20 @@ function Test-VrLayer {
     Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command: {"cmd":"vrLayer"}' -Quiet } 3 'a command without install is ignored'
     Assert ((Get-Setting $Mine 'vr_enabled') -eq $true) 'and VR stays on in the settings'
     Exit-App $p
+
+    # Without the layer nothing is drawn for VR
+    foreach ($layer in '1', '0') {
+        $p = Start-App @{ SLIDE_GUIDE_TEST_VR_LAYER = $layer }
+        Wait-Page
+        Assert ((Invoke-Page 'state.vrLayer.installed') -eq ($layer -eq '1')) "the layer counts as registered: $layer"
+        Switch-Move 'Done moving'
+        Wait-Until { (Get-VisibleOverlays $p).Count -eq 1 } 5 'the panel shows on the monitor'
+        Start-Sleep -Milliseconds 1000
+        Assert ([VrSlot]::Showing().Count -eq [int]$layer) "and in $layer VR slots"
+        Assert ([bool](Select-String -Path $AppLog -SimpleMatch 'VR slot 0: image' -Quiet) -eq ($layer -eq '1')) 'an image for VR is made only with the layer'
+        Assert ((Invoke-Page 'state.vr') -eq $true) 'the switch keeps its value'
+        Exit-App $p
+    }
 }
 
 # The slots of the shared memory that show a stack: "slot:x y z"

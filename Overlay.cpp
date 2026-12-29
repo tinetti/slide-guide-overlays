@@ -295,7 +295,7 @@ void Overlay::configChanged()
     {
         m_vrPlacement = placement.vr;
 
-        const bool vrOn = g_cfg.getBool( m_name, "vr_enabled", true );
+        const bool vrOn = isVrOn( m_name );
         if( vrOn && !m_vr )
         {
             m_vr = new VrPublisher( getVrSlot() );
@@ -313,6 +313,12 @@ void Overlay::configChanged()
     }
 
     onConfigChanged();
+}
+
+bool Overlay::isVrOn( const std::string& name )
+{
+    const bool on = g_cfg.getBool( name, "vr_enabled", true );  // reading adds a missing key to the settings
+    return on && vrAvailable();
 }
 
 void Overlay::updateOnMonitors()

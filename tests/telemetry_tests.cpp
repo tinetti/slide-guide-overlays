@@ -2388,6 +2388,13 @@ static void test_vr_layer_entry()
 // Stands in for the process that asks for administrator rights: an event that is set when it ends
 static void test_vr_layer_setup()
 {
+    const bool here = vrLayerRegistered();
+    CHECK( vrLayerReader( "dev", "1" )() && !vrLayerReader( "dev", "0" )() );
+    for( const char* other : { "", "real", "2" } )
+        CHECK( vrLayerReader( "dev", other )() == here );
+    for( const char* value : { "1", "0" } )     // a release never takes it
+        CHECK( vrLayerReader( "2026.12.27", value )() == here );
+
     HANDLE process = NULL;
     int installs = 0, removes = 0;
     bool registered = false, canStart = true;
