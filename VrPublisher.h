@@ -3,19 +3,8 @@
 #include <windows.h>
 #include <d3d11_4.h>
 #include <wrl.h>
+#include "StackLayout.h"
 #include "VrShared.h"
-
-// Placement of the overlay's quad in VR (see VrSharedHeader for the coordinate conventions)
-struct VrPlacement
-{
-    float posX = 0.0f;
-    float posY = -0.25f;
-    float posZ = -0.6f;
-    float yawDeg = 0.0f;
-    float pitchDeg = 20.0f;
-    float widthM = 0.4f;
-    float heightM = 0.0f;  // <= 0: follow the shape of the saved row
-};
 
 // Publishes one overlay's rendered frames to the OpenXR API layer (xr_layer/) through its slot in a
 // named file mapping and two named shared D3D11 textures (double buffered, see VrShared.h).
