@@ -4670,7 +4670,7 @@ function Test-Update {
         Assert-TrayMenu $p $menu
         [void][Win]::PostMessage((Get-Panel $p), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)  # WM_CLOSE
         Wait-Until { -not (Test-PanelVisible $p) } 3 'the window is closed'
-        Wait-Until { (Get-Browsers).Count -eq 0 } 5 'and its web view'  # a menu that is open when the browser ends can close by itself
+        # At once, while its web view is still ending: Windows can leave a window hidden that is shown again then
         Assert-TrayMenu $p $menu
         [Win]::ClickMenuItem((Open-TrayMenu $p), 1)
         Wait-Until { Test-PanelVisible $p } 5 'choosing the update opens the window'
