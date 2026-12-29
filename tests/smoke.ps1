@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'gear', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'drivers', 'corners', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'import', 'update', 'updateinstall')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'gear', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'drivers', 'corners', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'import', 'coach', 'update', 'updateinstall')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -15,8 +15,10 @@ $Work   = Join-Path $RunDir 'work'
 $Config = Join-Path $Work 'config.json'
 $AppLog = Join-Path ([IO.Path]::GetTempPath()) 'slide-guide-overlays.log'
 $Port   = 9333
-$Laps   = Join-Path $RunDir 'laps'  # for every config used with FakeSim, or its laps would go to the real folder
-$LapsSetting = '"laps_folder":' + (ConvertTo-Json $Laps)
+$Laps   = Join-Path $RunDir 'laps'  # for every config used with FakeSim, or its laps and sessions would go to the real folders
+$Sessions = Join-Path $RunDir 'sessions'
+$LapsSetting = '"laps_folder":' + (ConvertTo-Json $Laps) + ',"sessions_folder":' + (ConvertTo-Json $Sessions)
+$RealSessions = Join-Path $env:LOCALAPPDATA 'SlideGuideOverlays\sessions'
 $Mine   = 'OverlaySlipAngleFrontRear'
 $script:started = @()
 
@@ -379,11 +381,11 @@ public static class Win
     [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, string l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, StringBuilder l);
-    // The box for the file name in a file dialog: 1148 to open, 1001 to save
+    // The box for the file name in a file dialog: 1148 to open, 1001 to save, 1152 for a folder
     static IntPtr FileBox(IntPtr picker)
     {
         IntPtr edit = IntPtr.Zero;
-        EnumChildWindows(picker, (h, l) => { if (ClassOf(h) == "Edit" && (GetDlgCtrlID(h) == 1148 || GetDlgCtrlID(h) == 1001)) edit = h; return true; }, IntPtr.Zero);
+        EnumChildWindows(picker, (h, l) => { if (ClassOf(h) == "Edit" && (GetDlgCtrlID(h) == 1148 || GetDlgCtrlID(h) == 1001 || GetDlgCtrlID(h) == 1152)) edit = h; return true; }, IntPtr.Zero);
         return edit;
     }
     public static string TypedFile(IntPtr picker)
@@ -4277,6 +4279,75 @@ function Test-Import {
     Assert ([Math]::Abs([BitConverter]::ToSingle($f, 8) - 19) -lt 0.001) 'the saved lap has its time'
 }
 
+# Recording sessions
+function Test-Coach {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $other = Join-Path $RunDir "other $([char]0xf6)"
+    New-Item -ItemType Directory -Path $other | Out-Null
+    function Get-Sessions([string]$folder = $Sessions) { return @(Get-ChildItem $folder -Filter '*.sgsession' -ErrorAction SilentlyContinue) }
+    # The samples in a file of FakeSim's session. The app has it open.
+    function Get-Samples($file) {
+        $f = New-Object IO.FileStream($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+        try { $bytes = New-Object byte[] $f.Length; [void]$f.Read($bytes, 0, $bytes.Length) } finally { $f.Dispose() }
+        if ([Text.Encoding]::ASCII.GetString($bytes, 0, 4) -cne 'SGS1' -or [BitConverter]::ToInt32($bytes, 4) -ne 1) { throw "$file isn't of session 1" }
+        $at = 28
+        foreach ($i in 1..4) { $at += 1 + $bytes[$at] }  # the names
+        if (($bytes.Length - $at) % 28) { throw "$file has part of a sample" }
+        return ($bytes.Length - $at) / 28
+    }
+    Write-Config "{`"General`":{$LapsSetting}}"
+    $sim = New-Object FakeSim
+    try {
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        $script:flip = [bool]$ForceFail
+        $sim.SetLapping($true)
+        Assert ((Invoke-Page "document.getElementById('recordSessions').checked") -eq $false) 'nothing is recorded to begin with'
+        Assert ((Get-Text 'sessionsFolder') -ceq $Sessions) 'the folder is shown'
+        Assert ((Get-Value 'sessionsMaxGb') -ceq '2') 'the limit is 2 GB'
+        Skip-Time 1
+        Click-Control 'recordSessions'
+        Wait-Until { (Get-Setting 'General' 'record_sessions') -eq $true } 3 'the switch is saved'
+        Assert (-not (Test-Path $Sessions)) 'there was no file before'
+        Skip-Time 5
+        Wait-Until { (Get-Sessions).Count -eq 1 } 5 'then there is a file'
+        Assert ((Get-Sessions)[0].Name -cmatch '^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d__smoke_track__smokecar_gt3\.sgsession$') "named by the time, track and car ($((Get-Sessions)[0].Name))"
+        Exit-App $p
+        $first = Get-Samples (Get-Sessions)[0]
+        Assert ($first -ge 295) "with the samples of that time ($first)"
+
+        # iRacing goes on while the app restarts
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        Assert ((Invoke-Page "document.getElementById('recordSessions').checked") -eq $true) 'it still records after a restart'
+        Skip-Time 5
+        Wait-Until { (Get-Samples (Get-Sessions)[0]) -ge $first + 295 } 5 'the session goes on in the same file'
+        Assert ((Get-Sessions).Count -eq 1) 'which is still the only one'
+
+        Set-Choice 'sessionsMaxGb' '20 GB'
+        Wait-Until { (Get-Setting 'General' 'sessions_max_gb') -eq 20 } 3 'another limit is saved'
+        Set-Choice 'sessionsMaxGb' 'No limit'
+        Wait-Until { (Get-Setting 'General' 'sessions_max_gb') -eq 0 } 3 'also none'
+        $picker = Open-Picker $p 'sessionsPick'
+        Wait-Until { [Win]::TypeFile($picker, $other) } 10 'a folder can be typed in'
+        Push-Button $picker 1
+        Wait-Until { [Win]::TypedFile($picker) -cne $other } 5 'the button first goes to the folder'
+        Push-Button $picker 1
+        Wait-Until { (Get-Pickers $p).Count -eq 0 } 5 'and then chooses it'
+        Wait-Until { (Get-Setting 'General' 'sessions_folder') -ceq $other } 3 'another folder is saved'
+        Wait-Text 'sessionsFolder' $other 3
+        Skip-Time 1
+        Wait-Until { (Get-Sessions $other).Count -eq 1 } 5 'and gets the next file'
+        Assert ((Get-Sessions).Count -eq 1) 'the first one stays where it was'
+        Assert ((Invoke-Page "document.getElementById('import').hidden") -eq $true) 'a folder is no lap to import'
+        Click-Control 'recordSessions'
+        Wait-Until { (Get-Setting 'General' 'record_sessions') -eq $false } 3 'the switch can be turned off'
+        Exit-App $p
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+    }
+    finally { $sim.Dispose() }
+}
+
 # Never clicks the button: the scripts it starts ask for administrator rights
 function Test-VrLayer {
     $key = Get-Item 'HKLM:\SOFTWARE\Khronos\OpenXR\1\ApiLayers\Implicit' -ErrorAction SilentlyContinue
@@ -5312,7 +5383,11 @@ public static class Package
 
 # ---- Run ---------------------------------------------------------------------------------------
 
+# The names, sizes and times of the user's real sessions, which no case may change
+function Get-RealSessions { return @(Get-ChildItem $RealSessions -Force -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" }) -join '|' }
+
 $result = 'FAIL'
+$real = Get-RealSessions
 try {
     New-Item -ItemType Directory -Path $Work | Out-Null
     # Checked again here: something may have started during the build
@@ -5342,10 +5417,12 @@ try {
         'layouts' { Test-Layouts }
         'layoutfile' { Test-LayoutFile }
         'import' { Test-Import }
+        'coach' { Test-Coach }
         'update' { Test-Update }
         'updateinstall' { Test-UpdateInstall }
         default { throw "no test for $Case" }
     }
+    if ((Get-RealSessions) -cne $real) { throw "the real sessions changed: $RealSessions" }
     $result = 'PASS'
 }
 catch {

@@ -542,7 +542,8 @@ static std::wstring knownFolder( REFKNOWNFOLDERID id )
 }
 
 // Lets the user choose a file, to open or to save. Empty if they didn't. folder: where to start, empty = where Windows was
-// last. name: suggestion for a file to save. Here and not on the main thread, which the dialog would block.
+// last. name: suggestion for a file to save. Without a type it is a folder that they choose. Here and not on the main
+// thread, which the dialog would block.
 static std::wstring chooseFile( bool save, const COMDLG_FILTERSPEC& type, const wchar_t* title, const std::wstring& folder, const std::wstring& name = L"" )
 {
     Panel* p = g_panel;
@@ -554,12 +555,14 @@ static std::wstring chooseFile( bool save, const COMDLG_FILTERSPEC& type, const 
         printf( "window: could not open the file picker (0x%08x)\n", (unsigned)hr );
         return std::wstring();
     }
-    p->picker->SetFileTypes( 1, &type );
+    const bool pickFolder = !type.pszSpec;
+    if( !pickFolder )
+        p->picker->SetFileTypes( 1, &type );
     p->picker->SetTitle( title );
     DWORD options = 0;
     p->picker->GetOptions( &options );
     // The working directory must stay: it is the settings folder
-    p->picker->SetOptions( options | FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM | ( save ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST ) );
+    p->picker->SetOptions( options | FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM | ( save ? FOS_OVERWRITEPROMPT : pickFolder ? FOS_PICKFOLDERS | FOS_PATHMUSTEXIST : FOS_FILEMUSTEXIST ) );
     if( save )
     {
         p->picker->SetDefaultExtension( type.pszSpec + 2 );     // after "*."
@@ -607,6 +610,8 @@ static void showPicker( PickFor what )
         f.path = chooseFile( false, { L"iRacing telemetry (*.ibt)", L"*.ibt" }, L"Import a lap", knownFolder( FOLDERID_Documents ) + L"\\iRacing\\telemetry" );
     else if( what == PickFor::Garage61 )
         f.path = chooseFile( false, { L"Garage 61 lap (*.csv)", L"*.csv" }, L"Import a Garage 61 lap", knownFolder( FOLDERID_Downloads ) );
+    else if( what == PickFor::SessionsFolder )
+        f.path = chooseFile( false, {}, L"Folder for sessions", L"" );
     else
         f.path = chooseFile( false, LAYOUT_FILES, L"Import a layout", knownFolder( FOLDERID_Downloads ) );
     if( f.path.empty() )

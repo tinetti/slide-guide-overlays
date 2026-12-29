@@ -31,7 +31,7 @@ void panel_showStackMenu( const std::vector<MenuEntry>& menu );  // main thread:
 bool panel_closedMenuWithClick();
 
 // The file dialogs. One at a time: while one is open, asking for another does nothing.
-enum class PickFor { Ibt, Garage61, Layout };
+enum class PickFor { Ibt, Garage61, Layout, SessionsFolder };
 struct PickedFile
 {
     PickFor      what = PickFor::Ibt;
@@ -40,8 +40,8 @@ struct PickedFile
 };
 static const size_t PANEL_MAX_TEXT = 64 * 1024;  // PickedFile::text is at most one byte longer, to show that the file is too large
 
-void panel_pickFile( PickFor what );             // main thread: lets the user choose a file; returns at once
-bool panel_pickedFile( PickedFile& f );          // main thread: the file they chose, once
+void panel_pickFile( PickFor what );             // main thread: lets the user choose a file or folder; returns at once
+bool panel_pickedFile( PickedFile& f );          // main thread: the file or folder they chose, once
 void panel_saveFile( const std::string& name, const std::string& text );  // main thread: asks where to save a layout, then does it; returns at once. name: suggestion for the file name, UTF-8
 bool panel_savedFile( std::string& error );      // main thread: whether that is done, once, but not if the user cancelled. error: why it failed, for the user, or empty
 

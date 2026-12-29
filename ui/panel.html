@@ -39,7 +39,7 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 .page { flex: 1 0 auto; display: flex; flex-direction: column; }
 #panels { flex: 1 1 0; min-height: 0; }
 .page[hidden] { display: none; }
-#settings { width: 100%; max-width: 720px; padding: 14px 24px; gap: 8px; }
+#settings { width: 100%; max-width: 720px; padding: 10px 24px; gap: 3px; }
 .editorHead > button { flex: none; }
 
 /* The saved layouts. With many of them only their list scrolls. */
@@ -169,7 +169,7 @@ button:disabled, input:disabled { opacity: .5; }
 footer { flex: none; padding: 8px 24px; background: var(--recessed); }
 .reference { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; }
-#settings .row { min-height: 36px; }
+#settings .row { min-height: 32px; }
 .row > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .row > button { flex: none; }
 .row .secondary { display: block; }
@@ -203,6 +203,8 @@ input[type=text], input[type=password], input[type=number] {
 
 .importButtons { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
 #reference { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+#sessionsFolder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sessionsMaxGb { flex: none; padding: 3px 8px; }
 #preset { max-width: min(280px, 100%); padding: 3px 8px; font-size: 15px; text-overflow: ellipsis; }
 #import { margin: 4px 0; padding: 10px; background: var(--ground); border-radius: 6px; }
 #import button:hover:enabled { background: var(--recessed); }
@@ -405,6 +407,19 @@ input[type=text], input[type=password], input[type=number] {
             </span>
         </div>
     </fieldset>
+    <div class="row">
+        <div><label for="recordSessions">Record sessions</label> <span class="secondary">Saves your own driving, about 6 MB per hour.</span></div>
+        <input type="checkbox" role="switch" id="recordSessions">
+    </div>
+    <div class="row">
+        <div>Folder for sessions <span class="secondary" id="sessionsFolder"></span></div>
+        <button type="button" id="sessionsPick" class="small">Change...</button>
+        <button type="button" id="sessionsDefault" class="small">Use default</button>
+    </div>
+    <div class="row">
+        <div><label for="sessionsMaxGb">Space for sessions</label> <span class="secondary" id="sessionsUsed" role="status"></span></div>
+        <select id="sessionsMaxGb"></select>
+    </div>
     <div class="row"><label for="name">Your name for teammates</label> <input type="text" id="name" maxlength="32" placeholder="Your iRacing name" autocomplete="off" spellcheck="false"></div>
     <div class="row">
         <div><label for="key">Team key</label> <span id="keyStatus" class="secondary" role="status"></span></div>
@@ -1426,6 +1441,19 @@ function renderPresets(s) {
     setValue($("preset"), presetValue(s.preset, s.presetMate));
 }
 
+const SPACES = [[2, "2 GB"], [5, "5 GB"], [10, "10 GB"], [20, "20 GB"], [50, "50 GB"], [100, "100 GB"], [500, "500 GB"], [1000, "1 TB"], [0, "No limit"]];
+
+function renderSessions({ on, folder, maxGb, usedMb, error }) {
+    $("recordSessions").checked = on;
+    setText("sessionsFolder", folder);
+    $("sessionsFolder").title = folder;
+    setText("sessionsUsed", error || usedMb + " MB used");
+    const spaces = SPACES.some(([gb]) => gb === maxGb) ? SPACES : [[maxGb, maxGb + " GB"], ...SPACES];  // from config.json
+    if ($("sessionsMaxGb").options.length !== spaces.length || $("sessionsMaxGb").options[0].value !== String(spaces[0][0]))
+        if (!inUse($("sessionsMaxGb"))) setOptions($("sessionsMaxGb"), spaces);
+    setValue($("sessionsMaxGb"), String(maxGb));
+}
+
 // What the app says always wins. Names arrive over the network: textContent only.
 function render() {
     if (!state) return;
@@ -1474,6 +1502,7 @@ function render() {
     setValue($("bellVolume"), String(state.bellVolume));
     $("bellVolume").title = "Volume: " + $("bellVolume").value + "%";
     $("bellVolume").disabled = !state.cornerBell;
+    renderSessions(state.sessions);
     setValue($("name"), state.teamName);
     setText("keyStatus", wrongKey ? "That isn't a team key. Copy all 64 characters and paste them again." : state.teamSetUp ? "Set up" : "Not set up");
     $("key").placeholder = state.teamSetUp ? "Paste a new key" : "Paste the key";
@@ -1561,6 +1590,10 @@ for (const [id, rule] of CORNER_RULES) sendNumber($(id), () => state.cornerRules
 sendNumber($("cornerFlash"), () => state.cornerFlash, { cmd: "cornerFlash" });
 // Leaving the field saves the value and lets it follow the hotkeys again
 for (const id of ["durationValue", "zoomScreenValue", "zoomVrValue", "textScreenValue", "textVrValue", "opacityValue", "gearTintValue", "slipFillValue", "borderValue", "cornerFull", "cornerOff", "cornerBorder", "cornerFlash"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") $(id).blur(); });
+sendOnChange($("recordSessions"), () => ({ cmd: "recordSessions", on: $("recordSessions").checked }));
+sendOnChange($("sessionsMaxGb"), () => ({ cmd: "sessionsMaxGb", value: Number($("sessionsMaxGb").value) }));
+$("sessionsPick").addEventListener("click", () => send({ cmd: "pickSessionsFolder" }));
+$("sessionsDefault").addEventListener("click", () => send({ cmd: "sessionsFolderDefault" }));
 sendOnChange($("name"), () => ({ cmd: "teamName", value: $("name").value }));
 // The app never sends the key back, so the field is empty unless someone is typing. A pasted key is saved at once.
 $("key").addEventListener("input", () => {
@@ -1578,7 +1611,7 @@ $("key").addEventListener("change", () => {
     render();
 });
 for (const slot of [1, 2]) sendOnChange($("person" + slot), () => ({ cmd: "setMate", slot, name: $("person" + slot).value }));
-for (const id of ["duration", "durationValue", "zoomScreen", "zoomScreenValue", "zoomVr", "zoomVrValue", "textScreen", "textScreenValue", "textVr", "textVrValue", "opacity", "opacityValue", "gearTint", "gearTintValue", "slipFill", "slipFillValue", "border", "borderValue", "cornerFull", "cornerOff", "cornerBorder", "cornerMarkerAt", "cornerFlash", "bellVolume", "name", "person1", "person2", "preset"]) renderOnBlur($(id));
+for (const id of ["duration", "durationValue", "zoomScreen", "zoomScreenValue", "zoomVr", "zoomVrValue", "textScreen", "textScreenValue", "textVr", "textVrValue", "opacity", "opacityValue", "gearTint", "gearTintValue", "slipFill", "slipFillValue", "border", "borderValue", "cornerFull", "cornerOff", "cornerBorder", "cornerMarkerAt", "cornerFlash", "bellVolume", "sessionsMaxGb", "name", "person1", "person2", "preset"]) renderOnBlur($(id));
 sendOnChange($("preset"), () => ({ cmd: "reference", ...JSON.parse($("preset").value) }));
 $("addStack").addEventListener("click", () => send({ cmd: "addPanel", at: "new" }));
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });
@@ -1654,6 +1687,7 @@ if (app) {
         import: { id: 1, status: "done", percent: 100, file: "sample.csv", error: "", driver: "Jörg Müller", track: "Road America (Full Course)",
             car: "Mercedes-AMG GT3 2020", laps: ["2:00.159"], fastest: 0, saved: -1, saveFailed: false, garage61: true,
             session: "roadamerica_full__mercedesamgevogt3", sessionTrack: "Road America (Bend)", sessionCar: "Mercedes-AMG GT3 2020", sameTrack: false, sameCar: true },
+        sessions: { on: true, folder: "D:\\Sim racing\\Sessions", maxGb: 20, usedMb: 153, error: "" },
         version: "2026.12.27", update: { status: "available", version: "2026.12.28", checks: 0, percent: 0, error: "" }
     };
     render();

@@ -1,0 +1,37 @@
+{
+  "projectName": "AI Coach",
+  "slug": "ai-coach",
+  "date": "2026-12-29",
+  "branch": "ideation/ai-coach",
+  "baseBranch": "main",
+  "strict": true,
+  "summary": {
+    "completed": [
+      "Record sessions"
+    ],
+    "noops": [],
+    "failed": [],
+    "skipped": [],
+    "results": [
+      {
+        "title": "Record sessions",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "a87634aded79cfd218abbffec76c55722a45d66c",
+        "summary": "Added SessionLog.h/.cpp: a 28-byte-per-sample session file format with a reader, the choice of which file to continue, the size limit, and a queue with its own writer thread. Settings has the switch, folder picker and space limit, and there is a unit suite `sessions`, a smoke case `coach` (5 s) and a CLAUDE.md section. All spec validation commands passed: build, unit, the five smoke cases and the bun test. After those runs only CLAUDE.md, the context map and the implementation notes changed. Three things to know: a lowered limit takes effect only at the next trim, a sample without a known track position is not written, and the Settings rows were tightened to fit, so the page may need another cut when ideation/corner-practice is merged. The full smoke run with its 300 s limit was not run. — The implementation follows the spec closely: the 28-byte format, the choice of file, the header-checked limit, the single writer thread with a bounded exit, the settings, and the `coach` smoke case are all there, and the decisions the spec left open are recorded in the notes. There are no blocking findings; the main one is that a drive that disappears and returns splits a session without a number into two files, and the writer's own use of the limit has no test. I reviewed by reading only and did not run the build, unit tests or smoke cases, so the spec's validation commands still need to pass before the commit.",
+        "findings": [
+          "medium/logic SessionLog.cpp:348 — SessionWriter::open() treats ERROR_PATH_NOT_FOUND like a deleted file and forgets m_path. Windows also gives that error when the drive is gone (unplugged USB drive, lost mapped letter), which is the 'Drive is gone' failure mode in the spec. For a session with number 0, findToContinue() never finds the old file, so when the drive returns the rest of the same connection goes into a second file. The spec allows a new file for number 0 only at app start or iRacing connection, and sessionsLatest() would then return only the second half → Clear m_path only on ERROR_FILE_NOT_FOUND, or on ERROR_PATH_NOT_FOUND only if the volume root is reachable (a deleted folder must still start again), and keep m_path and m_size otherwise. Add a unit test that makes the folder unavailable by renaming it away and back between two writes of a number-0 batch and expects one file.",
+          "medium/testing tests/telemetry_tests.cpp:7150 — The limit is tested only through sessionsTrimBytes()/sessionsTrim() called directly. Every SessionWriter::write() in the suite passes maxGb 0, so nothing tests that the writer trims when it opens a file, trims again after 50 MB of growth (SessionLog.cpp:454-458), or passes its own path as `current`. Removing that block's trimming would leave only the used-space check to notice → Let the test pass a limit in bytes (and a small trim interval) to the writer. Check that opening a file deletes the oldest one, that growth past the interval trims again, and that the file being written survives.",
+          "low/logic SessionLog.cpp:149 — A record of 28 zero bytes parses as a valid sample (time 0, position 0, neutral, session part 0). A power loss can leave a zero-filled tail in a file that was being extended. sessionRead() would then return made-up samples at the start line, each 10 s after the one before, and a continued file would keep them in the middle → Reject an all-zero record in parseRecord(), and add that case to test_session_cut().",
+          "low/pattern-mismatch ControlPanel.cpp:545 — The sentence about folders was inserted into the wrapped comment without wrapping it again. The line is now 156 characters and the text around it reads out of order → Rewrap the comment to the width of its neighbours, with the folder sentence after the one about `name`."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      }
+    ]
+  },
+  "verify": null,
+  "notesFiles": [
+    "implementation-notes-phase-1.html"
+  ]
+}
