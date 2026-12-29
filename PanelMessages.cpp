@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include "PanelMessages.h"
 #include "WindowSize.h"
+#include "Zoom.h"
 #include "picojson.h"
 
 static bool getStr( const picojson::object& o, const char* k, std::string& out )
@@ -133,6 +134,16 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
     {
         c.type = PanelCommand::Duration;
         if( !getFloat( o, "value", c.seconds ) || !( c.seconds >= MIN_DURATION && c.seconds <= MAX_DURATION ) )
+            return false;
+    }
+    else if( cmd == "zoom" )
+    {
+        c.type = PanelCommand::Zoom;
+        std::string where;
+        if( !getStr( o, "where", where ) || where != "screen" && where != "vr" )
+            return false;
+        c.zoomVr = where == "vr";
+        if( !getIndex( o, "value", c.zoom ) || c.zoom < MIN_ZOOM || c.zoom > MAX_ZOOM )
             return false;
     }
     else if( cmd == "teamName" )
@@ -469,6 +480,8 @@ std::string panelStateJson( const PanelState& s )
     o["vrLayer"] = picojson::value( vrLayer );
     o["changingPedals"] = picojson::value( s.changingPedals );
     o["duration"] = picojson::value( (double)s.duration );
+    o["zoomScreen"] = picojson::value( (double)s.zoomScreen );
+    o["zoomVr"] = picojson::value( (double)s.zoomVr );
     o["teamName"] = picojson::value( s.teamName );
     o["stacks"] = picojson::value( stacks );
     o["canAddStack"] = picojson::value( s.layout.stacks.size() < MAX_STACKS );

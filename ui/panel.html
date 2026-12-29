@@ -317,6 +317,20 @@ input[type=text], input[type=password], input[type=number] {
             <input type="number" id="durationValue" min="1" max="120" step="1" aria-label="Seconds shown, exact value">
         </span>
     </div>
+    <div class="row">
+        <label for="zoomScreen">Zoom on monitors, %</label>
+        <span class="duration">
+            <input type="range" id="zoomScreen" min="25" max="200" step="5">
+            <input type="number" id="zoomScreenValue" min="25" max="200" step="1" aria-label="Zoom on monitors, exact percentage">
+        </span>
+    </div>
+    <div class="row">
+        <label for="zoomVr">Zoom in VR, %</label>
+        <span class="duration">
+            <input type="range" id="zoomVr" min="25" max="200" step="5">
+            <input type="number" id="zoomVrValue" min="25" max="200" step="1" aria-label="Zoom in VR, exact percentage">
+        </span>
+    </div>
     <div class="row"><label for="name">Your name for teammates</label> <input type="text" id="name" maxlength="32" placeholder="Your iRacing name" autocomplete="off" spellcheck="false"></div>
     <div class="row">
         <div><label for="key">Team key</label> <span id="keyStatus" class="secondary" role="status"></span></div>
@@ -1270,6 +1284,10 @@ function render() {
     $("duration").max = Math.max(60, state.duration);  // a longer time, typed or from config.json, is shown, not changed
     setValue($("duration"), String(state.duration));
     if (!inUse($("duration"))) setValue($("durationValue"), String(state.duration));  // it follows the slider while that is dragged
+    for (const id of ["zoomScreen", "zoomVr"]) {
+        setValue($(id), String(state[id]));
+        if (!inUse($(id))) setValue($(id + "Value"), String(state[id]));
+    }
     setValue($("name"), state.teamName);
     setText("keyStatus", wrongKey ? "That isn't a team key. Copy all 64 characters and paste them again." : state.teamSetUp ? "Set up" : "Not set up");
     $("key").placeholder = state.teamSetUp ? "Paste a new key" : "Paste the key";
@@ -1320,8 +1338,23 @@ $("durationValue").addEventListener("change", () => {
     send({ cmd: "duration", value: seconds });
     if (app) setTimeout(render, 1000);
 });
+for (const [id, where] of [["zoomScreen", "screen"], ["zoomVr", "vr"]]) {
+    const slider = $(id), exact = $(id + "Value");
+    sendOnChange(slider, () => ({ cmd: "zoom", where, value: Number(slider.value) }));
+    slider.addEventListener("input", () => { exact.value = slider.value; });
+    exact.addEventListener("change", () => {
+        if (!exact.value) {  // empty or not a number
+            if (state) exact.value = String(state[id]);
+            return;
+        }
+        const value = Math.round(Math.min(exact.max, Math.max(exact.min, Number(exact.value))));
+        exact.value = String(value);
+        send({ cmd: "zoom", where, value });
+        if (app) setTimeout(render, 1000);
+    });
+}
 // Leaving the field saves the value and lets it follow the hotkeys again
-$("durationValue").addEventListener("keydown", e => { if (e.key === "Enter") $("durationValue").blur(); });
+for (const id of ["durationValue", "zoomScreenValue", "zoomVrValue"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") $(id).blur(); });
 sendOnChange($("name"), () => ({ cmd: "teamName", value: $("name").value }));
 // The app never sends the key back, so the field is empty unless someone is typing. A pasted key is saved at once.
 $("key").addEventListener("input", () => {
@@ -1339,7 +1372,7 @@ $("key").addEventListener("change", () => {
     render();
 });
 for (const slot of [1, 2]) sendOnChange($("person" + slot), () => ({ cmd: "setMate", slot, name: $("person" + slot).value }));
-for (const id of ["duration", "durationValue", "name", "person1", "person2"]) renderOnBlur($(id));
+for (const id of ["duration", "durationValue", "zoomScreen", "zoomScreenValue", "zoomVr", "zoomVrValue", "name", "person1", "person2"]) renderOnBlur($(id));
 $("addStack").addEventListener("click", () => send({ cmd: "addPanel", at: "new" }));
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });
 $("vrLayerSet").addEventListener("click", () => { if (state) send({ cmd: "vrLayer", install: !state.vrLayer.installed }); });
@@ -1376,7 +1409,7 @@ if (app) {
     state = {
         iracing: "driving", teamSetUp: true, teammate: "Jörg Müller", outdated: ["Austin"],
         overlays: { OverlaySlipAngleFrontRear: true },
-        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, teamName: "",
+        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, zoomScreen: 100, zoomVr: 80, teamName: "",
         stacks: [
             { id: 1, canAdd: true, panels: [
                 { id: 1, front: [{ graph: "slip", who: "me" }], back: [{ graph: "slip", who: "reference" }] },

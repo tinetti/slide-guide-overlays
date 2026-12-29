@@ -60,7 +60,8 @@ enum class Hotkey
 
     // Only registered while UI edit mode is on. The nudge keys take the arrow keys from every app.
     SelectStack,
-    VrFirst = 100
+    VrFirst = 100,
+    ZoomFirst = 200
 };
 
 // UI edit mode keys for the selected stack's VR panel: arrows move it, ctrl-up/down move it away/closer,
@@ -87,8 +88,31 @@ static const VrNudgeKey VrNudgeKeys[] =
 };
 static const int VrNudgeKeyCount = (int)(sizeof(VrNudgeKeys) / sizeof(VrNudgeKeys[0]));
 
-static void registerVrNudgeHotkeys( bool on )
+// UI edit mode keys for the zoom of all stacks. By key code, because parseHotkey() takes + and - as separators.
+struct ZoomKey { UINT mod; UINT vk; bool vr, in; const char* label; };
+static const ZoomKey ZoomKeys[] =
 {
+    { MOD_CONTROL,           VK_OEM_PLUS,  false, true,  "ctrl and +" },
+    { MOD_CONTROL,           VK_OEM_MINUS, false, false, "ctrl and -" },
+    { MOD_CONTROL,           VK_ADD,       false, true,  "ctrl and + on the number pad" },
+    { MOD_CONTROL,           VK_SUBTRACT,  false, false, "ctrl and - on the number pad" },
+    { MOD_SHIFT|MOD_CONTROL, VK_OEM_PLUS,  true,  true,  "shift-ctrl and +" },
+    { MOD_SHIFT|MOD_CONTROL, VK_OEM_MINUS, true,  false, "shift-ctrl and -" },
+    { MOD_SHIFT|MOD_CONTROL, VK_ADD,       true,  true,  "shift-ctrl and + on the number pad" },
+    { MOD_SHIFT|MOD_CONTROL, VK_SUBTRACT,  true,  false, "shift-ctrl and - on the number pad" },
+};
+static const int ZoomKeyCount = (int)(sizeof(ZoomKeys) / sizeof(ZoomKeys[0]));
+
+static void registerUiEditHotkeys( bool on )
+{
+    for( int i = 0; i < ZoomKeyCount; ++i )
+    {
+        UnregisterHotKey( NULL, (int)Hotkey::ZoomFirst + i );
+        // Repeats too
+        if( on && !RegisterHotKey( NULL, (int)Hotkey::ZoomFirst + i, ZoomKeys[i].mod, ZoomKeys[i].vk ) )
+            printf( "Could not register %s for the zoom (in use by another app?)\n", ZoomKeys[i].label );
+    }
+
     for( int i = 0; i < VrNudgeKeyCount; ++i )
     {
         UnregisterHotKey( NULL, (int)Hotkey::VrFirst + i );
@@ -402,7 +426,7 @@ static void handleConfigChange( std::vector<Overlay*>& overlays, ConnectionStatu
         o->configChanged();
     }
 
-    // Only now that they are in place: in this mode a window saves its position whenever its size changes
+    // Only now that they are in place: this shows them
     if( uiEdit )
         for( Overlay* o : added )
             o->enableUiEdit( true );
@@ -497,6 +521,8 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.vrLayerStatus = vrLayer.status();
     s.changingPedals = g_cfg.getBool( "OverlaySlipAngleFrontRear", "only_changing_pedals", true );
     s.duration = OverlaySlipAngleFrontRear::readDuration();
+    s.zoomScreen = OverlaySlipAngleFrontRear::readZoom( false );
+    s.zoomVr = OverlaySlipAngleFrontRear::readZoom( true );
     s.teamName = g_cfg.getString( "General", "team_name", "" );
     s.layout = OverlaySlipAngleFrontRear::readLayout();
     s.layouts = g_layouts;
@@ -580,6 +606,7 @@ int main()
     printf("    Move & resize:                %s\n", g_cfg.getString("General","ui_edit_hotkey","").c_str() );
     printf("      (in this mode, select:      %s chooses which stack the next keys move in VR)\n", g_cfg.getString("General","vr_select_hotkey","ctrl-shift-n").c_str() );
     printf("      (in this mode, VR panel:    arrows move, ctrl-up/down away/closer, shift-left/right width, shift-up/down height, shift-ctrl-up/down tilt, shift-ctrl-left/right turn)\n" );
+    printf("      (in this mode, zoom:        ctrl and + or - for all stacks on screen, shift-ctrl and + or - in VR)\n" );
     printf("    Toggle slip F/R overlay:      %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","toggle_hotkey","").c_str() );
     printf("    Scroll faster (less time):    %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_faster_hotkey","").c_str() );
     printf("    Scroll slower (more time):    %s\n", g_cfg.getString("OverlaySlipAngleFrontRear","scroll_slower_hotkey","").c_str() );
@@ -605,7 +632,7 @@ int main()
 
     ConnectionStatus  status   = ConnectionStatus::UNKNOWN;
     bool              uiEdit   = false;
-    bool              vrNudged = false;  // VR panel moved in edit mode but not yet saved
+    bool              keysUnsaved = false;  // VR panel moved or zoom changed by keys in edit mode, but not yet saved
     bool              quit     = false;
     unsigned          frameCnt = 0;
     std::string       panelState;
@@ -614,8 +641,8 @@ int main()
 
     const auto exitApp = [&]()
     {
-        if( vrNudged )
-            g_cfg.save();  // don't lose VR panel placement made in move & resize mode
+        if( keysUnsaved )
+            g_cfg.save();  // don't lose VR panel placement and zoom made in move & resize mode
         quit = true;
     };
 
@@ -625,27 +652,26 @@ int main()
             return;
         uiEdit = on;
 
-        // Create overlays that are only shown for this mode before turning it on for them: in this
-        // mode a window saves its position whenever its size changes, including on creation
+        // Create and place overlays that are only shown for this mode before turning it on for them
         if( on )
             handleConfigChange( overlays, status, uiEdit );
 
         for( Overlay* o : overlays )
             o->enableUiEdit( on );
 
-        registerVrNudgeHotkeys( on );
+        registerUiEditHotkeys( on );
 
         if( on )
         {
-            printf( "Move & resize mode: arrows move the selected stack in VR, ctrl-up/down move it away/closer, shift-left/right set its width, shift-up/down its height, shift-ctrl-up/down tilt it, shift-ctrl-left/right turn it\n" );
+            printf( "Move & resize mode: arrows move the selected stack in VR, ctrl-up/down move it away/closer, shift-left/right set its width, shift-up/down its height, shift-ctrl-up/down tilt it, shift-ctrl-left/right turn it. ctrl and + or - zoom all stacks on screen, with shift in VR\n" );
             return;
         }
 
-        // Persist VR panel nudges once, on leaving edit mode, instead of writing the file on every key press
-        if( vrNudged )
+        // Persist VR panel nudges and the zoom once, on leaving edit mode, instead of writing the file on every key press
+        if( keysUnsaved )
         {
             g_cfg.save();
-            vrNudged = false;
+            keysUnsaved = false;
         }
         handleConfigChange( overlays, status, uiEdit );
 
@@ -762,7 +788,7 @@ int main()
             else if( parseLayoutFile( picked.text, p, layoutNote ) && addPortableLayout( p, layoutNote ) )
             {
                 g_cfg.save();
-                vrNudged = false;   // saved too
+                keysUnsaved = false;   // saved too
             }
         }
         std::string saveError;
@@ -800,7 +826,7 @@ int main()
             {
                 layoutNote.clear();
                 g_cfg.save();
-                vrNudged = false;   // saved too
+                keysUnsaved = false;   // saved too
                 if( opened )
                     openPanels();
             }
@@ -905,6 +931,9 @@ int main()
                 case PanelCommand::Duration:
                     OverlaySlipAngleFrontRear::writeDuration( cmd.seconds );
                     break;
+                case PanelCommand::Zoom:
+                    OverlaySlipAngleFrontRear::writeZoom( cmd.zoomVr, cmd.zoom );
+                    break;
                 case PanelCommand::TeamName:
                     g_cfg.setString( "General", "team_name", cmd.text );
                     break;
@@ -960,7 +989,19 @@ int main()
                     {
                         const OverlaySlipAngleFrontRear* stack = dynamic_cast<OverlaySlipAngleFrontRear*>( o );
                         if( stack && stack->stackId() == g_selectedStack && o->nudgeVr( k.dx * move, k.dy * move, k.dz * move, k.dw * size, k.dh * size, k.dpitch * turn, k.dyaw * turn ) )
-                            vrNudged = true;
+                            keysUnsaved = true;
+                    }
+                }
+                else if( msg.wParam >= (int)Hotkey::ZoomFirst && msg.wParam < (int)Hotkey::ZoomFirst + ZoomKeyCount )
+                {
+                    const ZoomKey& k = ZoomKeys[msg.wParam - (int)Hotkey::ZoomFirst];
+                    const int zoom = OverlaySlipAngleFrontRear::readZoom( k.vr );
+                    const int next = stepZoom( zoom, k.in );
+                    if( uiEdit && next != zoom )  // the key can arrive after the mode has ended
+                    {
+                        OverlaySlipAngleFrontRear::writeZoom( k.vr, next );
+                        keysUnsaved = true;
+                        handleConfigChange( overlays, status, uiEdit );
                     }
                 }
                 else

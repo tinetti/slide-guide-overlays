@@ -83,23 +83,17 @@ static LRESULT CALLBACK windowProc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
             }
             return hit;
         }
-        case WM_MOVING:
+        case WM_MOVING:  // to this place, where the window isn't yet
+            o->placedByUser( *(const RECT*)lparam, false );
+            break;
         case WM_SIZE:
-        {
-            if( o )
+            if( !o->isPlacing() )
             {
                 RECT r;
                 GetWindowRect( hwnd, &r );
-                const int x = r.left;
-                const int y = r.top;
-                const int w = r.right - r.left;
-                const int h = r.bottom - r.top;
-                o->setWindowPosAndSize( x, y, w, h, false );
-                o->saveWindowPosAndSize();
-                o->update(); // draw window content while moving/resizing
+                o->placedByUser( r, true );
             }
             break;
-        }
         case WM_NCLBUTTONDOWN:  // the title or corner above. WM_ENTERSIZEMOVE doesn't come for a click without a drag.
             o->onSelect();
             break;
@@ -281,7 +275,11 @@ void Overlay::configChanged()
     // Position/dimensions might have changed
     const OverlayPlacement placement = readPlacement();
     getStack( m_stackAbove, m_stackBelow );
-    const RowRect window = stackWindow( placement.row, m_stackAbove, m_stackBelow );
+    m_zoomScreen = getZoom( false );
+    m_zoomVr = getZoom( true );
+    m_savedRow = m_placedRow = placement.row;
+    const RowRect row = zoomRow( placement.row, m_zoomScreen, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
+    const RowRect window = stackWindow( row, m_stackAbove, m_stackBelow, minRowHeight() );
     setWindowPosAndSize( window.x, window.y, window.w, window.h );
 
     // VR mirroring
@@ -315,7 +313,11 @@ void Overlay::updateOnMonitors()
         return;
     m_onMonitors = m_uiEditEnabled || !canShowInVr() || g_cfg.getBool( m_name, "monitor_enabled", true );
     if( !IsWindowVisible( m_hwnd ) == m_onMonitors )  // showing it again could put it over an open menu
+    {
+        m_placing = true;
         ShowWindow( m_hwnd, m_onMonitors ? SW_SHOWNOACTIVATE : SW_HIDE );
+        m_placing = false;
+    }
 }
 
 void Overlay::sessionChanged()
@@ -387,8 +389,11 @@ void Overlay::update()
         ComPtr<ID3D11Texture2D> backBuffer;
         if( SUCCEEDED(m_swapChain->GetBuffer( 0, IID_PPV_ARGS(&backBuffer) )) )
         {
-            const RowRect row = stackRow( { m_xpos, m_ypos, m_width, m_height }, m_stackAbove, m_stackBelow );
-            m_vr->publish( m_d3dDevice.Get(), backBuffer.Get(), m_width, m_height, stackVr( m_vrPlacement, (float)row.w, (float)row.h, m_stackAbove, m_stackBelow ) );
+            // The shape of the saved row, not of the window: the zoom on screen changes that a little by rounding
+            VrPlacement vr = m_vrPlacement;
+            if( vr.heightM <= 0 )
+                vr.heightM = vr.widthM * m_savedRow.h / m_savedRow.w;
+            m_vr->publish( m_d3dDevice.Get(), backBuffer.Get(), m_width, m_height, stackVr( zoomVr( vr, m_zoomVr ), (float)m_savedRow.w, (float)m_savedRow.h, m_stackAbove, m_stackBelow ) );
         }
     }
 
@@ -407,12 +412,17 @@ void Overlay::update()
 
 void Overlay::setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindowPos )
 {
-    w = std::max( w, 30 );
-    h = std::max( h, 30 );
+    const int most = 16384;  // the largest texture, which a zoom can exceed
+    w = std::min( most, std::max( w, minRowHeight() ) );
+    h = std::min( most, std::max( h, minRowHeight() ) );
 
     if( callSetWindowPos )
+    {
+        m_placing = true;
         SetWindowPos( m_hwnd, NULL, x, y, w, h, SWP_NOZORDER|SWP_NOACTIVATE );  // topmost since it was created. Raised again, it would cover an open menu.
-    
+        m_placing = false;
+    }
+
     m_xpos = x;
     m_ypos = y;
     m_width = w;
@@ -432,14 +442,26 @@ void Overlay::setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindo
     HRCHECK(m_d2dFactory->CreateDxgiSurfaceRenderTarget( dxgiSurface.Get(), &targetProperties, &m_renderTarget ));
 }
 
-void Overlay::saveWindowPosAndSize()
+bool Overlay::isPlacing() const
 {
+    return m_placing;
+}
+
+void Overlay::placedByUser( const RECT& r, bool resized )
+{
+    m_xpos = r.left;
+    m_ypos = r.top;
+    if( resized )
+        setWindowPosAndSize( r.left, r.top, r.right - r.left, r.bottom - r.top, false );
+
     OverlayPlacement p = readPlacement();  // the VR part stays as it is
-    p.row = stackRow( { m_xpos, m_ypos, m_width, m_height }, m_stackAbove, m_stackBelow );
+    const RowRect shown = stackRow( { m_xpos, m_ypos, m_width, m_height }, m_stackAbove, m_stackBelow, minRowHeight() );
+    p.row = m_savedRow = unzoomRow( shown, resized, m_placedRow, m_zoomScreen, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
     writePlacement( p );
 
     g_cfg.save();
     m_posSaved = true;
+    update();  // draw window content while moving/resizing
 }
 
 void Overlay::applySavedPos()
@@ -515,10 +537,7 @@ bool Overlay::nudgeVr( float dx, float dy, float dz, float dw, float dh, float d
     {
         // Width and height resize independently, so pin the height first if it was following the aspect ratio
         if( p.heightM <= 0 )
-        {
-            const RowRect row = m_width > 0 ? stackRow( { m_xpos, m_ypos, m_width, m_height }, m_stackAbove, m_stackBelow ) : placement.row;
-            p.heightM = p.widthM * row.h / std::max( 1.0f, (float)row.w );
-        }
+            p.heightM = p.widthM * placement.row.h / std::max( 1.0f, (float)placement.row.w );
         p.widthM  = std::max( 0.02f, p.widthM + dw );
         p.heightM = std::max( 0.02f, p.heightM + dh );
     }
@@ -558,5 +577,7 @@ float2 Overlay::getDefaultSize() { return float2(400,300); }
 bool Overlay::hasCustomBackground() { return false; }
 void Overlay::getStack( int& above, int& below ) const { above = below = 0; }
 int Overlay::getVrSlot() const { return -1; }
+int Overlay::getZoom( bool vr ) const { return 100; }
+int Overlay::minRowHeight() const { return minShownRow( m_zoomScreen ); }
 bool Overlay::canShowInVr() const { return getVrSlot() >= 0; }
 

@@ -25,6 +25,10 @@ THE WINDOW
     pressed. The Inputs graph always shows everything.
   - Seconds shown: how much time the graphs show, 40 to begin with. With fewer
     seconds they move faster. Drag the slider, or type a number from 1 to 120.
+  - Zoom on monitors, Zoom in VR: makes all your panels on this PC smaller or
+    bigger together, from 25 to 200%. Your layouts stay as they are. The headset
+    shows the picture from your desktop: if you only use VR, leave the zoom on
+    monitors at 100%, or the panels get coarser.
   - Your name for teammates: leave it empty to use your iRacing name.
   - Team key: see TEAM KEY below.
   Closing the window only hides it; the overlays keep running. Click the Slide
@@ -136,6 +140,9 @@ HOTKEYS
                      shift-ctrl-left/right turn it.
   ctrl-shift-n       In that mode: select the next stack for these keys. It has
                      a thick orange outline. A click on a stack selects it too.
+  ctrl and + or -    In that mode: zoom all panels on your monitors. With
+                     shift-ctrl: in VR. Also on the number pad. If + needs
+                     shift on your keyboard, press ctrl and that key only.
   shift-ctrl-s       Show/hide your panels
   shift-ctrl-]  [    Scroll faster / slower: show less / more time
   ctrl-shift-w       Exit

@@ -1,5 +1,5 @@
 // Assert-based tests for the team telemetry codec, the management window messages, the rows and their
-// layout, the stacks of panels, the saved layouts and their files, reference laps, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
+// layout, the stacks of panels, the saved layouts and their files, the zoom, reference laps, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -33,6 +33,7 @@
 #include "../VrLayerSetup.h"
 #include "../VrShared.h"
 #include "../WindowSize.h"
+#include "../Zoom.h"
 #include "../irsdk/irsdk_defines.h"
 #include "../picojson.h"
 
@@ -485,6 +486,8 @@ static void test_panel_state()
     s.vrLayerInstalled = true;
     s.vrLayerStatus = "restart";
     s.duration = 12.5f;
+    s.zoomScreen = 75;
+    s.zoomVr = 130;
     s.teamName = "Zo\xc3\xab \"Z\"";
     s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
     s.layout = panelLayout( { { { "brake", "mate2" }, { "speed", "me" } } } );
@@ -512,6 +515,7 @@ static void test_panel_state()
     CHECK( v.contains( "vrLayer" ) && v.get( "vrLayer" ).contains( "status" ) && v.get( "vrLayer" ).get( "status" ).get<std::string>() == "restart" );
     CHECK( v.contains( "changingPedals" ) && !v.get( "changingPedals" ).get<bool>() );
     CHECK( v.get( "duration" ).get<double>() == 12.5 );
+    CHECK( v.get( "zoomScreen" ).get<double>() == 75 && v.get( "zoomVr" ).get<double>() == 130 );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
     CHECK( v.get( "overlays" ).get( "OverlaySlipAngleFrontRear" ).get<bool>() );
@@ -542,7 +546,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 24 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 26 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -826,6 +830,119 @@ static void test_stack_window()
     const RowRect low = stackWindow( { 5, 100, 200, 10 }, 1, 1 );
     CHECK( sameRect( low, { 5, 70, 200, 90 } ) );
     CHECK( sameRect( stackRow( low, 1, 1 ), { 5, 100, 200, 30 } ) );
+}
+
+static void test_zoom_setting()
+{
+    CHECK( limitZoom( 100 ) == 100 && limitZoom( 62.4 ) == 62 && limitZoom( 10 ) == 25 && limitZoom( 1e300 ) == 200 && limitZoom( -1e300 ) == 25 );
+    CHECK( stepZoom( 100, true ) == 105 && stepZoom( 100, false ) == 95 );
+    CHECK( stepZoom( 62, true ) == 65 && stepZoom( 62, false ) == 60 && stepZoom( 64, true ) == 65 && stepZoom( 61, false ) == 60 );
+    CHECK( stepZoom( 200, true ) == 200 && stepZoom( 198, true ) == 200 && stepZoom( 25, false ) == 25 && stepZoom( 27, false ) == 25 );
+}
+
+static void test_zoom_row()
+{
+    const int W = 2560, H = 1440;
+    CHECK( sameRect( zoomRow( { 1280, 720, 200, 100 }, 50, W, H ), { 1280, 720, 100, 50 } ) );  // the middle stays
+    CHECK( sameRect( zoomRow( { 0, 0, 200, 100 }, 50, W, H ), { 640, 360, 100, 50 } ) );
+    CHECK( sameRect( zoomRow( { 1000, 700, 200, 100 }, 200, W, H ), { 720, 680, 400, 200 } ) );
+    CHECK( sameRect( zoomRow( { -1920, 100, 200, 100 }, 50, W, H ), { -320, 410, 100, 50 } ) ); // a second monitor on the left
+    CHECK( sameRect( zoomRow( { 100, 100, 200, 100 }, 25, W, H ), { 985, 565, 50, 25 } ) );     // lower than MIN_ROW_HEIGHT
+    CHECK( minShownRow( 100 ) == MIN_ROW_HEIGHT && minShownRow( 25 ) == 8 );
+    CHECK( zoomRow( { 0, 0, 30, 30 }, 25, W, H ).h == 8 && zoomRow( { 0, 0, 30, 30 }, 25, W, H ).w == 8 );
+
+    // The size doesn't depend on the place
+    for( int x = 0; x < 9; ++x )
+        CHECK( zoomRow( { x, x, 203, 121 }, 75, W, H ).w == 152 && zoomRow( { x, x, 203, 121 }, 75, W, H ).h == 91 );
+
+    for( const int percent : { 25, 50, 62, 75, 100, 135, 200 } )
+    for( const int w : { W, 1367 } )
+    for( const int x : { -1919, -3, 0, 101, 683, 1366, 3001 } )
+    for( const int h : { 30, 100, 121 } )
+    {
+        const RowRect saved = { x, x / 2, 243, h };
+        const RowRect shown = zoomRow( saved, percent, w, H );
+        if( percent == 100 )
+            CHECK( sameRect( shown, saved ) );
+        CHECK( sameRect( unzoomRow( shown, true, saved, percent, w, H ), saved ) );     // dropped where it was
+
+        // Moved: the size stays exactly, and the stack shows where it was dropped
+        const RowRect to = { shown.x + 7, shown.y - 5, shown.w, shown.h };
+        const RowRect moved = unzoomRow( to, false, saved, percent, w, H );
+        CHECK( moved.w == saved.w && moved.h == saved.h );
+        const RowRect again = zoomRow( moved, percent, w, H );
+        const int off = percent > 100 ? 1 : 0;
+        CHECK( abs( again.x - to.x ) <= off && abs( again.y - to.y ) <= off && again.w == to.w && again.h == to.h );
+        const RowRect sideways = unzoomRow( { shown.x + 7, shown.y, shown.w, shown.h }, false, saved, percent, w, H );
+        CHECK( sideways.y == saved.y );
+
+        // Resized
+        const RowRect bigger = unzoomRow( { shown.x, shown.y, shown.w + 20, shown.h }, true, saved, percent, w, H );
+        CHECK( bigger.x == saved.x && bigger.y == saved.y && bigger.h == saved.h && abs( zoomRow( bigger, percent, w, H ).w - shown.w - 20 ) <= off );
+    }
+
+    // A move ignores another size: that of the window can be the smallest one
+    CHECK( sameRect( unzoomRow( { 985, 565, 60, 60 }, false, { 100, 100, 200, 100 }, 25, W, H ), { 100, 100, 200, 100 } ) );
+    CHECK( sameRect( unzoomRow( { 640, 360, 10, 10 }, true, { 0, 0, 200, 100 }, 50, W, H ), { 0, 0, MIN_ROW_HEIGHT, MIN_ROW_HEIGHT } ) );
+    CHECK( sameRect( unzoomRow( { 90000, -90000, 9000, 9000 }, true, { 0, 0, 200, 100 }, 25, W, H ), { 100000, -100000, 16384, 16384 } ) );
+}
+
+// Whole stacks: the anchor row is zoomed, the others follow in whole rows
+static void test_zoom_stack()
+{
+    const int W = 2560, H = 1440;
+    for( const int percent : { 25, 50, 75, 100, 200 } )
+    for( const int h : { 30, 100, 121 } )
+    for( int above = -2; above <= 2; ++above )
+    for( int below = std::max( -2, -above ); below <= 2; ++below )
+    {
+        const RowRect saved = { 301, 203, 243, h };
+        const RowRect row = zoomRow( saved, percent, W, H );
+        const RowRect window = stackWindow( row, above, below, minShownRow( percent ) );
+        CHECK( window.h == row.h * (above + 1 + below) );
+        CHECK( sameRect( stackRow( window, above, below, minShownRow( percent ) ), row ) );
+
+        // The stack below it touches it still, but for half a pixel for each row and place
+        const RowRect next = zoomRow( { saved.x, saved.y + h * (below + 1), saved.w, h }, percent, W, H );
+        CHECK( abs( next.y - window.y - window.h ) <= 1 + (abs( below + 1 ) + 1) / 2 );
+        const RowRect beside = zoomRow( { saved.x + saved.w, saved.y, saved.w, h }, percent, W, H );
+        CHECK( abs( beside.x - window.x - window.w ) <= 1 );
+    }
+}
+
+static void test_zoom_vr()
+{
+    VrPlacement p;
+    p.posX = 0.4f; p.posY = 0.15f; p.posZ = -0.7f; p.yawDeg = -30; p.pitchDeg = 10; p.widthM = 0.3f; p.heightM = 0.1f;
+    const VrPlacement same = zoomVr( p, 100 );
+    CHECK( same.posX == p.posX && same.posY == p.posY && same.widthM == p.widthM && same.heightM == p.heightM );
+    const VrPlacement half = zoomVr( p, 50 );
+    CHECK( fabsf( half.posX - 0.2f ) < 1e-6f && fabsf( half.posY + 0.05f ) < 1e-6f );       // around 0, -0.25
+    CHECK( fabsf( half.widthM - 0.15f ) < 1e-6f && fabsf( half.heightM - 0.05f ) < 1e-6f );
+    CHECK( half.posZ == p.posZ && half.yawDeg == p.yawDeg && half.pitchDeg == p.pitchDeg );
+    p.heightM = 0;
+    CHECK( zoomVr( p, 50 ).heightM == 0 );
+    p.widthM = 0.02f;   // the narrowest one that the keys make
+    CHECK( zoomVr( p, 25 ).widthM > 0.01f );
+    p.widthM = 0.3f;
+    const VrPlacement start = zoomVr( VrPlacement(), 200 );
+    CHECK( start.posX == VrPlacement().posX && start.posY == VrPlacement().posY );
+
+    // A stack of rows shrinks as a whole: the gap to one above it does too
+    const VrPlacement whole = stackVr( zoomVr( p, 50 ), 200, 100, 1, 0 );
+    CHECK( fabsf( whole.heightM - 0.15f ) < 1e-6f && whole.widthM == 0.15f );
+}
+
+static void test_zoom_commands()
+{
+    PanelCommand c;
+    CHECK( parsePanelCommand( "{\"cmd\":\"zoom\",\"where\":\"screen\",\"value\":75}", c ) && c.type == PanelCommand::Zoom && !c.zoomVr && c.zoom == 75 );
+    CHECK( parsePanelCommand( "{\"cmd\":\"zoom\",\"where\":\"vr\",\"value\":25}", c ) && c.type == PanelCommand::Zoom && c.zoomVr && c.zoom == 25 );
+    CHECK( parsePanelCommand( "{\"cmd\":\"zoom\",\"where\":\"vr\",\"value\":200}", c ) && c.zoom == 200 );
+    for( const char* bad : { "\"where\":\"screen\"", "\"value\":75", "\"where\":\"both\",\"value\":75", "\"where\":true,\"value\":75",
+                             "\"where\":\"vr\",\"value\":24", "\"where\":\"vr\",\"value\":201", "\"where\":\"vr\",\"value\":62.5",
+                             "\"where\":\"vr\",\"value\":\"75\"", "\"where\":\"vr\",\"value\":-75", "\"where\":\"vr\",\"value\":1e999" } )
+        CHECK( !parsePanelCommand( std::string( "{\"cmd\":\"zoom\"," ) + bad + "}", c ) );
 }
 
 // Updates let through in 10 s when asked every `step` ms
@@ -4307,6 +4424,15 @@ int wmain( int argc, wchar_t** argv )
     test_layoutfile_commands();
     if( g_failures == beforeLayoutFile )
         printf( "suite layoutfile: ok\n" );  // here too
+
+    const int beforeZoom = g_failures;
+    test_zoom_setting();
+    test_zoom_row();
+    test_zoom_stack();
+    test_zoom_vr();
+    test_zoom_commands();
+    if( g_failures == beforeZoom )
+        printf( "suite zoom: ok\n" );
 
     const int beforeWindowSize = g_failures;
     test_window_size();

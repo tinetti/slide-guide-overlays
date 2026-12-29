@@ -116,11 +116,13 @@ To use it, simply run the executable. It doesn't matter whether you do this befo
 
 To place and resize your panels, click "Move & resize" in the Slide Guide window or press ctrl-shift-m. This will enter a mode in which you can move each stack around with the mouse and resize it by dragging its bottom-right corner. It also works without iRacing: panels that have nothing to show draw moving sample data. Click "Done moving" or press ctrl-shift-m again to go back to normal mode.
 
+If all your panels are too big or too small on this PC, for example with a layout from a teammate, change the zoom instead. It makes all stacks smaller or bigger together, around the middle of your main screen, from 25% to 200%. Your monitors and VR have a zoom each (see [VR](#vr-openxr)). In "Move & resize", hold ctrl and press + or - for your monitors, or shift-ctrl and + or - for VR; the keys on the number pad work too. On a keyboard where + needs shift, such as a US one, press ctrl and that key without shift for your monitors. In normal mode these keys belong to your other programs. Both zooms are also on the "Settings" tab. A zoom belongs to this PC, not to a layout: it never changes what is saved about your stacks, and isn't in a file you export. The text on the panels keeps its size.
+
 All panels can be shown and hidden at runtime with "Hide panels" and "Show panels" in the Slide Guide window or with shift-ctrl-s, on your monitors and in VR at once. On the "Settings" tab, "Show on monitors" and "Show in VR headset" choose where they show. With only the second one on, they are in the headset and not on your desktop, except during "Move & resize". Change them in the Slide Guide window then, because the menu on the panels is out of reach. All hotkeys are configurable.
 
 "Show throttle and brake only from 2 to 98%", on the same tab, is on to begin with. Switch it off to see the line of the Throttle and Brake graphs all the time. The Inputs graph always shows everything.
 
-The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "Seconds shown" (how much time all graphs show, whatever their width: fewer seconds scroll faster; drag the slider, type a value from 1 to 120 or use shift-ctrl-] for less and shift-ctrl-[ for more) and "Your name for teammates" (leave it empty to use your iRacing name).
+The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "Seconds shown" (how much time all graphs show, whatever their width: fewer seconds scroll faster; drag the slider, type a value from 1 to 120 or use shift-ctrl-] for less and shift-ctrl-[ for more), the two zooms (`zoom_screen` and `zoom_vr` under `General` in config.json) and "Your name for teammates" (leave it empty to use your iRacing name).
 
 Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that the application created and experiment by editing the (hopefully mostly self-explanatory) parameters. Exit the app first: it reads the file only when it starts, and overwrites your edits when it saves a setting.
 
@@ -151,6 +153,8 @@ The stacks are fixed in the cockpit, relative to your recentered head position. 
 - **Shift-ctrl-up / shift-ctrl-down:** tilt it so its face turns up (top away from you) or down
 - **Shift-ctrl-right / shift-ctrl-left:** turn it so its face turns to the right or left
 
+Shift-ctrl and + or - zoom all stacks in VR together: their size, and how far they are to the side and up or down from the default place, but not how far away they are. The keys above still change the saved placement, so a step looks smaller at a smaller zoom.
+
 Each press moves or resizes it 1 cm, or tilts or turns it 1° (`vr_move_step`, `vr_resize_step` and `vr_rotate_step` under `General`), and holding a key repeats. These keys only belong to the app while this mode is on. Press ctrl-shift-m again to leave it, which saves the placement.
 
 You can also edit the placement directly in `config.json`, in each entry of `stacks` under `Layout` (while the app is not running). It describes one panel's height of the stack; the others are placed above and below it. `vr_enabled` ("Show in VR headset" in the window, `true` by default) is for all stacks, and is under `OverlaySlipAngleFrontRear`.
@@ -163,7 +167,7 @@ You can also edit the placement directly in `config.json`, in each entry of `sta
 | `vr_width` | `0.3` | Width of the stack in meters |
 | `vr_height` | `0` | Height of one panel in the stack, in meters; `0` follows that panel's shape on the desktop. Set automatically the first time you resize in move & resize mode |
 
-The panel's resolution is the desktop window's size, so a larger window gives a sharper panel. If nothing shows up, check `%TEMP%\slide-guide-xr-layer.log`, which the layer writes each time iRacing starts. The exe must run on the same GPU as iRacing. To disable the layer without uninstalling it, set the environment variable `DISABLE_XR_APILAYER_SLIDEGUIDE_OVERLAY=1`.
+The panel's resolution is the desktop window's size, so a larger window gives a sharper panel, and a small zoom on your monitors a coarser one. If you only use the headset ("Show on monitors" is off), leave that zoom at 100%. If nothing shows up, check `%TEMP%\slide-guide-xr-layer.log`, which the layer writes each time iRacing starts. The exe must run on the same GPU as iRacing. To disable the layer without uninstalling it, set the environment variable `DISABLE_XR_APILAYER_SLIDEGUIDE_OVERLAY=1`.
 
 ---
 

@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'layouts', 'layoutfile', 'import', 'update', 'updateinstall')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'import', 'update', 'updateinstall')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -87,6 +87,14 @@ public static class Win
     {
         IntPtr old = SetThreadDpiAwarenessContext((IntPtr)(-1));
         try { RECT r; GetWindowRect(h, out r); return new int[] { r.l, r.t, r.r - r.l, r.b - r.t }; }
+        finally { SetThreadDpiAwarenessContext(old); }
+    }
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    // Width and height of the main screen, in the same coordinates
+    public static int[] Screen()
+    {
+        IntPtr old = SetThreadDpiAwarenessContext((IntPtr)(-1));
+        try { return new int[] { GetSystemMetrics(0), GetSystemMetrics(1) }; }
         finally { SetThreadDpiAwarenessContext(old); }
     }
     // One of several equally high rows of a capture
@@ -312,6 +320,11 @@ public static class Win
         foreach (byte key in new byte[] { 0x11, 0x10, vk }) keybd_event(key, 0, 0, UIntPtr.Zero);
         foreach (byte key in new byte[] { vk, 0x10, 0x11 }) keybd_event(key, 0, 2, UIntPtr.Zero);
     }
+    public static void PressCtrl(byte vk)
+    {
+        foreach (byte key in new byte[] { 0x11, vk }) keybd_event(key, 0, 0, UIntPtr.Zero);
+        foreach (byte key in new byte[] { vk, 0x11 }) keybd_event(key, 0, 2, UIntPtr.Zero);
+    }
     // As if the hotkey was pressed, without pressing keys that another program might take
     public static void PostHotkey(IntPtr anyWindowOfThread, int id)
     {
@@ -353,7 +366,7 @@ public sealed class VrSlot
     public int Index;
     public uint Generation, Frame;
     public string Texture;
-    public float X, Y, Z;
+    public float X, Y, Z, Width, Height;
     [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
 
     // The slots that the layer would show. Opened anew each time: a handle would keep the memory alive after the app ends.
@@ -372,7 +385,8 @@ public sealed class VrSlot
                     var name = new StringBuilder();
                     for (int c = 0; c < 96 && mem.ReadChar(at + 32 + 2 * c) != 0; c++) name.Append(mem.ReadChar(at + 32 + 2 * c));
                     found.Add(new VrSlot { Index = i, Frame = mem.ReadUInt32(at + 16), Generation = mem.ReadUInt32(at + 20), Texture = name.ToString(),
-                        X = mem.ReadSingle(at + 228), Y = mem.ReadSingle(at + 232), Z = mem.ReadSingle(at + 236) });
+                        X = mem.ReadSingle(at + 228), Y = mem.ReadSingle(at + 232), Z = mem.ReadSingle(at + 236),
+                        Width = mem.ReadSingle(at + 248), Height = mem.ReadSingle(at + 252) });
                 }
         }
         catch (FileNotFoundException) { }
@@ -3003,6 +3017,122 @@ function Test-VrStacks {
     Exit-App $p
 }
 
+# The zoom changes what shows, on screen and in VR, but nothing that is saved about the stacks
+function Test-Zoom {
+    $screen = [Win]::Screen()
+    # The window of a stack at a zoom. rect: its saved row; top: of its first panel, from that row
+    function Get-Zoomed([string]$rect, [int]$rows, [int]$top, [int]$percent) {
+        function Round([double]$v) { return [int][Math]::Round($v, [MidpointRounding]::AwayFromZero) }
+        $x, $y, $w, $h = $rect -split ' ' | ForEach-Object { [int]$_ }
+        $rowH = Round ($h * $percent / 100)
+        $left = Round ($screen[0] / 2 + ($x - $screen[0] / 2) * $percent / 100)
+        $rowTop = Round ($screen[1] / 2 + ($y - $screen[1] / 2) * $percent / 100)
+        return "$left $($rowTop + $top * $rowH) $(Round ($w * $percent / 100)) $($rows * $rowH)"
+    }
+    # All three. first: the saved row of the first one
+    function Get-All([string]$first, [int]$percent) { return (Get-Zoomed $first 2 0 $percent), (Get-Zoomed '544 203 240 121' 1 0 $percent), (Get-Zoomed '901 157 240 121' 1 2 $percent) }
+    function Get-Texts { return @(1..3 | ForEach-Object { Get-StackText $_ }) -join "`n" }
+    function Get-Zooms { return Invoke-Page "state.zoomScreen + ' ' + state.zoomVr" }
+    function Wait-Zooms([string]$want, [string]$text) { Wait-Until { (Get-Zooms) -ceq $want } 5 "$text ($want)" }
+    # "slot:x y z width height"
+    function Get-VrSizes { return @([VrSlot]::Showing() | ForEach-Object { [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0}:{1:0.000} {2:0.000} {3:0.000} {4:0.000} {5:0.000}', $_.Index, $_.X, $_.Y, $_.Z, $_.Width, $_.Height) }) -join '; ' }
+    $plus = 0xBB; $minus = 0xBD; $add = 0x6B; $subtract = 0x6D  # VK_OEM_PLUS...
+
+    Write-Config "{`"General`":{$LapsSetting},`"$Mine`":{`"enabled`":true,`"vr_enabled`":true}}"
+    $p = Start-App
+    Wait-Page
+    $script:flip = [bool]$ForceFail
+    # Two that touch, and one whose anchor row is above its only panel
+    $stacks = (New-Stack 1 '301 203 243 121' 'slip me', 'speed me'), (New-Stack 2 '544 203 240 121' 'brake me'), (New-Stack 3 '901 157 240 121' 'g me' 2)
+    $stacks[1].vr_pos_x = 0.4; $stacks[1].vr_pos_y = -0.05; $stacks[1].vr_pos_z = -0.7; $stacks[1].vr_width = 0.24  # its height follows its shape
+    Set-Layout $stacks
+    Switch-Move 'Done moving'
+    Wait-Rects $p (Get-All '301 203 243 121' 100) 'three stacks show'
+    Assert ((Get-Zooms) -ceq '100 100') 'without a zoom'
+
+    # A real drag, in one jump
+    [Win]::DragIn((Get-Overlay $p '301 203 243 242'), 120, 60, 181, 97)
+    $first = '362 240 243 121'
+    Wait-Until { (Get-SavedRect 1) -ceq $first } 3 'a drag saves the new place'
+    Start-Sleep -Milliseconds 500
+    Wait-Rects $p (Get-All $first 100) 'and the stack stays where it was dropped'
+    Wait-Until { (Invoke-Page 'state.unsaved') -eq $true } 3 'it is an unsaved change'
+    Click-Control 'saveLayout'
+    Wait-Until { (Invoke-Page 'state.unsaved') -eq $false } 3 'until the layout is saved'
+
+    # On screen, with the keys, out to the smallest and back
+    $texts = Get-Texts
+    $file = Get-Content -Raw -Encoding UTF8 -Path $Config
+    $vr = Get-VrSizes
+    Assert ($vr -clike '*1:0.400 -0.050 -0.700 0.240 0.121*') "a VR height of 0 is the shape of the saved row ($vr)"
+    foreach ($i in 1..10) { [Win]::PressCtrl($minus) }
+    Wait-Zooms '50 100' 'ctrl and - zooms out'
+    Wait-Rects $p (Get-All $first 50) 'all stacks, around the middle of the screen'
+    Assert ((Get-VrSizes) -ceq $vr) 'but not in VR'
+    Assert ((Get-Content -Raw -Encoding UTF8 -Path $Config) -ceq $file) 'nothing is saved yet'
+    foreach ($i in 1..7) { [Win]::PressCtrl($subtract) }
+    Wait-Zooms '25 100' 'the number pad too, down to the smallest'
+    Wait-Rects $p (Get-All $first 25) 'where they show smaller than they can be saved'
+    Start-Sleep -Milliseconds 500
+    Assert ((Get-VrSizes) -ceq $vr) 'still the same in VR'
+    foreach ($i in 1..8) { [Win]::PressCtrl($add) }
+    foreach ($i in 1..7) { [Win]::PressCtrl($plus) }
+    Wait-Zooms '100 100' 'and back with +'
+    Wait-Rects $p (Get-All $first 100) 'to exactly the same places'
+
+    # In VR
+    foreach ($i in 1..9) { [Win]::PressCtrlShift($minus) }
+    [Win]::PressCtrlShift($subtract)
+    Wait-Zooms '100 50' 'with shift they zoom in VR'
+    Wait-Until { (Get-VrSizes) -clike '*1:0.200 -0.150 -0.700 0.120 0.061*' } 3 'around the default place, at the same distance'
+    Wait-Rects $p (Get-All $first 100) 'and not on screen'
+    [Win]::PressCtrlShift($add)
+    [Win]::PressCtrlShift($plus)
+    Wait-Zooms '100 60' 'and in again'
+    Assert ((Invoke-Page 'state.unsaved') -eq $false) 'the layout has no unsaved changes'
+
+    Switch-Move 'Move & resize'
+    Wait-Until { (Get-Setting 'General' 'zoom_vr') -eq 60 -and (Get-Setting 'General' 'zoom_screen') -eq 100 } 3 'leaving the mode saves both'
+    Assert ((Get-Texts) -ceq $texts) 'and the stacks are saved as before'
+    $file = Get-Content -Raw -Encoding UTF8 -Path $Config
+    [Win]::PressCtrl($subtract)
+    [Win]::PressCtrl($add)
+    [Win]::PressCtrlShift($subtract)
+    Start-Sleep -Milliseconds 800
+    Assert ((Get-Zooms) -ceq '100 60' -and (Get-Content -Raw -Encoding UTF8 -Path $Config) -ceq $file) 'the keys do nothing outside of this mode'
+
+    # In Settings
+    Set-Control 'zoomScreen' '50'
+    Wait-Until { (Get-Setting 'General' 'zoom_screen') -eq 50 } 3 'the slider saves the zoom at once'
+    Wait-Until { (Get-Value 'zoomScreenValue') -eq '50' } 3 'and shows it as a number'
+    Set-Control 'zoomVrValue' '999'
+    Wait-Until { (Get-Setting 'General' 'zoom_vr') -eq 200 } 3 'a typed one that is too high becomes the highest'
+    Set-Control 'zoomVrValue' '72.6'
+    Wait-Until { (Get-Setting 'General' 'zoom_vr') -eq 73 } 3 'and one with decimals is rounded'
+    Send-Ignored "{ cmd: 'zoom', where: 'screen', value: 24 }" 'a zoom that is too small'
+
+    # Dragged and resized while zoomed
+    Switch-Move 'Done moving'
+    Wait-Rects $p (Get-All $first 50) 'the stacks show at that zoom'
+    $others = (Get-StackText 2) + (Get-StackText 3)
+    $x, $y, $w, $h = (Get-Zoomed $first 2 0 50) -split ' ' | ForEach-Object { [int]$_ }
+    [Win]::DragIn((Get-Overlay $p "$x $y $w $h"), 60, 30, 91, 11)
+    Wait-Until { $s = Get-Stack 1; [Math]::Abs($s.x - 424) -le 1 -and [Math]::Abs($s.y - 202) -le 1 } 3 'a drag at 50% is saved as twice that'
+    Assert ((Get-Stack 1).w -eq 243 -and (Get-Stack 1).h -eq 121) 'with the size it had'
+    Start-Sleep -Milliseconds 500
+    Assert ((Get-Rects $p) -ccontains "$($x + 31) $($y - 19) $w $h") 'and the stack stays where it was dropped'
+    $was = Get-SavedRect 1
+    Assert ([Win]::Place((Get-Overlay $p "$($x + 31) $($y - 19) $w $h"), $x + 31, $y - 19, $w, 140)) 'it is made higher'
+    Wait-Until { (Get-SavedRect 1) -ceq ($was -replace '\d+$', '140') } 3 'which changes only the height'
+    Assert ((Get-StackText 2) + (Get-StackText 3) -ceq $others) 'the others are saved as before'
+    Exit-App $p
+
+    $p = Start-App
+    Wait-Page
+    Wait-Zooms '50 73' 'both are there after a restart'
+    Exit-App $p
+}
+
 # The layouts on the page: "Practice*!|Race", with * for the open one and ! for unsaved changes. Then the question, if there is one.
 function Get-Bar {
     return Invoke-Page @"
@@ -3570,6 +3700,7 @@ try {
         'reference' { Test-Reference }
         'vrlayer' { Test-VrLayer }
         'vrstacks' { Test-VrStacks }
+        'zoom' { Test-Zoom }
         'layouts' { Test-Layouts }
         'layoutfile' { Test-LayoutFile }
         'import' { Test-Import }
