@@ -1,0 +1,166 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 3 (phase number, twice), Corner Practice, 2026-12-29, Corner list, and room in VR —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 3</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 3</h1>
+      <p class="doc-meta">Corner Practice · 2026-12-29 · Corner list, and room in VR</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Corner list — the reason takes the place of the corners</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>One sentence of the spec says that header and LAP always show, another that without a reference or corners there is the header and the reason. It doesn't say what shows with a reference that has no times by position, for which best and last times exist.</dd>
+          <dt>Decision</dt>
+          <dd>The reason is one row between the header and LAP, in all three cases. LAP shows what it has.</dd>
+          <dt>Alternative</dt>
+          <dd>Without times by position: the corners with BEST and LAST, and the reason in a row of its own. That is closer to what is known, but the decision log says "no times".</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>CornerBoard — the live time</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>LAST runs live, but the board kept the time since the corner's start private. Corners.h isn't in the spec's table.</dd>
+          <dt>Decision</dt>
+          <dd>CornerBoard::running(), NAN without a start. After a reset into the middle of a corner the row is marked as current and shows the last whole pass.</dd>
+          <dt>Alternative</dt>
+          <dd>Adding the difference to the reference's time up to here, which needs a second lookup and doesn't work without times.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>VR slots — a fixed slot for the list</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec wants stacks in slots 0 to 3 and the others in 4 to 7, but not how the others get theirs.</dd>
+          <dt>Decision</dt>
+          <dd>Each of the others has a constant in VrShared.h; the list has 4. vrFreeSlot() is only for stacks.</dd>
+          <dt>Alternative</dt>
+          <dd>vrFreeSlot() for both ranges: the other overlays are never deleted, so there is nothing to hand out.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>VR slots — one function maps for both sides</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The unit tests should use real mappings, but neither VrPublisher.cpp nor the layer is in the test project.</dd>
+          <dt>Decision</dt>
+          <dd>vrMap() in VrShared.h tries the full size, then the old one, with the call of MapViewOfFile() passed in. Exe, layer and tests use it, and the header still needs no windows.h.</dd>
+          <dt>Alternative</dt>
+          <dd>Testing copies of the code.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>VR message — asked each time, not remembered</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The page should say when the list has no slot. A remembered answer would be wrong after iRacing was started again.</dd>
+          <dt>Decision</dt>
+          <dd>VrPublisher::hasSlot() looks at the shared memory whenever the page's state is built (4 times a second), only while the list and VR are on. The message also shows before driving. It is beside the number of corners, because the smoke test compares the texts of the VR support row.</dd>
+          <dt>Alternative</dt>
+          <dd>A flag of the publisher, which exists only while the overlay shows.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>VR message — Move &amp; resize across a restart of iRacing</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The old shared memory lives as long as anyone holds it, also the app itself.</dd>
+          <dt>Decision</dt>
+          <dd>Not handled: if Move &amp; resize stays on from before iRacing closes until after it has started again, the message stays and iRacing has to be started once more. Without that mode the overlays let go of it when iRacing closes.</dd>
+          <dt>Alternative</dt>
+          <dd>Closing and opening all publishers when iRacing closes.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Selection — by overlay instead of by stack</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The keys worked on the id of a stack.</dd>
+          <dt>Decision</dt>
+          <dd>The selected one is now a pointer to an overlay, only used after a check that it is still there. The base class notes the mouse press, so OverlaySlipAngleFrontRear lost its own code for that. A list that is switched on counts, so with one stack and the list there is a mark.</dd>
+          <dt>Alternative</dt>
+          <dd>Ids for all overlays.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Log — rows of the list</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The smoke test needs the times. The spec allows the log or the page's state.</dd>
+          <dt>Decision</dt>
+          <dd>The log has each row when it changes, but not while it runs live: about one short line for each corner driven.</dd>
+          <dt>Alternative</dt>
+          <dd>The state, which would then change and be sent 4 times a second.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke test — an old mapping and another lap after a reset</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec asks for a unit test of the fallback only.</dd>
+          <dt>Decision</dt>
+          <dd>The case also starts the app with shared memory of 4096 bytes that something else holds: four stacks show, the list doesn't, the page says why. CornerPlan.Reset() takes the laps to drive from then on, so the repeated corner has another time. The case takes 11 s.</dd>
+          <dt>Alternative</dt>
+          <dd>—</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

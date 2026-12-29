@@ -9,25 +9,30 @@
 
 static const int LAP_BINS = 8000;   // 3 m on the Nordschleife with 24h layout, under 1 m on most tracks
 
+// Whether a car can have driven from one position to the other in `dt` seconds. Judged by speed and not by distance: a
+// reset moves the car to the line and on to the pits in steps that alone could be driving.
+inline bool droveOn( float from, float to, double dt )
+{
+    double step = (double)to - from;
+    if( step <= -0.5 )
+        step += 1;  // over the line
+    return step >= 0 && dt > 0 && dt <= 0.25 && step / dt <= 0.15;  // laps per second; real laps take over 10 s
+}
+
 // Samples by track position. Each pass overwrites the one before, so a lookup returns the most recent one.
 class LapTrace
 {
 public:
 
     // `t` in seconds, any clock that only moves forward. Returns whether this continues the previous sample
-    // (normal driving forward); if so, the positions in between are filled in. Judged by speed and not by
-    // distance: a reset moves the car to the line and on to the pits in steps that alone could be driving.
+    // (droveOn()); if so, the positions in between are filled in.
     bool add( float pct, const RowData& d, double t )
     {
         if( !valid( pct ) )
             return false;
         allocate();
 
-        double step = (double)pct - m_prevPct;
-        if( step <= -0.5 )
-            step += 1;  // over the line
-        const double dt = t - m_prevTime;
-        const bool continues = m_hasPrev && step >= 0 && dt > 0 && dt <= 0.25 && step / dt <= 0.15;  // laps per second; real laps take over 10 s
+        const bool continues = m_hasPrev && droveOn( m_prevPct, pct, t - m_prevTime );
 
         const int to = bin( pct );
         if( continues )

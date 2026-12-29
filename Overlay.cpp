@@ -134,15 +134,19 @@ void Overlay::enable( bool on )
         if( !GetClassInfoEx( 0, wndclassName, &wndclass ) )  // only the first overlay we open registers the window class
         {
             wndclass.cbSize = sizeof(WNDCLASSEX);
-            wndclass.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
+            wndclass.style = CS_HREDRAW | CS_VREDRAW;   // no CS_OWNDC, which layered windows can't have
             wndclass.lpfnWndProc = windowProc;
             wndclass.lpszClassName = wndclassName;
             wndclass.hbrBackground = CreateSolidBrush(0);
             RegisterClassEx(&wndclass);
         }
 
-        m_hwnd = CreateWindowEx( WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOREDIRECTIONBITMAP, wndclassName, m_name.c_str(), WS_POPUP|WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 500, 400, NULL, NULL, NULL, NULL );
+        // Only a layered window lets clicks through to other programs
+        const DWORD clickThrough = isClickThrough() ? WS_EX_LAYERED : 0;
+        m_hwnd = CreateWindowEx( WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOREDIRECTIONBITMAP|clickThrough, wndclassName, m_name.c_str(), WS_POPUP|WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 500, 400, NULL, NULL, NULL, NULL );
         SetWindowLongPtr( m_hwnd, GWLP_USERDATA, (LONG_PTR)this );
+        if( clickThrough )
+            SetLayeredWindowAttributes( m_hwnd, 0, 255, LWA_ALPHA );    // it doesn't show without this
 
         RECT r;
         GetWindowRect( m_hwnd, &r );
@@ -249,6 +253,11 @@ void Overlay::enable( bool on )
     }
 }
 
+bool Overlay::isSwitchedOn() const
+{
+    return g_cfg.getBool( m_name, "enabled", true );
+}
+
 bool Overlay::isEnabled() const
 {
     return m_enabled;
@@ -301,7 +310,7 @@ void Overlay::configChanged()
     {
         m_vrPlacement = placement.vr;
 
-        const bool vrOn = isVrOn( m_name );
+        const bool vrOn = isVrOn();
         if( vrOn && !m_vr )
         {
             m_vr = new VrPublisher( getVrSlot() );
@@ -321,17 +330,34 @@ void Overlay::configChanged()
     onConfigChanged();
 }
 
-bool Overlay::isVrOn( const std::string& name )
+bool Overlay::isVrOn()
 {
-    const bool on = g_cfg.getBool( name, "vr_enabled", true );  // reading adds a missing key to the settings
+    const bool on = g_cfg.getBool( PANELS_SECTION, "vr_enabled", true );  // reading adds a missing key to the settings
     return on && vrAvailable();
+}
+
+bool Overlay::isMonitorOn()
+{
+    return g_cfg.getBool( PANELS_SECTION, "monitor_enabled", true );
+}
+
+Overlay* Overlay::takePressed()
+{
+    Overlay* const o = pressed();
+    pressed() = nullptr;
+    return o;
 }
 
 void Overlay::updateOnMonitors()
 {
     if( !m_enabled )
         return;
-    m_onMonitors = m_uiEditEnabled || !canShowInVr() || g_cfg.getBool( m_name, "monitor_enabled", true );
+    if( isClickThrough() )
+    {
+        const LONG_PTR style = GetWindowLongPtr( m_hwnd, GWL_EXSTYLE );
+        SetWindowLongPtr( m_hwnd, GWL_EXSTYLE, m_uiEditEnabled ? style & ~WS_EX_TRANSPARENT : style | WS_EX_TRANSPARENT );
+    }
+    m_onMonitors = m_uiEditEnabled || !canShowInVr() || isMonitorOn();
     if( !IsWindowVisible( m_hwnd ) == m_onMonitors )  // showing it again could put it over an open menu
     {
         m_placing = true;
@@ -444,6 +470,16 @@ void Overlay::draw()
     }
 }
 
+void Overlay::drawOutline( IDWriteTextLayout* text, float2 pos, float px )
+{
+    const float by = std::min( MAX_OUTLINE, std::max( 1.0f, px / 16 ) );
+    m_brush->SetColor( float4( 0, 0, 0, 0.6f ) );   // it overlaps itself, so it ends up darker
+    for( int y = -1; y <= 1; ++y )
+        for( int x = -1; x <= 1; ++x )
+            if( x != 0 || y != 0 )
+                m_renderTarget->DrawTextLayout( float2( pos.x + x * by, pos.y + y * by ), text, m_brush.Get() );
+}
+
 bool Overlay::prepareVrImage( const VrPlacement& whole )
 {
     const int rows = m_stackAbove + 1 + m_stackBelow;
@@ -552,20 +588,21 @@ bool Overlay::applySavedPos()
     return true;
 }
 
-OverlayPlacement Overlay::readPlacement()
+OverlayPlacement Overlay::getDefaultPlacement()
 {
     // Somewhat silly way to ensure the default positions of the overlays aren't all on top of each other.
     const unsigned hash = MurmurHash2(m_name.c_str(),(int)m_name.length(),0x1234);
-    const int defaultX = (hash % 100) * 15;
-    const int defaultY = (hash % 80) * 10;
+    const float2 size = getDefaultSize();
+    return { { (int)(hash % 100) * 15, (int)(hash % 80) * 10, (int)size.x, (int)size.y }, VrPlacement() };
+}
 
-    const float2 defaultSize = getDefaultSize();
-
-    OverlayPlacement p;
-    p.row.x = g_cfg.getInt( m_name, "window_pos_x", defaultX );
-    p.row.y = g_cfg.getInt( m_name, "window_pos_y", defaultY );
-    p.row.w = g_cfg.getInt( m_name, "window_size_x", (int)defaultSize.x );
-    p.row.h = g_cfg.getInt( m_name, "window_size_y", (int)defaultSize.y );
+OverlayPlacement Overlay::readPlacement()
+{
+    OverlayPlacement p = getDefaultPlacement();
+    p.row.x = g_cfg.getInt( m_name, "window_pos_x", p.row.x );
+    p.row.y = g_cfg.getInt( m_name, "window_pos_y", p.row.y );
+    p.row.w = g_cfg.getInt( m_name, "window_size_x", p.row.w );
+    p.row.h = g_cfg.getInt( m_name, "window_size_y", p.row.h );
     if( canShowInVr() )  // reading adds missing keys to the settings
     {
         p.vr.posX     = g_cfg.getFloat( m_name, "vr_pos_x", p.vr.posX );
@@ -632,9 +669,9 @@ bool Overlay::nudgeVr( float dx, float dy, float dz, float dw, float dh, float d
     m_vrPlacement = p;
 
     if( p.heightM > 0 )
-        printf( "VR stack in slot %d: x %.3f  y %.3f  z %.3f  width %.3f  height %.3f m  pitch %.1f  yaw %.1f deg\n", getVrSlot(), p.posX, p.posY, p.posZ, p.widthM, p.heightM, p.pitchDeg, p.yawDeg );
+        printf( "VR slot %d: x %.3f  y %.3f  z %.3f  width %.3f  height %.3f m  pitch %.1f  yaw %.1f deg\n", getVrSlot(), p.posX, p.posY, p.posZ, p.widthM, p.heightM, p.pitchDeg, p.yawDeg );
     else
-        printf( "VR stack in slot %d: x %.3f  y %.3f  z %.3f  width %.3f m (height follows window)  pitch %.1f  yaw %.1f deg\n", getVrSlot(), p.posX, p.posY, p.posZ, p.widthM, p.pitchDeg, p.yawDeg );
+        printf( "VR slot %d: x %.3f  y %.3f  z %.3f  width %.3f m (height follows window)  pitch %.1f  yaw %.1f deg\n", getVrSlot(), p.posX, p.posY, p.posZ, p.widthM, p.pitchDeg, p.yawDeg );
     return true;
 }
 

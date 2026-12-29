@@ -119,7 +119,8 @@ public:
     int         session() const { return m_session; }
     void        endSession();               // iRacing closed: empties the session's laps if it has no number
 
-    bool        offer( Lap lap );           // a finished lap: updates every preset it improves, if it is clean
+    bool        offer( Lap lap );           // a finished lap: updates every preset it improves, if it is clean, and lastTime()
+    float       lastTime() const { return m_lastTime; }     // of the user's last finished lap in this session, clean or not; 0 = none
     bool        offerTeam( const std::string& name, const Lap& lap );  // a teammate's finished lap: the same for the team's presets
     bool        save( Lap lap );            // as the saved lap. False if it is from another track.
 
@@ -154,6 +155,7 @@ private:
     std::wstring m_folder;
     std::string  m_track, m_car;
     int          m_session = 0;
+    float        m_lastTime = 0;
     int          m_chosen = -1;             // in PRESETS
     std::string  m_chosenMate;
     Lap          m_laps[PRESET_COUNT];      // time 0 = none. Not used for PRESET_MATE_OPTIMUM.
@@ -173,6 +175,8 @@ std::string lapLabel( const Lap& lap, const std::string& preset );  // "My best 
 void        laps_tick( ConnectionStatus status );       // once per main loop iteration, after team_tick()
 const Lap*  laps_reference();                           // or null
 const Lap*  laps_last();                                // the user's last complete lap since the app started
+const Lap*  laps_sessionBest();                         // the user's best clean lap of this session, or null
+float       laps_lastTime();                            // LapStore::lastTime()
 void        laps_handleConfigChange();                  // reads the chosen preset
 std::string laps_chosen();                              // id of the preset; without a choice yet, of the one that is used
 std::string laps_chosenMate();                          // LapStore::chosenMate()

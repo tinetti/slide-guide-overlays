@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'gear', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'drivers', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'import', 'update', 'updateinstall')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'gear', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'drivers', 'corners', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'import', 'update', 'updateinstall')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -129,6 +129,25 @@ public static class Win
         finally { b.UnlockBits(data); }
         return px;
     }
+    // The heights of what two windows show in the middle, inside the frame of Move & resize. "0 0" if nothing
+    public static string Heights(IntPtr a, IntPtr b)
+    {
+        int width = Rect(a)[2];
+        return String.Join(" ", CaptureBoth(a, b).Select(px =>
+        {
+            var rows = Enumerable.Range(5, px.Length / width - 10).Where(y => Enumerable.Range(width / 4, width / 2).Any(x => (px[y * width + x] & 255) > 128)).ToArray();
+            return rows.Length == 0 ? 0 : rows[rows.Length - 1] - rows[0] + 1;
+        }));
+    }
+    // The same as soon as both show something. Too short for Wait-Until.
+    public static string WaitHeights(IntPtr a, IntPtr b, int ms)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        string is_;
+        do is_ = Heights(a, b); while (is_.Split(' ').Contains("0") && watch.ElapsedMilliseconds < ms);
+        return is_;
+    }
+    public static void PutBelow(IntPtr h, IntPtr above) { SetWindowPos(h, above, 0, 0, 0, 0, 0x0013); }  // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
     public static int[] Capture(IntPtr h) { return CaptureBoth(h, h, false)[0]; }
     // Two windows at almost the same time: reading the pixels is the slow part, and comes after both
     public static int[][] CaptureBoth(IntPtr a, IntPtr b) { return CaptureBoth(a, b, true); }
@@ -275,6 +294,18 @@ public static class Win
         var list = new List<string>();
         foreach (string d in DriversAt(px, width, y)) if (d != "" && (list.Count == 0 || list[list.Count - 1] != d)) list.Add(d);
         return string.Join(" ", list);
+    }
+    // The colors of a strip for corners along one line, from the oldest to the newest, without what is narrower than a letter
+    public static string Corners(int[] px, int width, int y)
+    {
+        var list = new List<string>();
+        for (int from = 0, to; from < width; from = to)
+        {
+            int color = px[y * width + from] & 0xFFFFFF;
+            for (to = from + 1; to < width && (px[y * width + to] & 0xFFFFFF) == color; to++) { }
+            if (to - from > 8) list.Add(color == 0x22e04a ? "green" : color == 0xff3030 ? "red" : color == 0x7d8591 ? "gray" : color == 0x3c424b ? "none" : color == 0 ? "" : color.ToString("x6"));
+        }
+        return string.Join(" ", list.Where(c => c != ""));
     }
     // The columns of thin lines that are brighter than both sides
     public static string Lines(int[] px, int width, int y)
@@ -508,8 +539,8 @@ public sealed class VrSlot
         try
         {
             using (var map = MemoryMappedFile.OpenExisting("Local\\SlideGuideOverlaysVR", MemoryMappedFileRights.Read))
-            using (var mem = map.CreateViewAccessor(0, 4096, MemoryMappedFileAccess.Read))
-                for (int i = 0; i < 4; i++)
+            using (var mem = map.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read))  // all of it: 8 slots, or 4 of an older version
+                for (int i = 0; i < Math.Min(8, mem.Capacity / 1024); i++)
                 {
                     int at = 1024 * i;
                     ulong beat = mem.ReadUInt64(at + 8), now = GetTickCount64();
@@ -538,6 +569,7 @@ public sealed class FakeWindow : IDisposable
     [DllImport("user32.dll", EntryPoint = "GetMessageW")] static extern int GetMessage(out MSG m, IntPtr h, uint min, uint max);
     [DllImport("user32.dll", EntryPoint = "DispatchMessageW")] static extern IntPtr DispatchMessage(ref MSG m);
     public IntPtr Hwnd;
+    public volatile int Clicks;
     readonly Thread thread;
 
     public FakeWindow(string cls, int x, int y)
@@ -550,7 +582,11 @@ public sealed class FakeWindow : IDisposable
             Hwnd = CreateWindowEx(0x88, cls, cls, 0x90000000, x, y, 150, 100, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);  // topmost tool window, visible popup
             made.Set();
             MSG m;
-            while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0 && m.message != 0x8000) DispatchMessage(ref m);  // the window goes with the thread
+            while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0 && m.message != 0x8000)  // the window goes with the thread
+            {
+                if (m.message == 0x0202) Clicks++;  // WM_LBUTTONUP
+                DispatchMessage(ref m);
+            }
         });
         thread.IsBackground = true;
         thread.Start();
@@ -712,6 +748,76 @@ public sealed class LapPlan
     }
 }
 
+// Laps with three corners for the corner times: left, right, and left without braking. The line is in the middle of a straight.
+// In lap 1 a corner takes 2 s and the lap 11 s. Lap 2 is 0.5 s faster in the first and 0.6 s slower in the second.
+public sealed class CornerPlan
+{
+    static readonly double[] Usual = { 1, 2, 1.5, 2, 1.5, 2, 1 };    // seconds: straight, corner, straight...
+    // At the time of At()
+    public double Pct;
+    public int Finished;            // whole laps so far
+    public float Throttle, Brake, YawRate, Last;
+    string laps;
+    double lapStart;                // when the lap `lap` began, or would have after a reset
+    int lap = 0;
+    float before = 0;               // iRacing's last lap time in that lap
+
+    // Laps: like "12". The last one is repeated.
+    public CornerPlan(string laps, double start) { this.laps = laps; lapStart = start + 0.5; }
+
+    double[] Parts(int i)
+    {
+        var parts = (double[])Usual.Clone();
+        if (laps[Math.Min(i, laps.Length - 1)] == '2') { parts[1] -= 0.5; parts[3] += 0.6; }
+        return parts;
+    }
+
+    public CornerPlan At(double seconds)
+    {
+        double t = seconds - lapStart, all = Usual.Sum();
+        float last = before;
+        Finished = lap;
+        double[] parts = Parts(lap);
+        int part = 0;
+        double inPart = 0;
+        if (t < 0) Pct = 1 + t / all;
+        else
+        {
+            for (double time = parts.Sum(); t >= time; time = parts.Sum())
+            {
+                t -= time;
+                // iRacing's last lap time comes 0.25 s after the line
+                if (t >= 0.25) last = (float)time;
+                parts = Parts(++Finished);
+            }
+            double from = 0;
+            while (t >= parts[part]) { t -= parts[part]; from += Usual[part++]; }
+            inPart = t / parts[part];
+            Pct = (from + inPart * Usual[part]) / all;
+        }
+        bool corner = part % 2 == 1;
+        Throttle = corner ? 0 : 1;
+        Brake = corner && part != 5 && inPart >= 0.2 && inPart < 0.5 ? 1 : 0;
+        YawRate = !corner ? 0 : part == 3 ? -0.3f : 0.3f;
+        Last = last;
+        return this;
+    }
+
+    // Active Reset, as in John's recordings: the car is somewhere else from one row to the next and drives on there at once.
+    // The time and the incident count go on, and the lap isn't another one. next: the laps from this one on
+    public void Reset(double seconds, double pct, string next)
+    {
+        At(seconds);
+        before = Last;
+        lap = Finished;
+        laps = new string('1', lap) + next;
+        double[] parts = Parts(lap);
+        double rest = pct * Usual.Sum();
+        lapStart = seconds;
+        for (int i = 0; rest > 0; rest -= Usual[i++]) lapStart -= Math.Min(1, rest / Usual[i]) * parts[i];
+    }
+}
+
 // A telemetry file with two laps of 20 and 19 s. The layout is in irsdk/irsdk_defines.h.
 public static class Ibt
 {
@@ -799,6 +905,7 @@ public sealed class FakeSim : IDisposable
     bool ended = false, lapping = false, shifting = false;
     double lappingSince;
     LapPlan plan;
+    CornerPlan cornerPlan;
     string swinging;  // this variable moves up and down around a value
     float middle, swing;
 
@@ -917,6 +1024,13 @@ public sealed class FakeSim : IDisposable
     // Drives the laps of a LapPlan, from just before the line
     public void SetPlan(string laps) { lock (mem) plan = new LapPlan(laps, Lap.Now); }
 
+    // The same with the laps of a CornerPlan
+    public void SetCornerPlan(string laps) { lock (mem) cornerPlan = new CornerPlan(laps, Lap.Now); }
+    public CornerPlan Corners() { lock (mem) return cornerPlan.At(Lap.Now); }
+
+    // Active Reset to a position, only with a CornerPlan
+    public void Reset(double pct, string next) { lock (mem) cornerPlan.Reset(Lap.Now, pct, next); }
+
     // Where it is now
     public LapPlan Plan() { lock (mem) return plan.At(Lap.Now); }
 
@@ -967,6 +1081,15 @@ public sealed class FakeSim : IDisposable
                 Set("Throttle", plan.Throttle);
                 Set("Brake", plan.Brake);
                 SetInt("PlayerCarMyIncidentCount", plan.Incidents);
+            }
+            if (cornerPlan != null)
+            {
+                cornerPlan.At(seconds);
+                Set("LapLastLapTime", cornerPlan.Last);
+                Set("LapDistPct", Math.Min((float)cornerPlan.Pct, 0.99999f));
+                Set("Throttle", cornerPlan.Throttle);
+                Set("Brake", cornerPlan.Brake);
+                Set("YawRate", cornerPlan.YawRate);
             }
             Publish();
             ready.Set();
@@ -3110,6 +3233,7 @@ function Test-Menu {
         $odd = "Zo$([char]0xEB) `"&\"
         $oddItem = "Zo$([char]0xEB) `"&&\"
         $graphs = 'Slip Angle|Inputs|Throttle|Brake|Steering|Speed|G-Forces|Lap Delta|Yaw Rate|Gear'
+        $myGraphs = "$graphs|Corner Delta"  # only for me
         $relay.Drive('Bert', 2)
         $relay.Drive($odd, 0)
         $sim = New-Object FakeSim
@@ -3156,9 +3280,9 @@ function Test-Menu {
         Select-Path $p (Open-Menu $p $three 1) 'Add to foreground', "Teammate 2 ($oddItem)", 'Brake'
         Assert (($script:items -join '|') -ceq $graphs.Replace('Slip Angle', 'Slip Angle-')) "a graph that is in the foreground can't be added there for another driver ($($script:items -join '|'))"
         Wait-Middle 'slip mate1 + brake mate2' 'a second metric in the foreground'
-        Assert-Middle ('Add to foreground', 'Me') $graphs.Replace('Slip Angle', 'Slip Angle-').Replace('Inputs', 'Inputs-').Replace('Brake', 'Brake-') 'Inputs has the brake too'
+        Assert-Middle ('Add to foreground', 'Me') $myGraphs.Replace('Slip Angle', 'Slip Angle-').Replace('Inputs', 'Inputs-').Replace('Brake', 'Brake-') 'Inputs has the brake too'
         Select-Path $p (Open-Menu $p $three 1) 'Add to background', 'Me', 'Speed'
-        Assert (($script:items -join '|') -ceq $graphs) "any graph can go to the background ($($script:items -join '|'))"
+        Assert (($script:items -join '|') -ceq $myGraphs) "any graph can go to the background ($($script:items -join '|'))"
         Wait-Middle 'slip mate1 + brake mate2 / speed me' 'a metric in the background'
         Select-Path $p (Open-Menu $p $three 1) 'Add to background', 'Reference', 'Slip Angle'
         Wait-Middle 'slip mate1 + brake mate2 / speed me + slip reference' 'a second one there'
@@ -3401,10 +3525,10 @@ function Test-Choices {
         Click-Control 'who-me'
         Assert ((Invoke-Page $picks) -ceq 'false|false') 'my own metrics have no such list'
 
-        $ids = 'slip', 'inputs', 'throttle', 'brake', 'steering', 'speed', 'g', 'delta', 'yaw', 'gear'
-        $labels = 'Slip Angle', 'Inputs', 'Throttle', 'Brake', 'Steering', 'Speed', 'G-Forces', 'Lap Delta', 'Yaw Rate', 'Gear'
+        $ids = 'slip', 'inputs', 'throttle', 'brake', 'steering', 'speed', 'g', 'delta', 'yaw', 'gear', 'cornerDelta'
+        $labels = 'Slip Angle', 'Inputs', 'Throttle', 'Brake', 'Steering', 'Speed', 'G-Forces', 'Lap Delta', 'Yaw Rate', 'Gear', 'Corner Delta'
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me')
-        foreach ($i in 9..0) {
+        foreach ($i in 10..0) {
             Set-Metric 11 $ids[$i] 'me'
             Wait-Until { (Get-Layout) -ceq "$($ids[$i]) me" } 3 "$($labels[$i]) is saved"
             Wait-Until { (Get-Choices) -ceq $labels[$i] } 1 'and shown'
@@ -3791,6 +3915,235 @@ function Test-Drivers {
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
+}
+
+# The corners of the reference lap and the rules for them
+function Test-Corners {
+    $sim = $null
+    function Get-CornerLines { return @(Select-String -Path $AppLog -Pattern '^corners: ' | ForEach-Object { $_.Line }) }
+    # Starts: in % of the lap
+    function Wait-Corners([string]$text, [double[]]$starts) {
+        Wait-Text 'cornerCount' $text 3
+        Wait-Until {
+            $got = @([regex]::Matches((Get-CornerLines | Select-Object -Last 1), '([\d.]+)%') | ForEach-Object { [double]$_.Groups[1].Value })
+            $near = $got.Count -eq $starts.Count
+            for ($i = 0; $near -and $i -lt $got.Count; $i++) { $near = [Math]::Abs($got[$i] - $starts[$i]) -lt 0.4 }
+            $near
+        } 1 "and they start at $starts %"
+    }
+    # What the list shows, from the log, which has each row when it changes: the reference, best, last and difference
+    function Get-ListLine([string]$pattern) { return (Select-String -Path $AppLog -Pattern "^corner list: $pattern" | Select-Object -Last 1).Line }
+    function Wait-ListRow([string]$row, [string]$want) {
+        $values = $want -split ' '
+        Wait-Until {
+            $got = ((Get-ListLine "${row}: ") -replace '^.*: ') -split ' '
+            $got.Count -eq 4 -and $got -notcontains '-' -and -not (0..3 | Where-Object { [Math]::Abs([double]$got[$_] - [double]$values[$_]) -gt 0.021 })
+        } 1 "the list has $want in row $row"
+    }
+    function Get-Slots { return "$([VrSlot]::Showing() | ForEach-Object { $_.Index })" }
+    function Wait-Slots([string]$want, [string]$text) { Wait-Until { (Get-Slots) -ceq $want } 3 "$text ($want)" }
+    # The last nine flashes, a lap's worth, by position
+    function Assert-Flashes([double[]]$want, [string]$text) {
+        $got = @(Select-String -Path $AppLog -Pattern '^marker: corner (\d+), flash (\d) at ([\d.]+)%$' | Select-Object -Last 9 |
+            ForEach-Object { $g = $_.Matches[0].Groups; [pscustomobject]@{ Is = "$($g[1].Value):$($g[2].Value)"; At = [double]$g[3].Value } } | Sort-Object At)
+        $far = @(0..8 | Where-Object { $got.Count -ne 9 -or [Math]::Abs($got[$_].At - $want[$_]) -gt 0.4 })
+        Assert ("$($got.Is)" -ceq '1:1 1:2 1:3 2:1 2:2 2:3 3:1 3:2 3:3' -and -not $far) "$text ($(@($got | ForEach-Object { "$($_.Is) $($_.At)%" }) -join ', '))"
+    }
+    # The third flash in a corner, in real time. How high the number is on the left and on the right
+    function Get-FlashHeights([double]$lift) {
+        Wait-Skipping { $at = $sim.Corners().Pct; $at -gt $lift - 0.05 -and $at -lt $lift - 0.01 } 14 'the car is before the corner' 0.2
+        Assert ([Win]::Heights($left, $right) -ceq '0 0') 'where the marker shows nothing'
+        return [Win]::WaitHeights($left, $right, 1000) -split ' ' | ForEach-Object { [int]$_ }
+    }
+    $old = $null; $below = $null
+    try {
+        $wide = '600 300 400 120'; $low = '600 600 248 30'  # with the box for the gear
+        $layout = Get-LayoutJson (New-Stack 1 $wide 'cornerDelta me + throttle me'), (New-Stack 2 '600 600 200 30' 'gear me / cornerDelta me')
+        Write-Config "{`"General`":{$LapsSetting},`"$Mine`":{`"enabled`":true,`"duration_s`":8,`"only_changing_pedals`":false},`"Layout`":$layout}"
+        $sim = New-Object FakeSim
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        Wait-Rects $p $wide, $low 'both stacks, and no list'
+        Assert ((Invoke-Page "document.getElementById('cornerList').checked") -eq $false -and $null -eq (Get-ConfigJson).CornerList) 'which is off without settings for it'
+        Assert ((Invoke-Page "document.getElementById('cornerMarker').checked") -eq $false -and $null -eq (Get-ConfigJson).CornerMarker) 'and so is the marker'
+        Assert ((Get-Value 'cornerMarkerAt') -ceq 'lift' -and (Get-Value 'cornerFlash') -eq '250') 'it flashes at the lift, 250 ms apart, to begin with'
+        $top = Get-Overlay $p $wide; $bottom = Get-Overlay $p $low
+        # Along the first lines of the strips, above the text
+        function Get-Strip { return [Win]::Corners([Win]::Capture($top), 400, 3) }
+        Assert ((Get-Strip) -ceq '') 'and no strip'
+        Assert ((Get-Text 'cornerCount') -ceq 'No reference lap') 'without a lap there are no corners'
+        foreach ($rule in @('cornerFull', '1000'), @('cornerOff', '300'), @('cornerBorder', '30')) { Assert ((Get-Value $rule[0]) -eq $rule[1]) "$($rule[0]) is $($rule[1]) to begin with" }
+        $sim.SetCornerPlan('12')
+        $script:flip = [bool]$ForceFail
+        Wait-Skipping { $sim.Corners().Finished -eq 1 } 14 'a lap was driven' 2
+        Skip-Time 3
+        # 30 m at 40 m/s are 0.75 s, of a lap of 11 s
+        Wait-Corners '3 corners in the reference lap' 2.3, 34.1, 65.9
+
+        Click-Control 'cornerList'
+        $list = "0 $([Math]::Max(0, [Math]::Floor(([Win]::Screen()[1] - 220) / 2) - 270)) 320 260"  # above the left marker
+        Wait-Rects $p $wide, $low, $list 'the list shows when it is switched on'
+        Assert ((Get-Setting 'CornerList' 'enabled') -eq $true) 'which is saved'
+        Wait-Slots '0 1 4' 'it has a slot in VR beside those for stacks'
+
+        # The strip in the first corner of the next lap, which is 0.5 s faster than the reference
+        Wait-Skipping { $sim.Corners().Finished -eq 2 -and $sim.Corners().Pct -gt 0.035 } 14 'another lap was driven' 0.2
+        Wait-Until { (Get-Strip) -clike '*red gray gray' } 0.4 'a corner begins as fast as the reference'
+        $px = [Win]::Capture($top)
+        # The strip is 16 pixels high, inside a border of 2
+        $last = '{0:x6}' -f ($px[17 * 400 + 370] -band 0xFFFFFF); $below = $px[18 * 400 + 370]
+        Assert ($last -ceq '7d8591' -and ($below -shr 8 -band 255) -gt 180 -and ($below -band 255) -lt 110) "full throttle is right below the strip ($last, $('{0:x6}' -f ($below -band 0xFFFFFF)))"
+        Wait-Skipping { $sim.Corners().Pct -gt 0.27 } 4 'the car is in the corner' 0.2
+        Wait-Until { (Get-Strip) -clike '*gray green' } 0.4 'all of its section is green'
+        Assert ($sim.Corners().Pct -lt 0.34) 'before it ends'
+        # The second one is 0.6 s slower, and the third the same
+        Wait-Skipping { $sim.Corners().Pct -gt 0.78 } 8 'the car is in the third corner' 0.3
+        Wait-Until { (Get-Strip) -ceq 'green red gray' } 0.5 "each corner has its color ($(Get-Strip))"
+        $px = [Win]::Capture($bottom)
+        $is = "$([Win]::Corners($px, 248, 3)), $([Win]::Gears([Win]::Crop($px, 248, 0, 0, 200, 30), 200, 26))"
+        Assert ($is -ceq 'green red gray, 3') "a low row has it too, also behind a gear ($is)"
+
+        # Their times, with the 0.75 s before the lift
+        Wait-ListRow '1' '3.50 3.00 3.00 -0.50'
+        Wait-ListRow '2' '3.50 3.50 4.10 0.60'
+        Wait-ListRow '3' '4.00 4.00 4.00 0.00'
+        Wait-ListRow 'LAP' '11.00 11.00 11.10 0.10'
+        # The cells with the differences, left of their text. The car is in the third corner.
+        $px = [Win]::Capture((Get-Overlay $p $list))
+        $is = @(45, 74, 102 | ForEach-Object { '{0:x6}' -f ($px[$_ * 320 + 255] -band 0xFFFFFF) }) -join ' '
+        Assert ($is -ceq '22e04a ff3030 7d8591') "and their colors ($is)"
+        $marked = @(45, 74, 102 | ForEach-Object { ($px[$_ * 320 + 4] -band 255) -gt 200 }) -join ' '
+        Assert ($marked -ceq 'False False True') "with a mark at the current one ($marked)"
+
+        # Only the straight across the line takes 2 s
+        Set-Control 'cornerFull' '1700'
+        Wait-Until { (Get-Setting 'General' 'corner_full_ms') -eq 1700 } 3 'a longer full throttle is saved'
+        Wait-Corners '1 corner in the reference lap' 2.3
+        Assert ((Get-ListLine '\d+ rows') -ceq 'corner list: 2 rows') 'the list has a row for it and one for the lap'
+        Set-Control 'cornerFull' '2500'
+        Wait-Corners 'No corners found' @()
+        Assert ((Get-Strip) -clike '*red gray*') 'the strip keeps what was driven'
+        Assert ([bool](Get-ListLine 'No corners found')) 'the list says so too'
+        Set-Control 'cornerFull' '1000'
+        Set-Control 'cornerBorder' '999'
+        Wait-Until { (Get-Setting 'General' 'corner_border_m') -eq 200 } 3 'a distance that is too long becomes the longest'
+        Wait-Corners '3 corners in the reference lap' 90.9, 27.3, 59.1    # where their straights begin
+        Set-Control 'cornerBorder' '0'
+        Wait-Until { (Get-Setting 'General' 'corner_border_m') -eq 0 } 3 'and none is possible'
+        Set-Control 'cornerOff' '2100'
+        Wait-Until { (Get-Setting 'General' 'corner_off_ms') -eq 2000 } 3 'the time off throttle is saved'
+        Set-Control 'cornerOff' ''
+        Wait-Until { (Get-Value 'cornerOff') -eq '2000' } 3 'an empty one goes back to it'
+        Send-Ignored "{ cmd: 'cornerRule', rule: 'off', value: 49 }" 'a rule outside its limits'
+
+        # The car is somewhere else at once, and the app notices it
+        Set-Control 'cornerOff' '300'
+        Set-Control 'cornerBorder' '30'
+        Wait-Corners '3 corners in the reference lap' 2.3, 34.1, 65.9
+        Wait-ListRow '2' '3.50 3.50 4.10 0.60'
+        $sim.Reset(0.3, '1')
+        Wait-Until { Get-DroppedLaps } 3 'a lap with an Active Reset does not count'
+        Assert ([Math]::Abs($sim.Corners().Pct - 0.3) -lt 0.2) 'and the car drives on from there'
+        Wait-Until { (Get-Strip) -clike '*none' } 1 'a corner without its start has no time'
+        Wait-Skipping { $sim.Corners().Pct -gt 0.68 } 6 'through the second corner' 0.5
+        Wait-ListRow '2' '3.50 3.50 3.50 0.00'
+        Wait-ListRow '1' '3.50 3.00 3.00 -0.50'
+        Wait-ListRow 'LAP' '11.00 11.00 11.10 0.10'
+
+        # The marker: in a lap of 11 s the lifts are at 1, 4.5 and 8 s, and the first two corners brake 0.4 s later
+        Click-Control 'cornerMarker'
+        $middle = [Math]::Floor(([Win]::Screen()[1] - 220) / 2)
+        $markers = "0 $middle 220 220", "$([Win]::Screen()[0] - 220) $middle 220 220"
+        Wait-Rects $p (@($wide, $low, $list) + $markers) 'both sides of the marker show when it is switched on'
+        Assert ((Get-Setting 'CornerMarker' 'enabled') -eq $true) 'which is saved'
+        Wait-Slots '0 1 4 5 6' 'each has a slot in VR'
+        $left = Get-Overlay $p $markers[0]; $right = Get-Overlay $p $markers[1]
+        Skip-Time 11.2
+        Assert-Flashes 4.5, 6.8, 9.1, 36.4, 38.6, 40.9, 68.2, 70.5, 72.7 'the number flashes three times, the last time at the lift'
+        Set-Control 'cornerMarkerAt' 'brake'
+        Wait-Until { (Get-Setting 'General' 'corner_marker_at') -ceq 'brake' } 3 'the brake point can be chosen'
+        Skip-Time 11.2
+        Assert-Flashes 8.2, 10.5, 12.7, 40, 42.3, 44.5, 68.2, 70.5, 72.7 'then the last one is there, or at the lift where the reference does not brake'
+        Set-Control 'cornerMarkerAt' 'lift'
+        Set-Control 'cornerFlash' '99999'
+        Wait-Until { (Get-Setting 'General' 'corner_flash_ms') -eq 2000 -and (Get-Setting 'General' 'corner_marker_at') -ceq 'lift' } 3 'the longest time between flashes is 2 s'
+        foreach ($turn in @('right', 0.409), @('left', 0.727)) {
+            $l, $r = Get-FlashHeights $turn[1]
+            $large, $small = $(if ($turn[0] -eq 'left') { $l, $r } else { $r, $l })
+            Assert ($large -gt 150 -and [Math]::Abs($small / [Math]::Max(1, $large) - 0.55) -lt 0.03) "in a corner to the $($turn[0]) that side is larger ($l and $r pixels)"
+        }
+
+        # The switches for the panels are for the list and the marker too
+        Click-Control 'mine'
+        Wait-Rects $p @() 'Hide panels hides them'
+        Wait-Slots '' 'also in VR'
+        Wait-Text 'mine' 'Show panels' 3
+        Click-Control 'mine'
+        Wait-Rects $p (@($wide, $low, $list) + $markers) 'and they come back'
+        Click-Control 'monitors'
+        Wait-Rects $p @() 'off the monitors'
+        Wait-Slots '0 1 4 5 6' 'they are still in VR'
+        Wait-Until { (Invoke-Page 'state.monitors') -eq $false } 3 'the page knows that they are off'
+        Click-Control 'monitors'
+        Wait-Rects $p (@($wide, $low, $list) + $markers) 'and back on them'
+        Wait-Until { (Get-Setting $Mine 'monitor_enabled') -eq $true } 3 'which is saved'  # before the settings are replaced
+
+        # With as many stacks as there can be. The keys reach it after them.
+        $four = '700 100 240 60', '700 200 240 60', '700 300 240 60', '700 400 240 60'
+        Set-Layout (New-Stack 1 $four[0] 'speed me'), (New-Stack 2 $four[1] 'g me'), (New-Stack 3 $four[2] 'yaw me'), (New-Stack 4 $four[3] 'brake me')
+        Wait-Rects $p ($four + $list + $markers) 'four stacks, the list and the marker'
+        Wait-Slots '0 1 2 3 4 5 6' 'each has a slot'
+        Switch-Move 'Done moving'
+        $moved = '40 640 400 325'
+        Assert ([Win]::Place((Get-Overlay $p $list), 40, 640, 400, 325)) 'the list is moved and resized'
+        Wait-Until { $s = (Get-ConfigJson).CornerList; "$($s.window_pos_x) $($s.window_pos_y) $($s.window_size_x) $($s.window_size_y)" -ceq $moved } 3 'which is saved'
+        function Get-SlotX([int]$slot) { return [Math]::Round(([VrSlot]::Showing() | Where-Object { $_.Index -eq $slot }).X, 3) }
+        Assert ((Get-SlotX 4) -eq -0.35) "in VR it is left of the stacks ($(Get-SlotX 4) m)"
+        foreach ($key in 5, 5, 5, 5, 101) { [Win]::PostHotkey((Get-Overlay $p $moved), $key) }  # Select four times, then right
+        Wait-Until { (Get-SlotX 4) -eq -0.34 } 3 'the arrow keys move it when it is selected'
+
+        # Another program's window under the marker, left of the list
+        $left = Get-Overlay $p $markers[0]
+        $below = New-Object FakeWindow 'SlideGuideTestBelow', 0, ($middle + 20)
+        [Win]::PutBelow($below.Hwnd, $left)
+        Assert ("$(Get-SlotX 5) $(Get-SlotX 6)" -ceq '-0.45 0.45') 'in VR the marker is on both sides'
+        [Win]::ClickIn($left, 15, 70)
+        Start-Sleep -Milliseconds 100  # or the key could come before the click
+        [Win]::PostHotkey($left, 101)
+        Wait-Until { (Get-SlotX 5) -eq -0.44 } 3 'a click selects one side of it'
+        Assert ($below.Clicks -eq 0) 'which takes the mouse now'
+        Switch-Move 'Move & resize'
+        Wait-Until { [Math]::Abs((Get-Setting 'CornerList' 'vr_pos_x') + 0.34) -lt 0.001 } 3 'which is saved too'
+        [Win]::ClickIn($left, 15, 70)
+        Wait-Until { $below.Clicks -eq 1 } 3 'outside of Move & resize clicks go through the marker'
+        $below.Dispose(); $below = $null
+        Exit-App $p
+
+        # iRacing's layer still holds the shared memory of a version with four slots
+        $old = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew('Local\SlideGuideOverlaysVR', 4096)
+        $p = Start-App
+        Wait-Rects $p ($four + $moved + $markers) 'after a restart the list is where it was'
+        Wait-Slots '0 1 2 3' 'without slots for the others, all stacks show in VR'
+        Wait-Text 'listNote' 'Restart iRacing to see the corner list and marker in VR' 3
+        Switch-Vr
+        Wait-Text 'listNote' '' 3
+        Switch-Vr
+        Wait-Text 'listNote' 'Restart iRacing to see the corner list and marker in VR' 3
+        Assert (@(Select-String -Path $AppLog -Pattern '^VR slot 4: ').Count -eq 1) 'and the log says it once'
+
+        # Made-up numbers when not driving
+        $sim.Dispose(); $sim = $null
+        Wait-Rects $p @() 'without iRacing nothing shows'
+        Switch-Move 'Done moving'
+        Wait-Rects $p ($four + $moved + $markers) 'but in Move & resize it does'
+        $l, $r = [Win]::WaitHeights((Get-Overlay $p $markers[0]), (Get-Overlay $p $markers[1]), 1000) -split ' '
+        Assert ([int]$l -gt 150 -and [Math]::Abs($r / $l - 0.55) -lt 0.03) "with a number on both sides ($l and $r pixels)"
+        Click-Control 'cornerList'
+        Wait-Rects $p ($four + $markers) 'the list is off'
+        Wait-Text 'listNote' 'Restart iRacing to see the corner marker in VR' 3
+        Exit-App $p
+    }
+    finally { if ($sim) { $sim.Dispose() }; if ($old) { $old.Dispose() }; if ($below) { $below.Dispose() } }
 }
 
 # The open file dialogs, and the question whether to replace a file
@@ -4955,6 +5308,7 @@ try {
         'choices' { Test-Choices }
         'reference' { Test-Reference }
         'drivers' { Test-Drivers }
+        'corners' { Test-Corners }
         'vrlayer' { Test-VrLayer }
         'vrstacks' { Test-VrStacks }
         'zoom' { Test-Zoom }

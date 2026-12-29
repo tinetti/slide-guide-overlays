@@ -1,0 +1,155 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 1 (phase number, twice), Corner Practice, 2026-12-29, Corners and their times —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 1</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 1</h1>
+      <p class="doc-meta">Corner Practice · 2026-12-29 · Corners and their times</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Active Reset — found in recorded files</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Step 0: nobody had checked what a reset does to time, position and incidents.</dd>
+          <dt>Decision</dt>
+          <dd>Read all 226 .ibt files on the Sim PC (read-only). 65 resets at Suzuka, COTA, Mugello, Sebring, Monza and others: LapDistPct jumps from one row to the next, back or forward, with full speed at once. SessionTime, IsOnTrack, IsOnTrackCar and the lap number go on, OnPitRoad stays false, and the incident count is the same in that row. In 3 of 65 an incident was counted 0.03 to 0.07 s after the jump. FakeSim.Reset() does the same. No recording by John is needed for this.</dd>
+          <dt>Alternative</dt>
+          <dd>Building for the guessed variants only. The time going back, a gap and the car being off track are still handled and tested as breaks.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>fullThrottleStretches() — other parameters</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec has fullThrottleStretches( lap, shortestLift, shortestStraight ). cornerBorders() stops at the line and counts unknown positions as a lift; findCorners() goes around the line.</dd>
+          <dt>Decision</dt>
+          <dd>It takes the full-throttle bins, the times and `around`. Without `around` it is the old search, so the optimum laps keep their corners; the old tests are unchanged.</dd>
+          <dt>Alternative</dt>
+          <dd>One circular search for both, which would change optimum laps with a lift or a straight at the line.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>findCorners() — unknown positions</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Up to 5% of a lap can be unknown. The spec only asks for a test.</dd>
+          <dt>Decision</dt>
+          <dd>An unknown position counts like the last known one before it, so a gap in a straight is no lift.</dd>
+          <dt>Alternative</dt>
+          <dd>Not full throttle, as in cornerBorders(): a gap of 0.3 s in a straight would be a corner.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Spec changed while building</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>spec-phase-1.md got a rule for braking that begins before the lift after this phase had started (not committed, and not changed by the builder).</dd>
+          <dt>Decision</dt>
+          <dd>Built and tested as the changed text says. On real laps the brake points then are up to 0.2% of the lap before the lift.</dd>
+          <dt>Alternative</dt>
+          <dd>The committed text, where such braking counted from the lift.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>DriveHistory — small pieces</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Each break starts a new piece, and only 500 are kept. A car that rolls back breaks with every sample, which would push out the session in 8 seconds.</dd>
+          <dt>Decision</dt>
+          <dd>A piece that begins at a break and has fewer than two bins is replaced by the next one. add() also returns whether the car drove on, which CornerBoard needs.</dd>
+          <dt>Alternative</dt>
+          <dd>Merging or shrinking pieces.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>CornerBoard — session and an unknown count</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The interface in the spec has no way to change the session. The count of incidents can be unknown.</dd>
+          <dt>Decision</dt>
+          <dd>setSession() and clear(). When iRacing closes, only a session without a number is emptied, like the session laps. A piece in which the count was unknown at any time has no clean passes.</dd>
+          <dt>Alternative</dt>
+          <dd>Emptying at every disconnect.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Last lap in this session — in LapStore</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>laps_last() is the last lap since the start of the app.</dd>
+          <dt>Decision</dt>
+          <dd>LapStore::lastTime(), set by offer() also for laps that are not clean, and emptied with the session's laps. A lap that was waiting for incidents when the user left the car now reaches offer() too, only for this.</dd>
+          <dt>Alternative</dt>
+          <dd>A variable in laps_tick(), which the unit tests cannot reach.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Settings — one compact group</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The Settings tab must fit 960 x 1000 without scrolling (smoke case settings).</dd>
+          <dt>Decision</dt>
+          <dd>The three numbers are next to each other below "Corners" and the number of corners. About 26 px are left, so phases 3 and 4 need another place or a more compact page for their controls.</dd>
+          <dt>Alternative</dt>
+          <dd>A row for each number.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>
