@@ -1,0 +1,263 @@
+{
+  "projectName": "Gear Metric",
+  "slug": "gear-metric",
+  "date": "2026-12-28",
+  "status": "Approved",
+  "gates": {
+    "dimensions": [
+      {
+        "key": "problem",
+        "label": "Problem Clarity",
+        "status": "ready",
+        "evidence": "John can't see in the overlay which gear he, a teammate or the reference lap uses in a corner; a search of the code shows that gear is read from iRacing but not recorded, sent or drawn anywhere."
+      },
+      {
+        "key": "goals",
+        "label": "Goal Definition",
+        "status": "ready",
+        "evidence": "Four goals name an observable change: a gear metric for all four drivers, two gears comparable in one panel, gear in new laps, packets and imports, and curves that keep their place and width."
+      },
+      {
+        "key": "criteria",
+        "label": "Success Criteria",
+        "status": "ready",
+        "evidence": "Each goal has a unit or smoke check with a command, and only readability on track and in VR is left to John's judgment."
+      },
+      {
+        "key": "scope",
+        "label": "Scope Boundaries",
+        "status": "ready",
+        "evidence": "John confirmed the scope: imports are in; a color setting, shift points and gear for older laps are out; the driver strip goes to the reference presets plan."
+      },
+      {
+        "key": "consistency",
+        "label": "Consistency",
+        "status": "ready",
+        "evidence": "The one conflict, a box on the right against columns that line up between panels, is resolved by placing the box outside the panel; the order with PR #39 and PR #42 is decided."
+      }
+    ]
+  },
+  "problem": [
+    "John and his teammates compare their driving corner by corner with each other and with a reference lap. The overlay shows slip angles, pedals, steering and speed, but not the gear. When a teammate or the reference lap is faster through a corner, John can't see whether they took it in another gear.",
+    "Gear isn't recorded in laps or sent to teammates either, so it can't be looked up afterwards."
+  ],
+  "goals": [
+    "In the Slide Guide window and in every panel's menu, the user can add a Gear metric for themselves, the reference lap and each teammate, like any other metric.",
+    "A panel with gear shows a strip along its bottom that moves with the curves, in one color that is brighter for lower gears and in the foreground gear's strip its digit where it fits, and the current gear in a box to the right of the panel. With more than one gear in a panel, each has its own strip and number. A thin line that fades out above the strip marks each change of the foreground gear. Where two gears in a panel differ for at least 0.3 seconds, the panel is tinted behind the curves: white where the background one is lower, pink where it is higher.",
+    "Laps recorded or imported with this version, and packets sent by it, contain the gear. Older laps, files and packets keep working, and the panel says why their gear is missing.",
+    "Adding or removing gear never moves or narrows the curves in any panel, on screen or in VR, and never changes the saved sizes. Only the curves in a panel with gear get lower, to leave room for the strip."
+  ],
+  "successCriteria": [
+    {
+      "criterion": "The app and the VR layer build in Release x64 on the Sim PC",
+      "check": {
+        "cmd": "tests/sim-pc.sh build",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests for gear data pass: a lap written and read back has the same gears; a lap file of the older version loads without gear; a gear is never averaged between two samples; packets with, without and with a malformed gear stay valid, and the largest packet still fits in 1200 bytes; and .ibt and Garage 61 files give laps with gear, or laps without it if the file has none",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite gear-data: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests for the strip and box pass: samples become the right sections; a neutral shorter than half a second belongs to the gear before it, in the strip and in the box, and a longer one shows as N; each gear up to 8 is darker than the one below it, and neutral and reverse are gray; two gears differ only where both are known forward gears, for at least 0.3 seconds, and with the right direction; the anchor row and every curve column keep their place on screen and in VR when the box is added, also zoomed and with a tilted or turned VR panel; saving after a move or resize never saves the box's width; and the box is on the left only if it doesn't fit on the screen on the right",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite gear-strip: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "In the real app, with a simulated session that shifts gears: gear is added once from the palette and once from a panel's menu, and the editor draws it; the strip has the right colors in the right order and the box shows the current gear; a fading line marks each of the user's gear changes; a second gear has its own strip and number; the panel is tinted white or pink where it is lower or higher, and not elsewhere; a teammate and the reference lap show theirs; a teammate on an older version and a reference lap saved without gear show the reason; and with gear added the window is wider only by the box, the curves of every panel keep their screen columns, panels without gear keep their curve height, the published VR width grows by the box's share, and the saved placement is unchanged",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke gear",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "What the change touches still works: the palette, stacks, graphs, lined-up teammates, reference laps, imports, the panel menu, moving, resizing and zooming, saved layouts, and the VR panels",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke palette choices graphs stacks lineup reference import metrics menu move zoom layouts layoutfile vrstacks",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The page's rules for dropping a metric still agree with the app's, with gear in the shared cases",
+      "check": {
+        "cmd": "grep -q '\"gear\"' testdata/metric_drops.json && bun test tests/panel-rules.test.js",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "On track, John can read the current gear and tell the gears in the strip apart at a glance, and see where the gears differ, on the monitor and in the VR headset, and the curves don't move or change size in VR when gear is added or removed",
+      "check": {
+        "judgment": "John drives a few laps with slip angle, his own gear and the reference lap's gear in one panel, on the monitor and in VR"
+      }
+    }
+  ],
+  "scope": {
+    "mvp": [
+      {
+        "item": "Gear metric for the user, the reference lap and both teammates",
+        "reason": "The request; as a normal metric it works with the palette, the menu and the layouts"
+      },
+      {
+        "item": "Strip along the bottom in one color, brighter for lower gears, with digits in the foreground gear's strip and a thin line that fades out above it at each of its changes",
+        "reason": "The request; the digits say which gear it is"
+      },
+      {
+        "item": "Box outside the panel, to the right, with the current gear",
+        "reason": "John's choice; it hides nothing and the panels of a stack stay lined up"
+      },
+      {
+        "item": "A strip and a number for each gear in a panel",
+        "reason": "Comparing with a teammate or the reference lap is the purpose"
+      },
+      {
+        "item": "A tint behind the curves where the foreground gear and the first background gear differ",
+        "reason": "John wants to see at once where his gear isn't the reference's"
+      },
+      {
+        "item": "Gear in recorded laps and team packets",
+        "reason": "Without them only the user's own gear can be shown"
+      },
+      {
+        "item": "Gear from .ibt and Garage 61 files",
+        "reason": "Imported laps are used as the reference, and John confirmed it"
+      },
+      {
+        "item": "Gear in the window's panel editor",
+        "reason": "The editor draws every metric with sample curves"
+      }
+    ],
+    "outOfScope": [
+      {
+        "item": "The strip that shows whose corner is quickest",
+        "reason": "It needs the team optimum, which isn't built. To be added to the reference presets plan (PR #42) as phase 4. John's choices for it: it appears by itself on reference panels while the team optimum is shown, with a color per driver and a three-letter name in the box"
+      },
+      {
+        "item": "A setting for the colors",
+        "reason": "Fixed colors with digits are enough"
+      },
+      {
+        "item": "Shift points, RPM and shift lights",
+        "reason": "Another purpose than comparing corners"
+      },
+      {
+        "item": "Gear for laps saved before this version",
+        "reason": "The files don't contain it"
+      }
+    ],
+    "full": [],
+    "stretch": [],
+    "future": []
+  },
+  "decisions": [
+    {
+      "decision": "The number is in a box outside the panel",
+      "rejected": "A free column in the whole stack, or a box on top of the curves",
+      "reason": "John's choice; the curves keep their size, and the wider window is acceptable"
+    },
+    {
+      "decision": "Each gear in a panel has its own strip and number",
+      "rejected": "Several strips with one number, or one gear per panel",
+      "reason": "The gears can be compared directly"
+    },
+    {
+      "decision": "Digits only in the foreground gear's strip, where they fit",
+      "rejected": "Digits in every strip, or in none",
+      "reason": "The digit says which gear it is, and for the gear behind John finds the colors enough"
+    },
+    {
+      "decision": "The strip has its own space and the curves in that panel move up",
+      "rejected": "Draw it over the curves",
+      "reason": "Slip angle, throttle and brake have their zero at the bottom, where the strip would hide it"
+    },
+    {
+      "decision": "Build gear before the reference presets",
+      "rejected": "Presets first, or both together",
+      "reason": "Gear is useful alone, and the presets can build on its lap file format and strip"
+    },
+    {
+      "decision": "Start building after PR #39 is merged",
+      "rejected": "Start from main now",
+      "reason": "Both change the overlay, the page and the smoke tests"
+    },
+    {
+      "decision": "A second gear in a panel goes to the background, with a thin strip without digits and a smaller number, both below the first one's; a panel holds at most three gears",
+      "rejected": "Allow the same metric twice in the foreground",
+      "reason": "The existing rules for metrics stay as they are; John wants his own gear on top"
+    },
+    {
+      "decision": "A neutral shorter than half a second is drawn as the gear before it; laps and packets keep the real value",
+      "rejected": "Draw every neutral",
+      "reason": "Each shift would leave a sliver in the strip and flicker in the box"
+    },
+    {
+      "decision": "The box goes to the left of the panel if it doesn't fit on the screen on the right",
+      "rejected": "Let it leave the screen, or move the stack",
+      "reason": "A stack at the right edge would never show its gear, and the curves must not move"
+    },
+    {
+      "decision": "The box scales with zoom and never counts in the saved size",
+      "rejected": "A box of fixed size",
+      "reason": "PR #39 adds zoom, which calculates the saved row from the window's size"
+    },
+    {
+      "decision": "Lap files with gear use the format SGL2, and the presets plan moves on to SGL3",
+      "rejected": "Wait for the presets plan's SGL2",
+      "reason": "Two different formats must not share one name. PR #42 has to be changed: start after gear, read all three formats and keep the gear in joined laps"
+    },
+    {
+      "decision": "One color, brighter for lower gears",
+      "rejected": "A color per gear, black and white, quiet grays, digits without a fill, muted colors, steps, and only the differences",
+      "reason": "John's choice from mockups: green and blue were too hard to tell apart, and black and white was too distracting"
+    },
+    {
+      "decision": "A thin line at each change of the foreground gear, which fades out about halfway up the panel",
+      "rejected": "A line of full height, no mark, a dark gap, a line in the strip only, a short tick, and arrows",
+      "reason": "John's choice from mockups"
+    },
+    {
+      "decision": "Where the gears differ, the panel is tinted behind the curves, white where the background gear is lower and pink where it is higher, and its number in the box gets the same color",
+      "rejected": "The reference strip only where it differs, a strip that changes color, a line between the strips, a tag with the digit, and only the box",
+      "reason": "John's choice from mockups"
+    },
+    {
+      "decision": "Differences shorter than 0.3 seconds don't count",
+      "rejected": "Show every difference",
+      "reason": "Shifting a moment earlier or later isn't another choice of gear"
+    },
+    {
+      "decision": "The tint is white and pink, with 20% strength",
+      "rejected": "Amber and pink, yellow and pink, white and purple, white and red, pink for both; 28%, 40% and 55%",
+      "reason": "John's choice from mockups"
+    }
+  ],
+  "execution": {
+    "strategy": "Sequential",
+    "phases": [
+      {
+        "title": "Gear in laps, packets and imports",
+        "risk": "low",
+        "blocking": true,
+        "specPath": "docs/ideation/gear-metric/spec-phase-1.md",
+        "notes": "Starts from main after PR #39 is merged. Pure code with unit tests; nothing visible yet."
+      },
+      {
+        "title": "Gear strip, box and window",
+        "risk": "medium",
+        "blocking": false,
+        "prereqs": [
+          "Gear in laps, packets and imports"
+        ],
+        "specPath": "docs/ideation/gear-metric/spec-phase-2.md",
+        "notes": "The metric itself, the wider window and VR panel, the page, and the smoke case. The box is added after PR #39's zoom and removed before the saved row is calculated."
+      }
+    ]
+  },
+  "approvedOn": "2026-12-28",
+  "approvedBy": "John Tinetti"
+}

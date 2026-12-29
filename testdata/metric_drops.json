@@ -270,5 +270,21 @@
  {"name":"from a panel that doesn't have it",
   "before":[{"id":1,"panels":[{"id":1,"front":[{"graph":"slip","who":"me"}],"back":[]},{"id":2,"front":[{"graph":"throttle","who":"me"}],"back":[]}]}],"mates":["Austin",""],
   "drop":{"graph":"g","who":"me","at":"front","panel":2,"from":1},"result":"Invalid",
-  "after":[{"id":1,"panels":[{"id":1,"front":[{"graph":"slip","who":"me"}],"back":[]},{"id":2,"front":[{"graph":"throttle","who":"me"}],"back":[]}]}]}
+  "after":[{"id":1,"panels":[{"id":1,"front":[{"graph":"slip","who":"me"}],"back":[]},{"id":2,"front":[{"graph":"throttle","who":"me"}],"back":[]}]}]},
+ {"name":"gear beside slip angle",
+  "before":[{"id":1,"panels":[{"id":1,"front":[{"graph":"slip","who":"me"}],"back":[]}]}],"mates":["Austin",""],
+  "drop":{"graph":"gear","who":"me","at":"front","panel":1},"result":"Done",
+  "after":[{"id":1,"panels":[{"id":1,"front":[{"graph":"slip","who":"me"},{"graph":"gear","who":"me"}],"back":[]}]}]},
+ {"name":"a second gear goes to the background",
+  "before":[{"id":1,"panels":[{"id":1,"front":[{"graph":"gear","who":"me"}],"back":[]}]}],"mates":["Austin",""],
+  "drop":{"graph":"gear","who":"mate1","at":"front","panel":1},"result":"WentToBack",
+  "after":[{"id":1,"panels":[{"id":1,"front":[{"graph":"gear","who":"me"}],"back":[{"graph":"gear","who":"mate1"}]}]}]},
+ {"name":"no room for a fourth gear",
+  "before":[{"id":1,"panels":[{"id":1,"front":[{"graph":"gear","who":"me"}],"back":[{"graph":"gear","who":"reference"},{"graph":"gear","who":"mate1"}]}]}],"mates":["Austin",""],
+  "drop":{"graph":"gear","who":"mate2","at":"front","panel":1},"result":"Clash",
+  "after":[{"id":1,"panels":[{"id":1,"front":[{"graph":"gear","who":"me"}],"back":[{"graph":"gear","who":"reference"},{"graph":"gear","who":"mate1"}]}]}]},
+ {"name":"gear in a full background",
+  "before":[{"id":1,"panels":[{"id":1,"front":[{"graph":"slip","who":"me"}],"back":[{"graph":"speed","who":"me"},{"graph":"yaw","who":"me"}]}]}],"mates":["Austin",""],
+  "drop":{"graph":"gear","who":"me","at":"back","panel":1},"result":"Full",
+  "after":[{"id":1,"panels":[{"id":1,"front":[{"graph":"slip","who":"me"}],"back":[{"graph":"speed","who":"me"},{"graph":"yaw","who":"me"}]}]}]}
 ]

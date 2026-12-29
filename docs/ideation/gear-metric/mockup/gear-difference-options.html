@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Gear difference options</title>
+<style>
+  body { margin: 0; background: #14171c; color: #dfe4ea; font: 15px/1.5 system-ui, sans-serif; }
+  main { width: 920px; max-width: 100%; margin: 0 auto; padding: 28px 20px 60px; box-sizing: border-box; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 34px 0 2px; }
+  p { margin: 0 0 10px; color: #a9b2be; }
+  .scene { background: linear-gradient(#5c7186, #7e8b8f 45%, #4d5450 46%, #3c4040); border-radius: 8px; padding: 22px; overflow-x: auto; }
+  .scene.edge { padding-right: 0; }
+  .scene.edge canvas { margin-left: auto; }
+  canvas { display: block; }
+  .bar { position: sticky; top: 0; z-index: 1; background: #14171c; padding: 10px 0; display: flex; gap: 14px; align-items: center; }
+  button, select { font: inherit; color: inherit; background: #2a3039; border: 1px solid #485261; border-radius: 6px; padding: 5px 12px; }
+  h2 { margin-top: 26px; }
+  .scene { padding: 14px 22px; }
+</style>
+<main>
+  <h1>Gear difference options</h1>
+  <p>Where your gear isn't the reference's. The driving is the same in all of them.</p>
+  <div class="bar">
+    <button id="pause">Pause</button>
+    <label>Time shown <select id="span"><option>10</option><option selected>20</option><option>40</option></select> seconds</label>
+    <label>Ignore differences shorter than <select id="least"><option>0</option><option selected>0.3</option><option>0.5</option></select> s</label>
+  </div>
+  <div id="options"></div>
+</main>
+<script>
+const W = 800, H = 120, BOX = 48, LAP = 64;
+const FONT = "Consolas, Menlo, monospace";
+const WHITE = "rgba(255,255,255,.9)", FAINT = "rgba(255,255,255,.5)";
+// time of the slowest point, how much slower, direction
+const CORNERS = [[6, .5, 1], [14, .72, -1], [20, .4, 1], [29, .82, 1], [38, .55, -1], [43, .62, 1], [54, .75, -1]];
+const mod = t => ((t % LAP) + LAP) % LAP;
+const dist = (t, at) => mod(t - at + LAP / 2) - LAP / 2;
+const bump = (d, before, after) => Math.exp(-((d / (d < 0 ? before : after)) ** 2));
+const sum = f => CORNERS.reduce((s, c, i) => s + f(c, i), 0);
+const clamp = v => Math.min(1, Math.max(0, v));
+
+// The reference is slower into two corners, a gear lower
+const speed = (t, who) => clamp(.95 - sum(([at, depth], i) => (depth + (who === "ref" ? [0, .09, -.08, 0, .1, 0, -.1][i] : 0)) * bump(dist(t, at), 1.5, 3)));
+const gear = (t, who) => { const v = speed(t, who); return v < .2 ? 1 : v < .36 ? 2 : v < .52 ? 3 : v < .68 ? 4 : v < .85 ? 5 : 6; };
+const wobble = t => .025 * Math.sin(t * 5) + .02 * Math.sin(t * 11.3);
+const front = t => Math.abs(.85 * sum(([at, d, dir]) => dir * d * 1.25 * bump(dist(t, at - .2), 1.1, 1.5)) + wobble(t));
+const rear = t => Math.abs(.72 * sum(([at, d, dir]) => dir * d * 1.25 * bump(dist(t, at + .4), 1.1, 1.3)) + wobble(t + 9));
+
+let span = 20, now = 30.6, paused = false;
+const timeAt = x => now - span + x / W * span;
+function curve(g, f, h, color, width = 2) {
+    g.beginPath();
+    for (let x = 0; x <= W; x += 1) g.lineTo(x, 1 + (1 - clamp(f(timeAt(x)))) * (h - 2));
+    g.strokeStyle = color; g.lineWidth = width; g.stroke();
+}
+function slip(g, h) {
+    const y = f => x => 1 + (1 - clamp(f(timeAt(x)))) * (h - 2);
+    g.fillStyle = "rgba(0,255,0,.25)";
+    g.fillRect(0, 1, W, h * .62);
+    for (const [a, b, color] of [[front, rear, "rgba(255,128,0,.75)"], [rear, front, "rgba(51,128,255,.75)"]]) {
+        g.beginPath();
+        for (let x = 0; x <= W; ++x) g.lineTo(x, Math.min(y(a)(x), y(b)(x)));
+        for (let x = W; x >= 0; --x) g.lineTo(x, y(b)(x));
+        g.fillStyle = color; g.fill();
+    }
+    curve(g, front, h, "#ff8000"); curve(g, rear, h, "#3380ff");
+}
+function title(g, front, back = "") {
+    g.font = `bold 16px ${FONT}`;
+    const w = g.measureText(front + back).width;
+    g.fillStyle = "rgba(0,0,0,.75)"; g.fillRect(5, 5, Math.max(250, w + 20), 28);
+    g.textBaseline = "middle";
+    g.fillStyle = "rgba(255,255,255,.9)"; g.fillText(front, 15, 20);
+    g.fillStyle = "rgba(255,255,255,.5)"; g.fillText(back, 15 + g.measureText(front).width, 20);
+}
+
+const mine = t => gear(t), ref = t => gear(t, "ref");
+// [from, to, value] in pixels
+function sections(value) {
+    const list = [];
+    let from = 0, v = value(timeAt(0));
+    for (let x = 1; x <= W; ++x) {
+        const next = x < W ? value(timeAt(x)) : null;
+        if (next === v) continue;
+        list.push([from, x, v]);
+        from = x; v = next;
+    }
+    return list;
+}
+function fill(g, y, h, value, color) {
+    for (const [from, to, v] of sections(value)) {
+        if (!color(v)) continue;
+        g.fillStyle = color(v); g.fillRect(from, y, to - from, h);
+    }
+}
+function digits(g, y, h, color) {
+    g.font = `bold ${Math.min(14, Math.round(h * .85))}px ${FONT}`; g.textBaseline = "middle";
+    for (const [from, to, v] of sections(mine))
+        if (to - from > g.measureText(v).width + 5) { g.fillStyle = color; g.fillText(v, from + 4, y + h / 2 + 1); }
+}
+// One hue, brighter for lower gears
+const shade = v => `hsl(212 45% ${72 - v * 9}%)`;
+
+const AMBER = "#ffb02e", PINK = "#ff5fc4";
+let least = .3;
+// Where the gears differ: [from, to, -1 = the reference is lower, 1 = higher]
+const differences = () => sections(t => Math.sign(ref(t) - mine(t))).filter(([from, to, v]) => v && (from === 0 || (to - from) / W * span >= least));
+const color = v => v < 0 ? AMBER : PINK;
+const refStrip = (g, y) => fill(g, y + 18, 5, ref, shade);
+
+const OPTIONS = [
+    { name: "1. Reference strip only where it differs", text: "Still blue, but empty while you are in the same gear.", draw(g, y) {
+        for (const [from, to] of differences()) { g.save(); g.beginPath(); g.rect(from, y + 18, to - from, 5); g.clip(); refStrip(g, y); g.restore(); } } },
+    { name: "2. Reference strip changes color", text: "Blue while you are in the same gear, amber where the reference is lower and pink where it is higher.", box: true, draw(g, y) {
+        refStrip(g, y);
+        for (const [from, to, v] of differences()) { g.fillStyle = color(v); g.fillRect(from, y + 18, to - from, 5); } } },
+    { name: "3. Amber line between the strips", text: "Both strips stay as they are. The line only says that the gears differ.", draw(g, y) {
+        refStrip(g, y);
+        g.fillStyle = AMBER;
+        for (const [from, to] of differences()) g.fillRect(from, y + 16, to - from, 3); } },
+    { name: "4. The reference's gear above your strip", text: "A small tag with its digit where it differs, amber for lower and pink for higher.", box: true, draw(g, y) {
+        refStrip(g, y);
+        g.font = `bold 12px ${FONT}`; g.textBaseline = "middle";
+        for (const [from, to, v] of differences())
+            for (const [a, b, gear] of sections(ref)) {
+                const x = Math.max(a, from);
+                if (Math.min(b, to) - x < 3) continue;
+                g.fillStyle = color(v); g.fillRect(x, y - 14, 12, 14);
+                g.fillStyle = "#000"; g.fillText(gear, x + 3, y - 6);
+            } } },
+    { name: "5. Tinted panel", text: "A faint color behind the curves, amber for lower and pink for higher.", box: true, behind(g, y) {
+        for (const [from, to, v] of differences()) { g.globalAlpha = .28; g.fillStyle = color(v); g.fillRect(from, 0, to - from, y); g.globalAlpha = 1; }
+    }, draw(g, y) { refStrip(g, y); } },
+    { name: "6. Only in the box", text: "The strips stay as they are. The reference's number changes color while it differs, so you only see it for the current spot.", box: true, draw(g, y) { refStrip(g, y); } }
+];
+function draw() {
+    document.querySelectorAll("canvas").forEach((canvas, i) => {
+        const o = OPTIONS[i], dpr = devicePixelRatio || 1, w = W + BOX;
+        if (canvas.width !== Math.round(w * dpr)) {
+            canvas.width = Math.round(w * dpr); canvas.height = Math.round(H * dpr);
+            canvas.style.width = w + "px"; canvas.style.height = H + "px";
+        }
+        const g = canvas.getContext("2d"), y = H - 23;
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.clearRect(0, 0, w, H);
+        g.fillStyle = "rgba(0,0,0,.7)"; g.fillRect(0, 0, W, H);
+        slip(g, y);
+        if (o.behind) o.behind(g, y);
+        g.save(); g.beginPath(); g.rect(0, 0, W, H); g.clip();
+        fill(g, y, 17, mine, shade); digits(g, y, 17, WHITE);
+        const fade = g.createLinearGradient(0, y - 50, 0, y);
+        fade.addColorStop(0, "rgba(255,255,255,0)"); fade.addColorStop(1, "rgba(255,255,255,.45)");
+        for (const [x] of sections(mine).slice(1)) {
+            g.fillStyle = fade; g.fillRect(x, y - 50, 1, 50);
+            g.fillStyle = "rgba(255,255,255,.6)"; g.fillRect(x, y, 1, 17);
+        }
+        o.draw(g, y);
+        title(g, "Slip Angle, Gear", " / Gear (Reference)");
+        g.strokeStyle = "rgba(255,255,255,.35)"; g.lineWidth = 2;
+        for (let k = 0; k < 3; ++k) { g.beginPath(); g.moveTo(11, y - 25 + k * 6); g.lineTo(27, y - 25 + k * 6); g.stroke(); }
+        g.restore();
+        g.fillStyle = "rgba(0,0,0,.75)"; g.fillRect(W, 0, BOX, H);
+        g.textAlign = "center"; g.textBaseline = "middle";
+        g.font = `bold 58px ${FONT}`; g.fillStyle = WHITE; g.fillText(mine(now), W + BOX / 2, 42);
+        g.font = `bold 28px ${FONT}`; const newest = differences().find(d => d[1] === W); g.fillStyle = o.box && newest ? color(newest[2]) : FAINT; g.fillText(ref(now), W + BOX / 2, 93);
+        g.textAlign = "left";
+    });
+}
+for (const o of OPTIONS) {
+    const add = (tag, text) => { const e = document.createElement(tag); if (text) e.textContent = text; return e; };
+    const scene = add("div"); scene.className = "scene"; scene.append(add("canvas"));
+    document.getElementById("options").append(add("h2", o.name), add("p", o.text), scene);
+}
+document.getElementById("least").onchange = e => least = +e.target.value;
+let last = performance.now();
+function frame(time) {
+    if (!paused) now += Math.min(.1, (time - last) / 1000);
+    last = time;
+    draw();
+    requestAnimationFrame(frame);
+}
+document.getElementById("pause").onclick = e => { paused = !paused; e.target.textContent = paused ? "Play" : "Pause"; };
+document.getElementById("span").onchange = e => span = +e.target.value;
+if (matchMedia("(prefers-reduced-motion: reduce)").matches) document.getElementById("pause").click();
+requestAnimationFrame(frame);
+</script>
+</html>
