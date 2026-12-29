@@ -796,21 +796,21 @@ static void test_largest_packet()
 // Expected values are worked out by hand, not with the app's formula. Left is positive, like in iRacing.
 static void test_slip_angles()
 {
-    const auto near = []( const SlipAngles& a, float front, float rear ) { return fabsf( a.front - front ) < 0.001f && fabsf( a.rear - rear ) < 0.001f; };
+    const auto isClose = []( const SlipAngles& a, float front, float rear ) { return fabsf( a.front - front ) < 0.001f && fabsf( a.rear - rear ) < 0.001f; };
     const SlipGeom g;   // 1.3 m, 1.4 m, 14
     const float deg = 3.14159265f / 180;
 
-    CHECK( near( slipAngles( { 40, 0, 0, 0 }, g ), 0, 0 ) );
-    CHECK( near( slipAngles( { 20, 2, 0, 0 }, g ), 5.7106f, 5.7106f ) );        // sliding: both axles, atan(2/20)
-    CHECK( near( slipAngles( { 40, 0, 1, 0 }, g ), 1.8615f, -2.0045f ) );       // turning: atan(1.3/40), atan(-1.4/40)
-    CHECK( near( slipAngles( { 40, 0, 0, 70 * deg }, g ), -5, 0 ) );            // steering: only the front, by the ratio
-    CHECK( near( slipAngles( { 30, -1.5f, 0.5f, 0.6f }, { 1.1f, 1.6f, 12 } ), -4.6785f, -4.3841f ) );   // all of it, another car
+    CHECK( isClose( slipAngles( { 40, 0, 0, 0 }, g ), 0, 0 ) );
+    CHECK( isClose( slipAngles( { 20, 2, 0, 0 }, g ), 5.7106f, 5.7106f ) );        // sliding: both axles, atan(2/20)
+    CHECK( isClose( slipAngles( { 40, 0, 1, 0 }, g ), 1.8615f, -2.0045f ) );       // turning: atan(1.3/40), atan(-1.4/40)
+    CHECK( isClose( slipAngles( { 40, 0, 0, 70 * deg }, g ), -5, 0 ) );            // steering: only the front, by the ratio
+    CHECK( isClose( slipAngles( { 30, -1.5f, 0.5f, 0.6f }, { 1.1f, 1.6f, 12 } ), -4.6785f, -4.3841f ) );   // all of it, another car
 
     // Nothing up to 1 m/s in any direction, whatever the rest says
-    CHECK( near( slipAngles( { 0, 0, 1, 1 }, g ), 0, 0 ) );
-    CHECK( near( slipAngles( { 1, 0, 1, 1 }, g ), 0, 0 ) );
-    CHECK( near( slipAngles( { 0, 1.01f, 0, 0 }, g ), 90, 90 ) );
-    CHECK( near( slipAngles( { -2, 0, 0, 0 }, g ), 180, 180 ) );                // backwards
+    CHECK( isClose( slipAngles( { 0, 0, 1, 1 }, g ), 0, 0 ) );
+    CHECK( isClose( slipAngles( { 1, 0, 1, 1 }, g ), 0, 0 ) );
+    CHECK( isClose( slipAngles( { 0, 1.01f, 0, 0 }, g ), 90, 90 ) );
+    CHECK( isClose( slipAngles( { -2, 0, 0, 0 }, g ), 180, 180 ) );                // backwards
 }
 
 static void test_sample_slip()
