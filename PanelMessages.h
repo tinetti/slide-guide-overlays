@@ -23,7 +23,7 @@ struct PanelCommand
     int         textSize = 0;   // TextSize: percent, within the limits in TextSize.h
     std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. SetMate: the teammate, empty = nobody. RenameLayout: as layoutName() gives it. AddShared, DismissShared: the teammate. TeamKey: 64 hex characters, never print it
     std::string from;       // UseLap: "mine" or "teammate"
-    std::string preset;     // Reference: one of PRESETS
+    std::string preset;     // Reference: one of PRESETS. The teammate of "mateOptimum" is in `text`.
     Metric      metric;     // DropMetric
     DropAt      dropAt = DropAt::Front; // DropMetric
     int         panel = 0;  // MovePanel, PlacePanel, RemovePanel, AddPanel next to one, DropMetric unless `at` is "new" or "remove": Panel::id. Whether it exists isn't checked
@@ -101,6 +101,7 @@ struct PanelState
     bool        heardFromMate = false;
     std::string reference;          // label of the lap that is shown as the reference, UTF-8; empty without one
     std::string preset;             // the chosen one, which can be empty while another lap is shown
+    std::string presetMate;         // the teammate, if that is "mateOptimum"
     std::vector<PresetEntry> presets;
     PanelImport import;
     std::string version;            // of this app
@@ -141,6 +142,7 @@ struct PanelState
 //   {"cmd":"addShared","from":"Austin","id":1766900000000}        what a teammate shared, by the `id` in the state: up to 2^53 - 1
 //   {"cmd":"dismissShared","from":"Austin","id":1766900000000}
 //   {"cmd":"reference","preset":"sessionOptimum"}       one of PRESETS
+//   {"cmd":"reference","preset":"mateOptimum","name":"Pauly"}   only this one has a name: 1 to 128 bytes
 //   {"cmd":"useLap","from":"mine"}      saves the user's last lap and chooses the saved lap as the reference
 //   {"cmd":"useLap","from":"teammate","name":"Pauly"}     their last lap; name: 1 to 128 bytes
 //   {"cmd":"importLap"}                 choose an .ibt file
@@ -164,7 +166,7 @@ std::string removePanelJson( int panel );
 std::string dropMetricJson( const Metric& m, int from, const std::string& at, int panel = 0 );  // from: 0 = a new metric
 std::string setMateJson( int slot, const std::string& name );   // slot: position in Layout::mates
 
-std::string referenceCommandJson( const std::string& preset );
+std::string referenceCommandJson( const std::string& preset, const std::string& name = std::string() );
 
 // The "useLap" command above; `name` only for "teammate"
 std::string useLapCommandJson( const std::string& from, const std::string& name = std::string() );

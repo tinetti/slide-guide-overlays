@@ -34,7 +34,19 @@ struct LapPos
     float       lastLap = 0;    // LapLastLapTime in seconds; 0 = none
     bool        onPit = false;
     int         incidents = -1; // the driver's incident count in this session; negative = not known
+    std::string car;            // CarPath; empty = not known, as in anything that isn't a validCar()
 };
+
+// The names of iRacing's cars, short enough for a packet
+inline bool validCar( const std::string& car )
+{
+    for( const char c : car )
+        if( c < ' ' || c > '~' )
+            return false;
+    return !car.empty() && car.size() <= 64;
+}
+
+static const int MAX_INCIDENTS = 100000;    // what a packet can have
 
 inline LapPos makeLapPos( double pct, const std::string& track, float lastLap, bool onPit )
 {

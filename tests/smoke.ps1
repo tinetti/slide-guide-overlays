@@ -565,13 +565,15 @@ public static class Lap
     }
 }
 
-// Laps that differ, for my own car: three corners with full throttle between them. Laps 1 to 3 are each the fastest in
-// one corner, and lap 4 in all. The brake says which lap it is, in fifths. A car can do 0.15 laps/s at most.
+// Laps that differ: three corners with full throttle between them. Mine are 1 to 4: 1 to 3 are each the fastest in one
+// corner, and 4 in all. Teammates drive b, which is even faster than 4 in the second corner, or c, the fastest of all.
+// The brake says which lap it is, in fifths: b has 5 and c has 0. A car can do 0.15 laps/s at most.
 public sealed class LapPlan
 {
     const double ToLine = 0.4, Straight = 1.5;  // seconds: before the first lap, and of a straight
     static readonly double[] Ends = { 0.2, 0.35, 0.6, 0.75, 1 };
-    static readonly double[][] Corners = { new double[] { 1.5, 2.8, 2.9 }, new double[] { 2.2, 2.0, 2.9 }, new double[] { 2.2, 2.8, 2.0 }, new double[] { 1.4, 1.9, 1.9 } };
+    static readonly double[][] Corners = { new double[] { 1.5, 2.8, 2.9 }, new double[] { 2.2, 2.0, 2.9 }, new double[] { 2.2, 2.8, 2.0 }, new double[] { 1.4, 1.9, 1.9 },
+                                          new double[] { 2.2, 1.8, 2.9 }, new double[] { 1.4, 1.7, 1.7 } };
     readonly string laps;
     readonly double start;
     // At the time of At()
@@ -583,7 +585,8 @@ public sealed class LapPlan
     // Laps: like "123x". The last one is repeated, and x is lap 4 with an incident in the middle.
     public LapPlan(string laps, double start) { this.laps = laps; this.start = start; }
 
-    static double[] Parts(char lap) { double[] c = Corners[lap == 'x' ? 3 : lap - '1']; return new double[] { c[0], Straight, c[1], Straight, c[2] }; }
+    static int Kind(char lap) { return lap == 'x' ? 3 : lap == 'b' ? 4 : lap == 'c' ? 5 : lap - '1'; }
+    static double[] Parts(char lap) { double[] c = Corners[Kind(lap)]; return new double[] { c[0], Straight, c[1], Straight, c[2] }; }
     char Lap(int i) { return laps[Math.Min(i, laps.Length - 1)]; }
 
     public LapPlan At(double seconds)
@@ -613,8 +616,8 @@ public sealed class LapPlan
         Last = (float)(SinceLine >= 0.25 ? before : previous);
         Corner = Pct < 0.3 ? 1 : Pct < 0.7 ? 2 : 3;  // a border is 0.5 s before the end of a straight
         Throttle = Pct >= Ends[0] && Pct < Ends[1] || Pct >= Ends[2] && Pct < Ends[3] ? 1 : 0.5f;
-        char lap = Lap(Finished);
-        Brake = (lap == 'x' ? 4 : lap - '0') / 5f;
+        int kind = Kind(Lap(Finished));
+        Brake = (kind == 5 ? 0 : kind + 1) / 5f;
         return this;
     }
 }
@@ -874,7 +877,7 @@ public sealed class FakeRelay : IDisposable
     public readonly int Port;
     readonly UdpClient udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
     readonly HMACSHA256 hmac;
-    sealed class Driver { public bool Data; public string Channel, Version; public double Swing; public double? Offset; public double Shift, Since; public bool Shares, Answers, Gears; }
+    sealed class Driver { public bool Data; public string Channel, Version; public double Swing; public double? Offset; public double Shift, Since; public bool Shares, Answers, Gears; public LapPlan Plan; public string Car; }
     readonly Dictionary<string, Driver> drivers = new Dictionary<string, Driver>();
     readonly Timer timer;
     long seq = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -905,6 +908,8 @@ public sealed class FakeRelay : IDisposable
     public void DriveLap(string name, double offset, double shift) { lock (drivers) drivers[name] = new Driver { Data = true, Offset = offset, Shift = shift, Since = Lap.Clock.Elapsed.TotalSeconds }; }
     // The same with a teammate's gears of Lap. The ones above send none, like versions before there was one.
     public void DriveGears(string name, double offset) { lock (drivers) drivers[name] = new Driver { Data = true, Offset = offset, Gears = true, Since = Lap.Clock.Elapsed.TotalSeconds }; }
+    // The laps of a LapPlan in this car, from just before the line. Sends the car and the incidents, as only the newest versions do.
+    public void DrivePlan(string name, string laps, string car) { lock (drivers) drivers[name] = new Driver { Data = true, Channel = "", Plan = new LapPlan(laps, Lap.Clock.Elapsed.TotalSeconds), Car = car }; }
     // Can receive layouts, as the ones above can't. answers: says so when it gets one.
     public void DriveSharing(string name, bool answers) { lock (drivers) drivers[name] = new Driver { Channel = "VelocityY", Shares = true, Answers = answers }; }
     public void Stop(string name) { lock (drivers) drivers.Remove(name); }
@@ -1032,11 +1037,18 @@ public sealed class FakeRelay : IDisposable
                     double pct = laps ? Lap.Pct(seconds, d.Value.Offset.Value) : 0;
                     double marks = laps ? Lap.Pct(seconds, d.Value.Offset.Value - d.Value.Shift) : 0;
                     string lap = !laps ? "" : "\"lap\":{\"pct\":" + pct.ToString("F6", CultureInfo.InvariantCulture) + ",\"track\":\"smoke track\",\"last\":" + Lap.Last(seconds, d.Value.Since, d.Value.Offset.Value).ToString("F1", CultureInfo.InvariantCulture) + ",\"pit\":false},";
+                    LapPlan plan = d.Value.Plan;
+                    if (plan != null)
+                    {
+                        plan.At(seconds);
+                        lap = "\"lap\":{\"pct\":" + Math.Min(plan.Pct, 0.999999).ToString("F6", CultureInfo.InvariantCulture) + ",\"track\":\"smoke track\",\"last\":" + plan.Last.ToString("F1", CultureInfo.InvariantCulture) +
+                            ",\"pit\":false,\"car\":" + Quoted(d.Value.Car) + ",\"inc\":" + plan.Incidents + "},";
+                    }
                     Func<string, double, string> field = (key, middle) => "\"" + key + "\":" +
                         (middle + (key == d.Value.Channel ? d.Value.Swing * Math.Sin(seq * 0.3) : 0)).ToString("F4", CultureInfo.InvariantCulture);
                     Send("{\"v\":1,\"name\":" + Quoted(d.Key) + (d.Value.Shares ? ",\"shares\":true" : "") + ",\"driving\":true,\"seq\":" + seq + ",\"ts\":" + (long)(seconds * 1e6) + "," + (d.Value.Version == null ? "" : "\"app\":\"" + d.Value.Version + "\",") + lap +
                         "\"slip\":{" + field("VelocityX", 40) + "," + field("VelocityY", laps ? Lap.Slide(marks) : 3) + "," + field("YawRate", 0.1) + "," + field("SteeringWheelAngle", laps ? Lap.Steer(marks) : 0.2) + "}," +
-                        (d.Value.Data ? "\"inputs\":{" + field("throttle", 0.5) + "," + field("brake", laps ? Lap.Brake(marks) : 0.5) + "," + field("lat", 5) + "," + field("lon", 5) + "," + field("delta", 0.5) + (d.Value.Gears ? ",\"gear\":" + Lap.Gear(pct, false) : "") + "}," : "") +
+                        (d.Value.Data ? "\"inputs\":{" + field("throttle", plan != null ? plan.Throttle : 0.5) + "," + field("brake", plan != null ? plan.Brake : laps ? Lap.Brake(marks) : 0.5) + "," + field("lat", 5) + "," + field("lon", 5) + "," + field("delta", 0.5) + (d.Value.Gears ? ",\"gear\":" + Lap.Gear(pct, false) : "") + "}," : "") +
                         "\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}}");
                 }
             }
@@ -3222,7 +3234,7 @@ function Test-Choices {
 }
 
 # The reference lap's slip and brake in another stack than my own slip row, with the laps of LapPlan: each preset, chosen
-# in the window and in a panel's menu
+# in the window and in a panel's menu. B first has an older version, whose laps count nowhere.
 function Test-Reference {
     $relay = New-Object FakeRelay
     $sim = $null
@@ -3231,8 +3243,8 @@ function Test-Reference {
     function Get-Rows { return [Win]::Capture((Get-Overlay $p $OtherRect)) }
     # The presets as the window lists them, the chosen one with a *
     function Get-Presets { return Invoke-Page "[...document.getElementById('preset').options].map(o => o.textContent + (o.selected ? '*' : '')).join('|')" }
-    function Wait-Presets([string]$want, [string]$text) { Wait-Until { $script:presets = Get-Presets; $presets -ceq $want } 3 "$text ($want)" }
-    # Laps: which one each corner of the reference is from, like "123"; 0 = the teammate's. Without a corner this waits
+    function Wait-Presets([string]$want, [string]$text, [double]$seconds = 3) { Wait-Until { $script:presets = Get-Presets; $presets -ceq $want } $seconds "$text ($want)" }
+    # Laps: which one each corner of the reference is from, like "123"; 0 = the older B's and C's, 5 = the newer B's. Without a corner this waits
     # for the first or second: the optimum has the third from my best lap.
     function Wait-Row([string]$laps, [string]$text, [int]$corner = 0) {
         Wait-Until {
@@ -3240,8 +3252,8 @@ function Test-Reference {
             ($at -eq $corner -or (-not $corner -and $at -ne 3)) -and "$([Win]::BrakeLevel([Win]::Row((Get-Rows), 2, 1), 400))" -ceq $laps[$at - 1]
         } 9 $text
     }
-    function Wait-Reference([string]$label, [string]$laps) {
-        Wait-Text 'reference' "Reference lap: $label" 3
+    function Wait-Reference([string]$label, [string]$laps, [double]$seconds = 3) {
+        Wait-Text 'reference' "Reference lap: $label" $seconds
         Wait-Row $laps "and the row has its corners ($laps)"
     }
     # A lap counts 2.5 s after the line, when an incident would be known
@@ -3283,7 +3295,7 @@ function Test-Reference {
         Start-Sleep -Milliseconds 300
         foreach ($i in 0, 1) { $n = Get-High $i; Assert ($n -eq 0) "and otherwise it is flat ($n pixels)" }
         Wait-Text 'reference' 'Finish a lap and your best one appears here' 1
-        Wait-Presets 'My best lap (none yet)*|Saved lap (none yet)|Session best lap (none yet)|Session optimum (none yet)|All-time optimum (none yet)' 'the window lists the presets'
+        Wait-Presets 'My best lap (none yet)*|Saved lap (none yet)|Session best lap (none yet)|Session optimum (none yet)|All-time optimum (none yet)|Team best lap (none yet)|Team session optimum (none yet)|B''s optimum (none yet)' 'the window lists the presets'
         Assert ((Get-Laps) -eq '') 'there is no lap yet'
 
         # The first lap
@@ -3301,7 +3313,7 @@ function Test-Reference {
         # The next two laps, and then only faster ones with an incident
         Wait-NextLap 'Session optimum 9.4' 13
         Wait-NextLap 'Session optimum 8.5' 13
-        Wait-Presets 'My best lap (10.0)|Saved lap (none yet)|Session best lap (10.0)|Session optimum (8.5)*|All-time optimum (8.5)' 'the optimum is faster than every lap'
+        Wait-Presets 'My best lap (10.0)|Saved lap (none yet)|Session best lap (10.0)|Session optimum (8.5)*|All-time optimum (8.5)|Team best lap: mine (10.0)|Team session optimum (8.5)|B''s optimum (none yet)' 'the optimum is faster than every lap'
         foreach ($i in 2, 3, 1) { Wait-Row '123' "corner $i is from lap $i" $i }
 
         # From the window
@@ -3316,7 +3328,7 @@ function Test-Reference {
         Wait-Until { $at = $sim.Plan(); $at.Finished -ge 4 -and $at.SinceLine -gt 3 } 9 'the faster lap with an incident is over'
         Select-Reference 'Session optimum (8.5)'
         $last = "Use my last lap (8.2)|Use B's last lap (8.0)"
-        Assert (($script:items -join '|') -ceq "My best lap (10.0)|Saved lap (none yet)|Session best lap (10.0)*|Session optimum (8.5)|All-time optimum (8.5)|-|$last") "it changed nothing, and the menu has all presets ($($script:items -join '|'))"
+        Assert (($script:items -join '|') -ceq "My best lap (10.0)|Saved lap (none yet)|Session best lap (10.0)*|Session optimum (8.5)|All-time optimum (8.5)|Team best lap: mine (10.0)|Team session optimum (8.5)|B's optimum (none yet)|-|$last") "it changed nothing, and the menu has all presets ($($script:items -join '|'))"
         Wait-Reference 'Session optimum 8.5' '123'
         Select-Reference 'My best lap (10.0)'
         Wait-Reference 'My best lap 10.0' '333'
@@ -3328,11 +3340,14 @@ function Test-Reference {
         # Saved laps
         Select-Reference 'Use my last lap (8.2)'
         Wait-Reference 'My lap 8.2' '444'
-        Wait-Presets 'My best lap (10.0)|Saved lap: mine (8.2)*|Session best lap (10.0)|Session optimum (8.5)|All-time optimum (8.5)' 'saving a lap also chooses it'
+        Wait-Presets 'My best lap (10.0)|Saved lap: mine (8.2)*|Session best lap (10.0)|Session optimum (8.5)|All-time optimum (8.5)|Team best lap: mine (10.0)|Team session optimum (8.5)|B''s optimum (none yet)' 'saving a lap also chooses it'
         Select-Path $p (Open-Menu $p $MyRect 0) 'Reference lap', "Use B's last lap (8.0)"  # any panel's menu has it
         Wait-Reference 'B 8.0' '000'
         $five = 'best optimum saved session-best session-optimum'
         Assert ((Get-Laps) -ceq $five) 'there are five files'
+        # B updates the app and drives the same car as me. C's is faster everywhere, but another car.
+        $relay.DrivePlan('B', 'b', 'smokecar gt3')
+        $relay.DrivePlan('C', 'c', 'smokecar gtp')
         Set-Choice 'preset' 'My best lap (10.0)'
         Wait-Reference 'My best lap 10.0' '333'
         Assert ((Get-Laps) -ceq $five) 'choosing another preset keeps the saved lap'
@@ -3342,14 +3357,34 @@ function Test-Reference {
         Wait-Reference 'Session optimum 8.5' '123'
         Set-Choice 'preset' 'Saved lap: B (8.0)'
         Wait-Reference 'B 8.0' '000'
-        Set-Choice 'preset' 'Session optimum (8.5)'
-        Wait-Until { (Get-Setting 'General' 'reference') -ceq 'sessionOptimum' } 3 'the choice is saved'
+
+        # The team's laps
+        $own = 'My best lap (10.0)|Saved lap: B (8.0)|Session best lap (10.0)|Session optimum (8.5)|All-time optimum (8.5)'
+        Wait-Presets "$($own.Replace('B (8.0)', 'B (8.0)*'))|Team best lap: C (7.8)|Team session optimum (8.3)|B's optimum (9.9)|C's optimum (7.8)" "the team's laps are in, and none of them is mine" 15
+        Set-Choice 'preset' 'Team session optimum (8.3)'
+        Wait-Reference 'Team session optimum 8.3' '153'
+        Wait-Row '153' "the second corner is B's, and nothing is C's" 2
+        Select-Reference 'Team best lap: C (7.8)'
+        Wait-Reference 'Team best lap (C) 7.8' '000'
+        Select-Reference "C's optimum (7.8)"
+        Wait-Reference "C's optimum 7.8" '000'
+        $relay.Stop('C')
+        Set-Choice 'preset' "B's optimum (9.9)"
+        Wait-Reference "B's optimum 9.9" '555'
+        Assert ((Get-Presets) -ceq "$own|Team best lap: C (7.8)|Team session optimum (8.3)|B's optimum (9.9)*|C's optimum (7.8)") 'the window has B chosen, not C'
+        Assert ((Get-Setting 'General' 'reference') -ceq 'mateOptimum' -and (Get-Setting 'General' 'reference_mate') -ceq 'B') 'the choice is saved with the name'
+        Assert ((Get-Laps) -ceq $five) "the team's laps have no files"
         Exit-App $p
 
         $p = Start-OnTrack
-        Wait-Text 'reference' 'Reference lap: Session optimum 8.5' 2
-        Wait-Presets 'My best lap (10.0)|Saved lap: B (8.0)|Session best lap (10.0)|Session optimum (8.5)*|All-time optimum (8.5)' "after a restart all of it is there, also the session's laps"
+        Wait-Text 'reference' "Reference lap: Session optimum 8.5 (no B's optimum yet)" 2
+        Wait-Presets "$own|Team best lap: mine (10.0)|Team session optimum (8.5)|B's optimum (none yet)*" "after a restart all of mine is there, also the session's laps"
         Wait-Row '123' 'and in the row'
+        $relay.DrivePlan('B', 'b', 'smokecar gt3')
+        Wait-Reference "B's optimum 9.9" '555' 16
+        Log 'suite reference-team: ok'
+        Set-Choice 'preset' 'Session optimum (8.5)'
+        Wait-Until { (Get-Setting 'General' 'reference') -ceq 'sessionOptimum' } 3 'the choice is saved'
         Exit-App $p
 
         # Another iRacing session
@@ -3358,7 +3393,7 @@ function Test-Reference {
         $p = Start-OnTrack
         Wait-Text 'reference' 'Reference lap: My best lap 10.0 (no Session optimum yet)' 2
         Wait-Title 'Brake (Reference, My best lap)' "the panel's title says so too"
-        Wait-Presets 'My best lap (10.0)|Saved lap: B (8.0)|Session best lap (none yet)|Session optimum (none yet)*|All-time optimum (8.5)' "a new session starts without laps of its own"
+        Wait-Presets "My best lap (10.0)|Saved lap: B (8.0)|Session best lap (none yet)|Session optimum (none yet)*|All-time optimum (8.5)|Team best lap (none yet)|Team session optimum (none yet)|B's optimum (none yet)" "a new session starts without laps of its own"
         $sim.SetPlan('4')
         Wait-NextLap 'Session optimum 8.2' 15
         $files = @(Get-ChildItem $Work -Recurse -Force | ForEach-Object { $_.Name })
@@ -3423,7 +3458,7 @@ function Test-Import {
     Wait-Text 'importStatus' 'Lap 2 is now the reference lap for this track and car' 3
     Assert (Test-Path $saved) "the lap is saved for the file's track and car, without iRacing"
     Assert ("$(Get-ChildItem $Laps | ForEach-Object { $_.Name })" -ceq (Split-Path $saved -Leaf)) 'and nothing else is'
-    Wait-Until { (Get-Setting 'General' 'reference') -ceq 'saved' -and (Get-Value 'preset') -ceq 'saved' } 3 'and the saved lap is chosen'
+    Wait-Until { (Get-Setting 'General' 'reference') -ceq 'saved' -and (Get-Value 'preset') -ceq '{"preset":"saved"}' } 3 'and the saved lap is chosen'
 
     Select-File $p $bad 'importLap'
     Wait-Text 'importStatus' "This isn't an iRacing telemetry file, or it is damaged" 5

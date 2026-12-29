@@ -281,7 +281,10 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
     else if( cmd == "reference" )
     {
         c.type = PanelCommand::Reference;
-        if( o.size() != 2 || !getStr( o, "preset", c.preset ) || !validPreset( c.preset ) )
+        if( !getStr( o, "preset", c.preset ) || !validPreset( c.preset ) )
+            return false;
+        const bool mate = c.preset == PRESETS[PRESET_MATE_OPTIMUM];
+        if( o.size() != ( mate ? 3 : 2 ) || mate && ( !getStr( o, "name", c.text ) || !validDriverName( c.text ) ) )
             return false;
     }
     else if( cmd == "useLap" )
@@ -389,11 +392,13 @@ std::string setMateJson( int slot, const std::string& name )
     return picojson::value( o ).serialize();
 }
 
-std::string referenceCommandJson( const std::string& preset )
+std::string referenceCommandJson( const std::string& preset, const std::string& name )
 {
     picojson::object o;
     o["cmd"] = picojson::value( "reference" );
     o["preset"] = picojson::value( preset );
+    if( !name.empty() )
+        o["name"] = picojson::value( name );
     return picojson::value( o ).serialize();
 }
 
@@ -487,6 +492,7 @@ std::string panelStateJson( const PanelState& s )
         preset["id"] = picojson::value( e.id );
         preset["label"] = picojson::value( e.label );
         preset["time"] = picojson::value( e.time );
+        preset["name"] = picojson::value( e.name );
         presets.push_back( picojson::value( preset ) );
     }
 
@@ -557,6 +563,7 @@ std::string panelStateJson( const PanelState& s )
     o["heardFromMate"] = picojson::value( s.heardFromMate );
     o["reference"] = picojson::value( s.reference );
     o["preset"] = picojson::value( s.preset );
+    o["presetMate"] = picojson::value( s.presetMate );
     o["presets"] = picojson::value( presets );
     o["import"] = picojson::value( import );
     o["version"] = picojson::value( s.version );

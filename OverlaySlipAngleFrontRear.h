@@ -306,11 +306,11 @@ protected:
         MenuEntry menu;
         menu.label = "Reference lap";
         menu.separatorBefore = true;
-        const std::string chosen = laps_chosen();
+        const std::string chosen = laps_chosen(), mate = laps_chosenMate();
         for( const PresetEntry& p : laps_presets() )
         {
-            MenuEntry e = entry( p.label + " (" + ( p.time.empty() ? "none yet" : p.time ) + ")", referenceCommandJson( p.id ) );
-            e.checked = p.id == chosen;
+            MenuEntry e = entry( p.label + " (" + ( p.time.empty() ? "none yet" : p.time ) + ")", referenceCommandJson( p.id, p.name ) );
+            e.checked = p.id == chosen && p.name == mate;
             e.radio = true;
             menu.children.push_back( e );
         }
@@ -694,7 +694,7 @@ protected:
             {
                 geom = lapSourceAt(*lap, own.spot.pct).geom;  // an optimum can have parts from different cars
                 optimum = !lap->sources.empty();
-                if (laps_shown() != laps_chosen())  // there is no such lap yet, so say which one this is
+                if (laps_shown() != laps_chosen())  // the substitute is never a teammate's optimum. There is no such lap yet, so say which one this is
                     addNote(presetName(laps_shown()));
             }
             else

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <algorithm>
+#include <set>
 #include <utility>
 #include "ReferenceLap.h"
 #include "Config.h"
@@ -42,6 +43,9 @@ bool LapRecorder::add( const LapPos& pos, const RowData& d, const SlipGeom& geom
     const bool line = continues && pos.pct < m_prevPct;
     // When the car was at `place` laps, between the previous sample and this one
     const auto passedAt = [&]( double place ) { return m_prevTime + ( place - m_prevPct ) / ( pos.pct + ( line ? 1.0 : 0.0 ) - m_prevPct ) * ( t - m_prevTime ); };
+    if( pos.car != m_car )
+        m_started = false;
+    m_car = pos.car;
     if( m_started && continues )
         for( int i = (int)( (double)m_prevPct * LAP_BINS ) + 1; i < LAP_BINS && ( line || i <= (double)pos.pct * LAP_BINS ); ++i )
             m_at[i] = (float)( passedAt( (double)i / LAP_BINS ) - m_startedAt );
@@ -55,6 +59,7 @@ bool LapRecorder::add( const LapPos& pos, const RowData& d, const SlipGeom& geom
         {
             m_finished = Lap();
             m_finished.track = m_track;
+            m_finished.drivenCar = m_car;
             m_finished.geom = geom;
             m_finished.trace = std::move( m_trace );
             m_finished.at = std::move( m_at );
@@ -382,8 +387,9 @@ std::string lapFileStem( const std::string& track, const std::string& car )
 // ---------------------------------------------------------------------------------------------
 
 // In the order of PRESETS
-static const char* const    NAMES[PRESET_COUNT] = { "My best lap", "Saved lap", "Session best lap", "Session optimum", "All-time optimum" };
-static const wchar_t* const EXTENSIONS[PRESET_COUNT] = { L".best.lap", L".saved.lap", L".session-best.lap", L".session-optimum.lap", L".optimum.lap" };
+static const char* const    NAMES[PRESET_COUNT] = { "My best lap", "Saved lap", "Session best lap", "Session optimum", "All-time optimum",
+                                                      "Team best lap", "Team session optimum", "Teammate's optimum" };
+static const wchar_t* const EXTENSIONS[PRESET_COUNT] = { L".best.lap", L".saved.lap", L".session-best.lap", L".session-optimum.lap", L".optimum.lap" };  // the team's have no file
 
 static bool ofSession( int preset ) { return preset == PRESET_SESSION_BEST || preset == PRESET_SESSION_OPTIMUM; }
 static bool isOptimum( int preset ) { return preset == PRESET_SESSION_OPTIMUM || preset == PRESET_OPTIMUM; }
@@ -407,6 +413,11 @@ std::string presetName( const std::string& id )
     return i < 0 ? "" : NAMES[i];
 }
 
+static std::string mateOptimumName( const std::string& name )
+{
+    return name + "'s optimum";
+}
+
 static std::wstring lapPath( const std::wstring& folder, const std::string& track, const std::string& car, const wchar_t* extension )
 {
     const std::string stem = lapFileStem( track, car );
@@ -423,7 +434,7 @@ bool lapSaveTo( const std::wstring& folder, const Lap& lap )
 
 void LapStore::write( int preset ) const
 {
-    if( ofSession( preset ) && !m_session )
+    if( !EXTENSIONS[preset] || ( ofSession( preset ) && !m_session ) )
         return;
     if( !m_folder.empty() )
         SHCreateDirectoryExW( NULL, m_folder.c_str(), NULL );
@@ -434,7 +445,7 @@ void LapStore::write( int preset ) const
 
 void LapStore::read( int preset )
 {
-    if( m_folder.empty() || m_track.empty() || m_car.empty() || ( ofSession( preset ) && !m_session ) )
+    if( !EXTENSIONS[preset] || m_folder.empty() || m_track.empty() || m_car.empty() || ( ofSession( preset ) && !m_session ) )
         return;
     Lap lap;
     if( !lapRead( lapPath( m_folder, m_track, m_car, EXTENSIONS[preset] ), lap ) )
@@ -447,7 +458,7 @@ void LapStore::read( int preset )
 void LapStore::put( int preset, Lap lap )
 {
     m_laps[preset] = std::move( lap );
-    m_changes[preset]++;
+    m_changes[preset] = ++m_change;
 }
 
 void LapStore::empty( int preset )
@@ -467,7 +478,15 @@ void LapStore::load( const std::wstring& folder, const std::string& track, const
         empty( i );
         read( i );
     }
+    restartTeam();
     updateVersion();
+}
+
+void LapStore::restartTeam()
+{
+    put( PRESET_TEAM_BEST, m_laps[PRESET_SESSION_BEST] );
+    put( PRESET_TEAM_OPTIMUM, m_laps[PRESET_SESSION_OPTIMUM] );
+    m_mates.clear();
 }
 
 void LapStore::setSession( int session )
@@ -480,6 +499,7 @@ void LapStore::setSession( int session )
         empty( i );
         read( i );
     }
+    restartTeam();
     updateVersion();
 }
 
@@ -489,6 +509,7 @@ void LapStore::endSession()
         return;     // it goes on if iRacing comes back with the same number
     empty( PRESET_SESSION_BEST );
     empty( PRESET_SESSION_OPTIMUM );
+    restartTeam();
     updateVersion();
 }
 
@@ -498,7 +519,7 @@ void LapStore::improve( int preset, const Lap& lap, const std::vector<int>& bord
     if( !improveOptimum( m_laps[preset], lap, borders ) )
         return;
     if( first )
-        m_changes[preset]++;
+        m_changes[preset] = ++m_change;
     write( preset );
 }
 
@@ -526,11 +547,41 @@ bool LapStore::offer( Lap lap )
     }
     improve( PRESET_SESSION_OPTIMUM, lap, borders );
     improve( PRESET_OPTIMUM, lap, borders );
+    improve( PRESET_TEAM_OPTIMUM, lap, borders );
+    if( faster( PRESET_TEAM_BEST ) )
+        put( PRESET_TEAM_BEST, lap );
     if( faster( PRESET_SESSION_BEST ) )
     {
         put( PRESET_SESSION_BEST, std::move( lap ) );
         write( PRESET_SESSION_BEST );
     }
+    updateVersion();
+    return true;
+}
+
+bool LapStore::offerTeam( const std::string& name, const Lap& theirs )
+{
+    if( theirs.mark != LapMark::Clean || theirs.time <= 0 || theirs.track != m_track || m_car.empty() || theirs.drivenCar.empty() || !validDriverName( name ) )
+        return false;
+    Lap lap = theirs;
+    lap.driver = name;
+    lap.car = m_car;
+    lap.session = m_session;
+    const std::vector<int> borders = cornerBorders( m_laps[PRESET_BEST] );
+    if( lap.drivenCar == m_car )
+        improve( PRESET_TEAM_OPTIMUM, lap, borders );
+
+    Mate& mate = m_mates[name];
+    if( mate.car != lap.drivenCar )
+    {
+        mate.car = lap.drivenCar;
+        mate.lap = Lap();
+        mate.change = ++m_change;
+    }
+    improveOptimum( mate.lap, lap, borders );
+
+    if( m_laps[PRESET_TEAM_BEST].time <= 0 || lap.time < m_laps[PRESET_TEAM_BEST].time )
+        put( PRESET_TEAM_BEST, std::move( lap ) );
     updateVersion();
     return true;
 }
@@ -546,9 +597,17 @@ bool LapStore::save( Lap lap )
     return true;
 }
 
-void LapStore::choose( const std::string& preset )
+void LapStore::choose( const std::string& preset, const std::string& name )
 {
     m_chosen = presetIndex( preset );
+    m_chosenMate.clear();
+    if( m_chosen == PRESET_MATE_OPTIMUM )
+    {
+        if( validDriverName( name ) )
+            m_chosenMate = name;
+        else
+            m_chosen = -1;
+    }
     updateVersion();
 }
 
@@ -557,16 +616,30 @@ std::string LapStore::chosen() const
     return PRESETS[m_chosen >= 0 ? m_chosen : m_laps[PRESET_SAVED].time > 0 ? PRESET_SAVED : PRESET_BEST];
 }
 
-const Lap* LapStore::preset( const std::string& id ) const
+std::string LapStore::chosenMate() const
+{
+    return m_chosenMate;
+}
+
+const Lap& LapStore::lapOf( int preset, const std::string& name ) const
+{
+    if( preset != PRESET_MATE_OPTIMUM )
+        return m_laps[preset];
+    static const Lap none;
+    const auto mate = m_mates.find( name );
+    return mate == m_mates.end() ? none : mate->second.lap;
+}
+
+const Lap* LapStore::preset( const std::string& id, const std::string& name ) const
 {
     const int i = presetIndex( id );
-    return i >= 0 && m_laps[i].time > 0 ? &m_laps[i] : NULL;
+    return i >= 0 && lapOf( i, name ).time > 0 ? &lapOf( i, name ) : NULL;
 }
 
 int LapStore::shownIndex() const
 {
     for( const int i : { presetIndex( chosen() ), (int)PRESET_SESSION_OPTIMUM, (int)PRESET_BEST } )
-        if( m_laps[i].time > 0 )
+        if( lapOf( i, m_chosenMate ).time > 0 )
             return i;
     return -1;
 }
@@ -574,7 +647,7 @@ int LapStore::shownIndex() const
 const Lap* LapStore::reference() const
 {
     const int i = shownIndex();
-    return i < 0 ? NULL : &m_laps[i];
+    return i < 0 ? NULL : &lapOf( i, m_chosenMate );
 }
 
 std::string LapStore::shown() const
@@ -585,19 +658,18 @@ std::string LapStore::shown() const
 
 void LapStore::updateVersion()
 {
-    const int shown = shownIndex();
-    const unsigned changes = shown < 0 ? 0 : m_changes[shown];
-    if( shown == m_lastShown && changes == m_lastChanges )
+    const int i = shownIndex();
+    const unsigned shown = i < 0 ? 0 : i == PRESET_MATE_OPTIMUM ? m_mates.at( m_chosenMate ).change : m_changes[i];
+    if( shown == m_lastShown )
         return;
     m_lastShown = shown;
-    m_lastChanges = changes;
     m_version++;
 }
 
-std::vector<PresetEntry> LapStore::entries() const
+std::vector<PresetEntry> LapStore::entries( const std::vector<std::string>& names ) const
 {
     std::vector<PresetEntry> all;
-    for( int i = 0; i < PRESET_COUNT; ++i )
+    for( int i = 0; i < PRESET_MATE_OPTIMUM; ++i )
     {
         PresetEntry e;
         e.id = PRESETS[i];
@@ -606,10 +678,19 @@ std::vector<PresetEntry> LapStore::entries() const
         if( lap.time > 0 )
         {
             e.time = lapTimeText( lap.time );
-            if( i == PRESET_SAVED )
+            if( i == PRESET_SAVED || i == PRESET_TEAM_BEST )
                 e.label += ": " + ( lap.driver.empty() ? "mine" : lap.driver );
         }
         all.push_back( e );
+    }
+
+    std::set<std::string> mates( names.begin(), names.end() );
+    if( !m_chosenMate.empty() )
+        mates.insert( m_chosenMate );
+    for( const std::string& name : mates )
+    {
+        const Lap& lap = lapOf( PRESET_MATE_OPTIMUM, name );
+        all.push_back( { PRESETS[PRESET_MATE_OPTIMUM], mateOptimumName( name ), lap.time > 0 ? lapTimeText( lap.time ) : "", name } );
     }
     return all;
 }
@@ -628,7 +709,13 @@ std::string lapTimeText( float seconds, int decimals )
 
 std::string lapLabel( const Lap& lap, const std::string& preset )
 {
-    const std::string name = preset != PRESETS[PRESET_SAVED] ? presetName( preset ) : lap.driver.empty() ? "My lap" : lap.driver;
+    std::string name = presetName( preset );
+    if( preset == PRESETS[PRESET_SAVED] )
+        name = lap.driver.empty() ? "My lap" : lap.driver;
+    else if( preset == PRESETS[PRESET_TEAM_BEST] )
+        name += " (" + ( lap.driver.empty() ? "mine" : lap.driver ) + ")";
+    else if( preset == PRESETS[PRESET_MATE_OPTIMUM] )
+        name = mateOptimumName( lap.driver );
     return name + " " + lapTimeText( lap.time );
 }
 
@@ -680,6 +767,12 @@ void laps_tick( ConnectionStatus status )
     }
     last = status;
 
+    // Also those that don't count now, so that they aren't taken for new ones later. What teammates drive after iRacing
+    // closed isn't in the user's session any more.
+    for( const auto& kv : team_newLaps() )
+        if( status != ConnectionStatus::DISCONNECTED )
+            g_store.offerTeam( kv.first, *kv.second );
+
     RowData d;
     if( status != ConnectionStatus::DRIVING || car.empty() || !localRowData( d ) )
     {
@@ -708,13 +801,22 @@ const Lap* laps_last()
 
 void laps_handleConfigChange()
 {
-    const picojson::value v = g_cfg.getValue( "General", "reference" );  // can be anything
-    g_store.choose( v.is<std::string>() ? v.get<std::string>() : std::string() );
+    const auto text = []( const char* key )
+    {
+        const picojson::value v = g_cfg.getValue( "General", key );  // can be anything
+        return v.is<std::string>() ? v.get<std::string>() : std::string();
+    };
+    g_store.choose( text( "reference" ), text( "reference_mate" ) );
 }
 
 std::string laps_chosen()
 {
     return g_store.chosen();
+}
+
+std::string laps_chosenMate()
+{
+    return g_store.chosenMate();
 }
 
 std::string laps_shown()
@@ -724,7 +826,9 @@ std::string laps_shown()
 
 std::vector<PresetEntry> laps_presets()
 {
-    return g_store.entries();
+    std::vector<std::string> names = team_names();
+    names.erase( std::remove( names.begin(), names.end(), team_myName() ), names.end() );
+    return g_store.entries( names );
 }
 
 unsigned laps_version()

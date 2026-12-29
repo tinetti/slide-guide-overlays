@@ -1365,21 +1365,26 @@ function setValue(el, value) {
     if (!inUse(el) && el.value !== value) el.value = value;
 }
 
-function referenceLine({ reference, preset, presets }) {
+function referenceLine({ reference, preset, presetMate, presets }) {
     if (!reference) return "Finish a lap and your best one appears here";
-    const chosen = presets.find(({ id }) => id === preset);
+    const chosen = presets.find(({ id, name }) => id === preset && name === presetMate);
     return "Reference lap: " + reference + (chosen && !chosen.time ? " (no " + chosen.label + " yet)" : "");
+}
+
+// The command's fields. Only a teammate's optimum has a name.
+function presetValue(preset, name) {
+    return JSON.stringify(name ? { preset, name } : { preset });
 }
 
 // An empty one can be chosen too: until it has a lap, the app shows another one
 function renderPresets(s) {
-    const options = s.presets.map(({ id, label, time }) => [id, label + " (" + (time || "none yet") + ")", false]);
+    const options = s.presets.map(({ id, name, label, time }) => [presetValue(id, name), label + " (" + (time || "none yet") + ")", false]);
     const key = JSON.stringify(options);
     if ($("preset").dataset.options !== key && !inUse($("preset"))) {
         $("preset").dataset.options = key;
         setOptions($("preset"), options);
     }
-    setValue($("preset"), s.preset);
+    setValue($("preset"), presetValue(s.preset, s.presetMate));
 }
 
 // What the app says always wins. Names arrive over the network: textContent only.
@@ -1503,7 +1508,7 @@ $("key").addEventListener("change", () => {
 });
 for (const slot of [1, 2]) sendOnChange($("person" + slot), () => ({ cmd: "setMate", slot, name: $("person" + slot).value }));
 for (const id of ["duration", "durationValue", "zoomScreen", "zoomScreenValue", "zoomVr", "zoomVrValue", "textScreen", "textScreenValue", "textVr", "textVrValue", "name", "person1", "person2", "preset"]) renderOnBlur($(id));
-sendOnChange($("preset"), () => ({ cmd: "reference", preset: $("preset").value }));
+sendOnChange($("preset"), () => ({ cmd: "reference", ...JSON.parse($("preset").value) }));
 $("addStack").addEventListener("click", () => send({ cmd: "addPanel", at: "new" }));
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });
 $("vrLayerSet").addEventListener("click", () => { if (state) send({ cmd: "vrLayer", install: !state.vrLayer.installed }); });
@@ -1556,9 +1561,11 @@ if (app) {
         layouts: [{ id: 1, name: "Practice" }, { id: 2, name: "Race" }, { id: 3, name: "Sim night <b>" }, { id: 4, name: "Enduro" }], openLayout: 1, unsaved: true, layoutNote: "Received by Austin. Not received by Pauly.",
         canShare: "", offers: [{ from: "Austin", id: 1766900000000, name: "Race <b>" }, { from: "J\u00f6rg M\u00fcller", id: 1766900000001, name: "Night" }],
         heardFromMate: true,
-        reference: "My best lap 1:47.2", preset: "sessionOptimum",
-        presets: [{ id: "best", label: "My best lap", time: "1:47.2" }, { id: "saved", label: "Saved lap: J\u00f6rg M\u00fcller von <b>Hohenstein</b>", time: "1:46.8" },
-            { id: "sessionBest", label: "Session best lap", time: "" }, { id: "sessionOptimum", label: "Session optimum", time: "" }, { id: "optimum", label: "All-time optimum", time: "1:45.9" }],
+        reference: "My best lap 1:47.2", preset: "mateOptimum", presetMate: "Austin",
+        presets: [["best", "My best lap", "1:47.2"], ["saved", "Saved lap: J\u00f6rg M\u00fcller von <b>Hohenstein</b>", "1:46.8"], ["sessionBest", "Session best lap", ""],
+            ["sessionOptimum", "Session optimum", ""], ["optimum", "All-time optimum", "1:45.9"], ["teamBest", "Team best lap: Austin", "1:46.4"], ["teamOptimum", "Team session optimum", "1:45.2"],
+            ["mateOptimum", "Austin's optimum", "", "Austin"], ["mateOptimum", "J\u00f6rg M\u00fcller von <b>Hohenstein</b>'s optimum", "1:46.1", "J\u00f6rg M\u00fcller von <b>Hohenstein</b>"]]
+            .map(([id, label, time, name = ""]) => ({ id, label, time, name })),
         import: { id: 1, status: "done", percent: 100, file: "sample.csv", error: "", driver: "Jörg Müller", track: "Road America (Full Course)",
             car: "Mercedes-AMG GT3 2020", laps: ["2:00.159"], fastest: 0, saved: -1, saveFailed: false, garage61: true,
             session: "roadamerica_full__mercedesamgevogt3", sessionTrack: "Road America (Bend)", sessionCar: "Mercedes-AMG GT3 2020", sameTrack: false, sameCar: true },

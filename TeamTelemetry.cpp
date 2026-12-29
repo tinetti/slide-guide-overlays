@@ -93,6 +93,10 @@ static std::string encodeBody( const Packet& p, size_t nvars )
         lap["track"] = picojson::value( p.lap.track );
         lap["last"] = num( p.lap.lastLap );
         lap["pit"] = picojson::value( p.lap.onPit );
+        if( validCar( p.lap.car ) )
+            lap["car"] = picojson::value( p.lap.car );
+        if( p.lap.incidents >= 0 && p.lap.incidents <= MAX_INCIDENTS )
+            lap["inc"] = num( p.lap.incidents );
         o["lap"] = picojson::value( lap );
     }
     const char* prev = picojson::fractional_format();
@@ -312,6 +316,12 @@ static bool readTelemetry( const picojson::object& o, Packet& p )
             getFinite( *lap, "last", lastLap );
             if( getNum( *lap, "pct", d ) && track != lap->end() && track->second.is<std::string>() )
                 p.lap = makeLapPos( d, track->second.get<std::string>(), lastLap, pit != lap->end() && pit->second.is<bool>() && pit->second.get<bool>() );
+
+            const picojson::object::const_iterator car = lap->find( "car" );
+            if( p.lap.valid && car != lap->end() && car->second.is<std::string>() && validCar( car->second.get<std::string>() ) )
+                p.lap.car = car->second.get<std::string>();
+            if( p.lap.valid && getNum( *lap, "inc", d ) && d >= 0 && d <= MAX_INCIDENTS && d == floor( d ) )
+                p.lap.incidents = (int)d;
         }
     }
 
@@ -384,11 +394,25 @@ bool peerAccept( PeerTable& peers, const Packet& p, double now )
         peer.traceTrack = p.lap.track;
         peer.trace.add( p.lap.pct, p.data, p.ts / 1e6 );
     }
-    if( p.driving )
-        peer.recorder.add( p.lap, p.data, p.geom, p.ts / 1e6 );
-    else
-        peer.recorder.interrupt();
+    if( p.driving ? peer.recorder.add( p.lap, p.data, p.geom, p.ts / 1e6 ) : peer.recorder.interrupt() )
+        peer.finished++;
     return true;
+}
+
+std::vector<std::pair<std::string,const Lap*>> takeNewLaps( PeerTable& peers, const std::string& myName )
+{
+    std::vector<std::pair<std::string,const Lap*>> laps;
+    for( auto& kv : peers )
+    {
+        Peer& peer = kv.second;
+        if( peer.taken == peer.finished )
+            continue;
+        peer.taken = peer.finished;
+        const Lap* lap = peer.recorder.last();
+        if( lap && kv.first != myName )  // null if they are on another track already
+            laps.push_back( std::make_pair( kv.first, lap ) );
+    }
+    return laps;
 }
 
 static std::string cutToWireLimit( std::string s )
@@ -820,6 +844,8 @@ LapPos team_myLapPos()
     LapPos p = makeLapPos( ir_LapDistPct.getFloat(), ir_session.trackName, ir_LapLastLapTime.getFloat(), ir_OnPitRoad.getBool() );
     if( p.valid && ir_PlayerCarMyIncidentCount.isValid() )
         p.incidents = ir_PlayerCarMyIncidentCount.getInt();
+    if( p.valid && validCar( ir_session.carPath ) )
+        p.car = ir_session.carPath;
     return p;
 }
 
@@ -976,6 +1002,11 @@ std::vector<std::pair<std::string,const Lap*>> team_lastLaps( const std::string&
             laps.push_back( std::make_pair( kv.first, lap ) );
     }
     return laps;
+}
+
+std::vector<std::pair<std::string,const Lap*>> team_newLaps()
+{
+    return takeNewLaps( g_peers, g_myName );
 }
 
 std::vector<std::string> team_names()

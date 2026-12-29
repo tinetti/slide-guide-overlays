@@ -503,7 +503,8 @@ static void test_panel_state()
     s.people = { { "Ann & \"<b>\\", "Ann & \"<b>\\" }, { "Zo\xc3\xab", "Zo\xc3\xab (relay)" } };
     s.reference = "Zo\xc3\xab \"<b>\\ 1:46.8";
     s.preset = "sessionOptimum";
-    s.presets = { { "saved", "Saved lap: Zo\xc3\xab \"<b>\\", "1:46.8" }, { "sessionOptimum", "Session optimum", "" } };
+    s.presets = { { "saved", "Saved lap: Zo\xc3\xab \"<b>\\", "1:46.8", "" }, { "mateOptimum", "Zo\xc3\xab \"<b>\\'s optimum", "", "Zo\xc3\xab \"<b>\\" } };
+    s.presetMate = "Zo\xc3\xab \"<b>\\";
     s.heardFromMate = true;
 
     picojson::value v;
@@ -529,6 +530,7 @@ static void test_panel_state()
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
     CHECK( v.contains( "preset" ) && v.get( "preset" ).get<std::string>() == "sessionOptimum" );
+    CHECK( v.contains( "presetMate" ) && v.get( "presetMate" ).get<std::string>() == s.presetMate );
     CHECK( v.contains( "presets" ) && v.get( "presets" ).is<picojson::array>() );
     if( v.contains( "presets" ) )
     {
@@ -536,7 +538,7 @@ static void test_panel_state()
         CHECK( presets.size() == 2 );
         for( size_t i = 0; i < presets.size() && i < 2; ++i )
             CHECK( presets[i].get( "id" ).get<std::string>() == s.presets[i].id && presets[i].get( "label" ).get<std::string>() == s.presets[i].label &&
-                   presets[i].get( "time" ).get<std::string>() == s.presets[i].time );
+                   presets[i].get( "time" ).get<std::string>() == s.presets[i].time && presets[i].get( "name" ).get<std::string>() == s.presets[i].name );
     }
     CHECK( v.get( "overlays" ).get( "OverlaySlipAngleFrontRear" ).get<bool>() );
     CHECK( !v.get( "overlays" ).get( "OverlayMadeUp" ).get<bool>() );
@@ -566,7 +568,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 33 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 34 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -794,14 +796,15 @@ static void test_largest_packet()
     in.data.gear = -1;
     in.shares = true;
     in.lap.pct = 1.23456789e-30f; in.lap.lastLap = 1.23456789e+30f; in.lap.onPit = false;
-    in.lap.track = std::string( 64, '"' );  // each takes two bytes
+    in.lap.track = in.lap.car = std::string( 64, '"' );  // each takes two bytes
+    in.lap.incidents = MAX_INCIDENTS;
     in.app = "2026.12.27.999";
 
     std::vector<std::string> dropped;
     Packet out;
     std::string d = encodePacket( in, KEY, &dropped );
     CHECK( d.size() <= TEAM_MAX_DATAGRAM && dropped.empty() );
-    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.data.gear == -1 && out.shares && out.lap.valid && out.name == in.name && out.lap.track == in.lap.track && out.app == in.app );
+    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.data.gear == -1 && out.shares && out.lap.valid && out.lap.car == in.lap.car && out.lap.incidents == MAX_INCIDENTS && out.name == in.name && out.lap.track == in.lap.track && out.app == in.app );
 
     // Only the extra vars are dropped to make it fit
     for( int i = 0; i < 100; ++i )
@@ -3343,7 +3346,7 @@ static void test_presets()
 
     // What the user sees
     std::vector<PresetEntry> e = s.entries();
-    CHECK( e.size() == 5 );
+    CHECK( e.size() == 7 );
     const char* const labels[] = { "My best lap", "Saved lap: mine", "Session best lap", "Session optimum", "All-time optimum" };
     for( size_t i = 0; i < e.size() && i < 5; ++i )
         CHECK( e[i].id == all[i] && e[i].label == labels[i] && e[i].time == ( i == 1 ? "1:36.0" : "20.0" ) && validPreset( all[i] ) );
@@ -3351,8 +3354,138 @@ static void test_presets()
     s.load( L"", "monza", "gt3", 5 );
     CHECK( is( "best", "", 0 ) && changed() );  // the choice stays
     e = s.entries();
-    CHECK( e.size() == 5 && e[1].label == "Saved lap" && e[1].time.empty() && e[3].time.empty() );
+    CHECK( e.size() == 7 && e[1].label == "Saved lap" && e[1].time.empty() && e[3].time.empty() );
     CHECK( !validPreset( "" ) && !validPreset( "Best" ) && presetName( "sessionOptimum" ) == "Session optimum" && presetName( "" ).empty() );
+}
+
+// The team's presets. The user's car is "gt3".
+static void test_team_presets()
+{
+    LapStore s;
+    s.load( L"", "spa", "gt3", 5 );
+    unsigned v = s.version();
+    const auto changed = [&]() { const bool c = s.version() != v; v = s.version(); return c; };
+    const auto lap = []( double a, double b, double c, const char* car = "gt3" ) { Lap l = pieceLap( threeCorners( a, b, c ) ); l.drivenCar = car; return l; };
+    const auto times = [&]( double best, double optimum, double pauly, double austin )
+    {
+        const Lap* const laps[] = { s.preset( "teamBest" ), s.preset( "teamOptimum" ), s.preset( "mateOptimum", "Pauly" ), s.preset( "mateOptimum", "Austin" ) };
+        const double want[] = { best, optimum, pauly, austin };
+        bool ok = true;
+        for( int i = 0; i < 4; ++i )
+            ok = ok && fabs( ( laps[i] ? laps[i]->time : 0 ) - want[i] ) < 1e-3;
+        if( !ok )
+            printf( "  team best %.3f, team optimum %.3f, Pauly %.3f, Austin %.3f\n", laps[0] ? laps[0]->time : 0, laps[1] ? laps[1]->time : 0, laps[2] ? laps[2]->time : 0, laps[3] ? laps[3]->time : 0 );
+        return ok;
+    };
+    const auto driverAt = [&]( float pct ) { const Lap* l = s.preset( "teamOptimum" ); return l ? lapSourceAt( *l, pct ).driver : std::string( "?" ); };
+
+    // The user's laps count, and are the start for others'
+    CHECK( times( 0, 0, 0, 0 ) );
+    CHECK( s.offer( lap( 3, 5, 9, "" ) ) && times( 25, 25, 0, 0 ) && s.preset( "teamBest" )->driver.empty() );
+    // The same car counts everywhere, corner by corner
+    CHECK( s.offerTeam( "Pauly", lap( 5, 3, 10 ) ) && times( 25, 23, 26, 0 ) );
+    CHECK( driverAt( 0.05f ).empty() && driverAt( 0.35f ) == "Pauly" && driverAt( 0.8f ).empty() );
+    // Another car not in the team optimum
+    CHECK( s.offerTeam( "Austin", lap( 2, 2, 2, "gtp" ) ) && times( 14, 23, 26, 14 ) && s.preset( "teamBest" )->driver == "Austin" );
+    // And nothing of it is the user's own
+    CHECK( presetTime( s, "best" ) == 25 && presetTime( s, "sessionBest" ) == 25 && presetTime( s, "sessionOptimum" ) == 25 && presetTime( s, "optimum" ) == 25 );
+    CHECK( s.offer( lap( 6, 6, 5 ) ) && times( 14, 19, 26, 14 ) && fabs( presetTime( s, "sessionOptimum" ) - 21 ) < 1e-3 );
+
+    // These count nowhere
+    for( const LapMark mark : { LapMark::Incident, LapMark::Unknown } )
+    {
+        Lap bad = lap( 1, 1, 1 );
+        bad.mark = mark;
+        CHECK( !s.offerTeam( "Pauly", bad ) );
+    }
+    CHECK( !s.offerTeam( "Pauly", lap( 1, 1, 1, "" ) ) );   // an older version
+    CHECK( !s.offerTeam( "", lap( 1, 1, 1 ) ) && !s.offerTeam( std::string( 129, 'x' ), lap( 1, 1, 1 ) ) );
+    Lap elsewhere = lap( 1, 1, 1 );
+    elsewhere.track = "monza";
+    CHECK( !s.offerTeam( "Pauly", elsewhere ) && times( 14, 19, 26, 14 ) );
+
+    // One teammate's optimum
+    changed();
+    s.choose( "mateOptimum", "Pauly" );
+    CHECK( changed() && s.chosen() == "mateOptimum" && s.chosenMate() == "Pauly" && s.shown() == "mateOptimum" && s.reference() == s.preset( "mateOptimum", "Pauly" ) );
+    CHECK( lapLabel( *s.reference(), s.shown() ) == "Pauly's optimum 26.0" );
+    CHECK( s.offerTeam( "Pauly", lap( 3, 6, 10 ) ) && times( 14, 19, 24, 14 ) && !changed() );          // better, but no other lap
+    CHECK( s.offerTeam( "Austin", lap( 1, 3, 3, "gtp" ) ) && !changed() );                              // somebody else's
+    s.choose( "mateOptimum", "Austin" );
+    CHECK( changed() && fabs( shownTime( s ) - 13 ) < 1e-3 );                                           // the same preset, another lap
+    CHECK( s.offerTeam( "Austin", lap( 7, 7, 7 ) ) && changed() && times( 14, 19, 24, 29 ) );           // another car: starts again
+    CHECK( s.offerTeam( "Austin", lap( 7, 7, 6 ) ) && !changed() && times( 14, 19, 24, 28 ) );
+    s.choose( "mateOptimum", "Zo\xc3\xab" );                                                            // not there yet: the substitute
+    CHECK( changed() && s.chosenMate() == "Zo\xc3\xab" && s.shown() == "sessionOptimum" );
+    CHECK( s.offerTeam( "Zo\xc3\xab", lap( 8, 8, 8 ) ) && changed() && s.shown() == "mateOptimum" );
+
+    // Without a name it is no choice
+    for( const std::string& name : { std::string(), std::string( 129, 'x' ) } )
+    {
+        s.choose( "mateOptimum", name );
+        CHECK( s.chosen() == "best" && s.chosenMate().empty() );
+    }
+    s.choose( "teamBest", "Pauly" );
+    changed();
+    CHECK( s.chosen() == "teamBest" && s.chosenMate().empty() && lapLabel( *s.reference(), s.shown() ) == "Team best lap (Austin) 14.0" );
+    CHECK( s.offerTeam( "Pauly", lap( 1, 1, 1 ) ) && changed() && s.reference()->driver == "Pauly" );
+
+    // What the user sees: the chosen teammate is always there, once
+    const auto mates = [&]( const std::vector<std::string>& names )
+    {
+        std::string all;
+        const std::vector<PresetEntry> e = s.entries( names );
+        for( size_t i = 7; i < e.size(); ++i )
+            all += e[i].label + "=" + e[i].name + "=" + e[i].time + ( e[i].id == "mateOptimum" ? ";" : "?" );
+        return all;
+    };
+    std::vector<PresetEntry> e = s.entries();
+    CHECK( e.size() == 7 && e[5].id == "teamBest" && e[5].label == "Team best lap: Pauly" && e[5].time == "11.0" && e[6].id == "teamOptimum" && e[6].label == "Team session optimum" && e[6].name.empty() );
+    CHECK( mates( { "Pauly", "Bert" } ) == "Bert's optimum=Bert=;Pauly's optimum=Pauly=11.0;" );
+    s.choose( "mateOptimum", "Gone" );
+    CHECK( mates( {} ) == "Gone's optimum=Gone=;" && mates( { "Gone", "Bert" } ) == "Bert's optimum=Bert=;Gone's optimum=Gone=;" );
+    changed();
+
+    // Everything goes with the session, the track or the car
+    s.endSession();
+    CHECK( times( 11, 11, 11, 28 ) && !changed() );         // it has a number: iRacing can come back to it
+    s.setSession( 6 );
+    CHECK( times( 0, 0, 0, 0 ) && presetTime( s, "best" ) == 25 );
+    CHECK( s.offerTeam( "Pauly", lap( 5, 3, 10 ) ) && times( 26, 26, 26, 0 ) );
+    CHECK( s.offer( lap( 3, 5, 9 ) ) && times( 25, 23, 26, 0 ) );   // here the user comes later
+    s.load( L"", "spa", "gtp", 6 );
+    CHECK( times( 0, 0, 0, 0 ) && s.chosenMate() == "Gone" );
+    // Before the user's own first lap there are no corners: whole laps are compared
+    CHECK( s.offerTeam( "Austin", lap( 3, 5, 9, "gtp" ) ) && s.offerTeam( "Austin", lap( 5, 3, 10, "gtp" ) ) && times( 25, 25, 0, 25 ) );
+    s.load( L"", "monza", "gtp", 6 );
+    CHECK( times( 0, 0, 0, 0 ) );
+    s.load( L"", "spa", "", 6 );
+    CHECK( !s.offerTeam( "Pauly", lap( 1, 1, 1 ) ) );       // the user's car isn't known yet
+    s.load( L"", "spa", "gt3", 0 );
+    CHECK( s.offerTeam( "Pauly", lap( 1, 1, 1 ) ) && times( 11, 11, 11, 0 ) );
+    s.endSession();
+    CHECK( times( 0, 0, 0, 0 ) );
+
+    // After a restart they start with the user's laps from disk, and nothing of the teammates' is there
+    const std::wstring folder = testFolder();
+    s.load( folder, "spa", "gt3", 7 );
+    CHECK( s.offer( lap( 3, 5, 9 ) ) && s.offer( lap( 5, 3, 9 ) ) && s.offerTeam( "Pauly", lap( 1, 1, 1 ) ) && times( 11, 11, 11, 0 ) );
+    int files = 0;
+    WIN32_FIND_DATAW found;
+    const HANDLE h = FindFirstFileW( ( folder + L"\\*.lap" ).c_str(), &found );
+    if( h != INVALID_HANDLE_VALUE )
+    {
+        do
+            ++files;
+        while( FindNextFileW( h, &found ) );
+        FindClose( h );
+    }
+    CHECK( files == 4 );
+    s.load( folder, "spa", "gt3", 7 );
+    CHECK( times( 25, 23, 0, 0 ) && s.preset( "teamBest" )->driver.empty() );
+    // The corners are known before the user's next lap
+    CHECK( s.offerTeam( "Pauly", lap( 9, 9, 5 ) ) && times( 25, 19, 31, 0 ) );
+    CHECK( removeLaps( folder ) );
 }
 
 static void test_preset_files()
@@ -3462,12 +3595,227 @@ static void test_preset_speed()
 static void test_reference_command()
 {
     PanelCommand c;
-    for( const char* preset : { "best", "saved", "sessionBest", "sessionOptimum", "optimum" } )
-        CHECK( parsePanelCommand( referenceCommandJson( preset ), c ) && c.type == PanelCommand::Reference && c.preset == preset );
+    for( const char* preset : { "best", "saved", "sessionBest", "sessionOptimum", "optimum", "teamBest", "teamOptimum" } )
+        CHECK( parsePanelCommand( referenceCommandJson( preset ), c ) && c.type == PanelCommand::Reference && c.preset == preset && c.text.empty() );
+    for( const std::string& name : { std::string( "Pauly" ), std::string( "Zo\xc3\xab \"<b>\\" ), std::string( 128, 'x' ) } )
+        CHECK( parsePanelCommand( referenceCommandJson( "mateOptimum", name ), c ) && c.type == PanelCommand::Reference && c.preset == "mateOptimum" && c.text == name );
+    CHECK( !parsePanelCommand( referenceCommandJson( "mateOptimum", std::string( 129, 'x' ) ), c ) );
+    for( const char* json : { "{\"cmd\":\"reference\",\"preset\":\"mateOptimum\"}", "{\"cmd\":\"reference\",\"preset\":\"mateOptimum\",\"name\":\"\"}",
+                              "{\"cmd\":\"reference\",\"preset\":\"mateOptimum\",\"name\":7}", "{\"cmd\":\"reference\",\"preset\":\"mateOptimum\",\"other\":\"Pauly\"}",
+                              "{\"cmd\":\"reference\",\"preset\":\"mateOptimum\",\"name\":\"Pauly\",\"x\":1}", "{\"cmd\":\"reference\",\"preset\":\"teamBest\",\"name\":\"Pauly\"}" } )
+        CHECK( !parsePanelCommand( json, c ) );
     for( const char* json : { "{\"cmd\":\"reference\"}", "{\"cmd\":\"reference\",\"preset\":\"\"}", "{\"cmd\":\"reference\",\"preset\":\"worst\"}", "{\"cmd\":\"reference\",\"preset\":\"Best\"}",
                               "{\"cmd\":\"reference\",\"preset\":1}", "{\"cmd\":\"reference\",\"preset\":null}", "{\"cmd\":\"reference\",\"preset\":[\"best\"]}",
                               "{\"cmd\":\"reference\",\"preset\":\"best\",\"name\":\"Pauly\"}" } )
         CHECK( !parsePanelCommand( json, c ) );
+}
+
+// ---- Teammates' laps ----
+
+static void test_team_lap_packets()
+{
+    Packet in = fullSample(), out;
+    const auto arrives = [&]()
+    {
+        return decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && out.lap.valid && out.lap.pct == in.lap.pct && out.lap.track == in.lap.track && out.lap.onPit;
+    };
+    CHECK( arrives() && out.lap.car.empty() && out.lap.incidents == -1 );   // neither: like an older version
+    CHECK( encodePacket( in, KEY, NULL ).find( "\"car\"" ) == std::string::npos && encodePacket( in, KEY, NULL ).find( "\"inc\"" ) == std::string::npos );
+    in.lap.incidents = 0;
+    CHECK( arrives() && out.lap.car.empty() && out.lap.incidents == 0 );
+    in.lap.car = "porsche992rgt3";
+    in.lap.incidents = -1;
+    CHECK( arrives() && out.lap.car == "porsche992rgt3" && out.lap.incidents == -1 );
+    for( const int incidents : { 0, 1, 17, MAX_INCIDENTS } )
+    {
+        in.lap.incidents = incidents;
+        CHECK( arrives() && out.lap.car == "porsche992rgt3" && out.lap.incidents == incidents );
+    }
+    in.lap.incidents = MAX_INCIDENTS + 1;
+    CHECK( arrives() && out.lap.incidents == -1 );
+    for( const std::string& car : { std::string( 1, 'x' ), std::string( 64, 'x' ), std::string( " ~\"\\" ) } )
+    {
+        in.lap.car = car;
+        CHECK( validCar( car ) && arrives() && out.lap.car == car );
+    }
+    for( const std::string& car : { std::string(), std::string( 65, 'x' ), std::string( "a\tb" ), std::string( "a\x7f" ), std::string( "Zo\xc3\xab" ), std::string( "a\0b", 3 ) } )
+    {
+        in.lap.car = car;
+        CHECK( !validCar( car ) && arrives() && out.lap.car.empty() );
+    }
+
+    // Whatever arrives, the rest stays
+    const auto with = [&]( const std::string& more )
+    {
+        out = Packet();
+        return decodeStr( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":1,\"driving\":true,\"slip\":{\"VelocityX\":7,\"VelocityY\":0,\"YawRate\":0,\"SteeringWheelAngle\":0}"
+                                      ",\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14},\"lap\":{\"pct\":0.5,\"track\":\"spa\",\"last\":90,\"pit\":true" + more + "}}" ), KEY, out ) &&
+               out.lap.valid && out.lap.pct == 0.5f && out.lap.lastLap == 90 && out.lap.onPit;
+    };
+    CHECK( with( ",\"car\":\"gt3\",\"inc\":3" ) && out.lap.car == "gt3" && out.lap.incidents == 3 );
+    for( const std::string& bad : { std::string( "\"\"" ), std::string( "7" ), std::string( "null" ), std::string( "true" ), std::string( "[\"gt3\"]" ), std::string( "{}" ), std::string( "\"a\\nb\"" ),
+                                    std::string( "\"a\\u0000b\"" ), std::string( "\"Zo\xc3\xab\"" ), "\"" + std::string( 65, 'x' ) + "\"" } )
+        CHECK( with( ",\"inc\":3,\"car\":" + bad ) && out.lap.car.empty() && out.lap.incidents == 3 );
+    for( const char* bad : { "-1", "1.5", "0.1", "100001", "1e300", "\"3\"", "null", "true", "[3]", "{}" } )
+        CHECK( with( std::string( ",\"car\":\"gt3\",\"inc\":" ) + bad ) && out.lap.car == "gt3" && out.lap.incidents == -1 );
+}
+
+// A teammate who sends 20 packets a second, through the wire format
+struct TestMate
+{
+    std::string name, car = "gt3", track = "spa";
+    double      pct, t = 1000;
+    uint64_t    seq = 0;
+    int         incidents = 0;
+    float       lastLap = 25;       // of an earlier lap
+    double      publishAt = -1;
+    float       publish = 0;
+
+    TestMate( const char* name_, double pct_ ) : name( name_ ), pct( pct_ + 0.0003 ) {}
+
+    // `each` is called after every packet
+    template<class Each> void drive( PeerTable& peers, double laps, float lapTime, Each each )
+    {
+        for( int n = (int)lround( laps * lapTime * 20 ); n > 0; --n )
+        {
+            t += 0.05;
+            pct += 1 / ( lapTime * 20 );
+            if( pct >= 1 )
+            {
+                pct -= 1;
+                publishAt = t + 0.25;
+                publish = lapTime;
+            }
+            if( publishAt >= 0 && t >= publishAt - 1e-6 )
+            {
+                lastLap = publish;
+                publishAt = -1;
+            }
+            Packet p = sample(), out;
+            p.name = name;
+            p.seq = ++seq;
+            p.ts = (uint64_t)llround( t * 1e6 );
+            p.data = lapSample( pct );
+            p.lap = makeLapPos( pct, track, lastLap, false );
+            p.lap.car = car;
+            p.lap.incidents = incidents;
+            CHECK( decodeStr( encodePacket( p, KEY, NULL ), KEY, out ) && peerAccept( peers, out, t ) );
+            each();
+        }
+    }
+};
+
+static void test_team_laps()
+{
+    PeerTable peers;
+    LapStore s;
+    s.load( L"", "spa", "gt3", 5 );
+    int offered = 0, counted = 0;
+    std::string from;
+    // As laps_tick() does it, and like the main loop more often than there are packets
+    const auto tick = [&]()
+    {
+        for( int i = 0; i < 3; ++i )
+            for( const auto& kv : takeNewLaps( peers, "John" ) )
+            {
+                ++offered;
+                from = kv.first;
+                counted += s.offerTeam( kv.first, *kv.second );
+            }
+    };
+    // How many laps were offered and counted since the last call, as offered * 10 + counted
+    const auto laps = [&]() { const int n = offered * 10 + counted; offered = counted = 0; return n; };
+    const auto car = [&]( const char* name ) { return peers[name].recorder.last() ? peers[name].recorder.last()->drivenCar : std::string( "none" ); };
+
+    TestMate m( "Pauly", 0.8 );
+    m.drive( peers, 0.4, 20, tick );
+    CHECK( laps() == 0 );
+    m.drive( peers, 1, 20, tick );
+    CHECK( laps() == 11 && from == "Pauly" && car( "Pauly" ) == "gt3" );
+    CHECK( s.preset( "teamBest" ) && s.preset( "teamBest" )->time == 20 && s.preset( "teamBest" )->driver == "Pauly" && s.preset( "teamOptimum" ) );
+    m.drive( peers, 2, 20, tick );
+    CHECK( laps() == 22 );
+
+    // A dropout: that lap is lost, and the last one isn't offered again
+    m.t += 0.5;
+    m.drive( peers, 1, 20, tick );
+    CHECK( laps() == 0 );
+    m.drive( peers, 1, 20, tick );
+    CHECK( laps() == 11 );
+    // Out of the car
+    Packet idle = sample();
+    idle.name = m.name;
+    idle.driving = false;
+    idle.seq = ++m.seq;
+    CHECK( peerAccept( peers, idle, m.t ) );
+    tick();
+    CHECK( laps() == 0 );
+    m.drive( peers, 1, 20, tick );
+    CHECK( laps() == 0 );
+    // Out of the car while the lap waits for incidents: it counts nowhere
+    m.drive( peers, 0.9, 20, tick );    // 0.1 laps, 2 s, after the line
+    m.drive( peers, 0.0, 20, tick );
+    CHECK( laps() == 0 && m.pct > 0.05 && m.pct < 0.12 );
+    idle.seq = ++m.seq;
+    CHECK( peerAccept( peers, idle, m.t ) );
+    tick();
+    CHECK( laps() == 10 );
+
+    // With an incident, without a count, and without a car
+    m.drive( peers, 1.2, 20, tick );
+    laps();
+    m.incidents = 1;
+    m.drive( peers, 1, 20, tick );
+    CHECK( laps() == 10 );
+    m.incidents = -1;
+    m.drive( peers, 1, 20, tick );
+    CHECK( laps() == 10 );
+    m.incidents = 1;
+    m.drive( peers, 1, 20, tick );
+    CHECK( laps() == 10 );
+    m.car = "";                         // like a car that no packet can have. That lap is dropped too.
+    m.drive( peers, 1, 20, tick );
+    CHECK( laps() == 0 );
+    m.drive( peers, 1, 20, tick );
+    CHECK( laps() == 10 && car( "Pauly" ).empty() );
+
+    // Another car in the middle of a lap drops that lap, but not one that is already over
+    m.car = "gtp";
+    m.drive( peers, 1, 20, tick );
+    CHECK( laps() == 0 );
+    m.drive( peers, 1, 20, tick );
+    CHECK( laps() == 11 && car( "Pauly" ) == "gtp" );
+    while( m.pct > 0.05 )
+        m.drive( peers, 0.01, 20, tick );
+    CHECK( laps() == 0 );               // still waiting for incidents
+    m.car = "gt3";
+    m.drive( peers, 0.3, 20, tick );
+    CHECK( laps() == 11 && car( "Pauly" ) == "gtp" );
+
+    // Laps that weren't wanted don't come later, my own name's never do, and a new table starts from nothing
+    TestMate john( "John", 0.8 );
+    john.drive( peers, 1.4, 20, []() {} );
+    CHECK( peers["John"].finished == 1 );
+    tick();
+    CHECK( laps() == 0 );
+    peers.clear();
+    TestMate again( "Pauly", 0.8 );
+    again.drive( peers, 1.4, 20, []() {} );
+    takeNewLaps( peers, "John" );
+    tick();
+    CHECK( laps() == 0 );
+    peers.clear();
+    again.drive( peers, 2, 20, tick );
+    tick();
+    CHECK( laps() == 11 );
+
+    // A lap that is over, and then another track before anybody asked
+    PeerTable other;
+    TestMate moving( "Pauly", 0.8 );
+    moving.drive( other, 1.4, 20, []() {} );
+    moving.track = "monza";
+    moving.drive( other, 0.1, 20, []() {} );
+    CHECK( other["Pauly"].finished == 1 && takeNewLaps( other, "John" ).empty() );
 }
 
 static void test_clean_best()
@@ -6158,11 +6506,18 @@ int wmain( int argc, wchar_t** argv )
 
     const int beforePresets = g_failures;
     test_presets();
+    test_team_presets();
     test_preset_files();
     test_preset_speed();
     test_reference_command();
     if( g_failures == beforePresets )
         printf( "suite presets: ok\n" );  // and here
+
+    const int beforeTeamLaps = g_failures;
+    test_team_lap_packets();
+    test_team_laps();
+    if( g_failures == beforeTeamLaps )
+        printf( "suite teamlaps: ok\n" );  // and here
 
     const int beforeStrip = g_failures;
     test_gear_sections();

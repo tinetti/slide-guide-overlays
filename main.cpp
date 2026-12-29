@@ -546,6 +546,7 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.heardFromMate = heardFromMate( names, team_myName() );
     s.reference = laps_referenceLabel();
     s.preset = laps_chosen();
+    s.presetMate = laps_chosenMate();
     s.presets = laps_presets();
     s.import = lapImport.state();
     if( s.import.garage61 )
@@ -1007,6 +1008,8 @@ int main()
                     break;
                 case PanelCommand::Reference:
                     g_cfg.setValue( "General", "reference", picojson::value( cmd.preset ) );
+                    if( !cmd.text.empty() )
+                        g_cfg.setValue( "General", "reference_mate", picojson::value( cmd.text ) );
                     break;
                 case PanelCommand::TeamName:
                     g_cfg.setString( "General", "team_name", cmd.text );
