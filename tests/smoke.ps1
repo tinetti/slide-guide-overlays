@@ -560,10 +560,80 @@ public sealed class FakeWindow : IDisposable
     public void Dispose() { Win.PostMessage(Hwnd, 0x8000, IntPtr.Zero, IntPtr.Zero); thread.Join(2000); }
 }
 
+// The clock that the app's Clock.h reads: real time plus an offset. The offset only goes up, also when the app starts again,
+// because both simulators keep running.
+public static class TestClock
+{
+    // TestClockShared in Clock.h
+    const int OffsetUs = 0, Step = 8, Seen = 12, Skipping = 16, Frames = 20;
+    public static readonly string Name = "Local\\SlideGuideTestClock-" + Guid.NewGuid().ToString("N");
+    static readonly MemoryMappedFile map = MemoryMappedFile.CreateNew(Name, 24);
+    static readonly MemoryMappedViewAccessor mem = map.CreateViewAccessor(0, 24);
+    static long offsetUs = 0;
+    static int step = 0;
+    // While this is set the timers of the simulators do nothing: Skip() runs them
+    public static volatile bool Paused = false;
+
+    public static double Offset { get { return Interlocked.Read(ref offsetUs) / 1e6; } }
+
+    // Drives on for this long in steps of 1/60 s, without the app drawing. relay may be null. Returns a line for the log.
+    public static string Skip(FakeSim sim, FakeRelay relay, double seconds)
+    {
+        // Its event wakes the app. Without it each step would take 16 ms.
+        if (sim == null) throw new Exception("time can only be skipped with a simulated iRacing");
+        int steps = (int)Math.Ceiling(seconds * 60 - 1e-6);
+        long from = offsetUs;
+        var all = Stopwatch.StartNew();
+        double longest = 0;
+        Paused = true;
+        try
+        {
+            mem.Write(Skipping, 1);
+            for (int i = 1; i <= steps; i++)
+            {
+                var one = Stopwatch.StartNew();
+                Interlocked.Exchange(ref offsetUs, from + i * 1000000L / 60);
+                if (i % 3 == 0 && relay != null) relay.Pass();  // each 50 ms, like its timer
+                mem.Write(OffsetUs, offsetUs);
+                Thread.MemoryBarrier();
+                mem.Write(Step, ++step);
+                Thread.MemoryBarrier();
+                sim.Pass();
+                Wait(() => mem.ReadInt32(Seen) == step, "the app doesn't follow the test clock (step " + i + " of " + steps + ")");
+                longest = Math.Max(longest, one.Elapsed.TotalMilliseconds);
+            }
+        }
+        finally
+        {
+            Thread.MemoryBarrier();
+            mem.Write(Skipping, 0);
+            Paused = false;
+        }
+        double took = all.Elapsed.TotalMilliseconds;
+        int frames = mem.ReadInt32(Frames);
+        Wait(() => mem.ReadInt32(Frames) - frames >= 2, "the app draws nothing after time was skipped");
+        Thread.Sleep(50);  // until the desktop shows it
+        return string.Format(CultureInfo.InvariantCulture, "skipped {0} s: {1} steps in {2:F0} ms, {3:F2} ms each, at most {4:F1}", seconds, steps, took, took / Math.Max(steps, 1), longest);
+    }
+
+    // Without sleeping, which would take longer than most steps
+    static void Wait(Func<bool> done, string otherwise)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!done())
+        {
+            if (clock.ElapsedMilliseconds > 2000) throw new Exception(otherwise);
+            Thread.Yield();
+        }
+    }
+}
+
 // Laps of 8 s for both simulators, by one clock. Between 0.40 and 0.50 a car slides and brakes fully.
 public static class Lap
 {
-    public static readonly Stopwatch Clock = Stopwatch.StartNew();
+    static readonly Stopwatch Clock = Stopwatch.StartNew();
+    // Seconds, with the time that was skipped
+    public static double Now { get { return Clock.Elapsed.TotalSeconds + TestClock.Offset; } }
     public static double Pct(double seconds, double offset) { double p = seconds / 8 + offset; return p - Math.Floor(p); }
     public static bool Marked(double pct) { return pct >= 0.4 && pct < 0.5; }
     // iRacing's last lap time, 0.25 s after the line: none until a whole lap was driven since `start`
@@ -842,13 +912,13 @@ public sealed class FakeSim : IDisposable
     }
 
     // Drives the laps of Lap, instead of having no position
-    public void SetLapping(bool on) { lock (mem) { lapping = on; lappingSince = Lap.Clock.Elapsed.TotalSeconds; if (!on) Set("LapDistPct", -1); } }
+    public void SetLapping(bool on) { lock (mem) { lapping = on; lappingSince = Lap.Now; if (!on) Set("LapDistPct", -1); } }
 
     // Drives the laps of a LapPlan, from just before the line
-    public void SetPlan(string laps) { lock (mem) plan = new LapPlan(laps, Lap.Clock.Elapsed.TotalSeconds); }
+    public void SetPlan(string laps) { lock (mem) plan = new LapPlan(laps, Lap.Now); }
 
     // Where it is now
-    public LapPlan Plan() { lock (mem) return plan.At(Lap.Clock.Elapsed.TotalSeconds); }
+    public LapPlan Plan() { lock (mem) return plan.At(Lap.Now); }
 
     // Compares a strip of this many seconds, captured at `when`, with where the car was then: the second corner is B's, the
     // others are mine. "my columns, B's columns, wrong ones", without those near a border.
@@ -867,14 +937,17 @@ public sealed class FakeSim : IDisposable
         return count;
     }
 
-    void OnTick(object state)
+    void OnTick(object state) { if (!TestClock.Paused) Pass(); }
+
+    // One row
+    public void Pass()
     {
         lock (mem)
         {
             if (ended) return;
             if (swinging != null) Set(swinging, middle + swing * (float)Math.Sin(tick * 0.2));
             // One reading for the clock, the position and the lap time
-            double seconds = Lap.Clock.Elapsed.TotalSeconds;
+            double seconds = Lap.Now;
             Put(offsets["SessionTime"], BitConverter.GetBytes(seconds));
             if (lapping)
             {
@@ -959,11 +1032,11 @@ public sealed class FakeRelay : IDisposable
     // With inputs too. The channel is any key of "slip" or "inputs".
     public void DriveData(string name, string channel, double swing) { lock (drivers) drivers[name] = new Driver { Data = true, Channel = channel, Swing = swing }; }
     // The laps of Lap, this far ahead of the simulated session (in laps), with positions. The marked stretch is moved by `shift` laps.
-    public void DriveLap(string name, double offset, double shift) { lock (drivers) drivers[name] = new Driver { Data = true, Offset = offset, Shift = shift, Since = Lap.Clock.Elapsed.TotalSeconds }; }
+    public void DriveLap(string name, double offset, double shift) { lock (drivers) drivers[name] = new Driver { Data = true, Offset = offset, Shift = shift, Since = Lap.Now }; }
     // The same with a teammate's gears of Lap. The ones above send none, like versions before there was one.
-    public void DriveGears(string name, double offset) { lock (drivers) drivers[name] = new Driver { Data = true, Offset = offset, Gears = true, Since = Lap.Clock.Elapsed.TotalSeconds }; }
+    public void DriveGears(string name, double offset) { lock (drivers) drivers[name] = new Driver { Data = true, Offset = offset, Gears = true, Since = Lap.Now }; }
     // The laps of a LapPlan in this car, from just before the line. Sends the car and the incidents, as only the newest versions do.
-    public void DrivePlan(string name, string laps, string car) { lock (drivers) drivers[name] = new Driver { Data = true, Channel = "", Plan = new LapPlan(laps, Lap.Clock.Elapsed.TotalSeconds), Car = car }; }
+    public void DrivePlan(string name, string laps, string car) { lock (drivers) drivers[name] = new Driver { Data = true, Channel = "", Plan = new LapPlan(laps, Lap.Now), Car = car }; }
     // Can receive layouts, as the ones above can't. answers: says so when it gets one.
     public void DriveSharing(string name, bool answers) { lock (drivers) drivers[name] = new Driver { Channel = "VelocityY", Shares = true, Answers = answers }; }
     public void Stop(string name) { lock (drivers) drivers.Remove(name); }
@@ -1073,7 +1146,10 @@ public sealed class FakeRelay : IDisposable
         }
     }
 
-    void OnTick(object state)
+    void OnTick(object state) { if (!TestClock.Paused) Pass(); }
+
+    // Takes what the app sent, and sends one packet for each teammate
+    public void Pass()
     {
         lock (drivers)
         {
@@ -1086,7 +1162,7 @@ public sealed class FakeRelay : IDisposable
                 {
                     seq++;
                     // One reading for both the time and the position, or the speed between two packets would be off
-                    double seconds = Lap.Clock.Elapsed.TotalSeconds;
+                    double seconds = Lap.Now;
                     bool laps = d.Value.Offset.HasValue;
                     double pct = laps ? Lap.Pct(seconds, d.Value.Offset.Value) : 0;
                     double marks = laps ? Lap.Pct(seconds, d.Value.Offset.Value - d.Value.Shift) : 0;
@@ -1313,6 +1389,27 @@ function Get-ConfigJson {
     throw "config.json can't be read or is empty$why"
 }
 
+# Drives on for this long in a fraction of the time, with the $sim and $relay of the case. The app adds its samples but draws
+# nothing until the end. The page still gets its state each 250 ms of real time.
+function Skip-Time([double]$seconds) {
+    $before = Get-DroppedLaps
+    Log ([TestClock]::Skip($sim, $relay, $seconds))
+    $dropped = @(Get-DroppedLaps | Select-Object -Skip @($before).Count)
+    if ($dropped) { throw "skipping time cost a lap: $($dropped -join ', ')" }
+}
+
+function Get-DroppedLaps { return Select-String -Path $AppLog -SimpleMatch "laps: a lap doesn't count" | ForEach-Object { $_.Line } }
+
+# Like Wait-Until, but skips $by seconds between the tries, and $seconds in all
+function Wait-Skipping([scriptblock]$test, [double]$seconds, [string]$what, [double]$by = 0.5) {
+    $skipped = 0
+    while (-not ($ok = [bool](& $test)) -and $skipped -lt $seconds) {
+        Skip-Time $by
+        $skipped += $by
+    }
+    Assert $ok $what
+}
+
 # vars: environment variables for the app only
 function Start-App([hashtable]$vars = @{}) {
     Disconnect-Page
@@ -1321,6 +1418,7 @@ function Start-App([hashtable]$vars = @{}) {
     $p.StartInfo.WorkingDirectory = $Work
     $p.StartInfo.UseShellExecute = $false  # inherits the environment set below
     $p.StartInfo.EnvironmentVariables['SLIDE_GUIDE_TEST_VR_LAYER'] = '1'  # as if the VR layer is registered, whatever this PC has
+    $p.StartInfo.EnvironmentVariables['SLIDE_GUIDE_TEST_CLOCK'] = [TestClock]::Name
     foreach ($name in $vars.Keys) { $p.StartInfo.EnvironmentVariables[$name] = $vars[$name] }
     [void]$p.Start()
     $script:started += $p
@@ -1408,6 +1506,11 @@ function Get-Text([string]$id) { return Invoke-Page "document.getElementById('$i
 
 function Wait-Text([string]$id, [string]$text, [double]$seconds) {
     Wait-Until { try { (Get-Text $id) -ceq $text } catch { $false } } $seconds "#$id says '$text'"
+}
+
+# Wait-Text, skipping time between the tries
+function Wait-TextSkipping([string]$id, [string]$text, [double]$seconds, [double]$by = 0.5) {
+    Wait-Skipping { try { (Get-Text $id) -ceq $text } catch { $false } } $seconds "#$id says '$text'" $by
 }
 
 function Wait-Page { Wait-Text 'status' "iRacing isn't running" 20 }
@@ -2961,7 +3064,7 @@ function Test-LineUp {
         $mine, $other = [Win]::CaptureBoth((Get-Overlay $p $MyRect), (Get-Overlay $p $all))
         return @([Win]::TopCenter($mine, 400, 'rear')) + @(0..4 | ForEach-Object { [Win]::TopCenter([Win]::Row($other, 5, $_), 400, $rows[$_]) })
     }
-    function Wait-Centers([string]$text) { Wait-Until { $script:c = Get-AllCenters; ($c | Measure-Object -Minimum).Minimum -ge 0 } 20 $text }
+    function Wait-Centers([string]$text) { Wait-Skipping { $script:c = Get-AllCenters; ($c | Measure-Object -Minimum).Minimum -ge 0 } 20 $text }
     function Get-Label { return [Win]::CountText([Win]::Row([Win]::Capture((Get-Overlay $p $all)), 5, 0), 400, 8, 32) }
     function Wait-Moving([string]$text) { Wait-Until { (Get-MovingRows (Get-Overlay $p $all) 5) -match '0' } 10 $text }
     try {
@@ -2979,14 +3082,14 @@ function Test-LineUp {
         Wait-Rects $p $MyRect, $all 'my stack and the one to compare with'
         $script:flip = [bool]$ForceFail
 
-        Wait-Text 'reference' 'Reference lap: My best lap 8.0' 25
-        Start-Sleep -Seconds 6
+        Wait-TextSkipping 'reference' 'Reference lap: My best lap 8.0' 25 1
+        Skip-Time 6
         Wait-Centers 'the marked stretch is in every row'
         foreach ($i in 0..4) { Assert ([Math]::Abs($c[$i + 1] - $c[0]) -le 8) "$($names[$i]) is lined up with mine (columns $c)" }
         $linedUp = Get-Label
 
         # Changes around a panel keep its curve: an empty one would need up to a lap to show the stretch again
-        Wait-Until { $script:c = Get-AllCenters; $c[0] -gt 200 -and $c[1] -gt 200 } 15 'the stretch has just passed'
+        Wait-Skipping { $script:c = Get-AllCenters; $c[0] -gt 200 -and $c[1] -gt 200 } 15 'the stretch has just passed'
         Click-Control 'down-21'
         Wait-Until { (Get-Layout) -clike 'slip me/slip reference|slip mate1|*' } 3 'the rows change places'
         Start-Sleep -Milliseconds 300
@@ -3000,13 +3103,13 @@ function Test-LineUp {
         $sim.Set('OnPitRoad', 1)
         Wait-Until { $script:live = Get-Label; $live -gt $linedUp + 50 } 3 "on pit road the label says it is live (from $linedUp pixels)"
         Wait-Moving 'and the row keeps moving'
-        Start-Sleep -Seconds 4
+        Skip-Time 4
         Wait-Centers 'the marked stretch is in every row on pit road too'
         foreach ($i in $mates) { Assert ([Math]::Abs($c[$i + 1] - $c[0]) -gt 40) "$($names[$i]) isn't lined up there (columns $c)" }
         foreach ($i in $laps) { Assert ([Math]::Abs($c[$i + 1] - $c[0]) -le 8) "$($names[$i]) still is" }
         $sim.Set('OnPitRoad', 0)
         Wait-Until { (Get-Label) -lt $live - 50 } 3 'back on track the label is as before'
-        Start-Sleep -Seconds 4
+        Skip-Time 4
         Wait-Centers 'the marked stretch is in every row again'
         foreach ($i in 0..4) { Assert ([Math]::Abs($c[$i + 1] - $c[0]) -le 8) "$($names[$i]) is lined up again (columns $c)" }
         Log 'suite lineup-metrics: ok'
@@ -3668,7 +3771,7 @@ function Test-Drivers {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         while ($clock.Elapsed.TotalSeconds -lt 12 -and ($colors.Count -lt 2 -or $clock.Elapsed.TotalSeconds -lt 3)) {
             $hwnd = Get-Overlay $p $wide  # first, because it takes a while
-            $when = [Lap]::Clock.Elapsed.TotalSeconds
+            $when = [Lap]::Now
             $all = [Win]::Capture($hwnd)
             $n = $sim.CheckDrivers([Win]::Crop($all, 448, 0, 120, 400, 120), 400, $line, $seconds, $when)
             if ($n[2] -gt 0) { throw "the strip is wrong in $($n[2]) columns ($n)" }
@@ -3684,7 +3787,7 @@ function Test-Drivers {
 
         # Below a gear
         $hwnd = Get-Overlay $p $gear  # first, because it takes a while
-        $when = [Lap]::Clock.Elapsed.TotalSeconds
+        $when = [Lap]::Now
         $all = [Win]::Capture($hwnd)
         $row = [Win]::Crop($all, 448, 0, 0, 400, 120)
         $n = $sim.CheckDrivers($row, 400, $line, $seconds, $when)

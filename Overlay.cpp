@@ -28,6 +28,7 @@ SOFTWARE.
 #include <stdio.h>
 #include <math.h>
 #include "Overlay.h"
+#include "Clock.h"
 #include "Config.h"
 
 using namespace Microsoft::WRL;
@@ -350,16 +351,12 @@ void Overlay::update()
     if( !m_enabled )
         return;
 
-    if( !m_onMonitors )
-    {
-        LARGE_INTEGER now, perSecond;
-        QueryPerformanceCounter( &now );
-        QueryPerformanceFrequency( &perSecond );
-        if( !m_vrPace.due( 1000.0 * now.QuadPart / perSecond.QuadPart ) )
-            return;
-    }
+    if( !m_onMonitors && !m_vrPace.due( 1000 * clock_sec() ) )
+        return;
 
     onSample();
+    if( clock_skipping() )  // drawing would take a frame of the monitor for each step
+        return;
 
     if( m_onMonitors )
     {

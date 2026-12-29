@@ -35,6 +35,7 @@ SOFTWARE.
 #include <vector>
 #include <windows.h>
 #include "iracing.h"
+#include "Clock.h"
 #include "Config.h"
 #include "OverlayDebug.h"
 #include "OverlaySlipAngleFrontRear.h"
@@ -729,6 +730,10 @@ int main()
         handleConfigChange( overlays, status, uiEdit );
     };
 
+    // appVersion(), not updates.version, which a test can change
+    const char* testClock = getenv( "SLIDE_GUIDE_TEST_CLOCK" );
+    clock_open( testClockName( appVersion(), testClock ? testClock : "" ) );
+
     const char* testLayer = getenv( "SLIDE_GUIDE_TEST_VR_LAYER" );
     VrLayerSetup vrLayer( vrLayerLaunch, vrLayerReader( appVersion(), testLayer ? testLayer : "" ) );
     Overlay::setVrAvailable( vrLayer.installed() );
@@ -746,6 +751,7 @@ int main()
 
         // Refresh connection and session info
         status = ir_tick();
+        clock_latch();
         team_tick( status, updates.version );
         laps_tick( status );
         const bool simRunning = status != ConnectionStatus::DISCONNECTED;
@@ -1128,6 +1134,7 @@ int main()
         }
 
         frameCnt++;
+        clock_done();
     }
 
     printf( "Exiting.\n" );

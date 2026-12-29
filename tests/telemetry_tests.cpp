@@ -1,5 +1,5 @@
 // Assert-based tests for the team telemetry codec, the management window messages, the rows and their
-// layout, the stacks of panels, the saved layouts, their files and sharing them, the zoom, reference laps, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
+// layout, the stacks of panels, the saved layouts, their files and sharing them, the zoom, the clock, reference laps, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -8,6 +8,7 @@
 #include <bcrypt.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <deque>
 #include <fstream>
 #include <functional>
@@ -17,6 +18,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "../Clock.h"
 #include "../Config.h"
 #include "../DriverStrip.h"
 #include "../Garage61File.h"
@@ -6638,6 +6640,85 @@ static void test_window_size()
         CHECK( !parsePanelCommand( std::string( "{\"cmd\":\"windowSize\"" ) + bad + "}", c ) );
 }
 
+static void test_clock()
+{
+    const std::string name = "Local\\SlideGuideTestClock-unit-" + std::to_string( GetCurrentProcessId() );
+    CHECK( testClockName( "dev", name ) == name );
+    CHECK( testClockName( "dev", "" ).empty() );
+    for( const char* version : { "2026.12.27", "2026.12.27.1", "" } )   // a release never takes it
+        CHECK( testClockName( version, name ).empty() );
+
+    const auto ahead = []( double seconds )     // of real time
+    {
+        const auto real = []() { return std::chrono::duration<double>( std::chrono::steady_clock::now().time_since_epoch() ).count(); };
+        const double before = real(), now = clock_sec(), after = real();
+        return now >= before + seconds - 1e-6 && now <= after + seconds + 1e-6;
+    };
+    const auto isReal = [&]()
+    {
+        clock_latch();
+        const bool ok = ahead( 0 ) && !clock_skipping();
+        clock_done();
+        return ok;
+    };
+    CHECK( isReal() );
+    CHECK( clock_open( "" ) && isReal() );
+    CHECK( !clock_open( name ) && isReal() );   // there is no such memory
+
+    CHECK( sizeof(TestClockShared) == 24 );     // as the smoke tests write it
+    HANDLE map = CreateFileMappingA( INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(TestClockShared), name.c_str() );
+    TestClockShared* shared = map ? (TestClockShared*)MapViewOfFile( map, FILE_MAP_WRITE, 0, 0, sizeof(TestClockShared) ) : NULL;
+    CHECK( shared != NULL );
+    if( !shared )
+        return;
+    CHECK( clock_open( name ) && isReal() );
+    CHECK( shared->seen == 0 && shared->frames == 1 );
+
+    // Nothing changes within a loop
+    shared->offsetUs = 20000000;
+    shared->step = 7;
+    shared->skipping = 1;
+    CHECK( ahead( 0 ) && !clock_skipping() );
+    clock_latch();
+    CHECK( ahead( 20 ) && clock_skipping() );
+    shared->offsetUs = 21500000;
+    shared->step = 8;
+    shared->skipping = 0;
+    CHECK( ahead( 20 ) && clock_skipping() );
+    clock_done();
+    CHECK( shared->seen == 7 && shared->frames == 1 );  // the step it has done, not the newer one, and nothing was drawn
+
+    // The end of a skip, with a new step and without one
+    clock_latch();
+    CHECK( ahead( 21.5 ) && !clock_skipping() );
+    clock_done();
+    CHECK( shared->seen == 8 && shared->frames == 2 );
+    shared->skipping = 1;
+    clock_latch();
+    CHECK( clock_skipping() );
+    shared->skipping = 0;
+    clock_latch();
+    CHECK( !clock_skipping() );
+    clock_done();
+    CHECK( shared->seen == 8 && shared->frames == 3 );
+
+    // An app that starts again goes on with the same offset
+    CHECK( clock_open( name ) );
+    clock_latch();
+    CHECK( ahead( 21.5 ) );
+
+    // Closed, also by a name that isn't there
+    shared->skipping = 1;
+    clock_latch();
+    CHECK( !clock_open( name + "-gone" ) && isReal() );
+    CHECK( clock_open( name ) );
+    clock_latch();
+    CHECK( clock_open( "" ) && isReal() );
+    CHECK( shared->seen == 8 && shared->frames == 3 );
+    UnmapViewOfFile( shared );
+    CloseHandle( map );
+}
+
 int wmain( int argc, wchar_t** argv )
 {
     setvbuf( stdout, NULL, _IONBF, 0 );  // a crash must not hide the failures before it
@@ -6859,6 +6940,11 @@ int wmain( int argc, wchar_t** argv )
     test_outdated_peers();
     if( g_failures == beforeVersions )
         printf( "suite versions: ok\n" );
+
+    const int beforeClock = g_failures;
+    test_clock();
+    if( g_failures == beforeClock )
+        printf( "suite test-clock: ok\n" );
 
     if( g_failures )
         printf( "%d check(s) failed\n", g_failures );
