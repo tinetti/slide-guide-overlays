@@ -38,7 +38,8 @@ bool settleLayouts( Layouts& l, bool openFound, Layout& inUse );
 
 const SavedLayout* findLayout( const Layouts& l, int id );      // null for an unknown id
 
-// Whether the panels in use differ from the open layout. Compares what would be in the file. The teammates don't count: they are the same in all layouts.
+// Whether the panels in use differ from the open layout. Compares what would be in the file. The teammates don't count: they
+// are the same in all layouts.
 bool hasUnsaved( const Layouts& l, const Layout& inUse );
 
 // Trimmed. Empty if it can't be a name: without text, too long, or with control characters.
