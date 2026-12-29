@@ -866,9 +866,9 @@ static void test_stack_window()
 
 static void test_panel_look()
 {
-    const float at[] = { 0.1f, 0.25f, 0.5f, 0.75f, 0.9f }, opacity[] = { 0.195f, 0.39f, 0.65f, 0.39f, 0.195f };
+    const float at[] = { 0.1f, 0.5f, 0.9f }, opacity[] = { 0.195f, 0.65f, 0.195f };
     const int n = (int)( sizeof(GUIDE_LINES) / sizeof(GUIDE_LINES[0]) );
-    CHECK( n == 5 );
+    CHECK( n == 3 );
     for( int i = 0; i < n; ++i )
     {
         CHECK( GUIDE_LINES[i].at == at[i] && GUIDE_LINES[i].opacity == opacity[i] );
@@ -877,7 +877,7 @@ static void test_panel_look()
     }
 
     // In a panel of 120, without its border, and above two gear strips
-    const int whole[] = { 103, 86, 58, 29, 12 }, aboveGears[] = { 83, 70, 47, 24, 10 };
+    const int whole[] = { 103, 58, 12 }, aboveGears[] = { 83, 47, 10 };
     for( int i = 0; i < n; ++i )
         CHECK( guideTop( GUIDE_LINES[i].at, 116, 2 ) == whole[i] && guideTop( GUIDE_LINES[i].at, 94, 2 ) == aboveGears[i] );
 

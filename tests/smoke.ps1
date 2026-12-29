@@ -146,7 +146,7 @@ public static class Win
         var inside = (int[])px.Clone();
         int height = px.Length / width;
         var lines = new List<int>();
-        foreach (double at in new double[] { 0.1, 0.25, 0.5, 0.75, 0.9 }) lines.Add(2 + (int)Math.Floor(1 + (1 - at) * (height - 6)));
+        foreach (double at in new double[] { 0.1, 0.5, 0.9 }) lines.Add(2 + (int)Math.Floor(1 + (1 - at) * (height - 6)));
         for (int y = 0; y < height; y++)
             for (int x = 0; x < width; x++)
                 if (x < 2 || x >= width - 2 || y < 2 || y >= height - 2 || lines.Contains(y)) inside[y * width + x] = 0;
@@ -2021,10 +2021,10 @@ function Test-Palette {
     $script:flip = [bool]$ForceFail
     Wait-Text 'note' $hint 2
     # 62 is the bottom of a preview's graph and 3 its top
-    $lines = 'M0 56.10H512 0.195|M0 47.25H512 0.39|M0 32.50H512 0.65|M0 17.75H512 0.39|M0 8.90H512 0.195'
+    $lines = 'M0 56.10H512 0.195|M0 32.50H512 0.65|M0 8.90H512 0.195'
     foreach ($id in 11, 21) {
         $is = Invoke-Page "[...document.querySelectorAll('#panel-$id .plot .guide')].map(e => e.getAttribute('d') + ' ' + e.getAttribute('opacity')).join('|')"
-        Assert ($is -ceq $lines) "the preview of panel $id has the five lines ($is)"
+        Assert ($is -ceq $lines) "the preview of panel $id has the three lines ($is)"
     }
     $leftovers = "[!!drag, document.body.className, document.querySelectorAll('#ghost, .hit, .no, .source').length].join('|')"
 
@@ -2338,12 +2338,13 @@ function Test-Graphs {
         foreach ($i in 0, 1) {
             $graph = $halves[$i][0]
             $row = [Win]::Crop([Win]::Capture($hwnds[$i]), 200, 0, 0, 200, 120)
-            foreach ($line in @(14, 33), @(31, 66), @(60, 111), @(88, 66), @(105, 33)) {
+            foreach ($line in @(14, 33), @(60, 111), @(105, 33)) {
                 $y, $want = $line
                 $wrong = @(160..195 | Where-Object { -not (Test-Near $row[$y * 200 + $_] $want $want $want) })
                 Assert ($wrong.Count -eq 0) "$graph has a line of $want at $y"
                 foreach ($beside in ($y - 1), ($y + 1)) { Assert (Test-Near $row[$beside * 200 + 190] 0 0 0) "and only there ($beside)" }
             }
+            foreach ($y in 31, 88) { Assert (Test-Near $row[$y * 200 + 190] 0 0 0) "and none at 25 or 75% ($y)" }
             $green = @(0..119 | Where-Object { $c = $row[$_ * 200 + 190]; ($c -shr 8 -band 255) -gt ($c -shr 16 -band 255) + 20 -and ($c -shr 8 -band 255) -gt ($c -band 255) + 20 })
             Assert ($green.Count -eq 0) "and nothing green ($green)"
             foreach ($at in @(100, 0), @(100, 1), @(100, 118), @(100, 119), @(0, 50), @(1, 50), @(198, 50), @(199, 50)) {
