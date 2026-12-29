@@ -82,6 +82,8 @@ static std::string encodeBody( const Packet& p, size_t nvars )
         inputs["lon"] = num( p.data.lon );
         if( std::isfinite( p.data.delta ) )
             inputs["delta"] = num( p.data.delta );
+        if( validGear( p.data.gear ) )
+            inputs["gear"] = num( p.data.gear );
         o["inputs"] = picojson::value( inputs );
     }
     if( p.driving && p.lap.valid )
@@ -298,6 +300,8 @@ static bool readTelemetry( const picojson::object& o, Packet& p )
             p.data.extra = getFinite( *inputs, "throttle", p.data.throttle ) && getFinite( *inputs, "brake", p.data.brake ) &&
                            getFinite( *inputs, "lat", p.data.lat ) && getFinite( *inputs, "lon", p.data.lon );
             getFinite( *inputs, "delta", p.data.delta );
+            if( getNum( *inputs, "gear", d ) && validGear( d ) )
+                p.data.gear = (int)d;
         }
 
         if( const picojson::object* lap = getObj( o, "lap" ) )
@@ -530,6 +534,7 @@ RowData sampleRowData( double t )
     d.lat = (float)( 15.0 * sin( 0.8 * t ) );
     d.lon = (float)( 10.0 * sin( 0.7 * t + 0.3 ) );
     d.delta = (float)( 1.2 * sin( 0.4 * t ) );
+    d.gear = 2 + (int)fmod( t / 1.5, 4 );
     return d;
 }
 
@@ -804,6 +809,7 @@ bool localRowData( RowData& out )
     out.lat = ir_LatAccel.getFloat();
     out.lon = ir_LongAccel.getFloat();
     out.delta = ir_LapDeltaToBestLap_OK.getBool() ? ir_LapDeltaToBestLap.getFloat() : NAN;
+    out.gear = ir_Gear.isValid() && validGear( ir_Gear.getInt() ) ? ir_Gear.getInt() : GEAR_UNKNOWN;  // without the variable it reads 0, neutral
     return true;
 }
 

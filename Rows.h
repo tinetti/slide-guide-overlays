@@ -12,9 +12,13 @@
 struct SlipInputs { float vx = 0, vy = 0, yawRate = 0, steer = 0; };                    // VelocityX, VelocityY, YawRate, SteeringWheelAngle
 struct SlipGeom { float cgToFront = 1.3f, cgToRear = 1.4f, steeringRatio = 14.0f; };   // JSON keys = the overlay's config keys
 
+static const int GEAR_UNKNOWN = -128;   // from before there was one, or not in the file
+inline bool validGear( double g ) { return g >= -1 && g <= 15 && g == floor( g ); }     // -1 = reverse, 0 = neutral
+
 struct RowData
 {
     SlipInputs  slip;
+    int         gear = GEAR_UNKNOWN;        // not covered by `extra`: some versions send the others without it
     bool        extra = false;              // the fields below are known (false: a teammate on an older version)
     float       throttle = 0, brake = 0;    // 0..1
     float       lat = 0, lon = 0;           // LatAccel, LongAccel, m/s^2

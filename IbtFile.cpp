@@ -109,8 +109,9 @@ IbtLaps ibtReadLaps( const std::wstring& path, const SlipGeom& geom, const std::
     Var time = { "SessionTime", true }, pct = { "LapDistPct", true }, lastLap = { "LapLastLapTime", true }, onPit = { "OnPitRoad", true },
         onTrack = { "IsOnTrack", true }, onTrackCar = { "IsOnTrackCar", true }, vx = { "VelocityX", true }, vy = { "VelocityY", true },
         yawRate = { "YawRate", true }, steer = { "SteeringWheelAngle", true }, throttle = { "Throttle", true }, brake = { "Brake", true },
-        lat = { "LatAccel", true }, lon = { "LongAccel", true }, delta = { "LapDeltaToBestLap", false }, deltaOk = { "LapDeltaToBestLap_OK", false };
-    for( Var* v : { &time, &pct, &lastLap, &onPit, &onTrack, &onTrackCar, &vx, &vy, &yawRate, &steer, &throttle, &brake, &lat, &lon, &delta, &deltaOk } )
+        lat = { "LatAccel", true }, lon = { "LongAccel", true }, delta = { "LapDeltaToBestLap", false }, deltaOk = { "LapDeltaToBestLap_OK", false },
+        gear = { "Gear", false };
+    for( Var* v : { &time, &pct, &lastLap, &onPit, &onTrack, &onTrackCar, &vx, &vy, &yawRate, &steer, &throttle, &brake, &lat, &lon, &delta, &deltaOk, &gear } )
     {
         for( const irsdk_varHeader& h : heads )
         {
@@ -150,6 +151,8 @@ IbtLaps ibtReadLaps( const std::wstring& path, const SlipGeom& geom, const std::
             d.lon = (float)lon.get( r );
             if( delta.offset >= 0 && deltaOk.get( r ) && isfinite( delta.get( r ) ) )
                 d.delta = (float)delta.get( r );
+            if( gear.offset >= 0 && validGear( gear.get( r ) ) )
+                d.gear = (int)gear.get( r );
 
             // One value that isn't finite makes the lap's file unreadable
             bool usable = onTrack.get( r ) && onTrackCar.get( r ) && isfinite( time.get( r ) );

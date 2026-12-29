@@ -772,6 +772,8 @@ static void test_largest_packet()
     in.data.slip.vx = in.data.slip.vy = in.data.slip.yawRate = in.data.slip.steer = worst;
     in.geom.cgToFront = in.geom.cgToRear = in.geom.steeringRatio = worst;
     in.data.throttle = in.data.brake = in.data.lat = in.data.lon = in.data.delta = worst;
+    in.data.gear = -1;
+    in.shares = true;
     in.lap.pct = 1.23456789e-30f; in.lap.lastLap = 1.23456789e+30f; in.lap.onPit = false;
     in.lap.track = std::string( 64, '"' );  // each takes two bytes
     in.app = "2026.12.27.999";
@@ -780,7 +782,7 @@ static void test_largest_packet()
     Packet out;
     std::string d = encodePacket( in, KEY, &dropped );
     CHECK( d.size() <= TEAM_MAX_DATAGRAM && dropped.empty() );
-    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.lap.valid && out.name == in.name && out.lap.track == in.lap.track && out.app == in.app );
+    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.data.gear == -1 && out.shares && out.lap.valid && out.name == in.name && out.lap.track == in.lap.track && out.app == in.app );
 
     // Only the extra vars are dropped to make it fit
     for( int i = 0; i < 100; ++i )
@@ -1537,6 +1539,7 @@ static Lap testLap( float time, const char* driver = "", const char* track = "sp
         if( i % 3 == 0 )
             d.delta = NAN;
         d.extra = i % 5 != 0;
+        d.gear = i % 11 == 10 ? GEAR_UNKNOWN : i % 11 - 1;  // R, N, 1 to 8, unknown
         if( i % 50 )
             lap.trace.setBin( i, d );
     }
@@ -1545,7 +1548,7 @@ static Lap testLap( float time, const char* driver = "", const char* track = "sp
 
 static bool sameRow( const RowData& a, const RowData& b )
 {
-    return a.slip.vx == b.slip.vx && a.slip.vy == b.slip.vy && a.slip.yawRate == b.slip.yawRate && a.slip.steer == b.slip.steer && a.extra == b.extra &&
+    return a.slip.vx == b.slip.vx && a.slip.vy == b.slip.vy && a.slip.yawRate == b.slip.yawRate && a.slip.steer == b.slip.steer && a.gear == b.gear && a.extra == b.extra &&
            a.throttle == b.throttle && a.brake == b.brake && a.lat == b.lat && a.lon == b.lon && ( a.delta == b.delta || ( isnan( a.delta ) && isnan( b.delta ) ) );
 }
 
@@ -1611,16 +1614,16 @@ static void test_lap_files()
         const bool rejected = !lapRead( path, lap ) && lap.time == 7 && lap.track.empty();
         return rejected && readBytes( path ) == bytes;  // the file is left as it was
     };
-    // magic 4, bins 4, time 4, geometry 12, "Jo" 3, "spa" 4, "gt3" 4, flags, values
-    const size_t flags = 35, values = flags + LAP_BINS;
-    CHECK( good.size() == values + LAP_BINS * 36 );
+    // magic 4, bins 4, time 4, geometry 12, "Jo" 3, "spa" 4, "gt3" 4, flags, values, gears
+    const size_t flags = 35, values = flags + LAP_BINS, gears = values + LAP_BINS * 36;
+    CHECK( good.size() == gears + LAP_BINS );
     for( const size_t size : { (size_t)0, (size_t)2, (size_t)4, (size_t)6, (size_t)8, (size_t)10, (size_t)12, (size_t)20, (size_t)24, (size_t)25, (size_t)26,
-                               (size_t)27, (size_t)30, (size_t)31, (size_t)33, flags, flags + 9, values, values + 5, good.size() - 1 } )
+                               (size_t)27, (size_t)30, (size_t)31, (size_t)33, flags, flags + 9, values, values + 5, gears, good.size() - 1 } )
         CHECK( bad( good.substr( 0, size ) ) );
     CHECK( bad( good + "x" ) );
     CHECK( bad( good + std::string( 100000, '\0' ) ) );
     const auto with = [&]( size_t at, const void* data, size_t len ) { std::string s = good; s.replace( at, len, (const char*)data, len ); return s; };
-    CHECK( bad( with( 3, "2", 1 ) ) );
+    CHECK( bad( with( 3, "3", 1 ) ) );
     const int bins = LAP_BINS - 1;
     CHECK( bad( with( 4, &bins, 4 ) ) );
     for( const float f : { 0.0f, -1.0f, (float)NAN, (float)INFINITY } )
@@ -1628,7 +1631,7 @@ static void test_lap_files()
     const float nan = NAN, inf = INFINITY;
     CHECK( bad( with( 12, &inf, 4 ) ) );
     CHECK( bad( with( values + 36 * 100, &nan, 4 ) ) );
-    CHECK( bad( with( good.size() - 4, &inf, 4 ) ) );
+    CHECK( bad( with( gears - 4, &inf, 4 ) ) );
     CHECK( bad( with( 24, "\xff", 1 ) ) );
     CHECK( bad( with( 31, "\x7f", 1 ) ) );
     writeBytes( path, good );
@@ -1750,6 +1753,7 @@ struct TestIbt
     double nanAt = -1;          // seconds
     bool onTrack = true;
     int badOffset = 0;          // added to the offset of VelocityX
+    int gear = 3;               // one more in the second half of the lap
 
     std::string yaml() const
     {
@@ -1763,7 +1767,7 @@ struct TestIbt
         const std::vector<Var> all = { { "SessionTime", irsdk_double, 8 }, { "LapDistPct", irsdk_float, 4 }, { "LapLastLapTime", irsdk_float, 4 },
             { "VelocityX", irsdk_float, 4 }, { "VelocityY", irsdk_float, 4 }, { "YawRate", irsdk_float, 4 }, { "SteeringWheelAngle", irsdk_float, 4 },
             { "Throttle", irsdk_float, 4 }, { "Brake", irsdk_float, 4 }, { "LatAccel", irsdk_float, 4 }, { "LongAccel", irsdk_float, 4 },
-            { "LapDeltaToBestLap", irsdk_float, 4 }, { "LapDeltaToBestLap_OK", irsdk_bool, 1 }, { "OnPitRoad", irsdk_bool, 1 }, { "IsOnTrack", irsdk_bool, 1 }, { "IsOnTrackCar", irsdk_bool, 1 } };
+            { "LapDeltaToBestLap", irsdk_float, 4 }, { "Gear", irsdk_int, 4 }, { "LapDeltaToBestLap_OK", irsdk_bool, 1 }, { "OnPitRoad", irsdk_bool, 1 }, { "IsOnTrack", irsdk_bool, 1 }, { "IsOnTrackCar", irsdk_bool, 1 } };
         std::string heads;
         int rowSize = 0, count = 0;
         for( const Var& v : all )
@@ -1815,7 +1819,7 @@ struct TestIbt
             put( t ); put( (float)pct ); put( (float)last );
             put( bad ? (float)NAN : 40.0f ); put( (float)lap ); put( 0.1f ); put( 0.2f );
             put( (float)pct ); put( 1 - (float)pct ); put( 5.0f ); put( -5.0f );
-            put( 0.25f ); put( pct > 0.5 ); put( false ); put( onTrack ); put( onTrack );
+            put( 0.25f ); put( pct > 0.5 ? gear + 1 : gear ); put( pct > 0.5 ); put( false ); put( onTrack ); put( onTrack );
             t += 1 / 60.0;
             const double time = lap < todo.size() ? todo[lap] : 20;
             pct += 1 / 60.0 / time;
@@ -2017,7 +2021,7 @@ struct TestCsv
 {
     // Two that aren't used, one of them empty in every row
     std::vector<std::string> columns = { "Speed", "LapDistPct", "VelocityX", "VelocityY", "YawRate", "SteeringWheelAngle", "Throttle", "Brake",
-                                         "LatAccel", "LongAccel", "PositionType", "Gear" };
+                                         "LatAccel", "LongAccel", "PositionType", "Gear", "Clutch" };
     int rows = 1201;            // 60 a second, a lap is 1200: the last one is past the line
     double start = 0.0002;      // position
     std::string eol = "\n", before;
@@ -2035,7 +2039,8 @@ struct TestCsv
             const double pct = fmod( start + row / 1200.0, 1 );
             const std::map<std::string, double> values = { { "Speed", 40 }, { "LapDistPct", pct }, { "VelocityX", 40.05 }, { "VelocityY", -1.25 },
                 { "YawRate", 0.1 }, { "SteeringWheelAngle", -0.2 }, { "Throttle", pct < 0.5 ? 1.0000001 : 0.25 }, { "Brake", pct < 0.5 ? -9e-9 : 0.75 },
-                { "LatAccel", 5.5 }, { "LongAccel", -5.5 }, { "PositionType", pct > 0.6 && pct < 0.61 ? 4 : 3 } };
+                { "LatAccel", 5.5 }, { "LongAccel", -5.5 }, { "PositionType", pct > 0.6 && pct < 0.61 ? 4 : 3 },
+                { "Gear", pct < 0.5 ? 3 : 4 } };
             for( size_t c = 0; c < columns.size(); ++c )
             {
                 char text[40] = "";
@@ -2170,7 +2175,7 @@ static void test_garage61_file()
         for( std::string& c : t.columns )
             if( c == column )
                 c = "Other";
-        CHECK( read( t.bytes() ).error == ( column == "Speed" || column == "Gear" ? "" : DAMAGED ) );
+        CHECK( read( t.bytes() ).error == ( column == "Speed" || column == "Gear" || column == "Clutch" ? "" : DAMAGED ) );
     }
     CHECK( read( good.substr( 0, good.size() - 12 ) ).error == DAMAGED );  // the last line is cut off
     CHECK( read( "" ).error == DAMAGED && read( "\n\n" ).error == DAMAGED && read( std::string( 100000, '\0' ) ).error == DAMAGED && read( std::string( 100000, '\xff' ) ).error == DAMAGED );
@@ -2268,6 +2273,211 @@ static void test_garage61_import()
     CHECK( RemoveDirectoryW( folder.c_str() ) );
 }
 
+// ---- Gear in laps, packets and imports ----
+
+static void test_gear_values()
+{
+    for( int gear = -1; gear <= 15; ++gear )
+        CHECK( validGear( gear ) );
+    for( const double bad : { -2.0, 16.0, 2.5, -0.5, 99.0, 1e300, (double)GEAR_UNKNOWN, (double)NAN, (double)INFINITY } )
+        CHECK( !validGear( bad ) );
+    CHECK( RowData().gear == GEAR_UNKNOWN );
+
+    // The made-up driving: 2 to 5, one every 1.5 s
+    for( int i = 0; i < 9; ++i )
+        CHECK( sampleRowData( i * 1.5 + 0.1 ).gear == 2 + i % 4 && sampleRowData( i * 1.5 + 1.4 ).gear == 2 + i % 4 );
+    CHECK( validGear( sampleRowData( 1e7 ).gear ) );
+}
+
+static void test_gear_trace()
+{
+    const auto between = []( int first, int second )
+    {
+        LapTrace trace;
+        RowData a = lapSample( 0.5 ), b = lapSample( 0.505 ), d;
+        a.gear = first;
+        b.gear = second;
+        trace.add( 0.5f, a, 50 );
+        CHECK( trace.add( 0.505f, b, 50.05 ) );
+        CHECK( trace.at( 0.5f, d ) && d.gear == first && trace.at( 0.505f, d ) && d.gear == second );
+        for( const float pct : { 0.501f, 0.5025f, 0.5045f } )
+            CHECK( trace.at( pct, d ) && d.gear == first );
+    };
+    between( 2, 4 );    // never 3
+    between( 4, 2 );
+    between( 3, 0 );
+    between( GEAR_UNKNOWN, 3 );
+    between( 3, GEAR_UNKNOWN );
+}
+
+// A lap file as versions without gear write it
+static std::string oldLapBytes( const Lap& lap )
+{
+    std::string out = "SGL1", values;
+    const auto put = []( std::string& to, const auto& v ) { to.append( (const char*)&v, sizeof(v) ); };
+    put( out, (int)LAP_BINS );
+    put( out, lap.time );
+    put( out, lap.geom );
+    for( const std::string& text : { lap.driver, lap.track, lap.car } )
+        out += (char)text.size() + text;
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        RowData d;
+        const bool filled = lap.trace.getBin( i, d ), delta = !isnan( d.delta );
+        out += (char)( ( filled ? 1 : 0 ) + ( d.extra ? 2 : 0 ) + ( delta ? 4 : 0 ) );
+        for( const float v : { d.slip.vx, d.slip.vy, d.slip.yawRate, d.slip.steer, d.throttle, d.brake, d.lat, d.lon, delta ? d.delta : 0.0f } )
+            put( values, v );
+    }
+    return out + values;
+}
+
+static void test_gear_files()
+{
+    const std::wstring folder = testFolder(), path = folder + L"\\a.lap";
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    const Lap in = testLap( 99, "Jo" );
+    Lap out;
+    const auto same = [&]( bool gears )
+    {
+        for( int i = 0; i < LAP_BINS; ++i )
+        {
+            RowData a, b;
+            const bool hadIt = in.trace.getBin( i, a );
+            if( !gears )
+                a.gear = GEAR_UNKNOWN;
+            if( out.trace.getBin( i, b ) != hadIt || !sameRow( a, b ) )
+                return false;
+        }
+        return true;
+    };
+    CHECK( lapWrite( path, in ) && lapRead( path, out ) && same( true ) );
+    const std::string good = readBytes( path ), old = oldLapBytes( in );
+    CHECK( good.substr( 0, 4 ) == "SGL2" && good.size() == old.size() + LAP_BINS && good.substr( 4, old.size() - 4 ) == old.substr( 4 ) );
+
+    const auto reads = [&]( const std::string& bytes ) { writeBytes( path, bytes ); out = Lap(); return lapRead( path, out ); };
+    CHECK( reads( old ) && out.time == 99 && out.driver == "Jo" && out.track == "spa" && out.car == "gt3" && same( false ) );
+    CHECK( lapWrite( path, out ) && lapRead( path, out ) && same( false ) );
+
+    // The size belongs to the format
+    CHECK( !reads( old.substr( 0, old.size() - 1 ) ) && !reads( good.substr( 0, good.size() - 1 ) ) );
+    CHECK( !reads( "SGL1" + good.substr( 4 ) ) && !reads( "SGL2" + old.substr( 4 ) ) );
+
+    // Bin 50 has no values, but a bad byte there is damage too
+    for( const int bin : { 0, 50, 51, LAP_BINS - 1 } )
+    {
+        std::string s = good;
+        for( const int gear : { -2, 16, 99, 127, -127 } )
+        {
+            s[old.size() + bin] = (char)gear;
+            CHECK( !reads( s ) );
+        }
+        for( const int gear : { -1, 0, 15, GEAR_UNKNOWN } )
+        {
+            s[old.size() + bin] = (char)gear;
+            RowData d;
+            CHECK( reads( s ) && ( bin % 50 == 0 || out.trace.getBin( bin, d ) && d.gear == gear ) );
+        }
+    }
+    DeleteFileW( path.c_str() );
+    CHECK( RemoveDirectoryW( folder.c_str() ) );
+}
+
+static void test_gear_packets()
+{
+    Packet in = fullSample(), out;
+    for( const int gear : { -1, 0, 1, 8, 15 } )
+    {
+        in.data.gear = gear;
+        CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && out.data.gear == gear && out.data.extra && out.data.delta == in.data.delta );
+    }
+    in.driving = false;
+    CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && out.data.gear == GEAR_UNKNOWN );
+    in.driving = true;
+    in.data.gear = GEAR_UNKNOWN;
+    const std::string without = encodePacket( in, KEY, NULL );
+    CHECK( without.find( "gear" ) == std::string::npos );
+    CHECK( decodeStr( without, KEY, out ) && out.data.extra && out.data.gear == GEAR_UNKNOWN );
+
+    const auto with = [&]( const std::string& gear )
+    {
+        return decodeStr( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":1,\"driving\":true,\"slip\":{\"VelocityX\":7,\"VelocityY\":0,\"YawRate\":0,\"SteeringWheelAngle\":0}"
+                                      ",\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}"
+                                      ",\"inputs\":{\"throttle\":0.5,\"brake\":0,\"lat\":1,\"lon\":2,\"delta\":0.5" + gear + "}}" ), KEY, out ) &&
+               out.data.extra && out.data.throttle == 0.5f && out.data.delta == 0.5f;
+    };
+    CHECK( with( ",\"gear\":3" ) && out.data.gear == 3 );
+    CHECK( with( "" ) && out.data.gear == GEAR_UNKNOWN );
+    for( const char* bad : { "2.5", "99", "-2", "16", "-128", "\"3\"", "null", "true", "[3]", "1e300" } )
+        CHECK( with( std::string( ",\"gear\":" ) + bad ) && out.data.gear == GEAR_UNKNOWN );
+}
+
+static void test_gear_imports()
+{
+    const std::wstring folder = testFolder(), ibt = folder + L"\\a.ibt", csv = folder + L"\\" + CSV_NAME + L".csv";
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    const auto gears = []( const IbtLaps& r, size_t laps, int first, int second )
+    {
+        bool ok = r.error.empty() && r.laps.size() == laps;
+        for( const Lap& lap : r.laps )
+        {
+            RowData d;
+            ok = ok && lap.trace.at( 0.25f, d ) && d.gear == first && lap.trace.at( 0.75f, d ) && d.gear == second;
+        }
+        return ok;
+    };
+
+    const auto readIbt = [&]( const TestIbt& t ) { writeBytes( ibt, t.bytes() ); return ibtReadLaps( ibt, SlipGeom(), always ); };
+    TestIbt t;
+    CHECK( gears( readIbt( t ), 3, 3, 4 ) );
+    t.gear = -1;
+    CHECK( gears( readIbt( t ), 3, -1, 0 ) );
+    t.gear = 99;
+    CHECK( gears( readIbt( t ), 3, GEAR_UNKNOWN, GEAR_UNKNOWN ) );
+    t = TestIbt();
+    t.leaveOut = "Gear";
+    CHECK( gears( readIbt( t ), 3, GEAR_UNKNOWN, GEAR_UNKNOWN ) );  // not neutral
+
+    const auto readCsv = [&]( const TestCsv& c ) { writeBytes( csv, c.bytes() ); return garage61ReadLap( csv, SlipGeom(), always ); };
+    TestCsv c;
+    CHECK( gears( readCsv( c ), 1, 3, 4 ) );
+    c.badRow = 300;     // at a quarter of the lap
+    c.badColumn = "Gear";
+    for( const char* odd : { "99", "2.5", "-2", "-128" } )
+    {
+        c.badText = odd;
+        const IbtLaps r = readCsv( c );
+        RowData d;
+        CHECK( r.laps.size() == 1 && r.laps[0].trace.at( 0.2505f, d ) && d.gear == GEAR_UNKNOWN );
+    }
+    for( const char* bad : { "", "x", "N", "nan" } )
+    {
+        c.badText = bad;
+        CHECK( !readCsv( c ).error.empty() );
+    }
+    c = TestCsv();
+    std::replace( c.columns.begin(), c.columns.end(), std::string( "Gear" ), std::string( "Other" ) );
+    CHECK( gears( readCsv( c ), 1, GEAR_UNKNOWN, GEAR_UNKNOWN ) );
+
+    CHECK( DeleteFileW( ibt.c_str() ) && DeleteFileW( csv.c_str() ) && RemoveDirectoryW( folder.c_str() ) );
+}
+
+// For --ibt and --csv: the share of the lap in each gear
+static void printGears( const Lap& lap )
+{
+    std::map<int, int> count;
+    RowData d;
+    for( int bin = 0; bin < LAP_BINS; ++bin )
+        if( lap.trace.getBin( bin, d ) )
+            count[d.gear]++;
+    printf( "  gears   " );
+    for( const auto& kv : count )
+    {
+        const std::string name = kv.first == GEAR_UNKNOWN ? "unknown" : kv.first == -1 ? "R" : kv.first == 0 ? "N" : std::to_string( kv.first );
+        printf( " %s: %.1f%%", name.c_str(), 100.0 * kv.second / lap.trace.filled() );
+    }
+    printf( "\n" );
+}
+
 // telemetry-tests.exe --csv <file>...: the laps in real Garage 61 files
 static int listCsv( int argc, wchar_t** argv )
 {
@@ -2299,6 +2509,7 @@ static int listCsv( int argc, wchar_t** argv )
             range( "brake", []( const RowData& d ) { return d.brake; } );
             range( "lat", []( const RowData& d ) { return d.lat; } );
             range( "lon", []( const RowData& d ) { return d.lon; } );
+            printGears( lap );
         }
         failed += !r.error.empty();
     }
@@ -2315,7 +2526,10 @@ static int listIbt( int argc, wchar_t** argv )
         const IbtLaps r = ibtReadLaps( argv[i], SlipGeom(), always );
         printf( "%s | %s | %d laps | %llu ms | %s\n", r.track.c_str(), r.car.c_str(), (int)r.laps.size(), GetTickCount64() - start, r.error.c_str() );
         for( const Lap& lap : r.laps )
+        {
             printf( "  %s (%d of %d positions)\n", lapTimeText( lap.time, 3 ).c_str(), lap.trace.filled(), LAP_BINS );
+            printGears( lap );
+        }
         failed += !r.error.empty();
     }
     return failed;
@@ -4753,6 +4967,15 @@ int wmain( int argc, wchar_t** argv )
     test_garage61_import();
     if( g_failures == beforeLaps )
         printf( "suite laps: ok\n" );  // here too
+
+    const int beforeGear = g_failures;
+    test_gear_values();
+    test_gear_trace();
+    test_gear_files();
+    test_gear_packets();
+    test_gear_imports();
+    if( g_failures == beforeGear )
+        printf( "suite gear-data: ok\n" );  // and here
 
     const int beforeLayout = g_failures;
     test_layout_json();

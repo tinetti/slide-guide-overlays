@@ -90,7 +90,7 @@ private:
         m_known[i] = true;
     }
 
-    // An unknown delta is NAN, which stays NAN
+    // An unknown delta is NAN, which stays NAN. A gear isn't mixed: the car was in the first one until the next sample.
     static RowData between( const RowData& a, const RowData& b, float f )
     {
         const auto mix = [f]( float x, float y ) { return x + ( y - x ) * f; };
@@ -99,6 +99,7 @@ private:
         d.slip.vy = mix( a.slip.vy, b.slip.vy );
         d.slip.yawRate = mix( a.slip.yawRate, b.slip.yawRate );
         d.slip.steer = mix( a.slip.steer, b.slip.steer );
+        d.gear = a.gear;
         d.extra = a.extra && b.extra;
         d.throttle = mix( a.throttle, b.throttle );
         d.brake = mix( a.brake, b.brake );
@@ -108,7 +109,7 @@ private:
         return d;
     }
 
-    std::vector<RowData> m_data;    // LAP_BINS, allocated by the first value: about 300 KB
+    std::vector<RowData> m_data;    // LAP_BINS, allocated by the first value: about 350 KB
     std::vector<bool>    m_known;
     RowData              m_prev;
     float                m_prevPct = 0;
