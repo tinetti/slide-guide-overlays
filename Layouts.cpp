@@ -55,7 +55,7 @@ std::string freeLayoutName( const Layouts& l, const std::string& wanted )
 
 // ---- Reading and writing ----
 
-Layouts layoutsFromJson( const picojson::value& saved, const picojson::value& open, size_t* leftOut )
+Layouts layoutsFromJson( const picojson::value& saved, const picojson::value& open, size_t* leftOut, bool* openFound )
 {
     Layouts l;
     size_t bad = 0;
@@ -86,6 +86,8 @@ Layouts layoutsFromJson( const picojson::value& saved, const picojson::value& op
     for( const SavedLayout& s : l.all )
         if( open.is<double>() && open.get<double>() == s.id )
             l.open = s.id;
+    if( openFound )
+        *openFound = l.open != 0;
     if( !l.open && !l.all.empty() )
         l.open = l.all[0].id;
     return l;
@@ -134,6 +136,28 @@ const SavedLayout* findLayout( const Layouts& l, int id )
 bool ensureLayouts( Layouts& l, const Layout& inUse )
 {
     return l.all.empty() && addLayout( l, "My layout", inUse.stacks );
+}
+
+bool settleLayouts( Layouts& l, bool openFound, Layout& inUse )
+{
+    if( l.all.empty() )
+    {
+        inUse = orStartLayout( inUse );
+        return ensureLayouts( l, inUse );
+    }
+    if( inUse.stacks.empty() )
+        return openLayout( l, l.open, inUse );
+    if( openFound )
+        return saveLayout( l, inUse );
+
+    const std::string text = fileText( inUse.stacks );
+    for( const SavedLayout& s : l.all )
+        if( fileText( s.stacks ) == text )
+            return openLayout( l, s.id, inUse );
+    if( addLayout( l, "My layout", inUse.stacks ) )
+        return openLayout( l, l.all.back().id, inUse );
+    openLayout( l, l.open, inUse );
+    return false;
 }
 
 bool hasUnsaved( const Layouts& l, const Layout& inUse )
@@ -202,4 +226,40 @@ bool deleteLayout( Layouts& l, int id, Layout& inUse )
         ++i;
     l.all.erase( l.all.begin() + i );
     return id != l.open || openLayout( l, l.all[i ? i - 1 : 0].id, inUse );
+}
+
+// ---- Undo ----
+
+bool keepChange( Layouts& l, const Layout& inUse, LayoutUndo& undo, bool keys, double now )
+{
+    if( !hasUnsaved( l, inUse ) )
+        return false;
+    const std::vector<Stack> before = findLayout( l, l.open )->stacks;
+    if( !saveLayout( l, inUse ) )
+        return false;
+
+    const bool sameStep = keys && !undo.steps.empty() && now - undo.lastKey < KEYS_APART;
+    undo.lastKey = keys ? now : NO_KEY;
+    if( !sameStep )
+    {
+        undo.steps.push_back( before );
+        if( undo.steps.size() > MAX_UNDO )
+            undo.steps.erase( undo.steps.begin() );
+    }
+    else if( fileText( undo.steps.back() ) == fileText( inUse.stacks ) )    // moved there and back
+    {
+        undo.steps.pop_back();
+        undo.lastKey = NO_KEY;  // the step before it is another change
+    }
+    return true;
+}
+
+bool undoChange( Layouts& l, Layout& inUse, LayoutUndo& undo )
+{
+    if( undo.steps.empty() || !findLayout( l, l.open ) )
+        return false;
+    inUse.stacks = undo.steps.back();
+    undo.steps.pop_back();
+    undo.lastKey = NO_KEY;
+    return saveLayout( l, inUse );
 }

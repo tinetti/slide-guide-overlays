@@ -127,6 +127,25 @@ static bool number( std::string_view s, float& out )
     return r.ec == std::errc() && r.ptr == s.data() + s.size() && isfinite( out );
 }
 
+struct Passed { double place; int row; };   // laps from the line at the start of the lap, over 1 after the one at its end
+
+// Lap::at from the rows in which the car moved. They start just after the line and end just before or after it, so when it
+// was at the line follows from the rows next to it.
+static std::vector<float> passingTimes( const std::vector<Passed>& passed, float lapTime )
+{
+    const auto rowAt = [&]( double place )
+    {
+        const auto it = std::lower_bound( passed.begin() + 1, passed.end() - 1, place, []( const Passed& p, double x ) { return p.place < x; } );
+        const Passed& to = *it, &from = *( it - 1 );
+        return from.row + ( place - from.place ) / ( to.place - from.place ) * ( to.row - from.row );
+    };
+    const double start = rowAt( 0 ), scale = lapTime / ( rowAt( 1 ) - start );
+    std::vector<float> at( LAP_BINS );
+    for( int i = 1; i < LAP_BINS; ++i )
+        at[i] = std::min( lapTime, std::max( at[i - 1], (float)( ( rowAt( (double)i / LAP_BINS ) - start ) * scale ) ) );
+    return at;
+}
+
 IbtLaps garage61ReadLap( const std::wstring& path, const SlipGeom& geom, const std::function<bool(int percent)>& progress )
 {
     IbtLaps out;
@@ -190,6 +209,7 @@ IbtLaps garage61ReadLap( const std::wstring& path, const SlipGeom& geom, const s
     lap.driver = out.driver;
     lap.geom = geom;
     int rows = 0;
+    std::vector<Passed> passed;
     float prevPct = 0;
     bool whole = true, pit = false, crossed = false;
     while( !rest.empty() )
@@ -228,6 +248,9 @@ IbtLaps garage61ReadLap( const std::wstring& path, const SlipGeom& geom, const s
         }
         if( crossed && pct > AT_LINE )
             whole = false;  // on into the next lap
+        const double place = pct + ( crossed ? 1.0 : 0.0 );
+        if( passed.empty() || place > passed.back().place )
+            passed.push_back( { place, rows } );
         prevPct = pct;
         rows++;
         if( rows % 1000 == 0 && !progress( (int)( ( data.size() - rest.size() ) * 100 / data.size() ) ) )
@@ -241,6 +264,7 @@ IbtLaps garage61ReadLap( const std::wstring& path, const SlipGeom& geom, const s
     if( !whole || !lapComplete( lap.trace ) || names.time > 0 && fabsf( names.time - time ) > 0.5f )
         return fail( "This file doesn't hold one complete lap" );
     lap.time = names.time > 0 ? names.time : time;
+    lap.at = passingTimes( passed, lap.time );
     out.laps.push_back( std::move( lap ) );
     return out;
 }

@@ -3,15 +3,18 @@
 // Protocol shared between the overlay exe (producer) and the OpenXR API layer DLL that is
 // loaded into iRacing (consumer). Kept free of any project headers so both sides can include it.
 //
-// The exe owns a named file mapping with VR_SHARED_SLOTS slots, one for each stack of panels. A slot
+// The exe owns a named file mapping with VR_SHARED_SLOTS slots, one for each overlay in VR. A slot
 // is a VrSharedHeader, plus two named, NT-handle-shared D3D11 textures (B8G8R8A8_UNORM, premultiplied
-// alpha, each guarded by a keyed mutex using key 0). The exe copies a rendered stack into one texture,
+// alpha, each guarded by a keyed mutex using key 0). The exe copies a rendered overlay into one texture,
 // waits (without blocking) for that copy to finish on the GPU, then publishes it via latestTex and
 // frameSeq. The layer copies the latest texture into an XrSwapchain and submits it as a quad layer in
 // iRacing's LOCAL space.
 //
 // The exe and the layer can be different builds. Slot 0 is where the only header used to be: an older
-// layer shows just that one, and an older exe leaves the other slots empty.
+// layer shows just that one, and an older exe leaves the other slots empty. The first four are where the
+// slots were when there were no more: only stacks use them, so a layer from then shows every stack. The
+// mapping lives as long as anyone holds it, so after an update of the exe, iRacing's layer can still hold
+// one of the old size. Both sides map what there is (vrMap()) and never touch a slot beyond that.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -60,13 +63,21 @@ struct VrSharedHeader
 };
 #pragma pack(pop)
 
-#define VR_SHARED_MAPPING_SIZE 4096
-#define VR_SHARED_SLOTS        4
-#define VR_SHARED_SLOT_STRIDE  1024     // never change: other builds look for the slots there
-#define VR_SHARED_STALE_MS     1000
+#define VR_SHARED_MAPPING_SIZE      8192
+#define VR_SHARED_OLD_MAPPING_SIZE  4096     // of builds with four slots
+#define VR_SHARED_SLOTS             8
+#define VR_SHARED_STACK_SLOTS       4        // the first ones
+#define VR_SHARED_SLOT_STRIDE       1024     // never change: other builds look for the slots there
+#define VR_SHARED_STALE_MS          1000
+
+// The other overlays have a slot each
+#define VR_SLOT_CORNER_LIST         4
+#define VR_SLOT_CORNER_MARKER_LEFT  5
+#define VR_SLOT_CORNER_MARKER_RIGHT 6
 
 static_assert( sizeof(VrSharedHeader) <= VR_SHARED_SLOT_STRIDE, "VrSharedHeader outgrew its slot" );
 static_assert( VR_SHARED_SLOTS * VR_SHARED_SLOT_STRIDE <= VR_SHARED_MAPPING_SIZE, "The slots outgrew the mapping" );
+static_assert( VR_SHARED_STACK_SLOTS * VR_SHARED_SLOT_STRIDE <= VR_SHARED_OLD_MAPPING_SIZE, "Every mapping must have the slots for stacks" );
 
 // Fields are only ever appended (then update the size): these must stay where other builds expect them
 static_assert( offsetof(VrSharedHeader, heartbeatMs) == 8 && offsetof(VrSharedHeader, texName) == 32 &&
@@ -85,10 +96,31 @@ inline const VrSharedHeader* vrSlot( const void* base, int slot )
     return (const VrSharedHeader*)((const char*)base + slot * VR_SHARED_SLOT_STRIDE);
 }
 
-// The lowest slot that isn't in use (bit n = slot n), -1 if there is none
+// How many slots there are in a mapping of this size
+inline int vrMappedSlots( size_t bytes )
+{
+    return bytes < VR_SHARED_SLOTS * VR_SHARED_SLOT_STRIDE ? (int)(bytes / VR_SHARED_SLOT_STRIDE) : VR_SHARED_SLOTS;
+}
+
+// Maps all slots, or those that an older mapping has. map( bytes ): MapViewOfFile() for so many bytes, which fails if there
+// are fewer. NULL if both fail. slots: how many are mapped.
+template<class Map> void* vrMap( const Map& map, int& slots )
+{
+    const size_t sizes[] = { VR_SHARED_MAPPING_SIZE, VR_SHARED_OLD_MAPPING_SIZE };
+    for( const size_t bytes : sizes )
+    {
+        slots = vrMappedSlots( bytes );
+        if( void* base = map( bytes ) )
+            return base;
+    }
+    slots = 0;
+    return nullptr;
+}
+
+// The lowest slot for a stack that isn't in use (bit n = slot n), -1 if there is none
 inline int vrFreeSlot( uint32_t used )
 {
-    for( int slot = 0; slot < VR_SHARED_SLOTS; ++slot )
+    for( int slot = 0; slot < VR_SHARED_STACK_SLOTS; ++slot )
         if( !(used & (1u << slot)) )
             return slot;
     return -1;

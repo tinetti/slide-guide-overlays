@@ -8,15 +8,17 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "CornerDisplay.h"
+#include "Corners.h"
 #include "Layouts.h"
 #include "Opacity.h"
 #include "ReferenceLap.h"
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, Opacity, ShowText, TeamName, TeamKey, Reference, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, ShareLayout, AddShared, DismissShared, CheckUpdate, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, Opacity, ShowText, CornerRule, CornerMarkerAt, CornerFlash, TeamName, TeamKey, Reference, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, UndoLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, CheckUpdate, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
-    bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals, ShowText. VrLayer: install, else remove. MovePanel: up, else down
+    bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals, ShowText. VrLayer: install, else remove. MovePanel: up, else down. CornerMarkerAt: the brake point, else the lift
     float       seconds = 0;    // Duration: MIN_DURATION to MAX_DURATION
     bool        zoomVr = false; // Zoom: in VR, else on screen
     int         zoom = 0;   // Zoom: percent, within the limits in Zoom.h
@@ -24,7 +26,10 @@ struct PanelCommand
     int         textSize = 0;   // TextSize: percent, within the limits in TextSize.h
     OpacityOf   opacityOf = OpacityOf::Panels;
     int         opacity = 0;    // Opacity: percent, within the limits in Opacity.h
-    std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. SetMate: the teammate, empty = nobody. RenameLayout: as layoutName() gives it. AddShared, DismissShared: the teammate. TeamKey: 64 hex characters, never print it
+    int         rule = 0;       // CornerRule: position in CORNER_RULES
+    int         ruleValue = 0;  // CornerRule: within its limits
+    int         flashMs = 0;    // CornerFlash: from MIN_FLASH_MS to MAX_FLASH_MS
+    std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. SetMate: the teammate, empty = nobody. RenameLayout: as layoutName() gives it. TeamKey: 64 hex characters, never print it
     std::string from;       // UseLap: "mine" or "teammate"
     std::string preset;     // Reference: one of PRESETS. The teammate of "mateOptimum" is in `text`.
     Metric      metric;     // DropMetric
@@ -34,8 +39,6 @@ struct PanelCommand
     int         next = 0;   // PlacePanel, unless `at` is "new": the Panel::id it goes above or below
     std::string at;         // AddPanel: "new" (a new stack), or "above" or "below" `panel`. PlacePanel: the same, but `next`. DropMetric: as sent, "new" is a new stack here too
     int         layout = 0; // OpenLayout, RenameLayout, DeleteLayout: SavedLayout::id. Whether it exists isn't checked
-    std::string unsaved;    // OpenLayout, NewLayout, DuplicateLayout: what to do with unsaved changes, "save" or "discard"; empty if not sent
-    uint64_t    share = 0;  // AddShared, DismissShared: Offer::id. Whether it exists isn't checked
     int         slot = 0;   // SetMate: position in Layout::mates
     int         import = 0, lap = 0;    // UseImported: PanelImport::id and position in its laps
     std::string session;    // UseImported: PanelImport::session that was shown, empty if not sent
@@ -44,9 +47,6 @@ struct PanelCommand
 
 // Someone who can be a teammate, and what the user sees. UTF-8.
 struct PersonEntry { std::string name, label; };
-
-// A layout that a teammate shared (Offer in LayoutShare.h), without its panels. UTF-8.
-struct PanelOffer { std::string from; uint64_t id; std::string name; };
 
 // The laps of an .ibt or Garage 61 file (LapImport.h)
 struct PanelImport
@@ -98,13 +98,17 @@ struct PanelState
     int         textScreen = 100, textVr = 100;     // the same
     int         opacity = 100, gearTint = 20, slipFill = 75, border = 90;       // the same, Opacity.h
     bool        showText = true;    // the titles and the readout, on screen and in VR
+    CornerRules cornerRules;
+    int         corners = 0;        // in the reference lap
+    bool        listNeedsRestart = false;   // the corner list is on, but iRacing's VR layer has no slot for it until iRacing is started again
+    bool        markerNeedsRestart = false;     // the same for the corner marker
+    bool        markerAtBrake = false;  // its third flash is at the brake point, not at the lift
+    int         flashMs = DEFAULT_FLASH_MS;
     std::string teamName;           // as set by the user, UTF-8
     Layout      layout;
     Layouts     layouts;
-    bool        unsaved = false;    // hasUnsaved()
-    std::string layoutNote;         // what happened to a layout file or a shared layout, UTF-8, or empty
-    std::string canShare;           // why no layout can be shared now, for the user; empty = it can
-    std::vector<PanelOffer> offers;
+    bool        canUndo = false;    // a change to the open layout
+    std::string layoutNote;         // what happened to a layout file, UTF-8, or empty
     std::vector<PersonEntry> people;
     bool        heardFromMate = false;
     std::string reference;          // label of the lap that is shown as the reference, UTF-8; empty without one
@@ -117,7 +121,7 @@ struct PanelState
 };
 
 // False on anything but these:
-//   {"cmd":"toggle","overlay":"OverlaySlipAngleFrontRear","on":true}
+//   {"cmd":"toggle","overlay":"OverlaySlipAngleFrontRear","on":true}      all panels, "CornerList" or "CornerMarker"
 //   {"cmd":"moveResize","on":true}
 //   {"cmd":"monitors","on":true}
 //   {"cmd":"vr","on":true}
@@ -127,6 +131,9 @@ struct PanelState
 //   {"cmd":"textSize","where":"screen","value":120}  or "vr"; percent, whole numbers from 50 to 300
 //   {"cmd":"opacity","where":"panels","value":80}  percent, whole numbers from 10 to 100. Or "gearTint", "slipFill" or "border", from 0
 //   {"cmd":"showText","on":true}
+//   {"cmd":"cornerRule","rule":"full","value":1000}     or "off" or "border"; whole numbers within the limits in Corners.h
+//   {"cmd":"cornerMarkerAt","at":"lift"}    or "brake"
+//   {"cmd":"cornerFlash","value":250}       milliseconds, whole numbers from 100 to 2000
 //   {"cmd":"teamName","value":"Jane"}
 //   {"cmd":"teamKey","value":"<64 hex characters>"}      spaces and line breaks around it are ignored
 //   {"cmd":"addPanel","at":"new"}       a new stack
@@ -139,18 +146,14 @@ struct PanelState
 //       from: the panel it is dragged out of; without it, a new metric. at: "front", "back", "above" or "below" (with panel),
 //       "new" (a new stack) or "remove"
 //   {"cmd":"setMate","slot":1,"name":"Austin"}      slot: 1 or 2; name: up to 128 bytes, empty = nobody
-//   {"cmd":"openLayout","layout":2,"unsaved":"save"}     or "discard"; may be left out without unsaved changes
-//   {"cmd":"newLayout","unsaved":"discard"}         the same. "New layout", with one slip angle panel, and opens it
-//   {"cmd":"duplicateLayout","unsaved":"save"}      the same. Copies the saved layout and opens the copy
-//   {"cmd":"saveLayout"}
-//   {"cmd":"resetLayout"}
+//   {"cmd":"openLayout","layout":2}
+//   {"cmd":"newLayout"}                 "New layout", with one slip angle panel, and opens it
+//   {"cmd":"duplicateLayout"}           copies the open layout and opens the copy
+//   {"cmd":"undoLayout"}                takes back the latest change to the open layout
 //   {"cmd":"renameLayout","layout":2,"name":"Race wet"}      name: 1 to 32 characters; one that is in use gets a number
 //   {"cmd":"deleteLayout","layout":2}
 //   {"cmd":"exportLayout"}              the panels in use, to a file
 //   {"cmd":"importLayout"}              choose a layout file
-//   {"cmd":"shareLayout"}               the panels in use, with everyone online
-//   {"cmd":"addShared","from":"Austin","id":1766900000000}        what a teammate shared, by the `id` in the state: up to 2^53 - 1
-//   {"cmd":"dismissShared","from":"Austin","id":1766900000000}
 //   {"cmd":"reference","preset":"sessionOptimum"}       one of PRESETS
 //   {"cmd":"reference","preset":"mateOptimum","name":"Pauly"}   only this one has a name: 1 to 128 bytes
 //   {"cmd":"useLap","from":"mine"}      saves the user's last lap and chooses the saved lap as the reference

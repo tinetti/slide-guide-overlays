@@ -2,14 +2,12 @@
 #include <algorithm>
 #include "OptimumLap.h"
 
-static const float  FULL_THROTTLE = 0.95f;
 static const double SHORTEST_LIFT = 0.3;        // seconds; shorter ones are gear changes and small corrections
 static const double SHORTEST_STRAIGHT = 1;      // seconds at full throttle; shorter ones are blips within a corner
 static const double BEFORE_LIFT = 0.5;          // seconds from a border to the lift, so that a lap that brakes a little earlier still brakes in its own corner
 static const size_t MAX_SOURCES = 255;          // their number is one byte in the file
 
-// When each bin starts, and then the end of the lap. Without times (a file of an older version) they are estimated from the speed.
-static std::vector<double> binTimes( const Lap& lap )
+std::vector<double> binTimes( const Lap& lap )
 {
     std::vector<double> at( lap.at.begin(), lap.at.end() );
     if( !at.empty() )
@@ -32,15 +30,30 @@ static std::vector<double> binTimes( const Lap& lap )
     return at;
 }
 
-std::vector<int> cornerBorders( const Lap& best )
+std::vector<Stretch> fullThrottleStretches( const std::vector<bool>& fullAt, const std::vector<double>& at, double shortestLift, double shortestStraight, bool around )
 {
-    const std::vector<double> at = binTimes( best );
-    std::vector<bool> full( LAP_BINS );  // false where nothing is known
-    for( int i = 0; i < LAP_BINS; ++i )
+    // Around the line the search starts at a lift that is long enough, so it cuts neither a lift nor a straight
+    int from = 0;
+    if( around )
     {
-        RowData d;
-        full[i] = best.trace.getBin( i, d ) && d.extra && d.throttle >= FULL_THROTTLE;
+        const auto isFull = [&]( int i ) { return (bool)fullAt[i % LAP_BINS]; };
+        for( ; from < LAP_BINS; ++from )
+        {
+            if( isFull( from ) || !isFull( from + LAP_BINS - 1 ) )
+                continue;
+            int end = from + 1;
+            while( !isFull( end ) )
+                ++end;
+            if( at[end % LAP_BINS] + ( end >= LAP_BINS ? at[LAP_BINS] : 0 ) - at[from] >= shortestLift )
+                break;
+        }
+        if( from == LAP_BINS )
+            return {};
     }
+    std::vector<bool> full( LAP_BINS );     // by bins after `from`, like everything below
+    for( int i = 0; i < LAP_BINS; ++i )
+        full[i] = fullAt[( from + i ) % LAP_BINS];
+    const auto time = [&]( int i ) { return from + i > LAP_BINS ? at[LAP_BINS] + at[from + i - LAP_BINS] : at[from + i]; };
 
     // Calls f( first, end ) for each stretch in which `full` is `value`
     const auto stretches = [&full]( bool value, auto f )
@@ -55,24 +68,41 @@ std::vector<int> cornerBorders( const Lap& best )
     };
     stretches( false, [&]( int first, int end )
     {
-        if( at[end] - at[first] < SHORTEST_LIFT )
+        if( time( end ) - time( first ) < shortestLift )
             std::fill( full.begin() + first, full.begin() + end, true );
     } );
 
     double beforeLine = 0;  // seconds at full throttle up to the line, if it goes on after it
     if( full[0] )
         for( int i = LAP_BINS - 1; i >= 0 && full[i]; --i )
-            beforeLine = at[LAP_BINS] - at[i];
+            beforeLine = time( LAP_BINS ) - time( i );
 
-    std::vector<int> borders = { 0 };
+    std::vector<Stretch> straights;
     stretches( true, [&]( int first, int end )
     {
-        const double straight = at[end] - at[first] + ( first == 0 ? beforeLine : 0 );
-        const double border = at[end] - BEFORE_LIFT;
-        if( end == LAP_BINS || straight < SHORTEST_STRAIGHT || border <= at[first] )
-            return;
-        borders.push_back( (int)( std::lower_bound( at.begin() + first, at.begin() + end, border ) - at.begin() ) );
+        if( time( end ) - time( first ) + ( first == 0 ? beforeLine : 0 ) >= shortestStraight )
+            straights.push_back( { from + first, from + end } );
     } );
+    return straights;
+}
+
+std::vector<int> cornerBorders( const Lap& best )
+{
+    const std::vector<double> at = binTimes( best );
+    std::vector<bool> full( LAP_BINS );  // false where nothing is known
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        RowData d;
+        full[i] = best.trace.getBin( i, d ) && d.extra && d.throttle >= FULL_THROTTLE;
+    }
+
+    std::vector<int> borders = { 0 };
+    for( const Stretch& s : fullThrottleStretches( full, at, SHORTEST_LIFT, SHORTEST_STRAIGHT, false ) )
+    {
+        const double border = at[s.end] - BEFORE_LIFT;
+        if( s.end < LAP_BINS && border > at[s.first] )
+            borders.push_back( (int)( std::lower_bound( at.begin() + s.first, at.begin() + s.end, border ) - at.begin() ) );
+    }
     return borders;
 }
 

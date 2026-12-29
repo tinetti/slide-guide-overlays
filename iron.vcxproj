@@ -161,7 +161,6 @@
     <ClCompile Include="irsdk\yaml_parser.cpp" />
     <ClCompile Include="Layout.cpp" />
     <ClCompile Include="LayoutFile.cpp" />
-    <ClCompile Include="LayoutShare.cpp" />
     <ClCompile Include="Layouts.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="Overlay.cpp" />
@@ -171,6 +170,7 @@
     </ClCompile>
     <ClCompile Include="IbtFile.cpp" />
     <ClCompile Include="LapImport.cpp" />
+    <ClCompile Include="Corners.cpp" />
     <ClCompile Include="OptimumLap.cpp" />
     <ClCompile Include="ReferenceLap.cpp" />
     <ClCompile Include="TeamTelemetry.cpp" />
@@ -192,19 +192,22 @@
     <ClInclude Include="irsdk\yaml_parser.h" />
     <ClInclude Include="Overlay.h" />
     <ClInclude Include="OverlaySlipAngleFrontRear.h" />
+    <ClInclude Include="OverlayCornerList.h" />
+    <ClInclude Include="OverlayCornerMarker.h" />
     <ClInclude Include="PanelMessages.h" />
     <ClInclude Include="picojson.h" />
     <ClInclude Include="LapTrace.h" />
     <ClInclude Include="Layout.h" />
     <ClInclude Include="LayoutFile.h" />
-    <ClInclude Include="LayoutShare.h" />
     <ClInclude Include="Layouts.h" />
     <ClInclude Include="Garage61File.h" />
     <ClInclude Include="IbtFile.h" />
     <ClInclude Include="LapImport.h" />
+    <ClInclude Include="Corners.h" />
     <ClInclude Include="OptimumLap.h" />
     <ClInclude Include="ReferenceLap.h" />
     <ClInclude Include="Gear.h" />
+    <ClInclude Include="CornerDisplay.h" />
     <ClInclude Include="DriverStrip.h" />
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />
