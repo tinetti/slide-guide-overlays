@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -15,6 +16,8 @@
 #include "ReferenceLap.h"
 #include "TeamTelemetry.h"
 #include "iracing.h"
+
+#pragma comment(lib,"shlwapi.lib")
 
 // ---------------------------------------------------------------------------------------------
 // Format: "SGS1", session (int), started (int64), three floats of the geometry, then track, car and their display names with
@@ -33,7 +36,6 @@ static const float   SCALES[VALUES] = { 250, 250, 2000, 2000, 30000, 30000, 250,
 enum { ON_PIT = 1, EXTRA = 2, SESSION_NUM = 4 };
 static const int     MAX_SESSION_NUM = 63;
 static const double  PART_GAP = 10;                     // seconds between two parts of a session, for the reader
-static const int64_t TRIM_EVERY = 50 * 1024 * 1024;     // bytes
 
 template<typename T> static void put( std::string& out, const T& value )
 {
@@ -138,6 +140,9 @@ bool sessionRecord( const SessionSample& s, std::string& out )
 // False if it can't be one
 static bool parseRecord( const char* data, SessionSample& s )
 {
+    // A power loss can leave zeros at the end of a file. All of them would be a valid sample.
+    if( std::all_of( data, data + SESSION_RECORD, []( char c ) { return c == 0; } ) )
+        return false;
     uint32_t ms;
     int16_t incidents, v[VALUES];
     memcpy( &ms, data, 4 );
@@ -298,11 +303,6 @@ std::wstring sessionsLatest( const std::wstring& folder )
     return all.empty() ? std::wstring() : all[0].path;
 }
 
-int64_t sessionsTrim( const std::wstring& folder, int maxGb, const std::wstring& current )
-{
-    return sessionsTrimBytes( folder, (int64_t)maxGb * 1024 * 1024 * 1024, current );
-}
-
 int64_t sessionsTrimBytes( const std::wstring& folder, int64_t maxBytes, const std::wstring& current )
 {
     const std::vector<Found> all = findSessions( folder );
@@ -338,13 +338,22 @@ void SessionWriter::release()
     m_file = NULL;
 }
 
+// False while the drive or network share is gone, for example unplugged. Not with GetVolumePathNameW(): on a drive letter that
+// stands for a folder it doesn't find the root.
+static bool driveIsThere( const std::wstring& path )
+{
+    const wchar_t* afterRoot = PathSkipRootW( path.c_str() );
+    return !afterRoot || GetFileAttributesW( path.substr( 0, afterRoot - path.c_str() ).c_str() ) != INVALID_FILE_ATTRIBUTES;
+}
+
 bool SessionWriter::open()
 {
     const HANDLE f = CreateFileW( m_path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
     if( f == INVALID_HANDLE_VALUE )
     {
         const DWORD error = GetLastError();
-        if( error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND )
+        // Without the drive the error is the same as without the folder, but the file will be back with it
+        if( error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND && driveIsThere( m_path ) )
             m_path.clear();     // someone deleted it
         return false;
     }
@@ -428,7 +437,7 @@ bool SessionWriter::choose( const SessionBatch& b )
     return true;
 }
 
-bool SessionWriter::write( const SessionBatch& b, int maxGb )
+bool SessionWriter::write( const SessionBatch& b, int64_t maxBytes )
 {
     if( !m_path.empty() && !sameFile( b, m_for ) )
         m_path.clear();
@@ -451,10 +460,11 @@ bool SessionWriter::write( const SessionBatch& b, int maxGb )
     SetFileTime( m_file, NULL, NULL, &now );
     m_size += b.records.size();
     m_used += b.records.size();
-    if( m_size >= m_trimAt )
+    if( m_size >= m_trimAt || maxBytes != m_maxBytes )
     {
-        m_used = sessionsTrim( b.folder, maxGb, m_path );
-        m_trimAt = m_size + TRIM_EVERY;
+        m_used = sessionsTrimBytes( b.folder, maxBytes, m_path );
+        m_trimAt = m_size + m_trimEvery;
+        m_maxBytes = maxBytes;
     }
     return true;
 }
@@ -526,7 +536,7 @@ void SessionRecorder::run( std::shared_ptr<State> state )
         while( !batches.empty() && !failed )
         {
             const SessionBatch& b = batches.front();
-            if( writer.write( b, now.maxGb ) )
+            if( writer.write( b, (int64_t)now.maxGb * 1024 * 1024 * 1024 ) )
                 wrote = b.folder == now.folder;
             else if( now.on && b.folder == now.folder && !stop )
             {
@@ -546,7 +556,7 @@ void SessionRecorder::run( std::shared_ptr<State> state )
         if( wrote )
             used = writer.used();
         else if( moved )
-            used = sessionsTrim( now.folder, 0, std::wstring() );   // deletes nothing
+            used = sessionsTrimBytes( now.folder, 0, std::wstring() );   // deletes nothing
         measured = true;
         before = now;
 

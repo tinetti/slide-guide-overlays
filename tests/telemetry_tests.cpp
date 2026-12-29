@@ -7052,6 +7052,14 @@ static void test_session_cut()
     memset( &bad[head + SESSION_RECORD + 4], 0xff, 4 );     // the position isn't a number
     writeBytes( path, bad );
     CHECK( samplesIn( path ) == 2 );
+    // Zeros at the end, as a power loss can leave them, also when the session goes on after them
+    writeBytes( path, good + std::string( 2 * SESSION_RECORD, '\0' ) );
+    CHECK( samplesIn( path ) == 3 );
+    {
+        SessionWriter next;
+        CHECK( next.write( sessionBatch( folder, sessionInfo( 7 ), sessionSamples( 10, 2 ) ), 0 ) && next.path() == path );
+    }
+    CHECK( samplesIn( path ) == 5 );
     CHECK( samplesIn( folder + L"\\none.sgsession" ) == (size_t)-1 );
     removeFolder( folder );
 }
@@ -7147,6 +7155,70 @@ static void test_session_which_file()
     removeFolder( folder );
 }
 
+// A drive letter for a folder, which can go away like a drive that is unplugged
+class SubstDrive
+{
+public:
+    explicit SubstDrive( const std::wstring& folder ) : m_folder( folder )
+    {
+        for( wchar_t c = L'Z'; c > L'C' && m_name.empty(); --c )
+            if( !( GetLogicalDrives() & 1 << ( c - L'A' ) ) )
+                m_name = std::wstring( 1, c ) + L":";
+    }
+    ~SubstDrive() { unplug(); }
+    SubstDrive( const SubstDrive& ) = delete;
+    SubstDrive& operator=( const SubstDrive& ) = delete;
+
+    bool plug()
+    {
+        return !m_name.empty() && !m_there && ( m_there = DefineDosDeviceW( 0, m_name.c_str(), m_folder.c_str() ) != 0 );
+    }
+    bool unplug()
+    {
+        if( !m_there || !DefineDosDeviceW( DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE, m_name.c_str(), m_folder.c_str() ) )
+            return false;
+        m_there = false;
+        return true;
+    }
+    const std::wstring& name() const { return m_name; }
+
+private:
+    std::wstring m_folder, m_name;
+    bool         m_there = false;
+};
+
+static void test_session_lost_drive()
+{
+    const std::wstring root = sessionFolder();
+    CHECK( CreateDirectoryW( root.c_str(), NULL ) );
+    SubstDrive drive( root );
+    CHECK( drive.plug() );
+    const std::wstring folder = drive.name() + L"\\sessions";
+    const SessionInfo offline = sessionInfo( 0 );   // without a number nothing else finds its file again
+    SessionWriter w;
+    CHECK( w.write( sessionBatch( folder, offline, sessionSamples( 0, 2 ) ), 0 ) );
+    const std::wstring path = w.path();
+    w.release();
+
+    // Without the drive Windows gives the same error as without the folder
+    CHECK( drive.unplug() );
+    CHECK( GetFileAttributesW( path.c_str() ) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_PATH_NOT_FOUND );
+    for( int i = 0; i < 2; ++i )
+        CHECK( !w.write( sessionBatch( folder, offline, sessionSamples( 2, 2 ) ), 0 ) && w.path() == path );
+    CHECK( drive.plug() );
+    CHECK( w.write( sessionBatch( folder, offline, sessionSamples( 2, 2 ) ), 0 ) && w.path() == path );
+    CHECK( samplesIn( path ) == 4 && filesIn( folder ).size() == 1 );
+
+    // A folder that was deleted starts again
+    w.release();
+    removeFolder( folder );
+    CHECK( w.write( sessionBatch( folder, offline, sessionSamples( 4, 3 ) ), 0 ) && samplesIn( w.path() ) == 3 );
+    w.release();
+    removeFolder( folder );
+    CHECK( drive.unplug() );
+    removeFolder( root );
+}
+
 static void test_session_limit()
 {
     const std::wstring folder = sessionFolder();
@@ -7172,7 +7244,7 @@ static void test_session_limit()
     for( const std::wstring& other : others )
         setWritten( other, -100 );
 
-    CHECK( sessionsTrimBytes( folder, 0, L"" ) == 4 * size && sessionsTrim( folder, 0, L"" ) == 4 * size && sessionsTrim( folder, 1, L"" ) == 4 * size );
+    CHECK( sessionsTrimBytes( folder, 0, L"" ) == 4 * size );
     CHECK( sessionsTrimBytes( folder, 4 * size, L"" ) == 4 * size && exists( paths[0] ) );      // exactly at the limit
     CHECK( sessionsTrimBytes( folder, 4 * size - 1, L"" ) == 3 * size && !exists( paths[0] ) && exists( paths[1] ) );
     CHECK( sessionsTrimBytes( folder, 2 * size, paths[1] ) == 2 * size && exists( paths[1] ) && !exists( paths[2] ) && exists( paths[3] ) );  // the oldest is the current one
@@ -7182,6 +7254,40 @@ static void test_session_limit()
     CHECK( exists( hidden ) );
     CHECK( sessionsTrimBytes( others[1], 1, L"" ) == 0 && exists( others[1] ) );      // a path that is a file
     CHECK( DeleteFileW( hidden.c_str() ) && RemoveDirectoryW( inner.c_str() ) );
+    removeFolder( folder );
+}
+
+// The writer itself keeps to the limit
+static void test_session_writer_limit()
+{
+    const std::wstring folder = sessionFolder();
+    std::vector<std::wstring> paths;
+    int64_t size = 0;
+    for( int i = 0; i < 3; ++i )
+    {
+        SessionWriter old;
+        CHECK( old.write( sessionBatch( folder, sessionInfo( 10 + i ), sessionSamples( 0, 100 ) ), 0 ) );
+        paths.push_back( old.path() );
+        size = old.used() / ( i + 1 );
+    }
+    for( int i = 0; i < 3; ++i )
+        setWritten( paths[i], i );
+
+    // When it opens a file
+    SessionWriter w( 40 * SESSION_RECORD );
+    const auto write = [&]( int from, int n, int64_t maxBytes ) { return w.write( sessionBatch( folder, sessionInfo( 20 ), sessionSamples( from, n ) ), maxBytes ); };
+    CHECK( write( 0, 100, 3 * size ) && w.used() == 3 * size );
+    CHECK( !exists( paths[0] ) && exists( paths[1] ) && exists( paths[2] ) && exists( w.path() ) );
+    // Not before it has grown enough, then again
+    CHECK( write( 100, 20, 3 * size ) && exists( paths[1] ) && w.used() == 3 * size + 20 * (int64_t)SESSION_RECORD );
+    CHECK( write( 120, 20, 3 * size ) && !exists( paths[1] ) && exists( paths[2] ) && w.used() == 2 * size + 40 * (int64_t)SESSION_RECORD );
+    // At once with another limit. The file that is being written stays, although it is the oldest now and over the limit alone.
+    setWritten( paths[2], 50000000 );
+    CHECK( write( 140, 1, 1 ) && !exists( paths[2] ) && samplesIn( w.path() ) == 141 && w.used() == size + 41 * (int64_t)SESSION_RECORD );
+    CHECK( write( 141, 1, 1 ) && samplesIn( w.path() ) == 142 );
+    w.release();
+    for( const std::wstring& path : paths )
+        DeleteFileW( path.c_str() );    // if a check failed
     removeFolder( folder );
 }
 
@@ -7568,7 +7674,9 @@ int wmain( int argc, wchar_t** argv )
     test_session_cut();
     test_session_time();
     test_session_which_file();
+    test_session_lost_drive();
     test_session_limit();
+    test_session_writer_limit();
     test_session_recorder();
     test_session_no_folder();
     inScratchFolder( test_session_settings );

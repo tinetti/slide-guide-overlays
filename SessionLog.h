@@ -50,7 +50,6 @@ std::wstring sessionToContinue( const std::wstring& folder, const SessionInfo& i
 // The one that was written to last, or empty
 std::wstring sessionsLatest( const std::wstring& folder );
 // Deletes the oldest ones, but never `current`, until the rest is at most the limit. 0 = no limit. Returns the bytes left.
-int64_t      sessionsTrim( const std::wstring& folder, int maxGb, const std::wstring& current );
 int64_t      sessionsTrimBytes( const std::wstring& folder, int64_t maxBytes, const std::wstring& current );
 
 // ---- Recording ----
@@ -71,17 +70,20 @@ struct SessionBatch
     std::string  records;       // sessionRecord()
 };
 
+static const int64_t SESSION_TRIM_EVERY = 50 * 1024 * 1024;     // bytes that a file grows until the limit is looked at again
+
 // Puts samples in files. One thread at a time.
 class SessionWriter
 {
 public:
-    SessionWriter() = default;
+    explicit SessionWriter( int64_t trimEvery = SESSION_TRIM_EVERY ) : m_trimEvery( trimEvery ) {}
     ~SessionWriter() { release(); }
     SessionWriter( const SessionWriter& ) = delete;
     SessionWriter& operator=( const SessionWriter& ) = delete;
 
     // All of it or nothing. False if it couldn't; the same batch can be tried again.
-    bool         write( const SessionBatch& b, int maxGb );
+    // maxBytes: the limit for all sessions in the folder, 0 = none
+    bool         write( const SessionBatch& b, int64_t maxBytes );
     void         release();                             // lets go of the file, but goes on with it later
     const std::wstring& path() const { return m_path; } // empty = none yet
     int64_t      used() const { return m_used; }        // bytes of all sessions in the folder, as of the last write
@@ -94,7 +96,9 @@ private:
     std::wstring m_path;
     void*        m_file = NULL;                         // while it is open
     int64_t      m_size = 0;                            // up to the last whole sample
+    const int64_t m_trimEvery;
     int64_t      m_trimAt = 0;                          // size at which to look at the limit again
+    int64_t      m_maxBytes = 0;                        // the limit it last looked at
     int64_t      m_used = 0;
 };
 

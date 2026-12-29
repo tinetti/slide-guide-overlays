@@ -542,7 +542,8 @@ static std::wstring knownFolder( REFKNOWNFOLDERID id )
 }
 
 // Lets the user choose a file, to open or to save. Empty if they didn't. folder: where to start, empty = where Windows was
-// last. name: suggestion for a file to save. Without a type it is a folder that they choose. Here and not on the main thread, which the dialog would block.
+// last. name: suggestion for a file to save. Without a type it is a folder that they choose. Here and not on the main
+// thread, which the dialog would block.
 static std::wstring chooseFile( bool save, const COMDLG_FILTERSPEC& type, const wchar_t* title, const std::wstring& folder, const std::wstring& name = L"" )
 {
     Panel* p = g_panel;
