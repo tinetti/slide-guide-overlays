@@ -350,11 +350,11 @@ bool addStack( Layout& l, const Metric& m, int screenW, int screenH )
         largest = std::max( largest, other.id );
     s.id = nextLayoutId( largest, [&]( int id ) { return findStack( l, id ) != nullptr; } );
     s.row = freeSpot( l, screenW, screenH );
-    for( const int column : { 0, 1, -1, 2 } )
+    for( const int column : { 0, 1, -1, 2, -2, 3, -3 } )
     {
         const float x = VrPlacement().posX + column * 1.1f * s.vr.widthM;
-        // Saved numbers are rounded to 2 decimals
-        if( std::none_of( l.stacks.begin(), l.stacks.end(), [&]( const Stack& other ) { return fabsf( other.vr.posX - x ) < 0.01f; } ) )
+        // By width, because older ones are narrower. Saved numbers are rounded to 2 decimals.
+        if( std::none_of( l.stacks.begin(), l.stacks.end(), [&]( const Stack& other ) { return fabsf( other.vr.posX - x ) < (other.vr.widthM + s.vr.widthM) / 2 - 0.01f; } ) )
         {
             s.vr.posX = x;
             break;

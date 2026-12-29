@@ -440,7 +440,8 @@ void Overlay::draw()
 
 bool Overlay::prepareVrImage( const VrPlacement& whole )
 {
-    const VrImageSize size = m_vrSettle.due( (double)GetTickCount64(), vrImageSize( whole.widthM, whole.heightM, m_stackAbove + 1 + m_stackBelow ) );
+    const int rows = m_stackAbove + 1 + m_stackBelow;
+    const VrImageSize size = m_vrSettle.due( (double)GetTickCount64(), vrImageSize( whole.widthM, whole.heightM, rows ), rows );
     const bool same = size.w == m_vrImage.w && size.h == m_vrImage.h;
     if( !same )
     {

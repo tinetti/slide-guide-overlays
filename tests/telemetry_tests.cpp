@@ -982,13 +982,14 @@ static void test_text_size()
 
     // While a key is held the image keeps its size
     VrImageSettle settle;
-    CHECK( same( settle.due( 1000, { 1000, 120 } ), 1000, 120 ) );      // the first one at once
+    CHECK( same( settle.due( 1000, { 1000, 120 }, 1 ), 1000, 120 ) );      // the first one at once
     for( int i = 1; i <= 20; ++i )
-        CHECK( same( settle.due( 1000 + 100 * i, { 1000 + 25 * i, 120 } ), 1000, 120 ) );
-    CHECK( same( settle.due( 3400, { 1500, 120 } ), 1000, 120 ) );
-    CHECK( same( settle.due( 3500, { 1500, 120 } ), 1500, 120 ) );
-    CHECK( same( settle.due( 3600, { 1600, 120 } ), 1500, 120 ) && same( settle.due( 9000, { 1500, 120 } ), 1500, 120 ) );
-    CHECK( same( settle.due( 9100, { 1600, 120 } ), 1500, 120 ) );      // back in between: it counts anew
+        CHECK( same( settle.due( 1000 + 100 * i, { 1000 + 25 * i, 120 }, 1 ), 1000, 120 ) );
+    CHECK( same( settle.due( 3400, { 1500, 120 }, 1 ), 1000, 120 ) );
+    CHECK( same( settle.due( 3500, { 1500, 120 }, 1 ), 1500, 120 ) );
+    CHECK( same( settle.due( 3600, { 1600, 120 }, 1 ), 1500, 120 ) && same( settle.due( 9000, { 1500, 120 }, 1 ), 1500, 120 ) );
+    CHECK( same( settle.due( 9100, { 1600, 120 }, 1 ), 1500, 120 ) );      // back in between: it counts anew
+    CHECK( same( settle.due( 9200, { 1600, 240 }, 2 ), 1600, 240 ) );   // another number of rows: at once
 
     PanelCommand c;
     CHECK( parsePanelCommand( "{\"cmd\":\"textSize\",\"where\":\"screen\",\"value\":50}", c ) && c.type == PanelCommand::TextSize && !c.textVr && c.textSize == 50 );
@@ -2964,6 +2965,19 @@ static void test_layout_new_stack()
     // The spot of a removed one is free again
     CHECK( removePanel( l, 2 ) && addStack( l, me, 1920, 1080 ) );
     CHECK( sameRect( l.stacks[3].row, { 40, 200, 1000, 120 } ) && fabsf( l.stacks[3].vr.posX - 0.44f ) < 1e-6f );
+
+    // In VR next to stacks as wide as new ones used to be
+    l = Layout();
+    CHECK( addStack( l, me, 1920, 1080 ) && addStack( l, me, 1920, 1080 ) );
+    l.stacks[0].vr.widthM = l.stacks[1].vr.widthM = 0.3f;
+    l.stacks[1].vr.posX = 0.33f;
+    CHECK( addStack( l, me, 1920, 1080 ) && fabsf( l.stacks[2].vr.posX + 0.44f ) < 1e-6f );
+
+    // One so wide that only the outer places are free
+    l = Layout();
+    CHECK( addStack( l, me, 1920, 1080 ) );
+    l.stacks[0].vr.widthM = 1.5f;
+    CHECK( addStack( l, me, 1920, 1080 ) && fabsf( l.stacks[1].vr.posX - 1.32f ) < 1e-6f );
 
     // The whole window counts, not only the anchor row
     l = Layout();

@@ -46,16 +46,18 @@ struct VrImageSettle
 {
     VrImageSize now = { 0, 0 }, next = { 0, 0 };
     double since = 0;   // ms
+    int rowsNow = 0;
 
-    VrImageSize due( double nowMs, VrImageSize wanted )
+    VrImageSize due( double nowMs, VrImageSize wanted, int rows )
     {
         if( wanted.w != next.w || wanted.h != next.h )
         {
             next = wanted;
             since = nowMs;
         }
-        if( now.w == 0 || nowMs - since >= 500 )
+        if( rows != rowsNow || nowMs - since >= 500 )    // another number of rows is no such step
             now = next;
+        rowsNow = rows;
         return now;
     }
 };

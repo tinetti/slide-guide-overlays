@@ -87,7 +87,10 @@ public:
         if( speed.is<double>() )    // settings from before there was a duration
         {
             if( g_cfg.getValue( section, "duration_s" ).is<picojson::null>() )
-                writeDuration( durationFromScrollSpeed( (float)speed.get<double>(), readLayout().stacks[0].row.w ) );
+            {
+                const bool saved = !g_cfg.getValue( "Layout", "stacks" ).is<picojson::null>();
+                writeDuration( durationFromScrollSpeed( (float)speed.get<double>(), saved ? readLayout().stacks[0].row.w : 800 ) );  // what a new one was then
+            }
             g_cfg.remove( section, "scroll_speed" );
             g_cfg.remove( section, "scroll_speed_step" );
         }
