@@ -3183,10 +3183,10 @@ function Test-Zoom {
 
     # The text has a size of its own. At 100% it ends above line 36, at 200% most of it is below.
     function Get-LargeText { return [Win]::CountText([Win]::Capture((Get-Overlay $p '544 203 240 121')), 240, 36, 56) }
-    $texts = Get-Texts
     $small = Get-LargeText
     Set-Control 'textScreen' '200'
     Wait-Until { (Get-Setting 'General' 'text_screen') -eq 200 } 3 'the slider saves the text size'
+    $texts = Get-Texts  # in the app's own words, since it has saved them
     Wait-Until { (Get-LargeText) -gt $small + 150 } 3 "the text is larger ($small pixels before)"
     Wait-Rects $p (Get-All '301 203 243 121' 100) 'and the stacks are not'
     Set-Control 'textScreenValue' '100'
