@@ -49,6 +49,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.IO.MemoryMappedFiles;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -174,6 +175,14 @@ public static class Win
             }
         // Cut off at an edge. The round corners hide a few columns there.
         return first < 8 || last > width - 9 ? -1 : (first + last) / 2;
+    }
+    // The newest value of a row's brake line, in fifths: 0 to 5
+    public static int BrakeLevel(int[] px, int width)
+    {
+        int height = px.Length / width, sum = 0, n = 0;
+        for (int x = width - 14; x < width - 8; x++)
+            for (int y = 2; y < height - 6; y++) { int p = px[y * width + x]; if ((p >> 16 & 255) > 200 && (p & 255) < 80) { sum += y; n++; } }
+        return n == 0 ? 0 : (int)Math.Round(5 * (1 - ((double)sum / n - 2) / (height - 4)));
     }
     // White or gray pixels, as in a name, between two lines of a row
     public static int CountText(int[] px, int width, int top, int bottom)
@@ -556,6 +565,60 @@ public static class Lap
     }
 }
 
+// Laps that differ, for my own car: three corners with full throttle between them. Laps 1 to 3 are each the fastest in
+// one corner, and lap 4 in all. The brake says which lap it is, in fifths. A car can do 0.15 laps/s at most.
+public sealed class LapPlan
+{
+    const double ToLine = 0.4, Straight = 1.5;  // seconds: before the first lap, and of a straight
+    static readonly double[] Ends = { 0.2, 0.35, 0.6, 0.75, 1 };
+    static readonly double[][] Corners = { new double[] { 1.5, 2.8, 2.9 }, new double[] { 2.2, 2.0, 2.9 }, new double[] { 2.2, 2.8, 2.0 }, new double[] { 1.4, 1.9, 1.9 } };
+    readonly string laps;
+    readonly double start;
+    // At the time of At()
+    public double Pct, SinceLine;
+    public int Finished, Corner;    // whole laps so far; 1 to 3, up to the middle of a straight
+    public float Throttle, Brake, Last;
+    public int Incidents;
+
+    // Laps: like "123x". The last one is repeated, and x is lap 4 with an incident in the middle.
+    public LapPlan(string laps, double start) { this.laps = laps; this.start = start; }
+
+    static double[] Parts(char lap) { double[] c = Corners[lap == 'x' ? 3 : lap - '1']; return new double[] { c[0], Straight, c[1], Straight, c[2] }; }
+    char Lap(int i) { return laps[Math.Min(i, laps.Length - 1)]; }
+
+    public LapPlan At(double seconds)
+    {
+        double t = seconds - start - ToLine, before = 0;
+        Finished = 0; Incidents = 0;
+        double[] parts = Parts(Lap(0));
+        if (t < 0) { Pct = 1 + t / 10; SinceLine = -1; }
+        else
+        {
+            for (double all = parts.Sum(); t >= all; all = parts.Sum())
+            {
+                t -= all;
+                before = all;
+                if (Lap(Finished) == 'x') Incidents++;
+                parts = Parts(Lap(++Finished));
+            }
+            SinceLine = t;
+            int i = 0;
+            while (t >= parts[i]) t -= parts[i++];
+            double from = i == 0 ? 0 : Ends[i - 1];
+            Pct = from + t / parts[i] * (Ends[i] - from);
+            if (Lap(Finished) == 'x' && Pct >= 0.5) Incidents++;
+        }
+        // iRacing's last lap time comes 0.25 s after the line
+        double previous = Finished >= 2 ? Parts(Lap(Finished - 2)).Sum() : 0;
+        Last = (float)(SinceLine >= 0.25 ? before : previous);
+        Corner = Pct < 0.275 ? 1 : Pct < 0.675 ? 2 : 3;
+        Throttle = Pct >= Ends[0] && Pct < Ends[1] || Pct >= Ends[2] && Pct < Ends[3] ? 1 : 0.5f;
+        char lap = Lap(Finished);
+        Brake = (lap == 'x' ? 4 : lap - '0') / 5f;
+        return this;
+    }
+}
+
 // A telemetry file with two laps of 20 and 19 s. The layout is in irsdk/irsdk_defines.h.
 public static class Ibt
 {
@@ -638,10 +701,14 @@ public sealed class FakeSim : IDisposable
     int vars = 0;
     bool ended = false, lapping = false, shifting = false;
     double lappingSince;
+    LapPlan plan;
     string swinging;  // this variable moves up and down around a value
     float middle, swing;
 
-    public FakeSim()
+    public FakeSim() : this(1) { }
+
+    // session: iRacing's number of it
+    public FakeSim(int session)
     {
         try { map = MemoryMappedFile.CreateNew("Local\\IRSDKMemMapFileName", 8192); }
         catch (IOException) { throw new Exception("there already is an iRacing session. Close iRacing and every iRacing tool, then try again"); }
@@ -681,7 +748,7 @@ public sealed class FakeSim : IDisposable
         Set("LapDistPct", -1);
         SetOnTrack(true);
 
-        byte[] yaml = Encoding.GetEncoding(1252).GetBytes("---\nWeekendInfo:\n TrackName: smoke track\n TrackDisplayName: Smoke Track\n TrackConfigName: Full Course\n SubSessionID: 1\nDriverInfo:\n DriverCarIdx: 0\n DriverUserID: 1\n Drivers:\n - CarIdx: 0\n   UserName: Smoke Driver\n   UserID: 1\n   CarPath: smokecar gt3\n   CarScreenName: Smoke C\u00e4r GT3\n...\n");
+        byte[] yaml = Encoding.GetEncoding(1252).GetBytes("---\nWeekendInfo:\n TrackName: smoke track\n TrackDisplayName: Smoke Track\n TrackConfigName: Full Course\n SubSessionID: " + session + "\nDriverInfo:\n DriverCarIdx: 0\n DriverUserID: 1\n Drivers:\n - CarIdx: 0\n   UserName: Smoke Driver\n   UserID: 1\n   CarPath: smokecar gt3\n   CarScreenName: Smoke C\u00e4r GT3\n...\n");
         mem.WriteArray(YamlAt, yaml, 0, yaml.Length);
 
         // irsdk_header: ver, status, tickRate, sessionInfo update/length/offset, vars count/offset, buffer count/length, padding, varBuf[0]
@@ -712,9 +779,11 @@ public sealed class FakeSim : IDisposable
         }
     }
 
-    public void SetMetric() { lock (mem) mem.Write(RowAt + offsets["DisplayUnits"], 1); }
+    void SetInt(string name, int value) { lock (mem) mem.Write(RowAt + offsets[name], value); }
 
-    public void SetGear(int gear) { lock (mem) mem.Write(RowAt + offsets["Gear"], gear); }
+    public void SetMetric() { SetInt("DisplayUnits", 1); }
+
+    public void SetGear(int gear) { SetInt("Gear", gear); }
 
     // Lapping with the gears of Lap, instead of always the same one
     public void SetShifting() { lock (mem) shifting = true; }
@@ -733,6 +802,12 @@ public sealed class FakeSim : IDisposable
 
     // Drives the laps of Lap, instead of having no position
     public void SetLapping(bool on) { lock (mem) { lapping = on; lappingSince = Lap.Clock.Elapsed.TotalSeconds; if (!on) Set("LapDistPct", -1); } }
+
+    // Drives the laps of a LapPlan, from just before the line
+    public void SetPlan(string laps) { lock (mem) plan = new LapPlan(laps, Lap.Clock.Elapsed.TotalSeconds); }
+
+    // Where it is now
+    public LapPlan Plan() { lock (mem) return plan.At(Lap.Clock.Elapsed.TotalSeconds); }
 
     void OnTick(object state)
     {
@@ -753,6 +828,15 @@ public sealed class FakeSim : IDisposable
                 Set("SteeringWheelAngle", Lap.Steer(pct));
                 Set("Brake", Lap.Brake(pct));
                 if (shifting) SetGear(Lap.Gear(pct, true));
+            }
+            if (plan != null)
+            {
+                plan.At(seconds);
+                Set("LapLastLapTime", plan.Last);
+                Set("LapDistPct", Math.Min((float)plan.Pct, 0.99999f));
+                Set("Throttle", plan.Throttle);
+                Set("Brake", plan.Brake);
+                SetInt("PlayerCarMyIncidentCount", plan.Incidents);
             }
             mem.Write(Tick, tick);
             ready.Set();
@@ -2393,7 +2477,7 @@ function Test-Gear {
         Wait-Title 0 'Gear (Reference, no gear in this lap)' 'a lap from an older version says why it has none'
         Assert ([Win]::Gears((Get-GearRow $others 0), 400, 105) -ceq '') 'and has no strip'
         Wait-Title 1 'Gear (C, needs the new version)' 'so does a teammate'
-        [void](Invoke-Page "send({ cmd: 'useLap', from: 'best' })")
+        [void](Invoke-Page "send({ cmd: 'reference', preset: 'best' })")
         Wait-Title 0 'Gear (Reference)' 'the best lap has gears'
         Start-Sleep -Seconds 9  # for a whole panel
 
@@ -2663,12 +2747,6 @@ function Test-Metrics {
 # For Test-LineUp and Test-Reference: my slip in one stack, and what to compare it with in another.
 # Wide enough to tell the labels apart.
 $MyRect = '600 400 400 120'; $OtherRow = '100 100 400 120'; $OtherRect = '100 100 400 240'
-
-# The center columns of the marked stretch in my row and the two others, from captures at the same time
-function Get-Centers($p) {
-    $mine, $other = [Win]::CaptureBoth((Get-Overlay $p $MyRect), (Get-Overlay $p $OtherRect))
-    return @([Win]::TopCenter($mine, 400, 'rear'), [Win]::TopCenter([Win]::Row($other, 2, 0), 400, 'rear'), [Win]::TopCenter([Win]::Row($other, 2, 1), 400, 'brake'))
-}
 
 # A teammate half a lap behind and my best lap, both in front and behind, in another stack than my own row
 function Test-LineUp {
@@ -3143,28 +3221,47 @@ function Test-Choices {
     finally { $relay.Dispose() }
 }
 
-# The reference lap's slip and brake in another stack than my own slip row: my best lap, then saved ones
+# The reference lap's slip and brake in another stack than my own slip row, with the laps of LapPlan: each preset, chosen
+# in the window and in a panel's menu
 function Test-Reference {
     $relay = New-Object FakeRelay
     $sim = $null
-    function Get-Laps { return "$(Get-ChildItem $Laps -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.Name })" }
-    # The reference rows show the stretch at my own (0) or at the teammate's, 0.3 laps later
-    function Wait-Stretch([bool]$mine, [string]$text) {
-        # The newest one in my row can also be a lap after the teammate's
-        Wait-Until { $script:c = Get-Centers $p; $c[0] -ge 0 -and $c[1] -ge 0 -and $c[2] -ge 0 -and ($mine -or $c[1] -gt $c[0]) } 15 'the marked stretch is in every row'
-        foreach ($i in 1, 2) {
-            $by = $c[$i] - $c[0]
-            Assert ($(if ($mine) { [Math]::Abs($by) -le 8 } else { $by -gt 40 })) "$text (row $i, columns $c)"
-        }
+    $stem = 'smoke_track__smokecar_gt3'
+    function Get-Laps { return "$(Get-ChildItem $Laps -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.Name.Replace("$stem.", '').Replace('.lap', '') })" }
+    function Get-Rows { return [Win]::Capture((Get-Overlay $p $OtherRect)) }
+    # The presets as the window lists them, the chosen one with a *
+    function Get-Presets { return Invoke-Page "[...document.getElementById('preset').options].map(o => o.textContent + (o.selected ? '*' : '')).join('|')" }
+    function Wait-Presets([string]$want, [string]$text) { Wait-Until { $script:presets = Get-Presets; $presets -ceq $want } 3 "$text ($want)" }
+    # Laps: which one each corner of the reference is from, like "123"; 0 = the teammate's. Without a corner this waits
+    # for the first or second: the optimum has the third from my best lap.
+    function Wait-Row([string]$laps, [string]$text, [int]$corner = 0) {
+        Wait-Until {
+            $at = $sim.Plan().Corner
+            ($at -eq $corner -or (-not $corner -and $at -ne 3)) -and "$([Win]::BrakeLevel([Win]::Row((Get-Rows), 2, 1), 400))" -ceq $laps[$at - 1]
+        } 9 $text
     }
+    function Wait-Reference([string]$label, [string]$laps) {
+        Wait-Text 'reference' "Reference lap: $label" 3
+        Wait-Row $laps "and the row has its corners ($laps)"
+    }
+    # A lap counts 2.5 s after the line, when an incident would be known
+    function Wait-NextLap([string]$label, [double]$seconds) {
+        Wait-Text 'reference' "Reference lap: $label" $seconds
+        $since = $sim.Plan().SinceLine
+        Assert ($since -gt 2.4 -and $since -lt 4.5) "right after the line, not before ($([Math]::Round($since, 1)) s)"
+    }
+    # 16 pixels high Consolas, from column 15
+    function Wait-Title([string]$title, [string]$text) {
+        $want = 15 + 8.8 * $title.Length
+        Wait-Until { [Math]::Abs([Win]::TextRight([Win]::Row((Get-Rows), 2, 1), 400, 10, 28) - $want) -lt 9 } 3 "$text`: '$title'"
+    }
+    function Select-Reference([string]$label) { Select-Path $p (Open-Menu $p $OtherRect 0) 'Reference lap', $label }
     function Start-OnTrack {
         $p = Start-App
         Wait-Text 'status' 'On track' 20
         Wait-Rects $p $MyRect, $OtherRect 'my stack and the reference lap'
         return $p
     }
-    $best = 'smoke_track__smokecar_gt3.best.lap'
-    $saved = 'smoke_track__smokecar_gt3.saved.lap'
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
@@ -3174,50 +3271,101 @@ function Test-Reference {
         $relay.DriveLap('B', 0, 0.3)
         $sim = New-Object FakeSim
         $p = Start-OnTrack
+        $sim.SetPlan('123x')
         Wait-Text 'teammate' 'B is driving now' 5
         $script:flip = [bool]$ForceFail
         # The pixels of a reference row's line that aren't at the bottom
-        function Get-High([int]$i) { return [Win]::CountTrace([Win]::Row([Win]::Capture((Get-Overlay $p $OtherRect)), 2, $i)[0..(400 * 110 - 1)], $i -eq 1) }
+        function Get-High([int]$i) { return [Win]::CountTrace([Win]::Row((Get-Rows), 2, $i)[0..(400 * 110 - 1)], $i -eq 1) }
         Switch-Move 'Done moving'
         Start-Sleep -Milliseconds 1500
         foreach ($i in 0, 1) { $n = Get-High $i; Assert ($n -gt 50) "without a lap, reference row $i shows sample data in Move & resize ($n pixels)" }
         Switch-Move 'Move & resize'
-        $sim.SetLapping($true)  # only now, so the teammate has a whole lap when I do
-
-        Wait-Until { $script:c = Get-Centers $p; $c[0] -ge 0 } 15 'the marked stretch is in my row'
-        Assert ((Get-Laps) -eq '') 'there is no lap yet'
-        foreach ($i in 0, 1) { $n = Get-High $i; Assert ($n -eq 0) "and reference row $i is flat ($n pixels)" }
+        Start-Sleep -Milliseconds 300
+        foreach ($i in 0, 1) { $n = Get-High $i; Assert ($n -eq 0) "and otherwise it is flat ($n pixels)" }
         Wait-Text 'reference' 'Finish a lap and your best one appears here' 1
+        Wait-Presets 'My best lap (none yet)*|Saved lap (none yet)|Session best lap (none yet)|Session optimum (none yet)|All-time optimum (none yet)' 'the window lists the presets'
+        Assert ((Get-Laps) -eq '') 'there is no lap yet'
 
-        Wait-Until { (Get-Laps) -ceq $best } 20 'my first complete lap is kept as the best'
-        Wait-Text 'reference' 'Reference lap: My best lap 8.0' 2
-        Wait-Stretch $true 'the best lap is lined up with my row'
+        # The first lap
+        Wait-NextLap 'My best lap 10.2' 15
+        Wait-Until { (Get-Laps) -ceq 'best optimum session-best session-optimum' } 2 'it is kept in every preset but the saved lap'
+        Wait-Row '111' 'and is in the row'
+        Set-Choice 'preset' 'Saved lap (none yet)'
+        Wait-Text 'reference' 'Reference lap: Session optimum 10.2 (no Saved lap yet)' 3
+        Wait-Title 'Brake (Reference, Session optimum)' "the panel's title also says what it shows instead"
+        Set-Choice 'preset' 'Session optimum (10.2)'
+        Wait-Text 'reference' 'Reference lap: Session optimum 10.2' 3
+        Wait-Title 'Brake (Reference)' 'the title has no note any more'
+        Assert ((Get-Setting 'General' 'reference') -ceq 'sessionOptimum') 'the choice is saved'
 
-        Select-Path $p (Open-Menu $p $OtherRect 0) 'Reference lap', 'Use my last lap (8.0)'
-        Assert (($script:items -join '|') -ceq "My best lap (8.0)*|Use my last lap (8.0)|Use B's last lap (8.0)") "the menu lists the laps ($($script:items -join '|'))"
-        Wait-Until { (Get-Laps) -ceq "$best $saved" } 3 'my last lap is saved'
-        Wait-Text 'reference' 'Reference lap: My lap 8.0' 2
+        # The next two laps, and then only faster ones with an incident
+        Wait-NextLap 'Session optimum 9.4' 13
+        Wait-NextLap 'Session optimum 8.5' 13
+        Wait-Presets 'My best lap (10.0)|Saved lap (none yet)|Session best lap (10.0)|Session optimum (8.5)*|All-time optimum (8.5)' 'the optimum is faster than every lap'
+        foreach ($i in 2, 3, 1) { Wait-Row '123' "corner $i is from lap $i" $i }
+
+        # From the window
+        Set-Choice 'preset' 'My best lap (10.0)'
+        Wait-Reference 'My best lap 10.0' '333'
+        Set-Choice 'preset' 'All-time optimum (8.5)'
+        Wait-Reference 'All-time optimum 8.5' '123'
+        Set-Choice 'preset' 'Session best lap (10.0)'
+        Wait-Reference 'Session best lap 10.0' '333'
+
+        # From a panel's menu
+        Wait-Until { $at = $sim.Plan(); $at.Finished -ge 4 -and $at.SinceLine -gt 3 } 9 'the faster lap with an incident is over'
+        Select-Reference 'Session optimum (8.5)'
+        $last = "Use my last lap (8.2)|Use B's last lap (8.0)"
+        Assert (($script:items -join '|') -ceq "My best lap (10.0)|Saved lap (none yet)|Session best lap (10.0)*|Session optimum (8.5)|All-time optimum (8.5)|-|$last") "it changed nothing, and the menu has all presets ($($script:items -join '|'))"
+        Wait-Reference 'Session optimum 8.5' '123'
+        Select-Reference 'My best lap (10.0)'
+        Wait-Reference 'My best lap 10.0' '333'
+        Select-Reference 'All-time optimum (8.5)'
+        Wait-Reference 'All-time optimum 8.5' '123'
+        Select-Reference 'Session best lap (10.0)'
+        Wait-Reference 'Session best lap 10.0' '333'
+
+        # Saved laps
+        Select-Reference 'Use my last lap (8.2)'
+        Wait-Reference 'My lap 8.2' '444'
+        Wait-Presets 'My best lap (10.0)|Saved lap: mine (8.2)*|Session best lap (10.0)|Session optimum (8.5)|All-time optimum (8.5)' 'saving a lap also chooses it'
         Select-Path $p (Open-Menu $p $MyRect 0) 'Reference lap', "Use B's last lap (8.0)"  # any panel's menu has it
-        Assert (($script:items -join '|') -ceq "My lap 8.0*-|My best lap (8.0)|Use my last lap (8.0)|Use B's last lap (8.0)") "with the saved one marked ($($script:items -join '|'))"
-        Wait-Text 'reference' 'Reference lap: B 8.0' 3
-        Wait-Stretch $false "the teammate's lap has its stretch later"
+        Wait-Reference 'B 8.0' '000'
+        $five = 'best optimum saved session-best session-optimum'
+        Assert ((Get-Laps) -ceq $five) 'there are five files'
+        Set-Choice 'preset' 'My best lap (10.0)'
+        Wait-Reference 'My best lap 10.0' '333'
+        Assert ((Get-Laps) -ceq $five) 'choosing another preset keeps the saved lap'
+        Select-Reference 'Saved lap: B (8.0)'
+        Wait-Reference 'B 8.0' '000'
+        Set-Choice 'preset' 'Session optimum (8.5)'
+        Wait-Reference 'Session optimum 8.5' '123'
+        Set-Choice 'preset' 'Saved lap: B (8.0)'
+        Wait-Reference 'B 8.0' '000'
+        Set-Choice 'preset' 'Session optimum (8.5)'
+        Wait-Until { (Get-Setting 'General' 'reference') -ceq 'sessionOptimum' } 3 'the choice is saved'
         Exit-App $p
 
         $p = Start-OnTrack
-        Wait-Text 'reference' 'Reference lap: B 8.0' 2
-        Wait-Stretch $false 'the saved lap is still there after a restart'
-        Select-Path $p (Open-Menu $p $OtherRect 1) 'Reference lap', 'My best lap (8.0)'
-        Wait-Until { (Get-Laps) -ceq $best } 3 'My best lap deletes the saved one'
-        Wait-Stretch $true 'and the best lap is back'
+        Wait-Text 'reference' 'Reference lap: Session optimum 8.5' 2
+        Wait-Presets 'My best lap (10.0)|Saved lap: B (8.0)|Session best lap (10.0)|Session optimum (8.5)*|All-time optimum (8.5)' "after a restart all of it is there, also the session's laps"
+        Wait-Row '123' 'and in the row'
         Exit-App $p
 
+        # Another iRacing session
+        $sim.Dispose()
+        $sim = New-Object FakeSim 2
         $p = Start-OnTrack
-        Wait-Text 'reference' 'Reference lap: My best lap 8.0' 2
-        Wait-Stretch $true 'also after another restart'
+        Wait-Text 'reference' 'Reference lap: My best lap 10.0 (no Session optimum yet)' 2
+        Wait-Title 'Brake (Reference, My best lap)' "the panel's title says so too"
+        Wait-Presets 'My best lap (10.0)|Saved lap: B (8.0)|Session best lap (none yet)|Session optimum (none yet)*|All-time optimum (8.5)' "a new session starts without laps of its own"
+        $sim.SetPlan('4')
+        Wait-NextLap 'Session optimum 8.2' 15
         $files = @(Get-ChildItem $Work -Recurse -Force | ForEach-Object { $_.Name })
         Assert ("$files" -eq 'config.json') "only config.json is in the settings folder ($files)"
         Assert-Relay $relay
         Exit-App $p
+        Log 'suite reference-presets: ok'
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
@@ -3269,10 +3417,13 @@ function Test-Import {
     Wait-Until { (Get-LapList) -ceq 'Lap 120.000Use|Lap 219.000fastestUse' } 5 'the window lists the laps in the file'
     Assert ((Get-Text 'importFile') -ceq "smokecar gt3 $([char]0xb7) smoke ring $([char]0xb7) File Driver") 'with the car, track and driver'
     Assert (-not (Test-Path $saved)) 'no lap is saved yet'
+    Set-Choice 'preset' 'All-time optimum (none yet)'
+    Wait-Until { (Get-Setting 'General' 'reference') -ceq 'optimum' } 3 'another preset is chosen'
     Click "querySelectorAll('#importLaps button')[1]"
     Wait-Text 'importStatus' 'Lap 2 is now the reference lap for this track and car' 3
     Assert (Test-Path $saved) "the lap is saved for the file's track and car, without iRacing"
     Assert ("$(Get-ChildItem $Laps | ForEach-Object { $_.Name })" -ceq (Split-Path $saved -Leaf)) 'and nothing else is'
+    Wait-Until { (Get-Setting 'General' 'reference') -ceq 'saved' -and (Get-Value 'preset') -ceq 'saved' } 3 'and the saved lap is chosen'
 
     Select-File $p $bad 'importLap'
     Wait-Text 'importStatus' "This isn't an iRacing telemetry file, or it is damaged" 5
@@ -3304,13 +3455,18 @@ function Test-Import {
         Wait-Until { Test-Use 'Use' $true } 20 'Use works once there is a session'
         Assert ((Get-Text 'importSession') -ceq "Session: Smoke Track (Full Course) $dot $car") "the session's track and car are shown"
         Assert ((Get-Text 'importStatus') -ceq $help) 'and there is no warning'
+        Set-Choice 'preset' 'Session optimum (none yet)'
+        Wait-Until { (Get-Setting 'General' 'reference') -ceq 'sessionOptimum' } 3 'another preset is chosen again'
         [void](Invoke-Page "send({ cmd: 'useImported', import: state.import.id, lap: 0, session: 'other__car' }); send({ cmd: 'useImported', import: state.import.id, lap: 0 })")
         Wait-Until { @(Select-String -Path $AppLog -SimpleMatch "Ignored a lap for a session that isn't the current one").Count -eq 2 } 3 'a command for another session, or none, is ignored and logged'
         Assert (-not (Test-Path $csvSaved)) 'and saves nothing'
+        Assert ((Get-Setting 'General' 'reference') -ceq 'sessionOptimum') 'and leaves the choice alone'
         Click "querySelector('#importLaps button')"
         Wait-Text 'importStatus' 'Lap 1 is now the reference lap for this track and car' 3
         Assert (Test-Path $csvSaved) "the lap is saved for the session's track and car"
         Wait-Text 'reference' "Reference lap: $driver 20.0" 3
+        Assert ((Get-Setting 'General' 'reference') -ceq 'saved') 'and is chosen'
+        Log 'suite import-presets: ok'
 
         Select-File $p $other 'importGarage61'
         Wait-Text 'importStatus' 'This lap looks like it is from another track.' 5

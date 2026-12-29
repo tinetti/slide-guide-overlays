@@ -1,7 +1,7 @@
 #pragma once
 
-// Records complete laps that iRacing timed, the user's and teammates', and keeps the user's best lap and one
-// saved lap per track and car on disk. The reference lap is the saved one if there is one, otherwise the best.
+// Records complete laps that iRacing timed, the user's and teammates', and keeps the user's best laps, optimums
+// (OptimumLap.h) and one saved lap per track and car on disk. The user chooses which of them is the reference lap.
 // Everything but the laps_* functions works without iRacing and the config, so tests/telemetry_tests.cpp can
 // exercise it. Main thread only.
 
@@ -83,47 +83,82 @@ bool        lapRead( const std::wstring& path, Lap& lap );          // false if 
 std::string lapFileStem( const std::string& track, const std::string& car );
 bool        lapSaveTo( const std::wstring& folder, const Lap& lap );    // as the saved lap for its own track and car
 
-// The best and the saved lap for one track and car. A lap that can't be written is kept in memory.
+// The laps that the user can choose as the reference. The ids are in config.json and in commands.
+enum { PRESET_BEST, PRESET_SAVED, PRESET_SESSION_BEST, PRESET_SESSION_OPTIMUM, PRESET_OPTIMUM, PRESET_COUNT };
+static const char* const PRESETS[PRESET_COUNT] = { "best", "saved", "sessionBest", "sessionOptimum", "optimum" };
+bool        validPreset( const std::string& id );
+std::string presetName( const std::string& id );    // "Session optimum"
+
+// One of them as the user sees it. UTF-8.
+struct PresetEntry
+{
+    std::string id, label;  // the label of a saved lap also says whose it is
+    std::string time;       // empty = there is no such lap yet
+};
+
+// The laps for one track and car. A lap that can't be written is kept in memory. An iRacing session has a number
+// (Lap::session); without one (0), as in offline testing, its laps are only kept in memory.
 class LapStore
 {
 public:
 
-    // An empty `folder` = there is none: laps are only kept in memory
-    void        load( const std::wstring& folder, const std::string& track, const std::string& car );
+    // An empty `folder` = there is none: laps are only kept in memory. Doesn't change the choice.
+    void        load( const std::wstring& folder, const std::string& track, const std::string& car, int session );
     const std::string& track() const { return m_track; }
     const std::string& car() const { return m_car; }
 
-    const Lap*  best() const;
-    const Lap*  saved() const;
-    const Lap*  reference() const { return saved() ? saved() : best(); }
-    unsigned    version() const { return m_version; }   // changes whenever the reference does
+    void        setSession( int session );  // another number empties the session's laps, then reads those of that session
+    int         session() const { return m_session; }
+    void        endSession();               // iRacing closed: empties the session's laps if it has no number
 
-    bool        offerBest( Lap lap );       // keeps it if it is clean, and the first or a faster one
-    bool        save( Lap lap );            // false if it is from another track
-    void        dropSaved();
+    bool        offer( Lap lap );           // a finished lap: updates every preset it improves, if it is clean
+    bool        save( Lap lap );            // as the saved lap. False if it is from another track.
+
+    void        choose( const std::string& preset );    // anything but one of PRESETS = no choice yet
+    std::string chosen() const;             // without a choice: "saved" if there is a saved lap, otherwise "best"
+    const Lap*  preset( const std::string& id ) const;  // or null
+
+    // The lap to show: the chosen one, or if there is none yet the session optimum, or else the best lap
+    const Lap*  reference() const;          // or null
+    std::string shown() const;              // the preset that reference() is, empty without one
+    unsigned    version() const { return m_version; }   // changes whenever another lap is shown, but not when the shown optimum gets better
+
+    std::vector<PresetEntry> entries() const;
 
 private:
 
-    std::wstring path( const wchar_t* extension ) const;
-    void        write( const Lap& lap, const wchar_t* extension ) const;
+    int          shownIndex() const;        // in PRESETS, or -1
+    void         put( int preset, Lap lap );
+    void         empty( int preset );
+    void         read( int preset );
+    void         write( int preset ) const;
+    void         improve( int preset, const Lap& lap, const std::vector<int>& borders );
+    void         updateVersion();
 
     std::wstring m_folder;
     std::string  m_track, m_car;
-    Lap          m_best, m_saved;
+    int          m_session = 0;
+    int          m_chosen = -1;             // in PRESETS
+    Lap          m_laps[PRESET_COUNT];      // time 0 = none
+    unsigned     m_changes[PRESET_COUNT] = {};  // counts how often it became another lap
+    int          m_lastShown = -1;          // as of updateVersion()
+    unsigned     m_lastChanges = 0;
     unsigned     m_version = 0;
+    std::vector<int> m_borders;             // the corners logged last
 };
 
 std::string lapTimeText( float seconds, int decimals = 1 );     // "59.9", "1:47.2"
-std::string lapLabel( const Lap& lap, bool saved );     // "My best lap 1:47.2", "My lap 1:47.9", "Pauly 1:46.8"
+std::string lapLabel( const Lap& lap, const std::string& preset );  // "My best lap 1:47.2", and for "saved" "My lap 1:47.9" or "Pauly 1:46.8"
 
 // Runtime, for the current track and car. The pointers are good until the next laps_tick() or team_tick().
 void        laps_tick( ConnectionStatus status );       // once per main loop iteration, after team_tick()
 const Lap*  laps_reference();                           // or null
-const Lap*  laps_best();
 const Lap*  laps_last();                                // the user's last complete lap since the app started
-bool        laps_isSaved();
-unsigned    laps_version();                             // changes whenever the reference does
+void        laps_handleConfigChange();                  // reads the chosen preset
+std::string laps_chosen();                              // id of the preset; without a choice yet, of the one that is used
+std::string laps_shown();                               // the one that laps_reference() is, empty without one
+std::vector<PresetEntry> laps_presets();
+unsigned    laps_version();                             // LapStore::version()
 std::string laps_referenceLabel();                      // empty without one
-bool        laps_useLast( const std::string& teammate );    // saves their last lap as the reference; empty = the user's own
+bool        laps_useLast( const std::string& teammate );    // saves their last lap; empty = the user's own. Doesn't choose it.
 bool        laps_saveImported( const Lap& lap );        // as the saved lap for its own track and car, whatever the current ones are
-void        laps_useBest();                             // deletes the saved lap

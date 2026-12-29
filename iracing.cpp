@@ -404,6 +404,7 @@ ConnectionStatus ir_tick()
 
         // Weekend info
         sprintf( path, "WeekendInfo:SubSessionID:" );
+        ir_session.subsessionId = 0;    // a session without a number must not keep the last one
         parseYamlInt( sessionYaml, path, &ir_session.subsessionId );
 
         ir_session.trackName.clear();

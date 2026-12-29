@@ -28,6 +28,7 @@ SOFTWARE.
 #include "Config.h"
 #include "iracing.h"
 #include "Gear.h"
+#include "OptimumLap.h"
 #include "ReferenceLap.h"
 #include "Layout.h"
 #include "TeamTelemetry.h"
@@ -305,29 +306,26 @@ protected:
         MenuEntry menu;
         menu.label = "Reference lap";
         menu.separatorBefore = true;
-        const auto add = [&]( const std::string& label, const Lap* lap, const std::string& command ) -> MenuEntry&
+        const std::string chosen = laps_chosen();
+        for( const PresetEntry& p : laps_presets() )
         {
-            MenuEntry e;
-            e.label = label + " (" + ( lap ? lapTimeText( lap->time ) : "none yet" ) + ")";
-            e.command = command;
+            MenuEntry e = entry( p.label + " (" + ( p.time.empty() ? "none yet" : p.time ) + ")", referenceCommandJson( p.id ) );
+            e.checked = p.id == chosen;
+            e.radio = true;
             menu.children.push_back( e );
-            return menu.children.back();
-        };
-
-        if( laps_isSaved() )
-        {
-            MenuEntry saved;
-            saved.label = laps_referenceLabel();
-            saved.checked = true;
-            menu.children.push_back( saved );
         }
-        MenuEntry& best = add( "My best lap", laps_best(), useLapCommandJson( "best" ) );
-        best.checked = !laps_isSaved();
-        best.radio = true;
+
+        const size_t presets = menu.children.size();
+        const auto addLast = [&]( const std::string& label, const Lap& lap, const std::string& command )
+        {
+            MenuEntry e = entry( label + " (" + lapTimeText( lap.time ) + ")", command );
+            e.separatorBefore = menu.children.size() == presets;
+            menu.children.push_back( e );
+        };
         if( laps_last() )
-            add( "Use my last lap", laps_last(), useLapCommandJson( "mine" ) );
+            addLast( "Use my last lap", *laps_last(), useLapCommandJson( "mine" ) );
         for( const auto& kv : team_lastLaps( ir_session.trackName ) )
-            add( "Use " + kv.first + "'s last lap", kv.second, useLapCommandJson( "teammate", kv.first ) );
+            addLast( "Use " + kv.first + "'s last lap", *kv.second, useLapCommandJson( "teammate", kv.first ) );
         return menu;
     }
 
@@ -685,7 +683,7 @@ protected:
         }
 
         // The reference lap at the user's spot, also on pit road. A resting car where it has no data.
-        bool known = true;
+        bool known = true, optimum = false;
         if (m.who == "reference")
         {
             const Lap* lap = laps_reference();
@@ -693,7 +691,12 @@ protected:
             if (!known)
                 data = RowData();
             if (lap)
-                geom = lap->geom;
+            {
+                geom = lapSourceAt(*lap, own.spot.pct).geom;  // an optimum can have parts from different cars
+                optimum = !lap->sources.empty();
+                if (laps_shown() != laps_chosen())  // there is no such lap yet, so say which one this is
+                    addNote(presetName(laps_shown()));
+            }
             else
                 addNote("none yet");
             live = live && lap;
@@ -714,7 +717,7 @@ protected:
         {
             addNote(sourceNote(source));
             if (live && known && source != RowSource::NotHereYet && m.graph == "delta" && std::isnan(data.delta))
-                addNote("no best lap yet");
+                addNote(optimum ? "not for an optimum" : "no best lap yet");
             // Without positions sourceNote() has said it already
             if (live && known && source != RowSource::NotHereYet && source != RowSource::LiveOldVersion && isGear(m) && !validGear(data.gear) && m.who != "me")
                 addNote(slot >= 0 ? "needs the new version" : "no gear in this lap");

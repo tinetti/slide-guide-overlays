@@ -502,6 +502,8 @@ static void test_panel_state()
     CHECK( dropMetric( s.layout, { "slip", "reference" }, 0, DropAt::Back, 2, 1920, 1080 ) == DropResult::Done );
     s.people = { { "Ann & \"<b>\\", "Ann & \"<b>\\" }, { "Zo\xc3\xab", "Zo\xc3\xab (relay)" } };
     s.reference = "Zo\xc3\xab \"<b>\\ 1:46.8";
+    s.preset = "sessionOptimum";
+    s.presets = { { "saved", "Saved lap: Zo\xc3\xab \"<b>\\", "1:46.8" }, { "sessionOptimum", "Session optimum", "" } };
     s.heardFromMate = true;
 
     picojson::value v;
@@ -526,6 +528,16 @@ static void test_panel_state()
     CHECK( v.get( "textScreen" ).get<double>() == 150 && v.get( "textVr" ).get<double>() == 50 );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
+    CHECK( v.contains( "preset" ) && v.get( "preset" ).get<std::string>() == "sessionOptimum" );
+    CHECK( v.contains( "presets" ) && v.get( "presets" ).is<picojson::array>() );
+    if( v.contains( "presets" ) )
+    {
+        const picojson::array presets = v.get( "presets" ).get<picojson::array>();
+        CHECK( presets.size() == 2 );
+        for( size_t i = 0; i < presets.size() && i < 2; ++i )
+            CHECK( presets[i].get( "id" ).get<std::string>() == s.presets[i].id && presets[i].get( "label" ).get<std::string>() == s.presets[i].label &&
+                   presets[i].get( "time" ).get<std::string>() == s.presets[i].time );
+    }
     CHECK( v.get( "overlays" ).get( "OverlaySlipAngleFrontRear" ).get<bool>() );
     CHECK( !v.get( "overlays" ).get( "OverlayMadeUp" ).get<bool>() );
     const picojson::array stacks = v.get( "stacks" ).get<picojson::array>();
@@ -554,7 +566,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 31 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 33 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -1931,77 +1943,98 @@ static void test_lap_files()
     CHECK( RemoveDirectoryW( folder.c_str() ) );  // nothing else is left in it
 }
 
+static float shownTime( const LapStore& s )
+{
+    return s.reference() ? s.reference()->time : 0;
+}
+
+static float presetTime( const LapStore& s, const char* preset )
+{
+    return s.preset( preset ) ? s.preset( preset )->time : 0;
+}
+
+// Fails if there is anything else in it
+static bool removeLaps( const std::wstring& folder )
+{
+    WIN32_FIND_DATAW found;
+    const HANDLE h = FindFirstFileW( ( folder + L"\\*.lap" ).c_str(), &found );
+    if( h != INVALID_HANDLE_VALUE )
+    {
+        do
+            DeleteFileW( ( folder + L"\\" + found.cFileName ).c_str() );
+        while( FindNextFileW( h, &found ) );
+        FindClose( h );
+    }
+    return RemoveDirectoryW( folder.c_str() ) != 0;
+}
+
 static void test_lap_store()
 {
     const std::wstring folder = testFolder();
     const std::wstring best = folder + L"\\spa__gt3.best.lap", saved = folder + L"\\spa__gt3.saved.lap";
     LapStore s;
-    CHECK( !s.offerBest( testLap( 90 ) ) && !s.reference() );  // before the track and car are known
-    s.load( folder, "spa", "gt3" );
-    CHECK( !s.best() && !s.saved() && !s.reference() && !exists( folder ) );
+    CHECK( !s.offer( testLap( 90 ) ) && !s.reference() && s.shown().empty() );  // before the track and car are known
+    s.load( folder, "spa", "gt3", 0 );
+    CHECK( !s.preset( "best" ) && !s.preset( "saved" ) && !s.reference() && !exists( folder ) );
 
     unsigned v = s.version();
     const auto changed = [&]() { const bool c = s.version() != v; v = s.version(); return c; };
-    CHECK( s.offerBest( testLap( 90 ) ) && s.reference()->time == 90 && exists( best ) && changed() );
-    CHECK( !s.offerBest( testLap( 90 ) ) && !s.offerBest( testLap( 91 ) ) && s.best()->time == 90 && !changed() );
-    CHECK( s.offerBest( testLap( 89 ) ) && s.reference()->time == 89 && changed() );
+    CHECK( s.offer( testLap( 90 ) ) && shownTime( s ) == 90 && s.shown() == "best" && exists( best ) && changed() );
+    CHECK( s.offer( testLap( 90 ) ) && s.offer( testLap( 91 ) ) && presetTime( s, "best" ) == 90 && !changed() );
+    CHECK( s.offer( testLap( 89 ) ) && shownTime( s ) == 89 && changed() );
 
-    // A teammate's lap in another car, slower than the best
+    // A teammate's lap in another car, slower than the best. Without a choice yet the saved lap comes first.
     CHECK( s.save( testLap( 95, "Pauly", "spa", "lmp2" ) ) && changed() );
-    CHECK( s.reference() == s.saved() && s.saved()->driver == "Pauly" && s.saved()->car == "gt3" && exists( saved ) );
-    CHECK( s.offerBest( testLap( 88 ) ) && s.best()->time == 88 && s.reference()->time == 95 && !changed() );
-    CHECK( !s.save( testLap( 80, "Pauly", "spa endurance" ) ) && !s.offerBest( testLap( 80, "", "spa endurance" ) ) && s.reference()->time == 95 && !changed() );
+    CHECK( s.reference() == s.preset( "saved" ) && s.preset( "saved" )->driver == "Pauly" && s.preset( "saved" )->car == "gt3" && exists( saved ) );
+    CHECK( s.offer( testLap( 88 ) ) && presetTime( s, "best" ) == 88 && shownTime( s ) == 95 && !changed() );
+    CHECK( !s.save( testLap( 80, "Pauly", "spa endurance" ) ) && !s.offer( testLap( 80, "", "spa endurance" ) ) && shownTime( s ) == 95 && !changed() );
 
     // After a restart
     LapStore again;
-    again.load( folder, "spa", "gt3" );
-    CHECK( again.reference() && again.reference()->driver == "Pauly" && again.best()->time == 88 );
-    again.dropSaved();
-    CHECK( again.reference()->time == 88 && !exists( saved ) && exists( best ) );
-    again.dropSaved();
-    again.load( folder, "spa", "gt3" );
-    CHECK( !again.saved() && again.reference()->time == 88 );
+    again.load( folder, "spa", "gt3", 0 );
+    CHECK( again.reference() && again.reference()->driver == "Pauly" && presetTime( again, "best" ) == 88 );
+    again.choose( "best" );
+    CHECK( shownTime( again ) == 88 && again.preset( "saved" ) && exists( saved ) );  // the saved lap stays
 
     // Never for another track, layout or car, also when the file names are the same
     for( const auto& other : std::vector<std::pair<std::string,std::string>>{ { "spa endurance", "gt3" }, { "spa", "gt4" }, { "", "gt3" }, { "spa", "" } } )
     {
-        again.load( folder, other.first, other.second );
+        again.load( folder, other.first, other.second, 0 );
         CHECK( !again.reference() );
     }
-    again.load( folder, "s a", "gt3" );
-    CHECK( again.offerBest( testLap( 70, "", "s a" ) ) );
-    again.load( folder, "s_a", "gt3" );
+    again.load( folder, "s a", "gt3", 0 );
+    CHECK( again.offer( testLap( 70, "", "s a" ) ) );
+    again.load( folder, "s_a", "gt3", 0 );
     CHECK( !again.reference() );
-    again.load( folder, "s a", "gt3" );
-    CHECK( again.reference() && again.reference()->time == 70 );
+    again.load( folder, "s a", "gt3", 0 );
+    CHECK( shownTime( again ) == 70 );
 
     // A damaged file is ignored, and a new best replaces it
     writeBytes( best, "SGL1" );
-    again.load( folder, "spa", "gt3" );
+    again.load( folder, "spa", "gt3", 0 );
     CHECK( !again.reference() && readBytes( best ) == "SGL1" );
-    CHECK( again.offerBest( testLap( 100 ) ) );
-    again.load( folder, "spa", "gt3" );
-    CHECK( again.reference() && again.reference()->time == 100 );
+    CHECK( again.offer( testLap( 100 ) ) );
+    again.load( folder, "spa", "gt3", 0 );
+    CHECK( shownTime( again ) == 100 );
+    CHECK( removeLaps( folder ) );
 
-    DeleteFileW( best.c_str() );
-    DeleteFileW( ( folder + L"\\s_a__gt3.best.lap" ).c_str() );
-    CHECK( RemoveDirectoryW( folder.c_str() ) );
+    // A folder that can't be made: the laps still work
+    again.load( L"relative", "spa", "gt3", 5 );
+    CHECK( again.offer( testLap( 100 ) ) && again.save( testLap( 101 ) ) );
+    CHECK( presetTime( again, "saved" ) == 101 );
+    for( const char* preset : { "best", "sessionBest", "sessionOptimum", "optimum" } )
+        CHECK( presetTime( again, preset ) == 100 );
 
-    // A folder that can't be made: the lap still works
-    again.load( L"relative", "spa", "gt3" );
-    CHECK( again.offerBest( testLap( 100 ) ) && again.save( testLap( 101 ) ) && again.reference()->time == 101 );
-    again.dropSaved();
-    CHECK( again.reference()->time == 100 );
-
-    // No folder at all: nothing is read, written or deleted in the root of the drive
+    // No folder at all: nothing is read or written in the root of the drive
     const std::wstring car = L"test" + std::to_wstring( GetCurrentProcessId() );
-    const std::wstring rootBest = L"\\spa__" + car + L".best.lap", rootSaved = L"\\spa__" + car + L".saved.lap";
-    again.load( L"", "spa", std::string( car.begin(), car.end() ) );
-    CHECK( again.offerBest( testLap( 100 ) ) && again.save( testLap( 101 ) ) && again.reference()->time == 101 );
-    CHECK( !exists( rootBest ) && !exists( rootSaved ) );
-    again.dropSaved();
-    CHECK( again.reference()->time == 100 );
-    DeleteFileW( rootBest.c_str() );
+    again.load( L"", "spa", std::string( car.begin(), car.end() ), 5 );
+    CHECK( again.offer( testLap( 100 ) ) && again.save( testLap( 101 ) ) && presetTime( again, "best" ) == 100 );
+    for( const wchar_t* extension : { L".best.lap", L".saved.lap", L".session-best.lap", L".session-optimum.lap", L".optimum.lap" } )
+    {
+        const std::wstring inRoot = L"\\spa__" + car + extension;
+        CHECK( !exists( inRoot ) );
+        DeleteFileW( inRoot.c_str() );
+    }
 }
 
 static void test_lap_text()
@@ -2014,16 +2047,19 @@ static void test_lap_text()
     CHECK( lapTimeText( 119.96f ) == "2:00.0" );
     CHECK( lapTimeText( 600.0f ) == "10:00.0" );
     CHECK( lapTimeText( 129.2412f, 3 ) == "2:09.241" && lapTimeText( 59.9996f, 3 ) == "1:00.000" && lapTimeText( 8.05f, 3 ) == "8.050" );
-    CHECK( lapLabel( testLap( 107.2f ), false ) == "My best lap 1:47.2" );
-    CHECK( lapLabel( testLap( 107.9f ), true ) == "My lap 1:47.9" );
-    CHECK( lapLabel( testLap( 106.8f, "Pauly" ), true ) == "Pauly 1:46.8" );
+    CHECK( lapLabel( testLap( 107.2f ), "best" ) == "My best lap 1:47.2" );
+    CHECK( lapLabel( testLap( 107.9f ), "saved" ) == "My lap 1:47.9" );
+    CHECK( lapLabel( testLap( 106.8f, "Pauly" ), "saved" ) == "Pauly 1:46.8" );
+    CHECK( lapLabel( testLap( 106.8f ), "sessionBest" ) == "Session best lap 1:46.8" );
+    CHECK( lapLabel( testLap( 106.8f ), "sessionOptimum" ) == "Session optimum 1:46.8" );
+    CHECK( lapLabel( testLap( 106.8f ), "optimum" ) == "All-time optimum 1:46.8" );
 }
 
 static void test_use_lap_command()
 {
     PanelCommand c;
-    for( const char* from : { "best", "mine" } )
-        CHECK( parsePanelCommand( useLapCommandJson( from ), c ) && c.type == PanelCommand::UseLap && c.from == from && c.text.empty() );
+    CHECK( parsePanelCommand( useLapCommandJson( "mine" ), c ) && c.type == PanelCommand::UseLap && c.from == "mine" && c.text.empty() );
+    CHECK( !parsePanelCommand( useLapCommandJson( "best" ), c ) );  // now a preset
     for( const std::string& name : { std::string( "Pauly" ), std::string( "J\xc3\xb6rg \"&\\\" <b>" ), std::string( 128, 'x' ) } )
         CHECK( parsePanelCommand( useLapCommandJson( "teammate", name ), c ) && c.type == PanelCommand::UseLap && c.from == "teammate" && c.text == name );
     CHECK( !parsePanelCommand( useLapCommandJson( "teammate", std::string( 129, 'x' ) ), c ) );
@@ -2231,8 +2267,8 @@ static void test_lap_import()
     // For the file's own track and car
     CHECK( lapSaveTo( folder, testLap( 95, "Pauly", "spa 2024" ) ) && exists( saved ) );
     LapStore store;
-    store.load( folder, "spa 2024", "gt3" );
-    CHECK( store.saved() && store.saved()->time == 95 && !store.best() );
+    store.load( folder, "spa 2024", "gt3", 0 );
+    CHECK( presetTime( store, "saved" ) == 95 && !store.preset( "best" ) );
     CHECK( !lapSaveTo( L"", testLap( 95 ) ) && !lapSaveTo( folder, testLap( 95, "", "" ) ) && !lapSaveTo( folder, testLap( 95, "", "spa", "" ) ) );
 
     LapImport import;
@@ -2250,8 +2286,8 @@ static void test_lap_import()
     CHECK( s.laps == std::vector<std::string>( { "20.000", "19.000", "21.000" } ) && s.fastest == 1 && s.saved == -1 );
     CHECK( !import.use( first, 3, save ) && !import.use( first, -1, save ) && !import.use( first + 1, 0, save ) && saves == 0 );
     CHECK( import.use( first, 1, save ) && s.saved == 1 && !s.saveFailed );
-    store.load( folder, "spa 2024", "gt3" );
-    CHECK( store.saved() && fabs( store.saved()->time - 19 ) < 0.001 && store.saved()->driver == s.driver );
+    store.load( folder, "spa 2024", "gt3", 0 );
+    CHECK( store.preset( "saved" ) && fabs( store.preset( "saved" )->time - 19 ) < 0.001 && store.preset( "saved" )->driver == s.driver );
     CHECK( import.use( first, 0, []( const Lap& ) { return false; } ) && s.saved == -1 && s.saveFailed );
 
     // As the page gets it
@@ -2525,9 +2561,9 @@ static void test_garage61_import()
         return lapSaveTo( folder, copy );
     } ) && s.saved == 0 );
     LapStore store;
-    store.load( folder, "spa 2024", "gt3" );
+    store.load( folder, "spa 2024", "gt3", 0 );
     RowData d;
-    CHECK( store.saved() && store.saved()->time == 20 && store.saved()->driver == s.driver && store.saved()->trace.at( 0.7f, d ) && d.throttle == 0.25f && isnan( d.delta ) );
+    CHECK( store.preset( "saved" ) && store.preset( "saved" )->time == 20 && store.preset( "saved" )->driver == s.driver && store.preset( "saved" )->trace.at( 0.7f, d ) && d.throttle == 0.25f && isnan( d.delta ) );
 
     PanelState state;
     state.import = s;
@@ -3230,31 +3266,229 @@ static void test_lap_marks()
     }
 }
 
+// ---- Presets ----
+
+static void test_presets()
+{
+    const char* const all[] = { "best", "saved", "sessionBest", "sessionOptimum", "optimum" };
+    LapStore s;
+    s.load( L"", "spa", "gt3", 5 );
+    unsigned v = s.version();
+    const auto changed = [&]() { const bool c = s.version() != v; v = s.version(); return c; };
+    // The chosen one, the one shown and its time
+    const auto is = [&]( const char* chosen, const char* shown, double time ) { return s.chosen() == chosen && s.shown() == shown && fabs( shownTime( s ) - time ) < 1e-3; };
+
+    // Every one can be chosen while there is none
+    for( const char* preset : all )
+    {
+        s.choose( preset );
+        CHECK( is( preset, "", 0 ) && !s.preset( preset ) && !changed() );
+    }
+    // No choice, also for anything unknown
+    for( const char* preset : { "", "worst", "Best", "0" } )
+    {
+        s.choose( preset );
+        CHECK( is( "best", "", 0 ) );
+    }
+
+    // Three laps of 25 s, less 1, 2 or 3 s in another corner each
+    const auto lap = []( int marker, double a, double b, double c ) { return pieceLap( threeCorners( a, b, c ), marker ); };
+    s.choose( "sessionOptimum" );
+    CHECK( s.offer( lap( 1, 3, 5, 9 ) ) && is( "sessionOptimum", "sessionOptimum", 25 ) && changed() );
+    CHECK( s.offer( lap( 2, 4, 3, 9 ) ) && is( "sessionOptimum", "sessionOptimum", 23 ) && !changed() );   // it gets better, but is no other lap
+    CHECK( s.offer( lap( 3, 4, 5, 6 ) ) && is( "sessionOptimum", "sessionOptimum", 20 ) && !changed() );
+    CHECK( presetTime( s, "best" ) == 23 && presetTime( s, "sessionBest" ) == 23 && fabs( presetTime( s, "optimum" ) - 20 ) < 1e-3 );
+    RowData d;
+    for( const auto& at : std::vector<std::pair<float,int>>{ { 0.05f, 1 }, { 0.35f, 2 }, { 0.8f, 3 } } )
+        CHECK( s.reference()->trace.at( at.first, d ) && d.gear == at.second );
+
+    // Laps that change nothing: with an incident, not known, or another track
+    Lap bad = lap( 4, 1, 1, 1 );
+    for( const LapMark mark : { LapMark::Incident, LapMark::Unknown } )
+    {
+        bad.mark = mark;
+        CHECK( !s.offer( bad ) );
+    }
+    bad.mark = LapMark::Clean;
+    bad.track = "monza";
+    CHECK( !s.offer( bad ) && is( "sessionOptimum", "sessionOptimum", 20 ) && presetTime( s, "best" ) == 23 && presetTime( s, "sessionBest" ) == 23 && !changed() );
+
+    // Each one by itself. Other presets that change behind it don't count.
+    s.choose( "best" );
+    CHECK( is( "best", "best", 23 ) && changed() );
+    s.choose( "best" );
+    CHECK( !changed() );
+    s.choose( "sessionBest" );
+    CHECK( is( "sessionBest", "sessionBest", 23 ) && changed() );
+    s.choose( "optimum" );
+    CHECK( is( "optimum", "optimum", 20 ) && changed() );
+    CHECK( s.offer( lap( 5, 4, 3.5, 7 ) ) && presetTime( s, "best" ) == 22.5f && !changed() );
+    s.choose( "sessionBest" );
+    CHECK( changed() && s.offer( lap( 5, 4, 3.5, 6.5 ) ) && is( "sessionBest", "sessionBest", 22 ) && changed() );
+
+    // The saved lap, first with the substitute
+    s.choose( "saved" );
+    CHECK( is( "saved", "sessionOptimum", 20 ) && changed() );
+    CHECK( s.save( testLap( 95, "Pauly" ) ) && is( "saved", "saved", 95 ) && changed() );
+    CHECK( s.save( testLap( 94 ) ) && is( "saved", "saved", 94 ) && changed() );
+    CHECK( s.offer( lap( 6, 3, 3, 6 ) ) && is( "saved", "saved", 94 ) && !changed() );
+    s.choose( "best" );
+    CHECK( s.preset( "saved" ) && s.save( testLap( 96 ) ) && s.shown() == "best" );
+
+    // What the user sees
+    std::vector<PresetEntry> e = s.entries();
+    CHECK( e.size() == 5 );
+    const char* const labels[] = { "My best lap", "Saved lap: mine", "Session best lap", "Session optimum", "All-time optimum" };
+    for( size_t i = 0; i < e.size() && i < 5; ++i )
+        CHECK( e[i].id == all[i] && e[i].label == labels[i] && e[i].time == ( i == 1 ? "1:36.0" : "20.0" ) && validPreset( all[i] ) );
+    CHECK( s.save( testLap( 95, "Pauly" ) ) && s.entries()[1].label == "Saved lap: Pauly" );
+    s.load( L"", "monza", "gt3", 5 );
+    CHECK( is( "best", "", 0 ) && changed() );  // the choice stays
+    e = s.entries();
+    CHECK( e.size() == 5 && e[1].label == "Saved lap" && e[1].time.empty() && e[3].time.empty() );
+    CHECK( !validPreset( "" ) && !validPreset( "Best" ) && presetName( "sessionOptimum" ) == "Session optimum" && presetName( "" ).empty() );
+}
+
+static void test_preset_files()
+{
+    const std::wstring folder = testFolder(), stem = folder + L"\\spa__gt3";
+    const auto lap = []( double a, double b, double c, const char* track = "spa" ) { Lap l = pieceLap( threeCorners( a, b, c ) ); l.track = track; return l; };
+    const auto times = []( const LapStore& s, double best, double sessionBest, double sessionOptimum, double optimum )
+    {
+        const bool ok = fabs( presetTime( s, "best" ) - best ) < 1e-3 && fabs( presetTime( s, "sessionBest" ) - sessionBest ) < 1e-3 &&
+                        fabs( presetTime( s, "sessionOptimum" ) - sessionOptimum ) < 1e-3 && fabs( presetTime( s, "optimum" ) - optimum ) < 1e-3;
+        if( !ok )
+            printf( "  best %.3f, session %.3f, optimum %.3f, all-time %.3f\n", presetTime( s, "best" ), presetTime( s, "sessionBest" ), presetTime( s, "sessionOptimum" ), presetTime( s, "optimum" ) );
+        return ok;
+    };
+
+    // Without a number nothing is written for the session, and it ends with iRacing
+    LapStore s;
+    s.choose( "sessionOptimum" );
+    s.load( folder, "spa", "gt3", 0 );
+    CHECK( s.offer( lap( 5, 3, 9 ) ) && s.offer( lap( 3, 5, 9 ) ) && times( s, 25, 25, 23, 23 ) );
+    CHECK( exists( stem + L".best.lap" ) && exists( stem + L".optimum.lap" ) && !exists( stem + L".session-best.lap" ) && !exists( stem + L".session-optimum.lap" ) );
+    unsigned v = s.version();
+    s.endSession();
+    CHECK( times( s, 25, 0, 0, 23 ) && s.shown() == "best" && s.version() != v );
+    LapStore none;
+    none.load( folder, "spa", "gt3", 0 );
+    CHECK( times( none, 25, 0, 0, 23 ) && none.chosen() == "best" );
+
+    // With one it goes on after iRacing or the app was closed
+    s.setSession( 7 );
+    CHECK( s.session() == 7 && s.offer( lap( 4, 6, 9 ) ) && s.offer( lap( 6, 4, 9 ) ) && times( s, 25, 27, 25, 23 ) );
+    v = s.version();
+    s.endSession();
+    s.setSession( 7 );
+    CHECK( times( s, 25, 27, 25, 23 ) && s.shown() == "sessionOptimum" && s.version() == v );
+    LapStore again;
+    again.load( folder, "spa", "gt3", 7 );
+    CHECK( times( again, 25, 27, 25, 23 ) );
+    // and it can still be improved
+    CHECK( again.offer( lap( 6, 6, 7 ) ) && times( again, 25, 27, 23, 21 ) );
+
+    // Another number, or none
+    LapStore other;
+    other.load( folder, "spa", "gt3", 8 );
+    CHECK( times( other, 25, 0, 0, 21 ) );
+    other.setSession( 7 );
+    CHECK( times( other, 25, 27, 23, 21 ) );
+    v = other.version();
+    other.setSession( 0 );
+    CHECK( times( other, 25, 0, 0, 21 ) && other.version() == v );  // still the best lap
+
+    // A session's file without a number is never read
+    Lap zero = lap( 1, 1, 1 );
+    zero.car = "gt3";
+    CHECK( lapWrite( stem + L".session-best.lap", zero ) );
+    other.load( folder, "spa", "gt3", 0 );
+    CHECK( times( other, 25, 0, 0, 21 ) );
+    other.setSession( 9 );
+    CHECK( times( other, 25, 0, 0, 21 ) );
+    // An ordinary lap isn't an optimum: it could never be improved
+    CHECK( lapWrite( stem + L".optimum.lap", zero ) );
+    other.load( folder, "spa", "gt3", 9 );
+    CHECK( times( other, 25, 0, 0, 0 ) );
+
+    // Another track or car has none of them, and takes the session along
+    other.load( folder, "spa", "gt4", 9 );
+    CHECK( times( other, 0, 0, 0, 0 ) );
+    other.load( folder, "monza", "gt3", 9 );
+    CHECK( times( other, 0, 0, 0, 0 ) && other.offer( lap( 4, 4, 9, "monza" ) ) && times( other, 25, 25, 25, 25 ) );
+    CHECK( exists( folder + L"\\monza__gt3.session-best.lap" ) && exists( folder + L"\\monza__gt3.session-optimum.lap" ) );
+    CHECK( removeLaps( folder ) );
+
+    // A best lap without times gives the borders, but isn't in the optimum
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    Lap old = withoutTimes( lap( 2, 2, 2 ) );
+    old.car = "gt3";
+    CHECK( lapWrite( stem + L".best.lap", old ) );
+    LapStore from;
+    from.load( folder, "spa", "gt3", 7 );
+    CHECK( from.offer( lap( 5, 3, 9 ) ) && from.offer( lap( 3, 5, 9 ) ) && times( from, 14, 25, 23, 23 ) );
+    CHECK( removeLaps( folder ) );
+}
+
+// Laps are written in the main loop, so this says how long one frame takes at most
+static void test_preset_speed()
+{
+    const std::wstring folder = testFolder();
+    LapStore s;
+    s.load( folder, "spa", "gt3", 7 );
+    LARGE_INTEGER frequency, start, end;
+    QueryPerformanceFrequency( &frequency );
+    double worst = 0, total = 0;
+    for( int i = 0; i < 20; ++i )
+    {
+        Lap lap = pieceLap( threeCorners( 5 - i * 0.1, 5 - i * 0.1, 9 ) );  // each time better in all four
+        QueryPerformanceCounter( &start );
+        s.offer( std::move( lap ) );
+        QueryPerformanceCounter( &end );
+        const double ms = 1000.0 * ( end.QuadPart - start.QuadPart ) / frequency.QuadPart;
+        worst = std::max( worst, ms );
+        total += ms;
+    }
+    printf( "a lap that is better in every preset takes %.1f ms, at most %.1f\n", total / 20, worst );
+    CHECK( removeLaps( folder ) );
+}
+
+static void test_reference_command()
+{
+    PanelCommand c;
+    for( const char* preset : { "best", "saved", "sessionBest", "sessionOptimum", "optimum" } )
+        CHECK( parsePanelCommand( referenceCommandJson( preset ), c ) && c.type == PanelCommand::Reference && c.preset == preset );
+    for( const char* json : { "{\"cmd\":\"reference\"}", "{\"cmd\":\"reference\",\"preset\":\"\"}", "{\"cmd\":\"reference\",\"preset\":\"worst\"}", "{\"cmd\":\"reference\",\"preset\":\"Best\"}",
+                              "{\"cmd\":\"reference\",\"preset\":1}", "{\"cmd\":\"reference\",\"preset\":null}", "{\"cmd\":\"reference\",\"preset\":[\"best\"]}",
+                              "{\"cmd\":\"reference\",\"preset\":\"best\",\"name\":\"Pauly\"}" } )
+        CHECK( !parsePanelCommand( json, c ) );
+}
+
 static void test_clean_best()
 {
     LapStore s;
-    s.load( L"", "spa", "gt3" );
+    s.load( L"", "spa", "gt3", 0 );
     TestDrive d( 60, 0.8 );
     d.incidents = 0;
     d.drive( 0.2, 20, 25 );
-    const auto lap = [&]( float time, int incidents, bool best )
+    const auto lap = [&]( float time, int incidents, bool clean )
     {
         d.drive( 0.5, time, -1 );
         d.incidents = incidents;
         d.drive( 0.4, time, -1 );
         CHECK( d.drive( 0.1, time, time ) + d.drive( 0.2, time, -1 ) == 1 && d.last() == time );
-        CHECK( s.offerBest( *d.rec.last() ) == best );
+        CHECK( s.offer( *d.rec.last() ) == clean );
         d.drive( 0.8, time, 30 );   // the rest of a lap that isn't timed
         d.drive( 0.001, time, 30 );
     };
     lap( 20, 0, true );
     lap( 19, 1, false );
     lap( 18, -1, false );
-    CHECK( s.best()->time == 20 );
+    CHECK( presetTime( s, "best" ) == 20 );
     CHECK( s.save( *d.rec.last() ) && s.reference()->time == 18 );  // "Use my last lap"
     lap( 17, 1, false );            // not known at the start
     lap( 19.5f, 1, true );
-    CHECK( s.best()->time == 19.5f );
+    CHECK( presetTime( s, "best" ) == 19.5f );
 }
 
 static void test_clean_files()
@@ -5915,6 +6149,14 @@ int wmain( int argc, wchar_t** argv )
     test_clean_files();
     if( g_failures == beforeCleanLaps )
         printf( "suite cleanlaps: ok\n" );  // and here
+
+    const int beforePresets = g_failures;
+    test_presets();
+    test_preset_files();
+    test_preset_speed();
+    test_reference_command();
+    if( g_failures == beforePresets )
+        printf( "suite presets: ok\n" );  // and here
 
     const int beforeStrip = g_failures;
     test_gear_sections();

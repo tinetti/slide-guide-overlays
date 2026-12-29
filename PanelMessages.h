@@ -9,10 +9,11 @@
 #include <utility>
 #include <vector>
 #include "Layouts.h"
+#include "ReferenceLap.h"
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, ShareLayout, AddShared, DismissShared, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, TeamName, TeamKey, Reference, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, ShareLayout, AddShared, DismissShared, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals. VrLayer: install, else remove. MovePanel: up, else down
     float       seconds = 0;    // Duration: MIN_DURATION to MAX_DURATION
@@ -21,7 +22,8 @@ struct PanelCommand
     bool        textVr = false; // TextSize: in VR, else on screen
     int         textSize = 0;   // TextSize: percent, within the limits in TextSize.h
     std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. SetMate: the teammate, empty = nobody. RenameLayout: as layoutName() gives it. AddShared, DismissShared: the teammate. TeamKey: 64 hex characters, never print it
-    std::string from;       // UseLap: "best", "mine" or "teammate"
+    std::string from;       // UseLap: "mine" or "teammate"
+    std::string preset;     // Reference: one of PRESETS
     Metric      metric;     // DropMetric
     DropAt      dropAt = DropAt::Front; // DropMetric
     int         panel = 0;  // MovePanel, PlacePanel, RemovePanel, AddPanel next to one, DropMetric unless `at` is "new" or "remove": Panel::id. Whether it exists isn't checked
@@ -97,7 +99,9 @@ struct PanelState
     std::vector<PanelOffer> offers;
     std::vector<PersonEntry> people;
     bool        heardFromMate = false;
-    std::string reference;          // label of the reference lap, UTF-8; empty without one
+    std::string reference;          // label of the lap that is shown as the reference, UTF-8; empty without one
+    std::string preset;             // the chosen one, which can be empty while another lap is shown
+    std::vector<PresetEntry> presets;
     PanelImport import;
     std::string version;            // of this app
     PanelUpdate update;
@@ -136,7 +140,8 @@ struct PanelState
 //   {"cmd":"shareLayout"}               the panels in use, with everyone online
 //   {"cmd":"addShared","from":"Austin","id":1766900000000}        what a teammate shared, by the `id` in the state: up to 2^53 - 1
 //   {"cmd":"dismissShared","from":"Austin","id":1766900000000}
-//   {"cmd":"useLap","from":"best"}      or "mine": the user's last lap
+//   {"cmd":"reference","preset":"sessionOptimum"}       one of PRESETS
+//   {"cmd":"useLap","from":"mine"}      saves the user's last lap and chooses the saved lap as the reference
 //   {"cmd":"useLap","from":"teammate","name":"Pauly"}     their last lap; name: 1 to 128 bytes
 //   {"cmd":"importLap"}                 choose an .ibt file
 //   {"cmd":"importGarage61"}            choose a Garage 61 .csv file
@@ -158,6 +163,8 @@ std::string movePanelJson( int panel, bool up );
 std::string removePanelJson( int panel );
 std::string dropMetricJson( const Metric& m, int from, const std::string& at, int panel = 0 );  // from: 0 = a new metric
 std::string setMateJson( int slot, const std::string& name );   // slot: position in Layout::mates
+
+std::string referenceCommandJson( const std::string& preset );
 
 // The "useLap" command above; `name` only for "teammate"
 std::string useLapCommandJson( const std::string& from, const std::string& name = std::string() );
