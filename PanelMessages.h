@@ -12,12 +12,14 @@
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, ShareLayout, AddShared, DismissShared, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, ShareLayout, AddShared, DismissShared, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals. VrLayer: install, else remove. MovePanel: up, else down
     float       seconds = 0;    // Duration: MIN_DURATION to MAX_DURATION
     bool        zoomVr = false; // Zoom: in VR, else on screen
     int         zoom = 0;   // Zoom: percent, within the limits in Zoom.h
+    bool        textVr = false; // TextSize: in VR, else on screen
+    int         textSize = 0;   // TextSize: percent, within the limits in TextSize.h
     std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. SetMate: the teammate, empty = nobody. RenameLayout: as layoutName() gives it. AddShared, DismissShared: the teammate. TeamKey: 64 hex characters, never print it
     std::string from;       // UseLap: "best", "mine" or "teammate"
     Metric      metric;     // DropMetric
@@ -85,6 +87,7 @@ struct PanelState
     bool        changingPedals = true;  // throttle and brake graphs only between 2 and 98%
     float       duration = 0;       // seconds that a graph shows; finite
     int         zoomScreen = 100, zoomVr = 100;     // percent
+    int         textScreen = 100, textVr = 100;     // the same
     std::string teamName;           // as set by the user, UTF-8
     Layout      layout;
     Layouts     layouts;
@@ -108,6 +111,7 @@ struct PanelState
 //   {"cmd":"changingPedals","on":true}
 //   {"cmd":"duration","value":40}           seconds that a graph shows
 //   {"cmd":"zoom","where":"screen","value":75}      or "vr"; percent, whole numbers from 25 to 200
+//   {"cmd":"textSize","where":"screen","value":120}  or "vr"; percent, whole numbers from 50 to 300
 //   {"cmd":"teamName","value":"Jane"}
 //   {"cmd":"teamKey","value":"<64 hex characters>"}      spaces and line breaks around it are ignored
 //   {"cmd":"addPanel","at":"new"}       a new stack
