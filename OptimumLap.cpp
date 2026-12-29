@@ -5,6 +5,7 @@
 static const float  FULL_THROTTLE = 0.95f;
 static const double SHORTEST_LIFT = 0.3;        // seconds; shorter ones are gear changes and small corrections
 static const double SHORTEST_STRAIGHT = 1;      // seconds at full throttle; shorter ones are blips within a corner
+static const double BEFORE_LIFT = 0.5;          // seconds from a border to the lift, so that a lap that brakes a little earlier still brakes in its own corner
 static const size_t MAX_SOURCES = 255;          // their number is one byte in the file
 
 // When each bin starts, and then the end of the lap. Without times (a file of an older version) they are estimated from the speed.
@@ -58,14 +59,19 @@ std::vector<int> cornerBorders( const Lap& best )
             std::fill( full.begin() + first, full.begin() + end, true );
     } );
 
+    double beforeLine = 0;  // seconds at full throttle up to the line, if it goes on after it
+    if( full[0] )
+        for( int i = LAP_BINS - 1; i >= 0 && full[i]; --i )
+            beforeLine = at[LAP_BINS] - at[i];
+
     std::vector<int> borders = { 0 };
     stretches( true, [&]( int first, int end )
     {
-        // A lap starts and ends at the line, so a straight across it is split there already
-        if( first == 0 || end == LAP_BINS || at[end] - at[first] < SHORTEST_STRAIGHT )
+        const double straight = at[end] - at[first] + ( first == 0 ? beforeLine : 0 );
+        const double border = at[end] - BEFORE_LIFT;
+        if( end == LAP_BINS || straight < SHORTEST_STRAIGHT || border <= at[first] )
             return;
-        const double middle = ( at[first] + at[end] ) / 2;
-        borders.push_back( (int)( std::lower_bound( at.begin() + first, at.begin() + end, middle ) - at.begin() ) );
+        borders.push_back( (int)( std::lower_bound( at.begin() + first, at.begin() + end, border ) - at.begin() ) );
     } );
     return borders;
 }

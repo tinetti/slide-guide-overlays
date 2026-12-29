@@ -58,7 +58,7 @@
       }
     },
     {
-      "criterion": "Unit tests for corners and joining pass: borders lie in the middle of full-throttle stretches of the best lap; short lifts and short full-throttle blips make no border; a lap without full throttle is one corner; a faster corner replaces the optimum's, also from a lap that is slower overall; the total equals the sum of the corners and never goes up, also when the borders move; and every piece keeps its own driver and car geometry",
+      "criterion": "Unit tests for corners and joining pass: borders lie 0.5 s before the lift that ends a full-throttle stretch of the best lap, and the straight after the line is a part of its own; short lifts and short full-throttle blips make no border; a lap without full throttle is one corner; a faster corner replaces the optimum's, also from a lap that is slower overall; the total equals the sum of the corners and never goes up, also when the borders move; and every piece keeps its own driver and car geometry",
       "check": {
         "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite optimum: ok'",
         "expect": "exits 0"

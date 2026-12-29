@@ -2610,7 +2610,7 @@ body {
           </li>
           <li class="crit">
             <span class="crit-n">02</span>
-            <span class="crit-text">Unit tests for corners and joining pass: borders lie in the middle of full-throttle stretches of the best lap; short lifts and short full-throttle blips make no border; a lap without full throttle is one corner; a faster corner replaces the optimum's, also from a lap that is slower overall; the total equals the sum of the corners and never goes up, also when the borders move; and every piece keeps its own driver and car geometry<code class="crit-check">out=$(tests/sim-pc.sh unit) &amp;&amp; printf '%s\n' &quot;$out&quot; | grep -q 'suite optimum: ok'</code></span>
+            <span class="crit-text">Unit tests for corners and joining pass: borders lie 0.5 s before the lift that ends a full-throttle stretch of the best lap, and the straight after the line is a part of its own; short lifts and short full-throttle blips make no border; a lap without full throttle is one corner; a faster corner replaces the optimum's, also from a lap that is slower overall; the total equals the sum of the corners and never goes up, also when the borders move; and every piece keeps its own driver and car geometry<code class="crit-check">out=$(tests/sim-pc.sh unit) &amp;&amp; printf '%s\n' &quot;$out&quot; | grep -q 'suite optimum: ok'</code></span>
           </li>
           <li class="crit">
             <span class="crit-n">03</span>

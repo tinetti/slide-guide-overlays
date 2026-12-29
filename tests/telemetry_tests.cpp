@@ -2834,19 +2834,25 @@ static void test_corner_borders()
         const Lap lap = pieceLap( pieces );
         return are( lap, want ) && are( withoutTimes( lap ), want );
     };
-    CHECK( both( threeCorners( 4, 3, 9 ), { 0, 1600, 4000 } ) );
-    // By time, not by distance: 3 s and 1 s for the same length, so the middle is at two thirds of the slow part
-    CHECK( both( { { 0.2, 5, 0 }, { 0.15, 3, 1 }, { 0.15, 1, 1 }, { 0.5, 11, 0 } }, { 0, 1600 + 800 } ) );
+    CHECK( both( threeCorners( 4, 3, 9 ), { 0, 2200, 4600 } ) );
+    // Half a second before the lift, however fast the car is there
+    CHECK( both( { { 0.2, 5, 0 }, { 0.15, 3, 1 }, { 0.15, 1, 1 }, { 0.5, 11, 0 } }, { 0, 4000 - 600 } ) );
     // A short lift is no corner, a longer one is
-    CHECK( both( { { 0.2, 5, 0 }, { 0.1, 2, 1 }, { 0.01, 0.2, 0 }, { 0.09, 1.8, 1 }, { 0.6, 11, 0 } }, { 0, 2400 } ) );
-    CHECK( both( { { 0.2, 5, 0 }, { 0.1, 2, 1 }, { 0.02, 0.4, 0 }, { 0.08, 1.6, 1 }, { 0.6, 11, 0 } }, { 0, 2000, 2880 } ) );
+    CHECK( both( { { 0.2, 5, 0 }, { 0.1, 2, 1 }, { 0.01, 0.2, 0 }, { 0.09, 1.8, 1 }, { 0.6, 11, 0 } }, { 0, 3000 } ) );
+    CHECK( both( { { 0.2, 5, 0 }, { 0.1, 2, 1 }, { 0.02, 0.4, 0 }, { 0.08, 1.6, 1 }, { 0.6, 11, 0 } }, { 0, 2200, 3000 } ) );
     // A blip is no straight, but two with a short lift between them can be one
     CHECK( both( { { 0.2, 5, 0 }, { 0.025, 0.5, 1 }, { 0.775, 14.5, 0 } }, { 0 } ) );
-    CHECK( both( { { 0.2, 5, 0 }, { 0.03, 0.6, 1 }, { 0.01, 0.2, 0.5f }, { 0.03, 0.6, 1 }, { 0.73, 13.6, 0 } }, { 0, 1880 } ) );
-    // Across the line there is only the line, also with a lift there
-    CHECK( both( { { 0.1, 2, 1 }, { 0.8, 16, 0 }, { 0.1, 2, 1 } }, { 0 } ) );
-    CHECK( both( { { 0.01, 0.2, 0 }, { 0.09, 2, 1 }, { 0.8, 16, 0 }, { 0.09, 2, 1 }, { 0.01, 0.2, 0 } }, { 0 } ) );
-    CHECK( both( { { 0.1, 2, 1 }, { 0.3, 6, 0 }, { 0.2, 4, 1 }, { 0.3, 6, 0 }, { 0.1, 2, 1 } }, { 0, 4000 } ) );
+    CHECK( both( { { 0.2, 5, 0 }, { 0.03, 0.6, 1 }, { 0.01, 0.2, 0.5f }, { 0.03, 0.6, 1 }, { 0.73, 13.6, 0 } }, { 0, 1960 } ) );
+    // Across the line: a border at the line and one before the lift, also with a short lift at the line
+    CHECK( both( { { 0.1, 2, 1 }, { 0.8, 16, 0 }, { 0.1, 2, 1 } }, { 0, 600 } ) );
+    CHECK( both( { { 0.01, 0.2, 0 }, { 0.09, 2, 1 }, { 0.8, 16, 0 }, { 0.09, 2, 1 }, { 0.01, 0.2, 0 } }, { 0, 620 } ) );
+    CHECK( both( { { 0.1, 2, 1 }, { 0.3, 6, 0 }, { 0.2, 4, 1 }, { 0.3, 6, 0 }, { 0.1, 2, 1 } }, { 0, 600, 4600 } ) );
+    // Both sides of the line count for how long that straight is, and it can end too soon after the line
+    CHECK( both( { { 0.04, 0.8, 1 }, { 0.94, 18.8, 0 }, { 0.02, 0.4, 1 } }, { 0, 120 } ) );
+    CHECK( both( { { 0.04, 0.8, 1 }, { 0.96, 19.2, 0 } }, { 0 } ) );
+    CHECK( both( { { 0.02, 0.4, 1 }, { 0.88, 17.6, 0 }, { 0.1, 2, 1 } }, { 0 } ) );
+    // Full throttle up to the line, and a lift right there
+    CHECK( both( { { 0.9, 18, 0 }, { 0.1, 2, 1 } }, { 0 } ) );
     // One corner: no full throttle, nothing else, no lap at all, or no throttle known
     CHECK( both( { { 0.5, 10, 0.94f }, { 0.5, 12, 0.3f } }, { 0 } ) && both( { { 1, 20, 1 } }, { 0 } ) && are( Lap(), { 0 } ) );
     Lap lap = pieceLap( threeCorners( 4, 3, 9 ) );
@@ -2869,7 +2875,7 @@ static void test_corner_borders()
         if( i >= 60 && ( i < 1200 || i >= 1250 ) )
             lap.trace.setBin( i, d );
     }
-    CHECK( are( lap, { 0, 1600, 4000 } ) && are( withoutTimes( lap ), { 0, 1600, 4000 } ) );
+    CHECK( are( lap, { 0, 2200, 4600 } ) && are( withoutTimes( lap ), { 0, 2200, 4600 } ) );
 }
 
 static void test_optimum()

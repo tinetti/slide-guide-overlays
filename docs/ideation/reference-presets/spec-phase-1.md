@@ -110,8 +110,8 @@ std::vector<int> cornerBorders( const Lap& best );
 
 1. Full throttle is `extra` and `throttle >= 0.95`.
 2. Ignore lifts shorter than 0.3 s (also covers gear changes), then ignore full-throttle stretches shorter than 1 s.
-3. Every stretch that is left has a border at its middle by time.
-4. The line is always a border, because a lap starts and ends there. A stretch that touches the line gets no other border.
+3. Every stretch that is left has a border 0.5 s before its end, the lift. So a corner includes the straight after it, because John wants to prioritize exit speed. (Changed on 2026-12-28; it was the middle of the stretch by time.) The 0.5 s keep a lap that brakes a little earlier from braking in the corner before.
+4. The line is always a border, because a lap starts and ends there. A stretch across the line also has the border before its lift, so the straight after the line is a part of its own: its time comes from the last corner of the lap before, not from the first corner. Its length counts on both sides of the line.
 5. A lap without `at` (a file of an older version) gets estimated times for these limits only: each bin takes `1 / speed`, scaled to the lap time. Use at least 1 m/s.
 
 The limits are constants with a comment, not settings.
@@ -154,7 +154,7 @@ const LapSource lapSourceAt( const Lap& lap, float pct );    // `driver` and `ge
 
 **Key test cases** (`optimum`):
 
-- Borders in the middle by time; a 0.2 s lift and a 0.5 s blip make none; full throttle across the line gives only the line; no full throttle gives one corner
+- Borders 0.5 s before the lift; a 0.2 s lift and a 0.5 s blip make none; full throttle across the line gives the line and the border before the lift; no full throttle gives one corner
 - A lap that is slower overall improves one corner, and only that one changes
 - The total equals the sum of the corners, and never goes up over 200 random laps with borders that change
 - Each position gives the driver and geometry it came from, also after writing and reading
@@ -179,7 +179,7 @@ const LapSource lapSourceAt( const Lap& lap, float pct );    // `driver` and `ge
 | Recorder | Cut corner counted as clean | iRacing counts later than `INCIDENT_DELAY` | A wrong corner stays in the optimum | Step 0; John's live check |
 | Recorder | No lap ever counts | The incident variable is missing | Best lap never changes | Log once: "laps: no incident count" |
 | Borders | One border too few or many | Unusual throttle use | Coarser or finer corners | Total still never goes up; borders are logged in phase 2 |
-| Joining | Step in speed at a join | Two laps with different exit speed | A jump in the curve | Accepted; borders are in mid-straight |
+| Joining | Step in speed at a join | Two laps with different exit speed | A jump in the curve | Accepted; the border is 0.5 s before the lift, where both laps are normally still at full throttle |
 | Files | An older app ignores `SGL3` | Going back to an older version | It starts a new best lap over it | Accepted, mention in the PR |
 
 ## Validation Commands
