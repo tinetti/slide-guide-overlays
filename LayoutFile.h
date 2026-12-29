@@ -1,7 +1,7 @@
 #pragma once
 
-// A layout on its own, for a file or a teammate: its name, its stacks and the screen it was made on. Never the teammates
-// or other settings. Pure code like Layouts.h, so tests/telemetry_tests.cpp can exercise it. Main thread only.
+// A layout on its own, for a file: its name, its stacks and the screen it was made on. Never the teammates or other
+// settings. Pure code like Layouts.h, so tests/telemetry_tests.cpp can exercise it. Main thread only.
 
 #include <string>
 #include <vector>
@@ -21,9 +21,6 @@ std::string layoutFileText( const PortableLayout& p );
 
 // False, without a change to `out`, if it can't be used. error: why, for the user. Never throws.
 bool parseLayoutFile( const std::string& text, PortableLayout& out, std::string& error );
-
-// A side of [width, height], 0 if it isn't there or impossible
-int screenSide( const picojson::value& screen, size_t i );
 
 // Keeps the distance to the middle of the screen. Moves, never resizes, and leaves VR alone. Does nothing if a size isn't known.
 void centerStacks( std::vector<Stack>& stacks, int fromW, int fromH, int toW, int toH );

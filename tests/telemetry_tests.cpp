@@ -1,5 +1,5 @@
 // Assert-based tests for the team telemetry codec, the management window messages, the rows and their
-// layout, the stacks of panels, the saved layouts, their files and sharing them, the zoom, the clock, reference laps, recorded sessions, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
+// layout, the stacks of panels, the saved layouts and their files, the zoom, the clock, reference laps, recorded sessions, corners, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -14,12 +14,15 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 #include "../Clock.h"
 #include "../Config.h"
+#include "../CornerDisplay.h"
+#include "../Corners.h"
 #include "../DriverStrip.h"
 #include "../Garage61File.h"
 #include "../Gear.h"
@@ -28,7 +31,6 @@
 #include "../LapTrace.h"
 #include "../Layout.h"
 #include "../LayoutFile.h"
-#include "../LayoutShare.h"
 #include "../Layouts.h"
 #include "../OptimumLap.h"
 #include "../PanelMessages.h"
@@ -62,7 +64,7 @@ static std::vector<uint8_t> unhex( const std::string& s )
 
 static bool decodeStr( const std::string& d, const std::string& key, Packet& out )
 {
-    return decodePacket( (const uint8_t*)d.data(), d.size(), key, out );
+    return decodeDatagram( (const uint8_t*)d.data(), d.size(), key, out );
 }
 
 // A datagram with a valid MAC over an arbitrary body
@@ -109,7 +111,7 @@ static void test_hmac_vector()
     std::vector<uint8_t> dgram( m );
     dgram.insert( dgram.end(), b.begin(), b.end() );
     Packet p;
-    CHECK( decodePacket( dgram.data(), dgram.size(), keyStr, p ) );
+    CHECK( decodeDatagram( dgram.data(), dgram.size(), keyStr, p ) );
     CHECK( p.name == "Jane Doe" && p.driving && !p.echo && p.seq == 42 && p.ts == 123456789 );
     CHECK( p.data.slip.vx == 41.2f && p.data.slip.vy == -0.8f && p.data.slip.yawRate == 0.12f && p.data.slip.steer == 0.31f );
     CHECK( p.geom.cgToFront == 1.3f && p.geom.cgToRear == 1.4f && p.geom.steeringRatio == 14.0f );
@@ -158,7 +160,7 @@ static void test_reject()
 
     // Every truncation
     for( size_t n = 0; n < good.size(); ++n )
-        CHECK( !decodePacket( (const uint8_t*)good.data(), n, KEY, out ) );
+        CHECK( !decodeDatagram( (const uint8_t*)good.data(), n, KEY, out ) );
 
     // Oversized
     CHECK( !decodeStr( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":1,\"pad\":\"" + std::string( 1200, 'x' ) + "\"}" ), KEY, out ) );
@@ -306,6 +308,7 @@ static void test_panel_command()
     CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleFrontRear" && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":false}", c ) );
     CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleFrontRear" && !c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"CornerList\",\"on\":true}", c ) && c.type == PanelCommand::Toggle && c.overlay == "CornerList" && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"exit\"}", c ) && c.type == PanelCommand::Exit );
     CHECK( parsePanelCommand( "{\"cmd\":\"checkUpdate\"}", c ) && c.type == PanelCommand::CheckUpdate );
     CHECK( parsePanelCommand( "{\"cmd\":\"installUpdate\",\"version\":\"2026.12.28\"}", c ) && c.type == PanelCommand::InstallUpdate && c.text == "2026.12.28" );
@@ -461,6 +464,12 @@ static void test_panel_state()
     s.slipFill = 40;
     s.border = 25;
     s.showText = false;
+    s.cornerRules.offMs = 450;
+    s.corners = 17;
+    s.listNeedsRestart = true;
+    s.markerNeedsRestart = true;
+    s.markerAtBrake = true;
+    s.flashMs = 400;
     s.teamName = "Zo\xc3\xab \"Z\"";
     s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
     s.layout = panelLayout( { { { "brake", "mate2" }, { "speed", "me" } } } );
@@ -495,6 +504,12 @@ static void test_panel_state()
     CHECK( v.get( "textScreen" ).get<double>() == 150 && v.get( "textVr" ).get<double>() == 50 );
     CHECK( v.get( "opacity" ).get<double>() == 60 && v.get( "gearTint" ).get<double>() == 0 && v.get( "slipFill" ).get<double>() == 40 && v.get( "border" ).get<double>() == 25 );
     CHECK( v.contains( "showText" ) && !v.get( "showText" ).get<bool>() );
+    CHECK( v.contains( "cornerRules" ) && v.get( "cornerRules" ).serialize() == R"({"border":30,"full":1000,"off":450})" );
+    CHECK( v.contains( "corners" ) && v.get( "corners" ).serialize() == "17" );
+    CHECK( v.contains( "listNeedsRestart" ) && v.get( "listNeedsRestart" ).get<bool>() );
+    CHECK( v.contains( "markerNeedsRestart" ) && v.get( "markerNeedsRestart" ).get<bool>() );
+    CHECK( v.contains( "cornerMarkerAt" ) && v.get( "cornerMarkerAt" ).get<std::string>() == "brake" );
+    CHECK( v.contains( "cornerFlash" ) && v.get( "cornerFlash" ).serialize() == "400" );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
     CHECK( v.contains( "preset" ) && v.get( "preset" ).get<std::string>() == "sessionOptimum" );
@@ -536,7 +551,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 40 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 44 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -625,7 +640,7 @@ static void test_graph_values()
     d.throttle = 0.25f; d.brake = 0.75f; d.slip.steer = 90 * rad;
     CHECK( graphValues( "inputs", d, v ) == 3 && near1( v[0], 0.25f ) && near1( v[1], 0.75f ) && near1( v[2], 0.75f ) );
 
-    CHECK( graphNeedsExtra( "brake" ) && graphNeedsExtra( "delta" ) && !graphNeedsExtra( "slip" ) && !graphNeedsExtra( "speed" ) && !graphNeedsExtra( "steering" ) && !graphNeedsExtra( "yaw" ) );
+    CHECK( graphNeedsExtra( "brake" ) && graphNeedsExtra( "delta" ) && !graphNeedsExtra( "slip" ) && !graphNeedsExtra( "speed" ) && !graphNeedsExtra( "steering" ) && !graphNeedsExtra( "yaw" ) && !graphNeedsExtra( "cornerDelta" ) );
 
     for( const float shown : { 0.02f, 0.021f, 0.5f, 0.979f, 0.98f } )
         CHECK( pedalIsChanging( shown ) );
@@ -635,7 +650,7 @@ static void test_graph_values()
     // The made-up driving moves every graph and stays on it
     for( const Graph& g : GRAPHS )
     {
-        if( std::string( g.id ) == "slip" || std::string( g.id ) == "gear" )
+        if( std::string( g.id ) == "slip" || std::string( g.id ) == "gear" || std::string( g.id ) == "cornerDelta" )
             continue;
         float a[3], b[3];
         const int n = graphValues( g.id, sampleRowData( 1.0 ), a );
@@ -782,7 +797,6 @@ static void test_largest_packet()
     in.geom.cgToFront = in.geom.cgToRear = in.geom.steeringRatio = worst;
     in.data.throttle = in.data.brake = in.data.lat = in.data.lon = in.data.delta = worst;
     in.data.gear = -1;
-    in.shares = true;
     in.lap.pct = 1.23456789e-30f; in.lap.lastLap = 1.23456789e+30f; in.lap.onPit = false;
     in.lap.track = in.lap.car = std::string( 64, '"' );  // each takes two bytes
     in.lap.incidents = MAX_INCIDENTS;
@@ -791,19 +805,37 @@ static void test_largest_packet()
     Packet out;
     const std::string d = encodePacket( in, KEY );
     CHECK( d.size() <= TEAM_MAX_DATAGRAM );
-    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.data.gear == -1 && out.shares && out.lap.valid && out.lap.car == in.lap.car && out.lap.incidents == MAX_INCIDENTS && out.name == in.name && out.lap.track == in.lap.track && out.app == in.app );
+    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.data.gear == -1 && out.lap.valid && out.lap.car == in.lap.car && out.lap.incidents == MAX_INCIDENTS && out.name == in.name && out.lap.track == in.lap.track && out.app == in.app );
+}
+
+// Expected values are worked out by hand, not with the app's formula. Left is positive, like in iRacing.
+static void test_slip_angles()
+{
+    const auto isClose = []( const SlipAngles& a, float front, float rear ) { return fabsf( a.front - front ) < 0.001f && fabsf( a.rear - rear ) < 0.001f; };
+    const SlipGeom g;   // 1.3 m, 1.4 m, 14
+    const float deg = 3.14159265f / 180;
+
+    CHECK( isClose( slipAngles( { 40, 0, 0, 0 }, g ), 0, 0 ) );
+    CHECK( isClose( slipAngles( { 20, 2, 0, 0 }, g ), 5.7106f, 5.7106f ) );        // sliding: both axles, atan(2/20)
+    CHECK( isClose( slipAngles( { 40, 0, 1, 0 }, g ), 1.8615f, -2.0045f ) );       // turning: atan(1.3/40), atan(-1.4/40)
+    CHECK( isClose( slipAngles( { 40, 0, 0, 70 * deg }, g ), -5, 0 ) );            // steering: only the front, by the ratio
+    CHECK( isClose( slipAngles( { 30, -1.5f, 0.5f, 0.6f }, { 1.1f, 1.6f, 12 } ), -4.6785f, -4.3841f ) );   // all of it, another car
+
+    // Nothing up to 1 m/s in any direction, whatever the rest says
+    CHECK( isClose( slipAngles( { 0, 0, 1, 1 }, g ), 0, 0 ) );
+    CHECK( isClose( slipAngles( { 1, 0, 1, 1 }, g ), 0, 0 ) );
+    CHECK( isClose( slipAngles( { 0, 1.01f, 0, 0 }, g ), 90, 90 ) );
+    CHECK( isClose( slipAngles( { -2, 0, 0, 0 }, g ), 180, 180 ) );                // backwards
 }
 
 static void test_sample_slip()
 {
-    // Same math and default geometry as the overlay
-    const SlipGeom g;
     std::vector<float> fronts;
     for( double t : { 0.0, 1.0, 2.0, 5.0, 1e7 } )
     {
         const SlipInputs in = sampleSlipInputs( t );
-        const float front = ( atan2f( in.vy + in.yawRate * g.cgToFront, in.vx ) - in.steer / g.steeringRatio ) * 57.29578f;
-        const float rear = atan2f( in.vy - in.yawRate * g.cgToRear, in.vx ) * 57.29578f;
+        const SlipAngles slip = slipAngles( in, SlipGeom() );
+        const float front = slip.front, rear = slip.rear;
         CHECK( in.vx == 40.0f );
         CHECK( isfinite( front ) && isfinite( rear ) );
         CHECK( fabsf( front ) <= 10.0f && fabsf( rear ) <= 10.0f );
@@ -5127,7 +5159,12 @@ static void test_metric_commands()
     }
     for( const Graph& g : GRAPHS )
         for( const char* who : { "me", "reference", "mate1", "mate2" } )
-            CHECK( parsePanelCommand( dropMetricJson( { g.id, who }, 0, "back", MAX_LAYOUT_ID ), c ) && c.metric == Metric( { g.id, who } ) && c.panel == MAX_LAYOUT_ID );
+        {
+            const bool ok = parsePanelCommand( dropMetricJson( { g.id, who }, 0, "back", MAX_LAYOUT_ID ), c );
+            CHECK( ok == validMetric( { g.id, who } ) );
+            if( ok )
+                CHECK( c.metric == Metric( { g.id, who } ) && c.panel == MAX_LAYOUT_ID );
+        }
 
     for( const int slot : { 0, 1 } )
         for( const std::string& name : { std::string(), std::string( "J\xc3\xb6rg \"&\\\" <b>" ), std::string( 128, 'x' ) } )
@@ -5406,10 +5443,9 @@ static void test_layouts()
     CHECK( inUse.mates[0] == "Austin" );
     CHECK( !openLayout( l, 4, inUse ) && !openLayout( l, 0, inUse ) && l.open == 3 && panelCount( inUse ) == 3 );
 
-    // Save and Reset
+    // Saving
     CHECK( removePanel( inUse, 1 ) && hasUnsaved( l, inUse ) );
-    CHECK( openLayout( l, l.open, inUse ) && panelCount( inUse ) == 3 && !hasUnsaved( l, inUse ) );
-    CHECK( removePanel( inUse, 1 ) && saveLayout( l, inUse ) && !hasUnsaved( l, inUse ) );
+    CHECK( saveLayout( l, inUse ) && !hasUnsaved( l, inUse ) );
     CHECK( findLayout( l, 3 )->stacks[0].panels.size() == 2 && findLayout( l, 2 )->stacks[0].panels[0].id == 1 );
     CHECK( !saveLayout( l, Layout() ) && findLayout( l, 3 )->stacks.size() == 1 );
 
@@ -5541,7 +5577,7 @@ static void test_layouts_unsaved()
     CHECK( setMate( inUse, 0, "Austin" ) && !hasUnsaved( l, inUse ) );
 }
 
-// "My layout" without unsaved changes, from the panel format of today and the one with a graph for each panel
+// "My layout" with the same panels, from the panel format of today and the one with a graph for each panel
 static void test_layouts_old_formats()
 {
     const std::string place = "\"id\":1,\"x\":100,\"y\":900,\"w\":640,\"h\":150,\"top\":-1,\"vr_yaw\":30,\"vr_pos_x\":0.12,";
@@ -5565,20 +5601,9 @@ static void test_layouts_old_formats()
 static void test_layouts_commands()
 {
     PanelCommand c;
-    const std::pair<const char*, PanelCommand::Type> leaving[] = { { "openLayout", PanelCommand::OpenLayout }, { "newLayout", PanelCommand::NewLayout }, { "duplicateLayout", PanelCommand::DuplicateLayout } };
-    for( const auto& cmd : leaving )
-    {
-        const std::string start = std::string( "{\"cmd\":\"" ) + cmd.first + "\",\"layout\":2";
-        CHECK( parsePanelCommand( start + "}", c ) && c.type == cmd.second && c.unsaved.empty() );
-        CHECK( parsePanelCommand( start + ",\"unsaved\":\"save\"}", c ) && c.unsaved == "save" );
-        CHECK( parsePanelCommand( start + ",\"unsaved\":\"discard\"}", c ) && c.unsaved == "discard" );
-        for( const char* bad : { "\"\"", "\"keep\"", "true", "null" } )
-            CHECK( !parsePanelCommand( start + ",\"unsaved\":" + bad + "}", c ) );
-    }
-    CHECK( parsePanelCommand( "{\"cmd\":\"newLayout\"}", c ) && parsePanelCommand( "{\"cmd\":\"duplicateLayout\"}", c ) );
-    CHECK( parsePanelCommand( "{\"cmd\":\"openLayout\",\"layout\":2}", c ) && c.layout == 2 );
-    CHECK( parsePanelCommand( "{\"cmd\":\"saveLayout\"}", c ) && c.type == PanelCommand::SaveLayout );
-    CHECK( parsePanelCommand( "{\"cmd\":\"resetLayout\"}", c ) && c.type == PanelCommand::ResetLayout );
+    CHECK( parsePanelCommand( "{\"cmd\":\"newLayout\"}", c ) && c.type == PanelCommand::NewLayout );
+    CHECK( parsePanelCommand( "{\"cmd\":\"duplicateLayout\"}", c ) && c.type == PanelCommand::DuplicateLayout );
+    CHECK( parsePanelCommand( "{\"cmd\":\"openLayout\",\"layout\":2}", c ) && c.type == PanelCommand::OpenLayout && c.layout == 2 );
     CHECK( parsePanelCommand( "{\"cmd\":\"deleteLayout\",\"layout\":3}", c ) && c.type == PanelCommand::DeleteLayout && c.layout == 3 );
     CHECK( parsePanelCommand( "{\"cmd\":\"renameLayout\",\"layout\":2,\"name\":\" Race wet \"}", c ) && c.type == PanelCommand::RenameLayout && c.layout == 2 && c.text == "Race wet" );
     for( const char* cmd : { "openLayout", "deleteLayout", "renameLayout" } )
@@ -5590,11 +5615,221 @@ static void test_layouts_commands()
     PanelState s;
     s.layouts = threeLayouts();
     s.layouts.open = 2;
-    s.unsaved = true;
     const picojson::value v = parsed( panelStateJson( s ) );
     const picojson::array layouts = v.get( "layouts" ).get<picojson::array>();
     CHECK( layouts.size() == 3 && layouts[1].get( "id" ).get<double>() == 2 && layouts[1].get( "name" ).get<std::string>() == "Race" && layouts[1].get<picojson::object>().size() == 2 );
-    CHECK( v.get( "openLayout" ).get<double>() == 2 && v.get( "unsaved" ).get<bool>() );
+    CHECK( v.get( "openLayout" ).get<double>() == 2 );
+}
+
+// ---- Keeping changes and undo ----
+
+static std::string stacksOf( const Layouts& l, int id )
+{
+    Layout copy;
+    copy.stacks = findLayout( l, id )->stacks;
+    return layoutText( copy );
+}
+
+static void test_autosave_keep()
+{
+    Layouts l = threeLayouts();
+    Layout inUse;
+    LayoutUndo undo;
+    CHECK( openLayout( l, 2, inUse ) && setMate( inUse, 0, "Austin" ) );
+    CHECK( !undoChange( l, inUse, undo ) );
+
+    // Nothing to keep. The teammates are no change.
+    std::string before = layoutsToJson( l ).serialize();
+    CHECK( !keepChange( l, inUse, undo, false, 0 ) && !keepChange( l, inUse, undo, true, 0 ) && undo.steps.empty() );
+    CHECK( !keepChange( l, Layout(), undo, false, 0 ) && undo.steps.empty() );
+    CHECK( layoutsToJson( l ).serialize() == before );
+
+    // Three different changes, in the open layout and in no other
+    const std::string first = stacksOf( l, 1 ), third = stacksOf( l, 3 );
+    std::vector<std::string> states = { layoutText( inUse ) };
+    const auto change = [&]( bool ok )
+    {
+        CHECK( ok && keepChange( l, inUse, undo, false, 1 ) && !keepChange( l, inUse, undo, false, 1 ) );
+        states.push_back( layoutText( inUse ) );
+        CHECK( stacksOf( l, 2 ) == states.back() && stacksOf( l, 1 ) == first && stacksOf( l, 3 ) == third );
+        CHECK( undo.steps.size() == states.size() - 1 );
+    };
+    change( addPanel( inUse, 1, true, { "yaw", "me" } ) );
+    inUse.stacks[0].row.x += 50;
+    change( true );
+    change( addStack( inUse, { "slip", "me" }, 1920, 1080 ) );
+    CHECK( setMate( inUse, 1, "Pauly" ) );
+    for( size_t i = states.size() - 1; i-- > 0; )
+    {
+        CHECK( undoChange( l, inUse, undo ) && layoutText( inUse ) == states[i] && stacksOf( l, 2 ) == states[i] );
+        CHECK( !hasUnsaved( l, inUse ) && undo.steps.size() == i );
+    }
+    CHECK( inUse.mates[0] == "Austin" && inUse.mates[1] == "Pauly" );
+    CHECK( !undoChange( l, inUse, undo ) && layoutText( inUse ) == states[0] && layoutsToJson( l ).serialize() == before );
+
+    // At most 50 steps
+    for( int n : { 50, 51 } )
+    {
+        l = threeLayouts();
+        CHECK( openLayout( l, 2, inUse ) );
+        undo = LayoutUndo();
+        const int x = inUse.stacks[0].row.x;
+        for( int i = 0; i < n; ++i )
+        {
+            inUse.stacks[0].row.x++;
+            CHECK( keepChange( l, inUse, undo, false, i ) );
+        }
+        int undone = 0;
+        while( undoChange( l, inUse, undo ) )
+            ++undone;
+        CHECK( undone == 50 && inUse.stacks[0].row.x == x + n - 50 );
+    }
+
+    // A number that is only written in another way
+    for( const float x : { 0.123f, 0.997f, -0.997f, -0.003f, 0.0f, -0.0f, 0.125f, 12.3456f } )
+    {
+        inUse = oneStack( 2, -1, 0.123f );
+        inUse.stacks[0].vr.posX = inUse.stacks[0].vr.yawDeg = x;
+        l = Layouts();
+        undo = LayoutUndo();
+        CHECK( ensureLayouts( l, inUse ) );
+        l = reread( l );
+        CHECK( !keepChange( l, inUse, undo, false, 0 ) && !keepChange( l, reread( inUse ), undo, false, 0 ) && undo.steps.empty() );
+    }
+}
+
+static void test_autosave_keys()
+{
+    Layouts l;
+    Layout inUse;
+    LayoutUndo undo;
+    const auto start = [&]()
+    {
+        inUse = oneStack( 1 );
+        l = Layouts();
+        undo = LayoutUndo();
+        CHECK( ensureLayouts( l, inUse ) );
+    };
+    const auto move = [&]( int by, bool keys, double now )
+    {
+        inUse.stacks[0].row.x += by;
+        CHECK( keepChange( l, inUse, undo, keys, now ) && !hasUnsaved( l, inUse ) );
+    };
+    const auto undone = [&]() { return undoChange( l, inUse, undo ) ? inUse.stacks[0].row.x : -1; };
+
+    // One step for keys less than a second apart, however long it takes
+    start();
+    for( const double now : { 10.0, 10.5, 11.49, 12.48 } )
+        move( 1, true, now );
+    CHECK( undo.steps.size() == 1 && undone() == 100 && undone() == -1 );
+
+    start();
+    move( 1, true, 10 );
+    move( 1, true, 11 );
+    CHECK( undo.steps.size() == 2 && undone() == 101 && undone() == 100 );
+
+    // There and back, and then on
+    start();
+    move( 5, false, 9 );
+    move( 1, true, 10 );
+    move( -1, true, 10.2 );
+    CHECK( undo.steps.size() == 1 );
+    move( 1, true, 10.4 );
+    CHECK( undo.steps.size() == 2 && undone() == 105 && undone() == 100 && undone() == -1 );
+
+    // A drag between keys
+    start();
+    move( 1, true, 10 );
+    move( 10, false, 10.2 );
+    move( 1, true, 10.4 );
+    CHECK( undo.steps.size() == 3 && undone() == 111 && undone() == 101 && undone() == 100 );
+
+    // A call without a change between them doesn't end the step
+    start();
+    move( 1, true, 10 );
+    CHECK( !keepChange( l, inUse, undo, false, 10.2 ) );
+    move( 1, true, 10.4 );
+    CHECK( undo.steps.size() == 1 );
+
+    // Undo does
+    start();
+    move( 1, false, 9 );
+    move( 1, true, 10 );
+    CHECK( undone() == 101 );
+    move( 1, true, 10.2 );
+    CHECK( undo.steps.size() == 2 && undone() == 101 && undone() == 100 );
+}
+
+// The rows of the table for reading the settings. As in the app: from the text in the file.
+static void test_autosave_settle()
+{
+    const auto settle = []( Layouts& l, const std::string& saved, const std::string& open, const std::string& stacks, Layout& inUse )
+    {
+        bool openFound = true;
+        l = layoutsFromJson( parsed( saved ), parsed( open ), nullptr, &openFound );
+        inUse = layoutFromJson( parsed( stacks ), parsed( "[\"Austin\",\"\"]" ) );
+        const bool kept = settleLayouts( l, openFound, inUse );
+        CHECK( findLayout( l, l.open ) && !hasUnsaved( l, inUse ) && inUse.mates[0] == "Austin" );
+        return kept;
+    };
+    const std::string saved = layoutsToJson( threeLayouts() ).serialize();
+    Layout changed = oneStack( 2 );
+    changed.stacks[0].row.x = 777;
+    const std::string other = layoutText( changed );
+    const std::string startText = layoutText( orStartLayout( Layout() ) );
+    const std::string one = layoutText( oneStack( 1 ) ), two = layoutText( oneStack( 2 ) ), three = layoutText( oneStack( 3 ) );
+    const char* const unusable[] = { "null", "[]", "{}", "\"x\"", "[{\"id\":1,\"panels\":[]}]" };
+    Layouts l;
+    Layout inUse;
+
+    // No layouts
+    CHECK( settle( l, "null", "null", other, inUse ) && layoutsText( l ) == "1 My layout*" && stacksOf( l, 1 ) == other && layoutText( inUse ) == other );
+    for( const char* bad : unusable )
+        CHECK( settle( l, "[]", "3", bad, inUse ) && layoutsText( l ) == "1 My layout*" && stacksOf( l, 1 ) == startText && layoutText( inUse ) == startText );
+
+    // The panels in use win, as with changes that an older version didn't save
+    CHECK( settle( l, saved, "2", other, inUse ) && layoutsText( l ) == "1 Practice|2 Race*|3 Enduro" );
+    CHECK( stacksOf( l, 1 ) == one && stacksOf( l, 2 ) == other && stacksOf( l, 3 ) == three && layoutText( inUse ) == other );
+
+    // Without usable ones, the open layout, or the first
+    for( const char* bad : unusable )
+    {
+        CHECK( settle( l, saved, "2", bad, inUse ) && layoutsText( l ) == "1 Practice|2 Race*|3 Enduro" && layoutText( inUse ) == two );
+        CHECK( layoutsToJson( l ).get( 1 ).serialize() == layoutsToJson( threeLayouts() ).get( 1 ).serialize() );
+        CHECK( settle( l, saved, "9", bad, inUse ) && layoutsText( l ) == "1 Practice*|2 Race|3 Enduro" && layoutText( inUse ) == one );
+        CHECK( stacksOf( l, 2 ) == two && stacksOf( l, 3 ) == three );
+    }
+
+    // Without a usable open one: the layout with the same panels, or a new one
+    CHECK( settle( l, saved, "null", three, inUse ) && layoutsText( l ) == "1 Practice|2 Race|3 Enduro*" && layoutText( inUse ) == three );
+    CHECK( layoutsToJson( l ).serialize() == layoutsToJson( threeLayouts() ).serialize() );
+    CHECK( settle( l, saved, "9", other, inUse ) && layoutsText( l ) == "1 Practice|2 Race|3 Enduro|4 My layout*" && layoutText( inUse ) == other );
+    CHECK( stacksOf( l, 1 ) == one && stacksOf( l, 2 ) == two && stacksOf( l, 3 ) == three && stacksOf( l, 4 ) == other );
+    Layouts taken = threeLayouts();
+    CHECK( renameLayout( taken, 1, "My layout" ) );
+    CHECK( settle( l, layoutsToJson( taken ).serialize(), "9", other, inUse ) && layoutsText( l ) == "1 My layout|2 Race|3 Enduro|4 My layout (2)*" );
+
+    // No room for a new one
+    while( taken.all.size() < MAX_LAYOUTS )
+        CHECK( addLayout( taken, "Race", oneStack( 1 ).stacks ) );
+    CHECK( !settle( l, layoutsToJson( taken ).serialize(), "null", other, inUse ) && l.open == 1 && layoutText( inUse ) == one );
+    CHECK( layoutsToJson( l ).serialize() == layoutsToJson( taken ).serialize() );
+}
+
+static void test_autosave_commands()
+{
+    PanelCommand c;
+    CHECK( parsePanelCommand( "{\"cmd\":\"undoLayout\"}", c ) && c.type == PanelCommand::UndoLayout );
+    for( const char* gone : { "saveLayout", "resetLayout" } )
+        CHECK( !parsePanelCommand( std::string( "{\"cmd\":\"" ) + gone + "\"}", c ) );
+
+    for( const bool can : { false, true } )
+    {
+        PanelState s;
+        s.canUndo = can;
+        const picojson::value v = parsed( panelStateJson( s ) );
+        CHECK( v.get( "canUndo" ).is<bool>() && v.get( "canUndo" ).get<bool>() == can && !v.contains( "unsaved" ) );
+    }
 }
 
 // ---- Layout files ----
@@ -5768,380 +6003,11 @@ static void test_layoutfile_commands()
     PanelCommand c;
     CHECK( parsePanelCommand( "{\"cmd\":\"exportLayout\"}", c ) && c.type == PanelCommand::ExportLayout );
     CHECK( parsePanelCommand( "{\"cmd\":\"importLayout\"}", c ) && c.type == PanelCommand::ImportLayout );
+    for( const std::string& gone : { std::string( "share" ) + "Layout", std::string( "add" ) + "Shared", std::string( "dismiss" ) + "Shared" } )
+        CHECK( !parsePanelCommand( "{\"cmd\":\"" + gone + "\",\"from\":\"Austin\",\"id\":5}", c ) );
     PanelState s;
     s.layoutNote = "\"<b>\" added";
     CHECK( parsed( panelStateJson( s ) ).get( "layoutNote" ).get<std::string>() == s.layoutNote );
-}
-
-// ---- Sharing layouts ----
-
-// As in the packets: "A/J,CD" for each stack
-static std::string panelCodes( const std::vector<Stack>& stacks )
-{
-    PortableLayout p;
-    p.stacks = stacks;
-    const picojson::value share = shareToJson( p, 1 );
-    std::string text;
-    for( const picojson::value& stack : share.get( "k" ).get<picojson::array>() )
-        text += ( text.empty() ? "" : " " ) + stack.get<picojson::array>()[12].get<std::string>();
-    return text;
-}
-
-static void test_sharing_codes()
-{
-    // Never change one of these: teammates have other versions. New ones get other characters.
-    const std::string table =
-        "A slip me|B inputs me|C throttle me|D brake me|E steering me|F speed me|G g me|H delta me|I yaw me|a gear me|"
-        "J slip reference|K inputs reference|L throttle reference|M brake reference|N steering reference|O speed reference|P g reference|Q delta reference|R yaw reference|b gear reference|"
-        "S slip mate1|T inputs mate1|U throttle mate1|V brake mate1|W steering mate1|X speed mate1|Y g mate1|Z delta mate1|0 yaw mate1|c gear mate1|"
-        "1 slip mate2|2 inputs mate2|3 throttle mate2|4 brake mate2|5 steering mate2|6 speed mate2|7 g mate2|8 delta mate2|9 yaw mate2|d gear mate2|";
-    std::string now;
-    for( const char* who : { "me", "reference", "mate1", "mate2" } )
-        for( const Graph& g : GRAPHS )
-        {
-            CHECK( metricCode( { g.id, who } ) != 0 );      // a new graph needs one for each driver
-            now += std::string( 1, metricCode( { g.id, who } ) ) + " " + g.id + " " + who + "|";
-        }
-    CHECK( now == table );
-    CHECK( metricCode( { "fuel", "me" } ) == 0 );
-}
-
-// The largest there can be: also the names, and numbers with as many characters as possible
-static PortableLayout largestShared()
-{
-    PortableLayout p = largestLayout();
-    p.screenW = p.screenH = 100000;
-    for( Stack& s : p.stacks )
-    {
-        s.row.y = -99999;
-        s.top = -1000;
-        s.vr.posX = s.vr.posY = s.vr.posZ = -999.99f;
-        s.vr.yawDeg = s.vr.pitchDeg = -89.99f;
-        s.vr.widthM = s.vr.heightM = 999.99f;
-    }
-    return p;
-}
-
-static Datagram decodeShared( const std::string& d, Offer& offer, ShareAnswer& answer )
-{
-    Packet p;
-    return decodeDatagram( (const uint8_t*)d.data(), d.size(), KEY, p, offer, answer );
-}
-
-static bool isTelemetry( const std::string& d )
-{
-    Packet p;
-    p.name = "unchanged";
-    const bool ok = decodeStr( d, KEY, p );
-    CHECK( ok || p.name == "unchanged" );
-    return ok;
-}
-
-static void test_sharing_packets()
-{
-    const uint64_t most = 9007199254740991;
-    std::string longest;
-    for( int i = 0; i < 32; ++i )
-        longest += "\xf0\x9f\x8f\x81";
-    const std::string largest = encodeShare( longest, most, largestShared(), most, KEY );
-    printf( "largest shared layout: %d of %d bytes\n", (int)largest.size(), (int)TEAM_MAX_DATAGRAM );
-    CHECK( !largest.empty() && largest.size() <= TEAM_MAX_DATAGRAM );
-
-    Layout l = oneStack( 3, -1, 0.12f );
-    l.stacks[0].panels[0].front = { { "slip", "me" } };
-    l.stacks[0].panels[0].back = { { "slip", "reference" } };
-    l.stacks[0].panels[1].front = { { "throttle", "me" }, { "brake", "me" } };
-    l.stacks[0].panels[2].front = { { "yaw", "mate2" } };
-    CHECK( panelCodes( l.stacks ) == "A/J,CD,9" );
-    CHECK( setMate( l, 0, "Austin" ) );
-    for( const PortableLayout& p : { portable( l ), portable( l, "J\xc3\xb6rg \"<b>\\/" ), largestShared() } )
-    {
-        const std::string d = encodeShare( "John", 9, p, 7, KEY );
-        Offer o;
-        ShareAnswer a;
-        CHECK( d.find( "Austin" ) == std::string::npos && !isTelemetry( d ) );
-        CHECK( decodeShared( d, o, a ) == Datagram::Layout && o.from == "John" && o.id == 7 );
-        CHECK( o.layout.name == p.name && o.layout.screenW == p.screenW && o.layout.screenH == p.screenH && o.layout.stacks.size() == p.stacks.size() );
-        // The same as from a file, but for the ids
-        PortableLayout file;
-        std::string error;
-        CHECK( parseLayoutFile( layoutFileText( p ), file, error ) );
-        int panel = 1;
-        for( size_t i = 0; i < file.stacks.size(); ++i )
-        {
-            file.stacks[i].id = (int)i + 1;
-            for( Panel& q : file.stacks[i].panels )
-                q.id = panel++;
-        }
-        CHECK( stacksText( o.layout.stacks ) == stacksText( file.stacks ) );
-
-        for( const size_t at : { (size_t)0, (size_t)31, (size_t)32, d.size() - 1 } )
-        {
-            std::string damaged = d;
-            damaged[at] ^= 1;
-            CHECK( decodeShared( damaged, o, a ) == Datagram::Invalid );
-        }
-    }
-
-    // Numbers that JSON can't hold
-    Layout odd = oneStack( 1 );
-    odd.stacks[0].vr.posX = INFINITY;
-    odd.stacks[0].vr.heightM = NAN;
-    Offer o;
-    ShareAnswer a;
-    CHECK( decodeShared( encodeShare( "John", 9, portable( odd ), 9, KEY ), o, a ) == Datagram::Layout && o.layout.stacks[0].vr.posX == 0 && o.layout.stacks[0].vr.heightM == 0 );
-
-    // The size
-    CHECK( encodeShare( std::string( 900, 'x' ), 9, portable( l ), 9, KEY ).size() > 1000 );
-    CHECK( encodeShare( std::string( 1200, 'x' ), 9, portable( l ), 9, KEY ).empty() );
-    const std::string body = encodeShare( "John", 9, portable( l ), 9, KEY ).substr( 32 );
-    const auto padded = [&]( size_t size ) { return signedBody( body + std::string( size - 32 - body.size(), ' ' ) ); };
-    CHECK( padded( 1200 ).size() == 1200 && decodeShared( padded( 1200 ), o, a ) == Datagram::Layout );
-    CHECK( decodeShared( padded( 1201 ), o, a ) == Datagram::Invalid );
-
-    // Answers
-    a = ShareAnswer();
-    const std::string got = encodeAnswer( { "Austin", "J\xc3\xb6rg \"", most }, 7, KEY );
-    CHECK( decodeShared( got, o, a ) == Datagram::Answer && a.by == "Austin" && a.from == "J\xc3\xb6rg \"" && a.id == most && !isTelemetry( got ) );
-    for( const char* bad : { "null", "{}", "{\"from\":\"John\"}", "{\"from\":5,\"id\":9}", "{\"from\":\"John\",\"id\":0}", "{\"from\":\"John\",\"id\":1.5}", "{\"from\":\"John\",\"id\":\"9\"}", "{\"from\":\"John\",\"id\":1e999}" } )
-        CHECK( decodeShared( signedBody( std::string( "{\"v\":1,\"name\":\"A\",\"seq\":1,\"got\":" ) + bad + "}" ), o, a ) == Datagram::Invalid );
-
-    // Telemetry says who can receive them. An echo is an echo, and nothing else with a layout is telemetry.
-    Packet in = sample(), out;
-    CHECK( decodeStr( encodePacket( in, KEY ), KEY, out ) && !out.shares );
-    for( const bool driving : { true, false } )
-    {
-        in.shares = true;
-        in.driving = driving;
-        CHECK( decodeStr( encodePacket( in, KEY ), KEY, out ) && out.shares && out.driving == driving );
-    }
-    const std::string telemetry = encodePacket( in, KEY ).substr( 32 );
-    const auto with = [&]( const std::string& more ) { return signedBody( telemetry.substr( 0, telemetry.size() - 1 ) + more + "}" ); };
-    CHECK( isTelemetry( with( "" ) ) && isTelemetry( with( ",\"later\":{}" ) ) );
-    CHECK( !isTelemetry( with( ",\"share\":5" ) ) && !isTelemetry( with( ",\"got\":{}" ) ) );
-    CHECK( isTelemetry( signedBody( "{\"v\":1,\"echo\":true,\"name\":\"A\",\"seq\":5,\"share\":{},\"got\":{}}" ) ) );
-    in.shares = false;
-    const std::string without = encodePacket( in, KEY ).substr( 32 );
-    for( const char* bad : { "1", "\"true\"", "null", "{}" } )
-        CHECK( decodeStr( signedBody( without.substr( 0, without.size() - 1 ) + ",\"shares\":" + bad + "}" ), KEY, out ) && !out.shares );
-}
-
-static void test_sharing_damaged()
-{
-    // What is left of the stacks in `k`, or "-"
-    const auto read = []( const std::string& k, const std::string& rest = ",\"n\":\"Race\",\"id\":9" )
-    {
-        Offer o;
-        ShareAnswer a;
-        o.from = "unchanged";
-        if( decodeShared( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":9,\"share\":{\"k\":" + k + rest + "}}" ), o, a ) == Datagram::Layout )
-            return panelCodes( o.layout.stacks );
-        CHECK( o.from == "unchanged" && o.layout.stacks.empty() );
-        return std::string( "-" );
-    };
-    const std::string numbers = "[1,2,300,100,-1,0,0,0,0,0,0.3,0,";
-    const auto panels = [&]( const std::string& text ) { return read( "[" + numbers + "\"" + text + "\"]]" ); };
-    CHECK( panels( "A/J,CD" ) == "A/J,CD" );
-    CHECK( panels( "/J" ) == "J" && panels( "A/J/K" ) == "A/J" && panels( "A/" ) == "A" );
-    CHECK( panels( "xA?/*J" ) == "A/J" && panels( "x,A,/,B" ) == "A,B" );           // unknown characters
-    CHECK( panels( "" ) == "-" && panels( "x/y,," ) == "-" && panels( "\\u0000" ) == "-" );
-    CHECK( panels( "AAB/AJ" ) == "AB/J" && panels( "BC/CDJ" ) == "B/CDJ" );         // there twice, a clash
-    CHECK( panels( "ACDFGH/JLMOPQ" ) == "ACDFG/JLMOP" );                            // too many
-    CHECK( panels( "A,A,A,A,A,A,A" ) == "A,A,A,A,A" );
-
-    const std::string good = numbers + "\"A\"]";
-    CHECK( read( "[" + good + "," + good + "," + good + "," + good + "," + good + "]" ) == "A A A A" );
-    CHECK( read( "[" + numbers + "\"A\",5,\"later\"]]" ) == "A" );
-    // One that can't be read is left out
-    for( const char* bad : { "5", "[]", "[1,2,3]", "[1,2,300,100,-1,0,0,0,0,0,0.3,\"A\"]", "[1,2,300,100,-1,0,0,0,0,0,0.3,0,5]", "[1,2,\"300\",100,-1,0,0,0,0,0,0.3,0,\"A\"]", "[1,2,null,100,-1,0,0,0,0,0,0.3,0,\"A\"]" } )
-        CHECK( read( std::string( "[" ) + bad + "," + good + "]" ) == "A" && read( std::string( "[" ) + bad + "]" ) == "-" );
-    CHECK( read( "[[1e999,2,300,100,-1,0,0,0,0,0,0.3,0,\"A\"]]" ) == "-" );
-    for( const char* k : { "[]", "5", "null", "{}" } )
-        CHECK( read( k ) == "-" );
-    for( const std::string& rest : { std::string(), std::string( ",\"id\":9" ), std::string( ",\"n\":\"Race\"" ), std::string( ",\"n\":\" \",\"id\":9" ), std::string( ",\"n\":5,\"id\":9" ), ",\"n\":\"" + std::string( 33, 'x' ) + "\",\"id\":9",
-                                     std::string( ",\"n\":\"Race\",\"id\":0" ), std::string( ",\"n\":\"Race\",\"id\":-1" ), std::string( ",\"n\":\"Race\",\"id\":1.5" ), std::string( ",\"n\":\"Race\",\"id\":9007199254740992" ) } )
-        CHECK( read( "[" + good + "]", rest ) == "-" );
-
-    // The limits of a layout, and panels that stay where they are when one above them is left out
-    Offer o;
-    ShareAnswer a;
-    CHECK( decodeShared( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":9,\"share\":{\"id\":9,\"n\":\"Race\",\"s\":[0,\"x\"],\"k\":[[1e300,2,1,100,-1,0,0,0,500,0,0.3,0,\"x,A,y,B\"]]}}" ), o, a ) == Datagram::Layout );
-    const Stack& s = o.layout.stacks[0];
-    CHECK( s.row.x == 100000 && s.row.w == MIN_ROW_HEIGHT && s.vr.yawDeg == 90 && s.top == 0 && s.panels.size() == 2 && o.layout.screenW == 0 && o.layout.screenH == 0 );
-}
-
-// What the relay does with a datagram: drops one whose seq isn't higher than the last of that name
-struct TestRelay
-{
-    std::map<std::string, double> last;
-    int refused = 0;
-
-    bool passes( const std::string& d )
-    {
-        const picojson::value v = parsed( d.substr( 32 ) );
-        double& seq = last[v.get( "name" ).get<std::string>()];
-        const bool ok = d.size() <= 1200 && signedBody( d.substr( 32 ) ) == d && v.get( "seq" ).get<double>() > seq;
-        if( ok )
-            seq = v.get( "seq" ).get<double>();
-        else
-            refused++;
-        return ok;
-    }
-};
-
-static void test_sharing()
-{
-    typedef std::vector<std::string> Names;
-    // John shares with Austin and Pauly for 12 s. lostLayouts, lostAnswers: how many of the first ones don't arrive.
-    struct Run { std::string first, last; int sent = 0, offers = 0; double done = -1; };
-    const auto share = []( const Names& to, const Names& old, const Names& answering, int lostLayouts, int lostAnswers )
-    {
-        Run run;
-        TestRelay relay;
-        ShareSender sender;
-        std::map<std::string, ShareInbox> inbox;
-        uint64_t seq = 1000, answerSeq = 5000;
-        sender.start( portable( oneStack( 2 ) ), to, old, 100 );
-        run.first = sender.line( 100 );
-        for( double now = 100; now < 112; now += 0.25 )
-        {
-            CHECK( relay.passes( encodePacket( [&]() { Packet p = sample(); p.name = "John"; p.seq = ++seq; return p; }(), KEY ) ) );
-            if( !sender.due( now ) )
-                continue;
-            ++seq;
-            if( !sender.id )
-                sender.id = seq;
-            run.sent++;
-            const std::string d = encodeShare( "John", seq, sender.layout, sender.id, KEY );
-            Offer o;
-            ShareAnswer a;
-            if( !relay.passes( d ) || lostLayouts-- > 0 || decodeShared( d, o, a ) != Datagram::Layout )
-                continue;
-            for( const std::string& name : answering )
-            {
-                run.offers += inbox[name].receive( o );
-                const std::string answer = encodeAnswer( { name, o.from, o.id }, ++answerSeq, KEY );
-                if( relay.passes( answer ) && lostAnswers-- <= 0 && decodeShared( answer, o, a ) == Datagram::Answer )
-                    sender.got( a.by, a.id );
-            }
-            if( run.done < 0 && sender.line( now ).compare( 0, 8, "Received" ) == 0 )
-                run.done = now - 100;
-        }
-        CHECK( relay.refused == 0 );
-        run.last = sender.line( 112 );
-        return run;
-    };
-
-    Run r = share( { "Austin", "Pauly" }, {}, { "Austin", "Pauly" }, 0, 0 );
-    CHECK( r.first == "Sharing \"Race\"..." && r.last == "Received by Austin and Pauly." && r.sent == 1 && r.offers == 2 && r.done == 0 );
-    r = share( { "Austin", "Pauly" }, {}, { "Austin", "Pauly" }, 3, 0 );
-    CHECK( r.last == "Received by Austin and Pauly." && r.sent == 4 && r.offers == 2 && r.done == 3 );
-    r = share( { "Austin", "Pauly" }, {}, { "Austin", "Pauly" }, 1, 3 );   // both answers, then Austin's
-    CHECK( r.last == "Received by Pauly and Austin." && r.sent == 4 && r.offers == 2 );
-    r = share( { "Austin", "Pauly" }, { "Zoe" }, { "Austin" }, 0, 0 );
-    CHECK( r.first == "Sharing \"Race\"... Zoe needs a newer version of Slide Guide." );
-    CHECK( r.last == "Received by Austin. Not received by Pauly. Zoe needs a newer version of Slide Guide." && r.sent == 10 && r.offers == 1 );
-    r = share( { "Austin", "Bea", "Pauly" }, {}, {}, 0, 0 );
-    CHECK( r.last == "Not received by Austin, Bea and Pauly." && r.sent == 10 );
-    r = share( {}, { "Bea", "Zoe" }, {}, 0, 0 );
-    CHECK( r.first == "Bea and Zoe need a newer version of Slide Guide." && r.last == r.first && r.sent == 0 );
-    r = share( { "Austin" }, { "Zoe" }, { "Austin", "Zoe", "New" }, 0, 0 );     // who weren't expected
-    CHECK( r.last == "Received by Austin, Zoe and New." );
-
-    // Answers that don't count, and a second layout in place of the first
-    ShareSender s;
-    CHECK( s.line( 5 ).empty() && !s.due( 5 ) );
-    s.start( portable( oneStack( 1 ) ), { "Austin", "Pauly" }, {}, 5 );
-    s.got( "Austin", 0 );
-    CHECK( s.line( 5 ) == "Sharing \"Race\"..." && s.due( 5 ) && !s.due( 5.9 ) );
-    s.id = 70;
-    s.got( "Austin", 69 );
-    CHECK( s.line( 6 ) == "Sharing \"Race\"..." );
-    s.got( "Austin", 70 );
-    s.got( "Austin", 70 );
-    CHECK( s.line( 6 ) == "Received by Austin. Waiting for Pauly." && s.line( 15 ) == "Received by Austin. Not received by Pauly." && !s.due( 15 ) );
-    s.got( "Pauly", 70 );
-    CHECK( s.line( 16 ) == "Received by Austin and Pauly." );
-    s.start( portable( oneStack( 1 ), "Wet" ), { "Austin" }, {}, 20 );
-    s.got( "Austin", 70 );
-    CHECK( s.id == 0 && s.line( 20 ) == "Sharing \"Wet\"..." && s.due( 20 ) );
-}
-
-static void test_sharing_inbox()
-{
-    ShareInbox inbox;
-    const auto offer = []( const std::string& from, uint64_t id, const std::string& name )
-    {
-        Offer o;
-        o.from = from;
-        o.id = id;
-        o.layout = portable( oneStack( 1 ), name );
-        return o;
-    };
-    const auto text = [&]()
-    {
-        std::string t;
-        for( const Offer& o : inbox.offers )
-            t += o.from + " " + std::to_string( o.id ) + " " + o.layout.name + "|";
-        return t;
-    };
-    CHECK( inbox.receive( offer( "Austin", 7, "Race" ) ) && !inbox.receive( offer( "Austin", 7, "Race" ) ) && !inbox.receive( offer( "Austin", 6, "Old" ) ) );
-    CHECK( inbox.receive( offer( "Pauly", 3, "Wet" ) ) && text() == "Austin 7 Race|Pauly 3 Wet|" );
-    CHECK( inbox.receive( offer( "Austin", 8, "Race 2" ) ) && text() == "Austin 8 Race 2|Pauly 3 Wet|" );     // one for each
-    CHECK( !inbox.find( "Austin", 7 ) && !inbox.remove( "Austin", 7 ) && !inbox.remove( "Bea", 8 ) );
-    CHECK( inbox.find( "Austin", 8 ) && inbox.remove( "Austin", 8 ) && !inbox.remove( "Austin", 8 ) && text() == "Pauly 3 Wet|" );
-    CHECK( !inbox.receive( offer( "Austin", 8, "Race 2" ) ) && text() == "Pauly 3 Wet|" );      // not again after Add or Dismiss
-    CHECK( inbox.receive( offer( "Austin", 9, "Race 3" ) ) && text() == "Pauly 3 Wet|Austin 9 Race 3|" );
-}
-
-static void test_sharing_online()
-{
-    PeerTable peers;
-    const auto hear = [&]( const char* name, bool shares, double now )
-    {
-        Packet p = sample();
-        p.name = name;
-        p.shares = shares;
-        p.driving = false;
-        p.seq = (uint64_t)( now * 10 );
-        CHECK( peerAccept( peers, p, now ) );
-    };
-    const auto online = [&]( bool shares, double now )
-    {
-        std::string t;
-        for( const std::string& name : onlinePeers( peers, "Me", shares, now ) )
-            t += name + " ";
-        return t;
-    };
-    CHECK( online( true, 1 ).empty() && online( false, 1 ).empty() );
-    hear( "Pauly", true, 100 );
-    hear( "Austin", true, 105 );
-    hear( "Old", false, 105 );
-    hear( "Me", true, 105 );
-    CHECK( online( true, 109.9 ) == "Austin Pauly " && online( false, 109.9 ) == "Old " );
-    CHECK( online( true, 110 ) == "Austin " && online( true, 115 ).empty() && online( false, 115 ).empty() );
-    hear( "Old", true, 116 );   // updated
-    CHECK( online( true, 116 ) == "Old " && online( false, 116 ).empty() );
-}
-
-static void test_sharing_commands()
-{
-    PanelCommand c;
-    CHECK( parsePanelCommand( "{\"cmd\":\"shareLayout\"}", c ) && c.type == PanelCommand::ShareLayout );
-    CHECK( parsePanelCommand( "{\"cmd\":\"addShared\",\"from\":\"Austin\",\"id\":1766900000001}", c ) && c.type == PanelCommand::AddShared && c.text == "Austin" && c.share == 1766900000001 );
-    CHECK( parsePanelCommand( "{\"cmd\":\"dismissShared\",\"from\":\"<b>\",\"id\":9007199254740991}", c ) && c.type == PanelCommand::DismissShared && c.text == "<b>" && c.share == 9007199254740991 );
-    for( const char* cmd : { "addShared", "dismissShared" } )
-        for( const char* bad : { "", ",\"id\":5", ",\"from\":\"A\"", ",\"from\":\"\",\"id\":5", ",\"from\":5,\"id\":5", ",\"from\":\"A\",\"id\":0", ",\"from\":\"A\",\"id\":-5", ",\"from\":\"A\",\"id\":1.5", ",\"from\":\"A\",\"id\":\"5\"", ",\"from\":\"A\",\"id\":9007199254740992" } )
-            CHECK( !parsePanelCommand( std::string( "{\"cmd\":\"" ) + cmd + "\"" + bad + "}", c ) );
-
-    PanelState s;
-    s.canShare = "No teammate is online";
-    s.offers = { { "J\xc3\xb6rg", 1766900000001, "<b>" }, { "Austin", 9007199254740991, "Race" } };
-    const picojson::value v = parsed( panelStateJson( s ) );
-    const picojson::array offers = v.get( "offers" ).get<picojson::array>();
-    CHECK( v.get( "canShare" ).get<std::string>() == s.canShare && offers.size() == 2 && offers[0].get<picojson::object>().size() == 3 );
-    CHECK( offers[0].get( "from" ).get<std::string>() == s.offers[0].from && offers[0].get( "id" ).get<double>() == 1766900000001.0 && offers[0].get( "name" ).get<std::string>() == "<b>" );
-    CHECK( panelStateJson( s ).find( "9007199254740991" ) != std::string::npos );
 }
 
 static void test_vr_slot_places()
@@ -6156,15 +6022,14 @@ static void test_vr_slot_places()
         CHECK( (const char*)vrSlot( readOnly, slot ) == base + 1024 * slot );
         CHECK( (char*)(vrSlot( base, slot ) + 1) <= base + VR_SHARED_MAPPING_SIZE );
     }
-    CHECK( VR_SHARED_SLOTS == 4 && VR_SHARED_MAPPING_SIZE == 4096 );
-    CHECK( MAX_STACKS <= VR_SHARED_SLOTS );
+    CHECK( MAX_STACKS <= VR_SHARED_STACK_SLOTS );
 }
 
 static void test_vr_free_slot()
 {
-    // A new stack gets the lowest free slot, so every stack has its own and the first has slot 0
+    // A new stack gets the lowest free slot of those for stacks, so every stack has its own and the first has slot 0
     uint32_t used = 0;
-    for( int want = 0; want < VR_SHARED_SLOTS; ++want )
+    for( int want = 0; want < VR_SHARED_STACK_SLOTS; ++want )
     {
         CHECK( vrFreeSlot( used ) == want );
         used |= 1u << want;
@@ -6219,6 +6084,67 @@ static void test_vr_quad_room()
     CHECK( vrQuadRoom( 1, 16, 1 ) == 1 );
     CHECK( vrQuadRoom( 1, 16, 0 ) == 0 );
     CHECK( vrQuadRoom( 1, 16, -1 ) == 0 );
+}
+
+static void test_vr_eight_slots()
+{
+    CHECK( VR_SHARED_SLOTS == 8 && VR_SHARED_MAPPING_SIZE == 8192 && VR_SHARED_OLD_MAPPING_SIZE == 4096 );
+    CHECK( VR_SHARED_VERSION == 1 && sizeof(VrSharedHeader) == 456 );      // or older builds would show nothing
+    static uint64_t mapping[VR_SHARED_MAPPING_SIZE / sizeof(uint64_t)];
+    for( int slot = 0; slot < 4; ++slot )
+        CHECK( (char*)vrSlot( mapping, slot ) == (char*)mapping + 1024 * slot );
+    CHECK( (char*)(vrSlot( mapping, 7 ) + 1) <= (char*)mapping + VR_SHARED_MAPPING_SIZE );
+
+    CHECK( vrMappedSlots( 4096 ) == 4 && vrMappedSlots( 8192 ) == 8 );
+    CHECK( vrMappedSlots( 0 ) == 0 && vrMappedSlots( 1023 ) == 0 && vrMappedSlots( 5000 ) == 4 && vrMappedSlots( 1 << 20 ) == 8 );  // a newer build may have more
+
+    // Stacks have the slots that every mapping has, and never one of another overlay. The others never have one of a stack.
+    CHECK( VR_SHARED_STACK_SLOTS == vrMappedSlots( VR_SHARED_OLD_MAPPING_SIZE ) );
+    CHECK( vrFreeSlot( 0x0f ) == -1 && vrFreeSlot( 0xf0 ) == 0 && vrFreeSlot( 0xf7 ) == 3 );
+    const std::set<int> others = { VR_SLOT_CORNER_LIST, VR_SLOT_CORNER_MARKER_LEFT, VR_SLOT_CORNER_MARKER_RIGHT };
+    CHECK( others.size() == 3 && *others.begin() >= VR_SHARED_STACK_SLOTS && *others.rbegin() < VR_SHARED_SLOTS );
+
+    // With all of them in use the stacks come first when there isn't room for all
+    CHECK( vrQuadRoom( 1, 16, 8 ) == 8 && vrQuadRoom( 12, 16, 8 ) == 4 && vrQuadRoom( 1, 6, 4 ) == 4 );
+}
+
+// The memory of an app and a layer, each of which can be older than the other
+static void test_vr_mapping()
+{
+    const wchar_t* const name = L"Local\\SlideGuideOverlaysTestVR";
+    const auto mapped = []( HANDLE mapping, DWORD access, int& slots ) { return vrMap( [&]( size_t bytes ) { return MapViewOfFile( mapping, access, 0, 0, bytes ); }, slots ); };
+    for( const int size : { VR_SHARED_OLD_MAPPING_SIZE, VR_SHARED_MAPPING_SIZE } )
+    {
+        const int want = size / 1024;
+        const HANDLE first = CreateFileMappingW( INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, size, name );
+        CHECK( first && GetLastError() != ERROR_ALREADY_EXISTS );
+        // The app gets that one, whatever it asks for
+        const HANDLE exe = CreateFileMappingW( INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, VR_SHARED_MAPPING_SIZE, name );
+        CHECK( exe && GetLastError() == ERROR_ALREADY_EXISTS );
+        const HANDLE layer = OpenFileMappingW( FILE_MAP_READ, FALSE, name );
+        int exeSlots = -1, layerSlots = -1;
+        void* const written = mapped( exe, FILE_MAP_ALL_ACCESS, exeSlots );
+        const void* const read = mapped( layer, FILE_MAP_READ, layerSlots );
+        CHECK( written && read && exeSlots == want && layerSlots == want );
+        if( written && read )
+        {
+            // Every mapped slot in use, the last one up to its end
+            for( int slot = 0; slot < exeSlots; ++slot )
+            {
+                *vrSlot( written, slot ) = showingSlot( 5000 + slot );
+                vrSlot( written, slot )->bufferedGen = 7 + slot;
+            }
+            for( int slot = 0; slot < layerSlots; ++slot )
+                CHECK( vrSlotShowing( *vrSlot( read, slot ), 5000 ) && vrSlot( read, slot )->bufferedGen == 7u + slot );
+        }
+        if( written ) UnmapViewOfFile( written );
+        if( read ) UnmapViewOfFile( read );
+        for( const HANDLE h : { first, exe, layer } )
+            CloseHandle( h );
+    }
+
+    int slots = -1;
+    CHECK( !vrMap( []( size_t ) { return (void*)NULL; }, slots ) && slots == 0 );
 }
 
 // ---- Slip graph curves ----
@@ -6516,6 +6442,39 @@ static void test_packet_version()
                                     std::string( "\"\"" ), std::string( "\"2026.1\"" ), std::string( "\"DEV\"" ), std::string( "\"dev \"" ), std::string( "\"2026.12.27 \"" ),
                                     std::string( "\"2026.12.27\\u0000\"" ), std::string( "\"<b>\"" ), tooLong } )
         CHECK( with( ",\"app\":" + bad ) && out.app.empty() );
+}
+
+// Versions up to 2026.12.29 also sent layouts, and answers to them. They are dropped, as if they never came.
+static void test_old_layout_packets()
+{
+    const std::string telemetry = ",\"slip\":{\"VelocityX\":1,\"VelocityY\":0,\"YawRate\":0,\"SteeringWheelAngle\":0}"
+                                  ",\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}}";
+    PeerTable peers;
+    Packet out;
+    const auto hear = [&]( const std::string& body, double now )
+    {
+        return decodeStr( signedBody( body ), KEY, out ) && peerAccept( peers, out, now );
+    };
+    CHECK( hear( "{\"v\":1,\"name\":\"Austin\",\"seq\":8,\"driving\":true,\"app\":\"2026.12.29\",\"shares\":true" + telemetry, 100 ) );
+    CHECK( out.name == "Austin" && out.seq == 8 && out.driving && out.app == "2026.12.29" && out.data.slip.vx == 1 );
+
+    for( const char* body : { "{\"v\":1,\"name\":\"Austin\",\"seq\":9,\"ts\":0,\"share\":{\"id\":9,\"n\":\"Race\",\"s\":[2560,1440],\"k\":[[100,100,240,120,0,0,0,-0.6,0,0,0.3,0,\"A\"]]}}",
+                              "{\"v\":1,\"name\":\"Austin\",\"seq\":10,\"ts\":0,\"got\":{\"from\":\"John\",\"id\":9}}",
+                              "{\"v\":1,\"name\":\"Pauly\",\"seq\":10,\"ts\":0,\"got\":{\"from\":\"John\",\"id\":9}}" } )
+    {
+        CHECK( !hear( body, 105 ) );
+        CHECK( out.name == "Austin" && out.seq == 8 && out.driving && out.app == "2026.12.29" && out.data.slip.vx == 1 );
+    }
+    CHECK( peers.size() == 1 && peers["Austin"].last.seq == 8 && peers["Austin"].lastSeen == 100 );
+
+    // The flag in their telemetry changes nothing, whatever it is
+    for( const char* flag : { "", ",\"shares\":true", ",\"shares\":5" } )
+    {
+        Packet p;
+        CHECK( decodeStr( signedBody( std::string( "{\"v\":1,\"name\":\"Austin\",\"seq\":11,\"driving\":true" ) + flag + telemetry ), KEY, p ) );
+        CHECK( encodePacket( p, KEY ) == signedBody( "{\"driving\":true,\"geom\":{\"cg_to_front_axle_m\":1.29999995,\"cg_to_rear_axle_m\":1.39999998,\"steering_ratio\":14},\"name\":\"Austin\",\"seq\":11,"
+                                                     "\"slip\":{\"SteeringWheelAngle\":0,\"VelocityX\":1,\"VelocityY\":0,\"YawRate\":0},\"ts\":0,\"v\":1}" ) );
+    }
 }
 
 static void test_outdated_peers()
@@ -7441,6 +7400,1138 @@ static void test_session_commands()
     CHECK( sessions.get( "usedMb" ).get<double>() == 153 && sessions.get( "error" ).get<std::string>() == s.sessions.error && sessions.get<picojson::object>().size() == 5 );
 }
 
+// ---- Corners of the reference and the user's times in them ----
+
+// Part of a made-up lap at 40 m/s
+struct Section { double seconds; float throttle, brake = 0, yawRate = 0; };
+
+static Lap sectionLap( const std::vector<Section>& sections )
+{
+    double total = 0;
+    for( const Section& s : sections )
+        total += s.seconds;
+    std::vector<Piece> pieces;
+    for( const Section& s : sections )
+        pieces.push_back( { s.seconds / total, s.seconds, s.throttle } );
+    Lap lap = pieceLap( pieces );
+    size_t k = 0;
+    double from = 0;
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        while( k + 1 < sections.size() && (double)i / LAP_BINS >= from + pieces[k].length - 1e-9 )
+            from += pieces[k++].length;
+        RowData d;
+        lap.trace.getBin( i, d );
+        d.slip.vx = 40;
+        d.slip.yawRate = sections[k].yawRate;
+        d.brake = sections[k].brake;
+        lap.trace.setBin( i, d );
+    }
+    return lap;
+}
+
+static CornerRules cornerRules( int full, int off, int border )
+{
+    CornerRules r;
+    r.fullMs = full;
+    r.offMs = off;
+    r.borderM = border;
+    return r;
+}
+
+static bool near2( int a, double b ) { return fabs( a - b ) <= 2; }
+
+// Three corners of 3 s with 2 s of straight between them and 3 s across the line: 16 s, so 500 bins a second.
+// The lifts are at 1, 6 and 11 s.
+static std::vector<Section> threeSections()
+{
+    return { { 1, 1 }, { 0.4, 0, 0, 0.4f }, { 0.6, 0, 1, 0.4f }, { 2, 0.5f, 0, 0.4f }, { 2, 1 }, { 1, 0, 0.5f, -0.4f }, { 2, 0.5f, 0, -0.4f }, { 2, 1 },
+             { 3, 0.8f, 0, 0.4f }, { 2, 1 } };
+}
+
+static void test_full_throttle_stretches()
+{
+    std::vector<double> at;
+    for( int i = 0; i <= LAP_BINS; ++i )
+        at.push_back( i / 400.0 );      // 20 s
+    const auto find = [&]( const std::vector<std::pair<double, double>>& lifts, bool around )
+    {
+        std::vector<bool> full( LAP_BINS, true );
+        for( const auto& l : lifts )
+            std::fill( full.begin() + (int)( l.first * 400 ), full.begin() + (int)( l.second * 400 ), false );
+        std::string out;
+        for( const Stretch& s : fullThrottleStretches( full, at, 0.3, 1, around ) )
+            out += std::to_string( s.first ) + "-" + std::to_string( s.end ) + " ";
+        return out;
+    };
+    CHECK( find( { { 4, 8 }, { 12, 16 } }, false ) == "0-1600 3200-4800 6400-8000 " );
+    CHECK( find( { { 4, 8 }, { 12, 16 } }, true ) == "3200-4800 6400-9600 " );
+    // A lift across the line is one lift, but two for the optimum laps, which are too short here
+    CHECK( find( { { 0, 0.2 }, { 8, 12 }, { 19.8, 20 } }, false ) == "0-3200 4800-8000 " );
+    CHECK( find( { { 0, 0.2 }, { 8, 12 }, { 19.8, 20 } }, true ) == "4800-7920 8080-11200 " );
+    // A short lift at the line belongs to the straight
+    CHECK( find( { { 0, 0.1 }, { 8, 12 }, { 19.9, 20 } }, true ) == "4800-11200 " );
+    CHECK( find( {}, true ).empty() && find( { { 0, 20 } }, true ).empty() && find( { { 5, 5.2 } }, true ).empty() );
+}
+
+static void test_find_corners()
+{
+    const CornerRules normal;
+    CHECK( normal.fullMs == 1000 && normal.offMs == 300 && normal.borderM == 30 );
+    const Lap lap = sectionLap( threeSections() );
+    std::vector<Corner> c = findCorners( lap, normal );
+    CHECK( c.size() == 3 );
+    if( c.size() == 3 )
+        for( int i = 0; i < 3; ++i )    // 30 m are 0.75 s
+            CHECK( near2( c[i].lift, 500 + 2500 * i ) && near2( c[i].start, 500 + 2500 * i - 375 ) );
+
+    // Without times, they come from the speed, which is the same everywhere here
+    const std::vector<Corner> estimated = findCorners( withoutTimes( lap ), normal );
+    CHECK( estimated.size() == 3 );
+    for( size_t i = 0; i < estimated.size() && i < c.size(); ++i )
+        CHECK( near2( estimated[i].start, c[i].start ) && estimated[i].lift == c[i].lift && estimated[i].turn == c[i].turn );
+
+    // Each rule just below and above its limit
+    CHECK( findCorners( lap, cornerRules( 1990, 300, 30 ) ).size() == 3 && findCorners( lap, cornerRules( 2010, 300, 30 ) ).size() == 1 );
+    CHECK( findCorners( lap, cornerRules( 2990, 300, 30 ) ).size() == 1 );      // the straight across the line is one
+    CHECK( findCorners( lap, cornerRules( 3010, 300, 30 ) ).empty() );
+    CHECK( findCorners( lap, cornerRules( 1000, 2000, 30 ) ).size() == 3 );
+    const std::vector<Section> kink = { { 5, 1 }, { 0.5, 0 }, { 5, 1 }, { 5, 0 }, { 0.5, 1 } };
+    CHECK( findCorners( sectionLap( kink ), cornerRules( 1000, 490, 30 ) ).size() == 2 );
+    c = findCorners( sectionLap( kink ), cornerRules( 1000, 510, 30 ) );
+    CHECK( c.size() == 1 && near2( c[0].lift, 10.5 / 16 * LAP_BINS ) );
+    c = findCorners( lap, cornerRules( 1000, 300, 0 ) );
+    CHECK( c.size() == 3 && c[0].start == c[0].lift && c[2].start == c[2].lift );
+    c = findCorners( lap, cornerRules( 1000, 300, 60 ) );       // 1.5 s, over the line
+    CHECK( c.size() == 3 && near2( c[0].start, LAP_BINS - 250 ) && near2( c[1].start, 3000 - 750 ) );
+    c = findCorners( lap, cornerRules( 1000, 300, 200 ) );      // not before the straight, which begins 2 s before the line
+    CHECK( c.size() == 3 && near2( c[0].start, LAP_BINS - 1000 ) && near2( c[1].start, 2000 ) && near2( c[2].start, 4500 ) );
+
+    // A lift exactly at the line
+    c = findCorners( sectionLap( { { 3, 0 }, { 5, 1 }, { 4, 0 }, { 4, 1 } } ), normal );
+    CHECK( c.size() == 2 && c[0].lift == 0 && near2( c[0].start, LAP_BINS - 375 ) && near2( c[1].lift, 4000 ) );
+    // One lift, also across the line
+    c = findCorners( sectionLap( { { 1, 0 }, { 14, 1 }, { 1, 0 } } ), normal );
+    CHECK( c.size() == 1 && near2( c[0].lift, 7500 ) && near2( c[0].start, 7500 - 375 ) );
+    c = findCorners( sectionLap( { { 0.2, 0 }, { 15.6, 1 }, { 0.2, 0 } } ), normal );
+    CHECK( c.size() == 1 && near2( c[0].lift, 7900 ) );
+    c = findCorners( sectionLap( { { 0.1, 0 }, { 7, 1 }, { 1.8, 0 }, { 7, 1 }, { 0.1, 0 } } ), normal );
+    CHECK( c.size() == 1 && near2( c[0].lift, 3550 ) );
+
+    // None, and many
+    CHECK( findCorners( sectionLap( { { 16, 1 } } ), normal ).empty() && findCorners( sectionLap( { { 16, 0.94f } } ), normal ).empty() && findCorners( Lap(), normal ).empty() );
+    std::vector<Section> many;
+    for( int i = 0; i < 40; ++i )
+        many.insert( many.end(), { { 2, 1 }, { 2, 0, 1, i % 2 ? 1.0f : -1.0f } } );
+    c = findCorners( sectionLap( many ), normal );
+    CHECK( c.size() == 40 );
+    for( size_t i = 0; i < c.size(); ++i )
+        CHECK( near2( c[i].lift, 100 + 200.0 * i ) && c[i].turn == ( i % 2 ? 1 : -1 ) && c[i].brake == c[i].lift );
+
+    // Positions that aren't known: in a straight no lift, and in a corner no blip
+    Lap gaps = lap;
+    gaps.trace.clear();
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        RowData d;
+        lap.trace.getBin( i, d );
+        if( !( i >= 2100 && i < 2300 ) && !( i >= 3500 && i < 3600 ) && i >= 60 && i < 7950 )
+            gaps.trace.setBin( i, d );
+    }
+    CHECK( findCorners( gaps, normal ).size() == 3 );
+}
+
+static void test_corner_details()
+{
+    const CornerRules normal;
+    std::vector<Corner> c = findCorners( sectionLap( threeSections() ), normal );
+    CHECK( c.size() == 3 );
+    if( c.size() == 3 )
+    {
+        CHECK( near2( c[0].brake, 700 ) && near2( c[1].brake, 3000 ) && c[2].brake == -1 );     // 0.4 s after the lift, at it, never
+        CHECK( c[0].turn == 1 && c[1].turn == -1 && c[2].turn == 1 );
+    }
+    // One corner in 16 s, with this after 5 s
+    const auto corner = [&]( std::vector<Section> parts )
+    {
+        double rest = 11;
+        for( const Section& s : parts )
+            rest -= s.seconds;
+        parts.insert( parts.begin(), { 5, 1 } );
+        parts.push_back( { rest, 1 } );
+        const std::vector<Corner> found = findCorners( sectionLap( parts ), normal );
+        CHECK( found.size() == 1 );
+        return found.size() == 1 ? found[0] : Corner{ -9, -9, -9, -9 };
+    };
+    // Too short or too weak to be braking, then long enough
+    CHECK( near2( corner( { { 1, 0 }, { 0.08, 0, 1 }, { 1, 0, 0.04f }, { 0.12, 0, 0.06f }, { 1, 0 } } ).brake, 2500 + 1040 ) );
+    CHECK( corner( { { 1, 0 }, { 0.08, 0, 1 }, { 1, 0, 0.04f } } ).brake == -1 );
+    // Braking that begins before the lift, with the time before it counting too
+    std::vector<Section> early = { { 4.5, 1 }, { 0.5, 1, 0.3f }, { 0.05, 0, 0.3f }, { 2, 0 }, { 8.95, 1 } };
+    c = findCorners( sectionLap( early ), normal );
+    CHECK( c.size() == 1 && near2( c[0].brake, 2250 ) && near2( c[0].lift, 2500 ) );
+    // But not if it had ended by then
+    early = { { 4.5, 1 }, { 0.4, 1, 0.3f }, { 0.1, 1 }, { 1, 0 }, { 1, 0, 0.3f }, { 9, 1 } };
+    c = findCorners( sectionLap( early ), normal );
+    CHECK( c.size() == 1 && near2( c[0].brake, 3000 ) );
+    // Not before the straight, and over the line
+    early = { { 0.2, 1, 0.3f }, { 2, 0, 0.3f }, { 4, 1 }, { 2, 0, 0.3f }, { 7.8, 1, 0.3f } };
+    c = findCorners( sectionLap( early ), normal );
+    CHECK( c.size() == 2 && near2( c[0].lift, 100 ) && near2( c[0].brake, 4100 ) );
+    early = { { 0.2, 1, 0.3f }, { 2, 0, 0.3f }, { 13.4, 1 }, { 0.4, 1, 0.3f } };
+    c = findCorners( sectionLap( early ), normal );
+    CHECK( c.size() == 1 && near2( c[0].lift, 100 ) && near2( c[0].brake, LAP_BINS - 200 ) );
+
+    // A chicane goes the way of its first part. 0.2 rad/s are 11.5 degrees in a second.
+    CHECK( corner( { { 1, 0, 0, 0.2f }, { 3, 0, 0, -0.5f } } ).turn == 1 && corner( { { 1, 0, 0, -0.2f }, { 3, 0, 0, 0.5f } } ).turn == -1 );
+    CHECK( corner( { { 0.5, 0, 0, 0.2f }, { 3, 0, 0, -0.5f } } ).turn == -1 );  // 5.7 degrees are only a wiggle
+    // A slight one: 2.3 degrees, and 1.7
+    CHECK( corner( { { 1, 0, 0, -0.04f } } ).turn == -1 && corner( { { 1, 0, 0, 0.03f } } ).turn == 0 );
+}
+
+static void test_drove_on()
+{
+    CHECK( droveOn( 0.5f, 0.501f, 0.02 ) && droveOn( 0.5f, 0.5f, 0.02 ) && droveOn( 0.9995f, 0.0005f, 0.02 ) && droveOn( 0.5f, 0.53f, 0.24 ) );
+    CHECK( !droveOn( 0.5f, 0.499f, 0.02 ) && !droveOn( 0.5f, 0.501f, 0 ) && !droveOn( 0.5f, 0.501f, -1 ) && !droveOn( 0.5f, 0.501f, 0.26 ) && !droveOn( 0.5f, 0.51f, 0.02 ) );
+}
+
+// Drives at a constant speed, a lap in `lap` seconds, and gives each sample to `add`
+struct TestDriver
+{
+    std::function<void( const LapPos&, double )> add;
+    double t = 100, place = 0.5, lap = 20, hz = 60;
+    int    incidents = 0;
+
+    void sample()
+    {
+        LapPos p;
+        p.valid = true;
+        p.track = "spa";
+        p.pct = std::min( (float)( place - floor( place ) ), 0.99999f );
+        p.incidents = incidents;
+        add( p, t );
+    }
+    void drive( double seconds )
+    {
+        for( const double end = t + seconds; t < end - 1e-6; )
+        {
+            t += 1 / hz;
+            place += 1 / hz / lap;
+            sample();
+        }
+    }
+    void driveTo( double to ) { drive( ( to - place ) * lap ); }
+    // As in John's recordings: from one sample to the next, while the time goes on
+    void reset( double to )
+    {
+        t += 1 / hz;
+        place = to;
+        sample();
+    }
+};
+
+static bool isTime( float a, double b ) { return fabs( a - b ) < 0.003; }
+
+static void test_drive_history()
+{
+    for( const double hz : { 60, 30 } )
+    {
+        DriveHistory h;
+        TestDriver car;
+        car.hz = hz;
+        car.add = [&]( const LapPos& p, double t ) { h.add( p, t ); h.add( p, t ); };   // the main loop can be faster than iRacing's data
+        CHECK( h.passes( 1000, 2000 ).empty() && isnan( h.since( 1000 ) ) );
+        car.sample();
+        car.driveTo( 1.5 );
+        CHECK( h.passes( 4100, 5000 ).size() == 1 && isTime( h.passes( 4100, 5000 )[0].time, 900 / 400.0 ) );
+        CHECK( h.passes( 5000, 1000 ).size() == 1 && isTime( h.passes( 5000, 1000 )[0].time, 10 ) );    // over the line
+        CHECK( h.passes( 5000, 0 ).size() == 1 && isTime( h.passes( 5000, 0 )[0].time, 7.5 ) );
+        CHECK( h.passes( 0, 1000 ).size() == 1 && isTime( h.passes( 0, 1000 )[0].time, 2.5 ) );
+        CHECK( h.passes( 3000, 5000 ).empty() && h.passes( 3000, 3000 ).empty() );
+        CHECK( isTime( h.since( 1000 ), 7.5 ) && isTime( h.since( 5000 ), 17.5 ) );
+        car.lap = 25;
+        car.driveTo( 2.6 );
+        CHECK( h.passes( 4100, 4100 ).size() == 2 && h.passes( 1000, 1000 ).size() == 1 );      // whole laps
+        const std::vector<Pass> two = h.passes( 1000, 2000 );
+        CHECK( two.size() == 2 && isTime( two[0].time, 3.125 ) && isTime( two[1].time, 2.5 ) && two[0].end > two[1].end );
+        CHECK( h.passes( 1000, 1000 )[0].time > 22 );
+
+        // A corner from 2000 to 3000 three times, without finishing a lap
+        h.clear();
+        car.lap = 20;
+        car.place = 0.2;
+        car.sample();
+        for( int i = 0; i < 3; ++i )
+        {
+            car.lap = 20 + 4 * i;
+            car.driveTo( 0.4 );
+            car.reset( 0.2 );
+        }
+        std::vector<Pass> three = h.passes( 2000, 3000 );
+        CHECK( three.size() == 3 );
+        for( size_t i = 0; i < three.size(); ++i )
+            CHECK( isTime( three[i].time, ( 28 - 4.0 * i ) / 8 ) && three[i].clean );
+        // Reset in the corner: neither the part before nor the one after counts
+        car.driveTo( 0.3 );
+        car.reset( 0.28 );
+        CHECK( isnan( h.since( 2000 ) ) );
+        car.driveTo( 0.4 );
+        CHECK( h.passes( 2000, 3000 ).size() == 3 && isnan( h.since( 2000 ) ) && !isnan( h.since( 3000 ) ) );
+        // Forward past the corner
+        car.reset( 0.2 );
+        car.driveTo( 0.3 );
+        car.reset( 0.7 );
+        car.driveTo( 0.8 );
+        CHECK( h.passes( 2000, 3000 ).size() == 3 );
+        // Back over the line, and forward over it
+        car.reset( 1.95 );
+        car.driveTo( 2.3 );
+        CHECK( h.passes( 7800, 1000 ).size() == 1 );
+        car.reset( 2.95 );
+        car.driveTo( 3.01 );
+        car.reset( 2.95 );
+        car.driveTo( 3.02 );
+        CHECK( h.passes( 7800, 1000 ).size() == 1 && h.passes( 7800, 100 ).size() == 2 );
+
+        // Time that goes back, a gap, not driving, pit road
+        const size_t before = h.passes( 2000, 3000 ).size();
+        const std::function<void()> breaks[] = { [&]() { car.t -= 50; }, [&]() { car.t += 1; }, [&]() { h.interrupt(); }, [&]()
+        {
+            LapPos p;
+            p.valid = true;
+            p.pct = 0.31f;
+            p.onPit = true;
+            h.add( p, car.t + 0.01 );
+        }, [&]() { h.add( LapPos(), car.t + 0.01 ); } };
+        for( const auto& stop : breaks )
+        {
+            car.reset( 0.2 );
+            car.driveTo( 0.31 );
+            stop();
+            car.driveTo( 0.4 );
+            CHECK( h.passes( 2000, 3000 ).size() == before && isnan( h.since( 2000 ) ) );
+        }
+        h.interrupt();
+        CHECK( isnan( h.since( 3000 ) ) );
+    }
+}
+
+static void test_drive_incidents()
+{
+    DriveHistory h;
+    TestDriver car;
+    car.add = [&]( const LapPos& p, double t ) { h.add( p, t ); };
+    // Whether the pass from 2000 to 3000 (2.5 s) is clean, after driving on for `after` seconds
+    const auto clean = [&]( const std::function<void()>& before, const std::function<void()>& in, const std::function<void()>& after )
+    {
+        car.reset( 0.2 );
+        before();
+        car.driveTo( 0.3 );
+        in();
+        car.driveTo( 0.3752 );
+        after();
+        const std::vector<Pass> p = h.passes( 2000, 3000 );
+        CHECK( !p.empty() );
+        return !p.empty() && p[0].clean;
+    };
+    const auto nothing = []() {};
+    const auto hit = [&]() { car.incidents++; };
+    const auto on = [&]( double s ) { return [&car, s]() { car.drive( s ); }; };
+    car.sample();
+    CHECK( !clean( nothing, nothing, on( 2.4 ) ) && clean( nothing, nothing, on( 2.6 ) ) );     // not known yet
+    CHECK( clean( hit, nothing, on( 3 ) ) && !clean( nothing, hit, on( 3 ) ) );
+    CHECK( !clean( nothing, nothing, [&]() { car.drive( 2 ); hit(); car.drive( 2 ); } ) );
+    CHECK( clean( nothing, nothing, [&]() { car.drive( 3 ); hit(); car.drive( 2 ); } ) );
+    CHECK( !clean( nothing, [&]() { car.incidents = 0; }, on( 3 ) ) );     // a count that goes down is another one too
+    // The wait ends at a reset. An incident with it, or 0.03 s after it as iRacing does, is no longer from the pass that counts.
+    CHECK( clean( nothing, nothing, [&]() { car.drive( 0.5 ); car.reset( 0.2 ); } ) );
+    CHECK( clean( nothing, nothing, [&]() { car.drive( 0.5 ); hit(); car.reset( 0.2 ); } ) );
+    CHECK( clean( nothing, nothing, [&]() { car.drive( 0.5 ); car.reset( 0.2 ); car.sample(); hit(); car.drive( 0.5 ); } ) );
+    CHECK( !clean( nothing, nothing, [&]() { car.drive( 0.5 ); hit(); car.drive( 0.1 ); car.reset( 0.2 ); } ) );
+    CHECK( clean( nothing, nothing, [&]() { h.interrupt(); } ) );
+    // A count that isn't known
+    CHECK( !clean( [&]() { car.incidents = -1; }, nothing, on( 3 ) ) );
+    car.incidents = 7;
+    CHECK( clean( nothing, nothing, on( 3 ) ) );
+
+    // Over the line, with the incident in the next lap
+    car.reset( 0.9 );
+    car.drive( 3 );
+    CHECK( h.passes( 7400, 7900 ).size() >= 1 && !h.passes( 7400, 7900 )[0].clean );
+    hit();
+    car.drive( 3 );
+    CHECK( !h.passes( 7400, 7900 )[0].clean && !h.passes( 7900, 200 )[0].clean && !h.passes( 1000, 1200 )[0].clean );
+    car.drive( 3 );
+    CHECK( h.passes( 1200, 1400 )[0].clean );
+}
+
+static void test_drive_pieces()
+{
+    DriveHistory h;
+    TestDriver car;
+    car.add = [&]( const LapPos& p, double t ) { h.add( p, t ); };
+    car.sample();
+    for( int i = 0; i < 501; ++i )
+    {
+        car.lap = i == 0 ? 10 : 20;     // the first is the quickest
+        car.reset( 0.2 );
+        car.drive( 0.2 );
+    }
+    CHECK( h.passes( 1610, 1650 ).size() == 500 && isTime( h.passes( 1610, 1650 )[499].time, 0.1 ) );
+    // Rolling back and forth takes no room
+    for( int i = 0; i < 2000; ++i )
+        car.reset( 0.5 - i * 0.00005 );
+    CHECK( h.passes( 1610, 1650 ).size() == 499 );
+}
+
+static std::string timesText( const CornerBoard& b )
+{
+    std::string out;
+    for( size_t i = 0; i < b.corners().size(); ++i )
+    {
+        const CornerTimes t = b.times( (int)i );
+        for( const float v : { t.ref, t.best, t.last } )
+        {
+            char s[32];
+            snprintf( s, sizeof(s), "%.2f ", v );
+            out += isnan( v ) ? "- " : s;
+        }
+        out += "| ";
+    }
+    return out;
+}
+
+// The reference takes 16 s: corners start at 0.25, 5.25 and 10.25 s, which are bins 125, 2625 and 5125
+static void test_corner_board()
+{
+    const Lap lap = sectionLap( threeSections() );
+    CornerBoard b;
+    CHECK( b.corners().empty() && !b.hasTimes() && b.current() == -1 && b.pass() == -1 && isnan( b.delta( -1 ) ) && isnan( b.delta( 0 ) ) );
+    TestDriver car;
+    car.lap = 16;
+    car.place = 0.9;
+    car.add = [&]( const LapPos& p, double t ) { b.setReference( &lap, 1, CornerRules() ); b.add( p, t ); b.add( p, t ); };
+    car.sample();
+    CHECK( b.corners().size() == 3 && b.hasTimes() && b.current() == 2 && b.pass() >= 0 && isnan( b.delta( b.pass() ) ) );
+    CHECK( timesText( b ) == "5.00 - - | 5.00 - - | 6.00 - - | " );
+    const int first = b.pass();
+    car.driveTo( 1.01 );
+    CHECK( b.current() == 2 && b.pass() == first );     // on over the line
+    car.driveTo( 1.1 );
+    CHECK( b.cornerOf( first ) == 2 && b.cornerOf( first + 1 ) == 0 && b.cornerOf( first + 2 ) == -1 && b.cornerOf( -1 ) == -1 );
+    CHECK( b.current() == 0 && b.pass() == first + 1 && isnan( b.delta( first ) ) && fabs( b.delta( first + 1 ) ) < 0.003 );
+
+    // Slower by a quarter: 0.25 s for each second of the reference
+    car.driveTo( 1.0157 );
+    car.lap = 20;
+    car.driveTo( 1.2 );
+    const float live = b.delta( first + 1 );
+    CHECK( live > 0.3f && live < 0.5f );
+    car.driveTo( 1.4 );
+    const float final0 = b.delta( first + 1 );
+    CHECK( b.current() == 1 && final0 > live && fabs( final0 - ( b.times( 0 ).last - 5 ) ) < 0.003 );
+    car.driveTo( 1.64 );
+    CHECK( b.current() == 1 && fabs( b.delta( b.pass() ) - 1.25 ) < 0.02 );
+    // To the end of the lap and on: the last corner goes over the line
+    car.driveTo( 2.1 );
+    CHECK( b.current() == 0 && isTime( b.times( 1 ).last, 6.25 ) && isTime( b.times( 2 ).last, 7.5 ) && b.delta( first + 1 ) == final0 );
+    CHECK( isnan( b.times( 2 ).best ) && isTime( b.times( 1 ).best, 6.25 ) );       // the last one isn't clean yet
+    car.driveTo( 2.15 );
+    CHECK( isTime( b.times( 2 ).best, 7.5 ) );
+
+    // Active Reset in the corner: its difference stays, and what comes after it has none
+    const int broken = b.pass();
+    const float stayed = b.delta( broken );
+    CHECK( stayed > 0 );
+    car.reset( 2.1 );
+    CHECK( b.current() == 0 && b.pass() == broken + 1 && b.delta( broken ) == stayed && isnan( b.delta( broken + 1 ) ) );
+    car.driveTo( 2.4 );
+    CHECK( isnan( b.delta( broken + 1 ) ) && b.delta( broken ) == stayed && b.current() == 1 );
+
+    // The second corner again and again, faster each time; one with an incident is only the last one
+    for( int i = 0; i < 3; ++i )
+    {
+        car.reset( 2.3 );
+        car.lap = 16 - 0.8 * i;
+        if( i == 2 )
+            car.incidents++;
+        car.driveTo( 2.5 );
+        car.incidents += i == 2;
+        car.driveTo( 2.65 );
+        CHECK( isTime( b.times( 1 ).last, 5 - 0.25 * i ) && fabs( b.delta( b.pass() - 1 ) + 0.25 * i ) < 0.004 );
+    }
+    car.reset( 2.3 );
+    CHECK( isTime( b.times( 1 ).best, 4.75 ) && isTime( b.times( 1 ).last, 4.5 ) );
+
+    // Pit road, and not driving
+    LapPos pit;
+    pit.valid = pit.onPit = true;
+    pit.pct = 0.3f;
+    b.add( pit, car.t + 0.01 );
+    CHECK( b.current() == -1 && b.pass() == -1 );
+    car.reset( 2.3 );
+    CHECK( b.current() == 0 );
+    b.add( LapPos(), car.t + 0.01 );
+    CHECK( b.current() == -1 && b.pass() == -1 && isTime( b.times( 1 ).best, 4.75 ) );
+
+    // Another session, car or track starts again
+    for( int i = 0; i < 4; ++i )
+    {
+        b.setSession( i == 3 ? "monza" : "spa", i >= 2 ? "gt3" : "gt4", i >= 1 ? 7 : 6 );
+        CHECK( timesText( b ) == "5.00 - - | 5.00 - - | 6.00 - - | " );
+        car.reset( 2.3 );
+        car.driveTo( 2.7 );
+        b.setSession( i == 3 ? "monza" : "spa", i >= 2 ? "gt3" : "gt4", i >= 1 ? 7 : 6 );
+        CHECK( !isnan( b.times( 1 ).last ) );
+    }
+    b.clear();
+    CHECK( timesText( b ) == "5.00 - - | 5.00 - - | 6.00 - - | " && b.pass() == -1 );
+}
+
+static void test_corner_board_reference()
+{
+    const Lap lap = sectionLap( threeSections() );
+    const Lap* shown = NULL;
+    unsigned version = 0;
+    CornerRules rules;
+    CornerBoard b;
+    TestDriver car;
+    car.lap = 16;
+    car.place = 0.9;
+    car.add = [&]( const LapPos& p, double t ) { b.setReference( shown, version, rules ); b.add( p, t ); };
+    car.sample();
+    car.driveTo( 2.1 );
+    CHECK( b.corners().empty() && b.current() == -1 && b.pass() == -1 );
+    // What was driven before there was a reference counts, also what isn't clean yet by then
+    shown = &lap;
+    version = 1;
+    car.driveTo( 2.12 );
+    CHECK( b.current() == 0 && isTime( b.times( 0 ).best, 5 ) && isTime( b.times( 1 ).best, 5 ) && isTime( b.times( 2 ).last, 6 ) && isnan( b.times( 2 ).best ) );
+    CHECK( fabs( b.delta( b.pass() ) ) < 0.003 );
+    car.driveTo( 2.2 );
+    CHECK( isTime( b.times( 2 ).best, 6 ) );
+
+    // Another reference, with other corners: one from 7.25 s on, for the whole lap
+    const Lap one = sectionLap( { { 8, 1 }, { 4, 0 }, { 4, 1 } } );
+    const int before = b.pass();
+    const float stays = b.delta( before );
+    shown = &one;
+    version = 2;
+    car.driveTo( 2.6 );
+    CHECK( b.corners().size() == 1 && b.pass() > before && b.delta( before ) == stays && isTime( b.times( 0 ).ref, 16 ) && isTime( b.times( 0 ).last, 16 ) );
+    const int whole = b.pass();
+    car.driveTo( 3.6 );
+    CHECK( b.pass() == whole + 1 && fabs( b.delta( whole ) ) < 0.004 && isTime( b.times( 0 ).last, 16 ) );
+
+    // The rules
+    shown = &lap;
+    version = 3;
+    car.drive( 0.1 );
+    CHECK( b.corners().size() == 3 );
+    rules.fullMs = 2500;
+    car.drive( 0.1 );
+    CHECK( b.corners().size() == 1 );
+    rules = CornerRules();
+    rules.borderM = 0;
+    car.drive( 0.1 );
+    CHECK( b.corners().size() == 3 && b.corners()[0].start == b.corners()[0].lift );
+    rules = CornerRules();
+    car.drive( 0.1 );
+
+    // An optimum that gets better while it is shown: its times change, the corners and the pass don't
+    Lap better = lap;
+    for( float& at : better.at )
+        at *= 0.9f;
+    better.time *= 0.9f;
+    const std::vector<Corner> corners = b.corners();
+    const int pass = b.pass();
+    shown = &better;
+    car.drive( 0.1 );
+    CHECK( b.pass() == pass && b.corners().size() == corners.size() && b.corners()[1].start == corners[1].start );
+    CHECK( isTime( b.times( 0 ).ref, 4.5 ) && isTime( b.times( 2 ).ref, 5.4 ) && isTime( b.times( 0 ).best, 5 ) && b.delta( pass ) > 0 );
+
+    // Another track with the same version
+    Lap other = one;
+    other.track = "monza";
+    shown = &other;
+    car.drive( 0.1 );
+    CHECK( b.corners().size() == 1 );
+
+    // Without times there are corners and the user's times, but none of the reference
+    const Lap old = withoutTimes( lap );
+    shown = &old;
+    version = 4;
+    car.drive( 0.1 );
+    CHECK( b.corners().size() == 3 && !b.hasTimes() && isnan( b.times( 1 ).ref ) && isTime( b.times( 1 ).best, 5 ) && isnan( b.delta( b.pass() ) ) );
+    car.drive( 16 );
+    CHECK( isnan( b.delta( b.pass() - 1 ) ) && isTime( b.times( 1 ).last, 5 ) );
+
+    const int third = b.pass() - ( b.current() + 1 ) % 3;     // the last pass of the third corner
+    CHECK( b.cornerOf( third ) == 2 );
+    shown = NULL;
+    car.drive( 0.1 );
+    CHECK( b.cornerOf( third ) == 2 );      // as it was then
+    CHECK( b.corners().empty() && b.current() == -1 && b.pass() == -1 && !b.hasTimes() );
+}
+
+// Any driving: the difference that a pass ends with is its time minus the reference's, however it was sampled
+static void test_corner_board_random()
+{
+    const Lap lap = sectionLap( threeSections() );
+    CornerBoard b;
+    b.setReference( &lap, 1, CornerRules() );
+    unsigned seed = 1;
+    const auto any = [&]( double low, double high ) { seed = seed * 1103515245 + 12345; return low + ( high - low ) * ( seed >> 16 & 0x7fff ) / 32767.0; };
+    double t = 0, place = 0.3;
+    LapPos p;
+    p.valid = true;
+    p.incidents = 0;
+    int pass = -1, corner = -1, checked = 0, wrong = 0;
+    bool drove = false;
+    for( int i = 0; i < 60000; ++i )
+    {
+        const double dt = any( 0.01, 0.04 );
+        t += dt;
+        const bool reset = any( 0, 1 ) < 0.001;
+        place = reset ? any( 0, 1 ) : place + dt * any( 0.03, 0.14 );
+        place -= floor( place );
+        p.pct = std::min( (float)place, 0.99999f );
+        b.add( p, t );
+        if( pass >= 0 && b.pass() != pass && !reset && drove && !isnan( b.delta( pass ) ) )
+        {
+            const CornerTimes times = b.times( corner );
+            wrong += fabs( b.delta( pass ) - ( times.last - times.ref ) ) > 0.002 || b.current() != ( corner + 1 ) % 3;
+            checked++;
+        }
+        drove = !reset;
+        pass = b.pass();
+        corner = b.current();
+    }
+    CHECK( wrong == 0 && checked > 100 );
+}
+
+static void test_last_lap_time()
+{
+    Lap lap = pieceLap( threeCorners( 4, 4, 8 ) );
+    LapStore s;
+    s.load( L"", "spa", "gt3", 6 );
+    CHECK( s.lastTime() == 0 );
+    CHECK( s.offer( lap ) && s.lastTime() == lap.time );
+    lap.mark = LapMark::Incident;       // one with an incident counts too
+    lap.time += 1;
+    CHECK( !s.offer( lap ) && s.lastTime() == lap.time && s.preset( "sessionBest" )->time == lap.time - 1 );
+    s.endSession();
+    CHECK( s.lastTime() == lap.time );  // it can go on
+    s.setSession( 6 );
+    CHECK( s.lastTime() == lap.time );
+    s.setSession( 0 );
+    CHECK( s.lastTime() == 0 );
+    s.offer( lap );
+    CHECK( s.lastTime() == lap.time );
+    s.endSession();
+    CHECK( s.lastTime() == 0 );
+    s.offer( lap );
+    s.load( L"", "monza", "gt3", 0 );
+    CHECK( s.lastTime() == 0 );
+    CHECK( !s.offer( lap ) && s.lastTime() == 0 );      // from another track
+}
+
+static void test_garage61_times()
+{
+    const std::wstring folder = testFolder();
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    const std::wstring path = folder + L"\\" + CSV_NAME + L".csv", other = folder + L"\\lap.csv";
+    const auto check = [&]( const TestCsv& c, const std::wstring& file, double perBin )
+    {
+        writeBytes( file, c.bytes() );
+        const IbtLaps r = garage61ReadLap( file, SlipGeom(), always );
+        CHECK( DeleteFileW( file.c_str() ) && r.laps.size() == 1 );
+        if( r.laps.size() != 1 )
+            return;
+        const Lap& lap = r.laps[0];
+        CHECK( lap.at.size() == LAP_BINS && lap.at[0] == 0 && lap.mark == LapMark::Unknown );
+        bool ok = lap.at.size() == LAP_BINS;
+        for( int i = 1; ok && i < LAP_BINS; ++i )
+            ok = lap.at[i] >= lap.at[i - 1] && lap.at[i] <= lap.time && fabs( lap.at[i] - i * perBin ) < 0.002;
+        CHECK( ok );
+    };
+    TestCsv c;
+    for( const int rows : { 1201, 1200, 1199, 1205 } )      // past the line, up to it, and just before it
+        for( const double start : { 0.0002, 0.0, 0.0008, 0.005 } )
+        {
+            c.rows = rows;
+            c.start = start;
+            check( c, path, 20.0 / LAP_BINS );
+        }
+    c = TestCsv();
+    check( c, other, 1201 / 60.0 / LAP_BINS );  // without a time in the name
+    c.badRow = 1199;
+    c.badColumn = "LapDistPct";
+    for( const char* line : { "1", "0.99999999" } )
+    {
+        c.badText = line;
+        writeBytes( path, c.bytes() );
+        const IbtLaps r = garage61ReadLap( path, SlipGeom(), always );
+        CHECK( r.laps.size() == 1 && r.laps[0].at.back() <= r.laps[0].time && fabs( r.laps[0].at[4000] - 10 ) < 0.01 );
+    }
+    CHECK( DeleteFileW( path.c_str() ) && RemoveDirectoryW( folder.c_str() ) );
+}
+
+static void test_corner_rules()
+{
+    PanelCommand c;
+    for( int i = 0; i < 3; ++i )
+    {
+        const CornerRule& r = CORNER_RULES[i];
+        const auto parse = [&]( const std::string& value ) { return parsePanelCommand( std::string( R"({"cmd":"cornerRule","rule":")" ) + r.id + R"(","value":)" + value + "}", c ); };
+        for( const int value : { r.least, r.most } )
+            CHECK( parse( std::to_string( value ) ) && c.type == PanelCommand::CornerRule && c.rule == i && c.ruleValue == value );
+        for( const std::string& bad : { std::to_string( r.least - 1 ), std::to_string( r.most + 1 ), std::string( "150.5" ), std::string( "\"150\"" ), std::string( "true" ), std::string( "null" ) } )
+            CHECK( !parse( bad ) );
+        const CornerRules d;
+        CHECK( d.*r.value >= r.least && d.*r.value <= r.most );
+    }
+    for( const char* bad : { R"("rule":"full")", R"("value":500)", R"("rule":"both","value":500)", R"("rule":1,"value":500)", R"("rule":"","value":500)" } )
+        CHECK( !parsePanelCommand( std::string( R"({"cmd":"cornerRule",)" ) + bad + "}", c ) );
+
+    // From the settings, which can hold anything
+    const auto read = []( const char* key, const picojson::value& v ) { g_cfg.setValue( "General", key, v ); return corners_readRules(); };
+    CHECK( read( "corner_full_ms", picojson::value( 1500.0 ) ).fullMs == 1500 && read( "corner_full_ms", picojson::value( 1e300 ) ).fullMs == 5000 );
+    CHECK( read( "corner_full_ms", picojson::value( -1e300 ) ).fullMs == 100 && read( "corner_full_ms", picojson::value( "700" ) ).fullMs == 1000 );
+    CHECK( read( "corner_off_ms", picojson::value( 0.0 ) ).offMs == 50 && read( "corner_border_m", picojson::value( -3.0 ) ).borderM == 0 );
+    for( int i = 0; i < 3; ++i )
+        corners_writeRule( i, CORNER_RULES[i].most );
+    const CornerRules most = corners_readRules();
+    CHECK( most.fullMs == 5000 && most.offMs == 2000 && most.borderM == 200 );
+    for( const CornerRule& r : CORNER_RULES )
+        g_cfg.setValue( "General", r.key, picojson::value() );
+    CHECK( corners_readRules().fullMs == 1000 );
+}
+
+static void test_corner_colors()
+{
+    const unsigned equal = cornerColor( 0 ), unknown = cornerColor( NAN );
+    const auto part = []( unsigned rgb, int shift ) { return (int)( rgb >> shift & 255 ); };
+    const auto apart = [&]( unsigned a, unsigned b ) { return abs( part( a, 16 ) - part( b, 16 ) ) + abs( part( a, 8 ) - part( b, 8 ) ) + abs( part( a, 0 ) - part( b, 0 ) ); };
+    CHECK( cornerColor( 0.05f ) == equal && cornerColor( -0.05f ) == equal );
+    CHECK( part( unknown, 16 ) < part( equal, 16 ) && part( unknown, 8 ) < part( equal, 8 ) && apart( unknown, equal ) > 100 );
+    // The weak colors are already another one than gray
+    const unsigned faster = cornerColor( -0.051f ), slower = cornerColor( 0.051f );
+    CHECK( apart( faster, equal ) > 100 && apart( slower, equal ) > 100 && apart( faster, slower ) > 100 );
+    CHECK( part( faster, 8 ) > part( faster, 16 ) + 50 && part( slower, 16 ) > part( slower, 8 ) + 50 );
+    CHECK( cornerColor( -0.3f ) == 0x22e04a && cornerColor( -1 ) == 0x22e04a && cornerColor( -INFINITY ) == 0x22e04a );
+    CHECK( cornerColor( 0.3f ) == 0xff3030 && cornerColor( 1 ) == 0xff3030 );
+    // Evenly from the one to the other, without a jump
+    for( float size = 0.051f; size < 0.35f; size += 0.001f )
+    {
+        CHECK( apart( cornerColor( size ), cornerColor( size + 0.001f ) ) <= 6 && apart( cornerColor( -size ), cornerColor( -size - 0.001f ) ) <= 6 );
+        CHECK( part( cornerColor( size + 0.001f ), 16 ) >= part( cornerColor( size ), 16 ) && part( cornerColor( -size - 0.001f ), 8 ) >= part( cornerColor( -size ), 8 ) );
+    }
+
+    CHECK( cornerTextColor( 0xffffff ) == 0x14171c && cornerTextColor( 0 ) == 0xffffff && cornerTextColor( 0x22e04a ) == 0x14171c && cornerTextColor( unknown ) == 0xffffff );
+    for( float delta = -0.4f; delta < 0.4f; delta += 0.01f )
+    {
+        const unsigned color = cornerColor( delta ), text = cornerTextColor( color ), other = text == 0xffffff ? 0x14171c : 0xffffff;
+        CHECK( colorContrast( color, text ) >= colorContrast( color, other ) && colorContrast( color, text ) > 3.9f );
+    }
+    CHECK( fabsf( colorContrast( 0, 0xffffff ) - 21 ) < 0.01f && colorContrast( 0x123456, 0x123456 ) == 1 );
+}
+
+static void test_corner_texts()
+{
+    CHECK( cornerDeltaText( 0.09f ) == "+0.09" && cornerDeltaText( -0.15f ) == "-0.15" && cornerDeltaText( 12.345f ) == "+12.35" && cornerDeltaText( NAN ) == "" );
+    CHECK( cornerDeltaText( 0 ) == "0.00" && cornerDeltaText( -0.004f ) == "0.00" && cornerDeltaText( 0.004f ) == "0.00" && cornerDeltaText( -0.006f ) == "-0.01" );
+}
+
+static void test_corner_sections()
+{
+    // Of a history of passes: each one is a section, also two of the same corner, and nothing where there is none
+    std::vector<int> passes( 12, NO_PASS );
+    CHECK( driverSections( passes ).empty() );
+    addGears( passes, 4, 3 );
+    addGears( passes, 5, 2 );
+    addGears( passes, NO_PASS, 2 );
+    addGears( passes, 6, 1 );
+    std::string text;
+    for( const DriverSection& s : driverSections( passes ) )
+        text += std::to_string( s.from ) + "-" + std::to_string( s.to ) + ":" + std::to_string( s.id ) + " ";
+    CHECK( text == "4-6:4 7-8:5 11-11:6 " );
+    // More than there are gears
+    addGears( passes, 5000, 12 );
+    CHECK( driverSections( passes ).size() == 1 && driverSections( passes )[0].id == 5000 );
+
+    // The made-up ones are green, gray and red
+    CHECK( SAMPLE_CORNER_DELTAS[0] < -CORNER_EQUAL && cornerColor( SAMPLE_CORNER_DELTAS[1] ) == cornerColor( 0 ) && SAMPLE_CORNER_DELTAS[2] > CORNER_EQUAL );
+    CHECK( sampleCornerPass( 0 ) == 0 && sampleCornerPass( 2.9 ) == 0 && sampleCornerPass( 3.1 ) == 1 && sampleCornerPass( 1e7 ) > 0 );
+}
+
+// "1 5.00 4.75 4.80 -0.20", with a * before the corner the car is in
+static std::string listText( const CornerListRow& r )
+{
+    return ( r.current ? "*" : "" ) + r.number + " " + r.ref + " " + r.best + " " + r.last + " " + r.delta;
+}
+
+static std::string listText( const std::vector<CornerListRow>& rows )
+{
+    std::string text;
+    for( const CornerListRow& r : rows )
+        text += listText( r ) + " | ";
+    return text;
+}
+
+static void test_corner_list_rows()
+{
+    // The reference takes 16 s: three corners of 5, 5 and 6 s
+    const Lap lap = sectionLap( threeSections() );
+    CornerBoard b;
+    CHECK( listText( cornerListRows( b, 0, 0, 0 ) ) == "LAP - - - - | " );
+    CHECK( listText( cornerListRows( b, 0, 107.234f, 119.999f ) ) == "LAP - 1:47.23 2:00.00 - | " );
+    CHECK( isnan( b.running() ) );
+
+    const Lap* shown = &lap;
+    unsigned version = 1;
+    TestDriver car;
+    car.lap = 16;
+    car.place = 0.9;
+    car.add = [&]( const LapPos& p, double t ) { b.setReference( shown, version, CornerRules() ); b.add( p, t ); };
+    car.sample();
+    std::vector<CornerListRow> rows = cornerListRows( b, 16, 0, 0 );
+    CHECK( listText( rows ) == "1 5.00 - - - | 2 5.00 - - - | *3 6.00 - - - | LAP 16.00 - - - | " );
+    CHECK( rows.size() == 4 && rows[0].color == cornerColor( NAN ) && rows[2].color == cornerColor( NAN ) );
+
+    // The first corner live, a quarter slower: 2 s of the reference take 2.5 s
+    car.driveTo( 0.25 / 16 + 1 );
+    car.lap = 20;
+    car.driveTo( 2.25 / 16 + 1 );
+    CHECK( fabs( b.running() - 2.5 ) < 0.02 );
+    rows = cornerListRows( b, 16, 0, 0 );
+    CHECK( rows[0].current && !rows[2].current && fabs( atof( rows[0].last.c_str() ) - 2.5 ) < 0.02 && fabs( atof( rows[0].delta.c_str() ) - 0.5 ) < 0.02 );
+    CHECK( rows[0].ref == "5.00" && rows[0].best == "-" && rows[0].color == 0xff3030 );
+
+    // Its time stays when the next one has begun
+    car.driveTo( 1.4 );
+    rows = cornerListRows( b, 16, 0, 0 );
+    CHECK( !rows[0].current && rows[1].current && rows[0].last == "6.25" && rows[0].delta == "+1.25" && rows[0].color == 0xff3030 );
+    car.driveTo( 2.15 );
+    CHECK( listText( cornerListRows( b, 16, 0, 0 )[1] ) == "2 5.00 6.25 6.25 +1.25" );
+
+    // Reset into the second corner: without its start there is nothing live, so it shows its last whole pass
+    car.reset( 2.4 );
+    CHECK( b.current() == 1 && isnan( b.running() ) );
+    CHECK( listText( cornerListRows( b, 16, 0, 0 )[1] ) == "*2 5.00 6.25 6.25 +1.25" );
+    // Reset to before it, and faster: only its own times change
+    const std::string third = listText( cornerListRows( b, 16, 0, 0 )[2] );
+    car.reset( 2.3 );
+    car.lap = 15.2;
+    car.driveTo( 2.65 );
+    rows = cornerListRows( b, 16, 0, 0 );
+    CHECK( rows[1].last == "4.75" && rows[1].delta == "-0.25" && rows[1].color == cornerColor( -0.25f ) );
+    CHECK( rows[2].current && listText( rows[2] ) != third && atof( rows[2].last.c_str() ) < 1 );
+
+    // The lap has times of its own
+    rows = cornerListRows( b, 107.2f, 106.95f, 107.35f );
+    CHECK( listText( rows.back() ) == "LAP 1:47.20 1:46.95 1:47.35 +0.15" && rows.back().color == cornerColor( 0.15f ) && !rows.back().current );
+    CHECK( listText( cornerListRows( b, 107.2f, 0, 107.2f ).back() ) == "LAP 1:47.20 - 1:47.20 0.00" );
+
+    // Without times by position the reference has only a lap time
+    const Lap old = withoutTimes( lap );
+    shown = &old;
+    version = 2;
+    car.driveTo( 2.7 );
+    rows = cornerListRows( b, 16, 0, 0 );
+    CHECK( rows.size() == 4 && listText( rows[1] ) == "2 - 6.25 4.75 -" && rows[1].color == cornerColor( NAN ) && rows[3].ref == "16.00" );
+
+    CHECK( std::string( cornerListNote( false, 0, false ) ) == "No reference lap" );
+    CHECK( std::string( cornerListNote( true, 0, true ) ) == "No corners found" && std::string( cornerListNote( true, 0, false ) ) == "No corners found" );
+    CHECK( std::string( cornerListNote( true, 3, false ) ) == "Import or save the reference again" );
+    CHECK( std::string( cornerListNote( true, 3, true ) ).empty() );
+
+    // The made-up ones show what the list can show
+    const std::vector<CornerListRow> made = sampleCornerListRows();
+    CHECK( made.size() > 4 && made.back().number == "LAP" && std::count_if( made.begin(), made.end(), []( const CornerListRow& r ) { return r.current; } ) == 1 );
+    for( const unsigned kind : { 0u, 1u, 2u } )
+        CHECK( made[kind].color == cornerColor( SAMPLE_CORNER_DELTAS[kind] ) && made[kind].delta == cornerDeltaText( SAMPLE_CORNER_DELTAS[kind] ) );
+}
+
+static void test_corner_list_room()
+{
+    // All of them, or as many as fit with the current one among them
+    for( const int corners : { 0, 1, 3, 40 } )
+        for( const int room : { 0, 1, 5, corners } )
+            for( int current = -1; current < corners; ++current )
+            {
+                const int first = firstShownCorner( corners, room, current ), shown = std::min( room, corners );
+                CHECK( first >= 0 && first + shown <= corners );
+                CHECK( current < 0 || shown == 0 || current >= first && current < first + shown );
+            }
+    CHECK( firstShownCorner( 40, 5, -1 ) == 0 && firstShownCorner( 40, 5, 0 ) == 0 && firstShownCorner( 40, 5, 1 ) == 0 );
+    CHECK( firstShownCorner( 40, 5, 20 ) == 18 && firstShownCorner( 40, 5, 39 ) == 35 && firstShownCorner( 3, 5, 2 ) == 0 );
+
+    // The default window. 12 pixels are the least that can be read.
+    const CornerListFit few = cornerListFit( 316, 256, 3, 12 ), many = cornerListFit( 316, 256, 40, 12 );
+    CHECK( few.corners == 3 && few.px >= 14 && few.rowH > few.px );
+    CHECK( many.corners >= 10 && many.corners < 40 && many.px >= 12 && many.px < few.px );
+    CHECK( cornerListFit( 632, 512, 3, 12 ).px > 1.9f * few.px );       // it follows the size of the window
+    CHECK( cornerListFit( 316, 1000, 40, 12 ).corners == 40 );
+    // Header and lap show whatever the window's size, down to the smallest, and never leave it
+    for( const float w : { 26.0f, 100.0f, 316.0f, 2000.0f } )
+        for( const float h : { 26.0f, 60.0f, 256.0f, 2000.0f } )
+            for( const int corners : { 0, 1, 17, 60 } )
+            {
+                const CornerListFit f = cornerListFit( w, h, corners, 12 );
+                CHECK( f.corners >= 0 && f.corners <= corners && f.px >= 1 && f.rowH >= f.px && ( f.corners + 2 ) * f.rowH <= h + 0.01f );
+            }
+}
+
+// "2:1@250" for each flash: the number of the corner, which flash, and its bin
+static std::string flashText( const std::vector<Flash>& flashes )
+{
+    std::string text;
+    for( const Flash& f : flashes )
+        text += ( text.empty() ? "" : " " ) + std::to_string( f.corner + 1 ) + ":" + std::to_string( f.count ) + "@" + std::to_string( f.bin );
+    return text;
+}
+
+static bool nearFlashes( const std::vector<Flash>& got, const std::vector<Flash>& want )
+{
+    bool same = got.size() == want.size();
+    for( size_t i = 0; same && i < got.size(); ++i )
+        same = got[i].corner == want[i].corner && got[i].count == want[i].count && near2( got[i].bin, want[i].bin );
+    if( !same )
+        printf( "flashes: %s\n", flashText( got ).c_str() );
+    return same;
+}
+
+static void test_corner_flashes()
+{
+    // 500 bins a second, lifts at 1, 6 and 11 s, the first one brakes 0.4 s later, the third doesn't
+    Lap lap = sectionLap( threeSections() );
+    const std::vector<Corner> corners = findCorners( lap, CornerRules() );
+    for( const bool times : { true, false } )
+    {
+        if( !times )
+            lap = withoutTimes( lap );
+        const std::vector<double> at = binTimes( lap );
+        CHECK( nearFlashes( cornerFlashes( corners, at, 0.25, false ), { { 250, 0, 1 }, { 375, 0, 2 }, { 500, 0, 3 }, { 2750, 1, 1 }, { 2875, 1, 2 }, { 3000, 1, 3 }, { 5250, 2, 1 }, { 5375, 2, 2 }, { 5500, 2, 3 } } ) );
+        CHECK( nearFlashes( cornerFlashes( corners, at, 0.25, true ), { { 450, 0, 1 }, { 575, 0, 2 }, { 700, 0, 3 }, { 2750, 1, 1 }, { 2875, 1, 2 }, { 3000, 1, 3 }, { 5250, 2, 1 }, { 5375, 2, 2 }, { 5500, 2, 3 } } ) );
+        CHECK( nearFlashes( cornerFlashes( corners, at, 0.1, false ), { { 400, 0, 1 }, { 450, 0, 2 }, { 500, 0, 3 }, { 2900, 1, 1 }, { 2950, 1, 2 }, { 3000, 1, 3 }, { 5400, 2, 1 }, { 5450, 2, 2 }, { 5500, 2, 3 } } ) );
+        // Over the line, 3 s before it
+        CHECK( nearFlashes( cornerFlashes( corners, at, 2, false ), { { 6500, 0, 1 }, { 7500, 0, 2 }, { 500, 0, 3 }, { 1000, 1, 1 }, { 2000, 1, 2 }, { 3000, 1, 3 }, { 3500, 2, 1 }, { 4500, 2, 2 }, { 5500, 2, 3 } } ) );
+        // The first one would come before the third of the corner before
+        CHECK( nearFlashes( cornerFlashes( corners, at, 2.6, false ), { { 5900, 0, 1 }, { 7200, 0, 2 }, { 500, 0, 3 }, { 1700, 1, 2 }, { 3000, 1, 3 }, { 4200, 2, 2 }, { 5500, 2, 3 } } ) );
+    }
+
+    const std::vector<double> at = binTimes( lap );
+    // 0.3 s apart, and one right after the line
+    CHECK( nearFlashes( cornerFlashes( { { 900, 1000, -1, 1 }, { 1100, 1150, -1, -1 } }, at, 0.25, false ), { { 750, 0, 1 }, { 875, 0, 2 }, { 1000, 0, 3 }, { 1025, 1, 2 }, { 1150, 1, 3 } } ) );
+    CHECK( nearFlashes( cornerFlashes( { { 7990, 5, -1, 1 } }, at, 0.25, false ), { { 7755, 0, 1 }, { 7880, 0, 2 }, { 5, 0, 3 } } ) );
+    // At the same spot as the third of the corner before, which must not be hidden by it. The third always stays.
+    const std::vector<Flash> same = cornerFlashes( { { 900, 1000, -1, 1 }, { 1100, 1125, -1, -1 } }, at, 0.25, false );
+    CHECK( same.size() == 4 && same.back().count == 3 );
+    CHECK( nearFlashes( cornerFlashes( { { 900, 1000, 1200, 1 }, { 1100, 1150, 1200, -1 } }, at, 0.25, true ), { { 950, 0, 1 }, { 1075, 0, 2 }, { 1200, 0, 3 }, { 1200, 1, 3 } } ) );
+    // With a single corner the one before is itself, a lap earlier
+    CHECK( cornerFlashes( { { 900, 1000, -1, 1 } }, at, 7.9, false ).size() == 3 && cornerFlashes( { { 900, 1000, -1, 1 } }, at, 8.1, false ).size() == 2 );
+    CHECK( cornerFlashes( {}, at, 0.25, false ).empty() && cornerFlashes( {}, {}, 0.25, false ).empty() );
+}
+
+// Drives with a marker, and notes each flash as "2:1" and for how long and in how many updates it showed
+struct TestMarker
+{
+    std::vector<Flash> flashes;
+    double      interval;
+    MarkerTimer timer;
+    TestDriver  driver;
+    std::string text;
+    int         now = -1, updates = 0;
+    double      since = 0, shortest = 1e9, longest = 0;
+    int         fewest = 1000;
+
+    TestMarker( const std::vector<Flash>& f, double interval, double lap, double hz ) : flashes( f ), interval( interval )
+    {
+        driver.lap = lap;
+        driver.hz = hz;
+        driver.add = [this]( const LapPos& p, double t ) { update( p.pct, t, t ); };
+    }
+    TestMarker( const TestMarker& ) = delete;
+
+    void update( float pct, double driven, double t )
+    {
+        const int before = now;
+        now = timer.update( flashes, interval, pct, driven, t );
+        if( before >= 0 && ( now < 0 || timer.started() ) )
+        {
+            shortest = std::min( shortest, t - since );
+            longest = std::max( longest, t - since );
+            fewest = std::min( fewest, updates );
+        }
+        if( timer.started() )
+        {
+            text += ( text.empty() ? "" : " " ) + std::to_string( timer.started()->corner + 1 ) + ":" + std::to_string( timer.started()->count );
+            since = t;
+            updates = 0;
+            CHECK( now == timer.started()->corner );
+        }
+        if( now >= 0 )
+            ++updates;
+    }
+};
+
+static void test_marker_timer()
+{
+    const Lap lap = sectionLap( threeSections() );
+    const std::vector<Corner> corners = findCorners( lap, CornerRules() );
+    const auto flashes = [&]( double interval ) { return cornerFlashes( corners, binTimes( lap ), interval, false ); };
+    const std::string ahead = "3:1 3:2 3:3 1:1 1:2 1:3 2:1 2:2 2:3";      // a lap from the middle
+
+    // As fast as the reference, faster and slower. Nothing at the start.
+    for( const double seconds : { 16.0, 12.0, 25.0 } )
+        for( const double hz : { 60.0, 30.0, 144.0 } )
+            for( const double interval : { 0.1, 0.25, 2.0 } )
+            {
+                TestMarker m( flashes( interval ), interval, seconds, hz );
+                m.driver.place = 0.4;       // no flash for corner 3 before this one at 2 s
+                m.driver.sample();
+                CHECK( m.now == -1 );
+                m.driver.driveTo( 1.4 );
+                CHECK( m.text == ahead );
+                const double least = std::min( 0.12, interval / 2 );
+                CHECK( m.fewest >= 2 && m.shortest > least - 0.001 && m.longest < std::max( least, 2 / hz ) + 1 / hz + 0.001 );
+            }
+
+    // The next one takes over
+    {
+        TestMarker m( { { 4100, 0, 3 }, { 4130, 1, 2 }, { 4400, 1, 3 } }, 0.25, 16, 60 );
+        m.driver.driveTo( 0.6 );
+        CHECK( m.text == "1:3 2:2 2:3" && m.shortest < 0.08 && m.now == -1 );
+    }
+    // Several in one update: the last one
+    {
+        TestMarker m( { { 4103, 0, 3 }, { 4104, 1, 3 } }, 0.25, 16, 60 );
+        m.driver.driveTo( 0.6 );
+        CHECK( m.text == "2:3" );
+        // Across the line too, whatever their order
+        TestMarker line( { { 2, 0, 3 }, { 7999, 1, 3 } }, 0.25, 16, 60 );
+        line.driver.place = 0.99;
+        line.driver.sample();
+        line.driver.driveTo( 1.01 );
+        CHECK( line.text == "1:3" );
+    }
+    // A jump past flashes shows nothing, and ends one that shows. From where it lands the car drives on.
+    {
+        TestMarker m( flashes( 0.25 ), 0.25, 16, 60 );
+        m.driver.place = 0.3;
+        m.driver.sample();
+        m.driver.reset( 0.66 );
+        CHECK( m.text == "" && m.now == -1 );
+        m.driver.driveTo( 0.675 );
+        CHECK( m.text == "3:2" && m.now == 2 );
+        m.driver.reset( 0.5 );
+        CHECK( m.now == -1 && m.text == "3:2" );
+        m.driver.reset( ( m.flashes[6].bin + 0.5 ) / LAP_BINS );    // onto one
+        CHECK( m.now == -1 && m.text == "3:2" );
+        m.driver.driveTo( 0.7 );
+        CHECK( m.text == "3:2 3:2 3:3" );
+        // Repeating a corner with Active Reset shows them again
+        m.driver.reset( 0.62 );
+        m.driver.driveTo( 0.7 );
+        CHECK( m.text == "3:2 3:2 3:3 3:1 3:2 3:3" );
+    }
+    // On pit road or not driving
+    {
+        TestMarker m( flashes( 0.25 ), 0.25, 16, 60 );
+        m.driver.place = 0.65;
+        m.driver.sample();
+        m.driver.driveTo( 0.657 );
+        CHECK( m.now == 2 );
+        m.update( -1, m.driver.t, m.driver.t );
+        CHECK( m.now == -1 );
+        m.driver.place = 0.69;
+        m.driver.sample();      // past the third
+        CHECK( m.now == -1 && m.text == "3:1" );
+    }
+    // Going back a little and on again doesn't repeat it, also across the line
+    for( const double place : { 0.6, 0.0 } )
+    {
+        TestMarker m( { { (int)( place * LAP_BINS ), 0, 3 } }, 0.25, 16, 60 );
+        const auto at = [&]( double by ) { m.driver.t += 1 / 60.0; const double p = 1 + place + by; m.update( (float)( p - floor( p ) ), m.driver.t, m.driver.t ); };
+        for( const double by : { -0.0006, 0.0001, -0.0001, 0.0001, -0.0002, 0.0002 } )
+            at( by );
+        CHECK( m.text == "1:3" && m.now == 0 );
+        for( int i = 0; i < 20; ++i )
+            at( i % 2 ? 0.0002 : -0.0002 );
+        CHECK( m.text == "1:3" && m.now == -1 );
+    }
+    // It ends by the clock, also when iRacing's data stops or its rows come two at a time
+    {
+        TestMarker m( { { 4100, 0, 3 } }, 0.25, 11, 60 );
+        double t = 50;
+        for( int i = 0; i < 40; ++i )
+        {
+            t += i % 2 ? 0.030 : 0.003;
+            m.update( (float)( 0.5 + 0.0015 * i ), 100 + i / 60.0, t );
+        }
+        CHECK( m.text == "1:3" && m.now == -1 );
+        TestMarker stopped( { { 4100, 0, 3 } }, 0.25, 16, 60 );
+        stopped.driver.sample();
+        stopped.driver.driveTo( 4102.0 / LAP_BINS );
+        CHECK( stopped.now == 0 );
+        for( int i = 1; i < 12; ++i )
+            stopped.update( 4102.0f / LAP_BINS, stopped.driver.t, stopped.driver.t + i / 60.0 );
+        CHECK( stopped.now == -1 && stopped.text == "1:3" );
+    }
+    // Without flashes nothing happens
+    {
+        TestMarker m( {}, 0.25, 16, 60 );
+        m.driver.drive( 20 );
+        CHECK( m.text == "" && m.now == -1 );
+    }
+
+    CHECK( markerShare( 1, true ) == 1 && markerShare( 1, false ) == 0.55f && markerShare( -1, true ) == 0.55f && markerShare( -1, false ) == 1 );
+    CHECK( markerShare( 0, true ) == 0.75f && markerShare( 0, false ) == 0.75f );
+
+    // Digits of 40 x 60 at 100 px, with 6 px around them. DirectWrite refuses a size of 0 or less, which would close the app.
+    CHECK( near2( markerTextPx( 212, 132, 40, 60, 6, 1 ), 200 ) && near2( markerTextPx( 52, 500, 40, 60, 6, 1 ), 100 ) && near2( markerTextPx( 212, 132, 40, 60, 6, 0.55f ), 110 ) );
+    for( const float flat : { 1.0f, 8.0f, 12.0f, 12.1f } )
+        CHECK( markerTextPx( 375, flat, 40, 60, 6, 0.55f ) == 1 && markerTextPx( flat, 375, 40, 60, 6, 0.55f ) == 1 );
+}
+
+static void test_marker_commands()
+{
+    PanelCommand c;
+    CHECK( parsePanelCommand( R"({"cmd":"toggle","overlay":"CornerMarker","on":true})", c ) && c.type == PanelCommand::Toggle && c.overlay == "CornerMarker" && c.on );
+    CHECK( parsePanelCommand( R"({"cmd":"cornerMarkerAt","at":"brake"})", c ) && c.type == PanelCommand::CornerMarkerAt && c.on );
+    CHECK( parsePanelCommand( R"({"cmd":"cornerMarkerAt","at":"lift"})", c ) && c.type == PanelCommand::CornerMarkerAt && !c.on );
+    for( const int ms : { 100, 250, 2000 } )
+        CHECK( parsePanelCommand( R"({"cmd":"cornerFlash","value":)" + std::to_string( ms ) + "}", c ) && c.type == PanelCommand::CornerFlash && c.flashMs == ms );
+    for( const char* bad : { R"("toggle","overlay":"CornerMarkerLeft","on":true)", R"("toggle","overlay":"CornerMarkerRight","on":true)", R"("cornerMarkerAt")", R"("cornerMarkerAt","at":"")", R"("cornerMarkerAt","at":"turn")", R"("cornerMarkerAt","at":true)",
+                             R"("cornerFlash")", R"("cornerFlash","value":99)", R"("cornerFlash","value":2001)", R"("cornerFlash","value":250.5)", R"("cornerFlash","value":"250")", R"("cornerFlash","value":null)" } )
+        CHECK( !parsePanelCommand( std::string( R"({"cmd":)" ) + bad + "}", c ) );
+}
+
+static void test_corner_metric()
+{
+    CHECK( validMetric( { "cornerDelta", "me" } ) && std::string( graphLabel( "cornerDelta" ) ) == "Corner Delta" );
+    for( const char* who : { "reference", "mate1", "mate2", "" } )
+        CHECK( !validMetric( { "cornerDelta", who } ) );
+    CHECK( metricsClash( { "cornerDelta", "me" }, { "cornerDelta", "me" } ) && !metricsClash( { "cornerDelta", "me" }, { "delta", "me" } ) );
+
+    // Read, also from a file: only the user's stays
+    const auto isRead = []( const std::vector<Stack>& stacks )
+    {
+        return stacks.size() == 1 && stacks[0].panels.size() == 2 && metricsText( stacks[0].panels[0] ) == "cornerDelta me, slip me / gear me" &&
+               metricsText( stacks[0].panels[1] ) == "slip me / cornerDelta me";
+    };
+    const Layout l = layoutFromText( R"([{"id":1,"x":1,"y":2,"w":300,"h":100,"panels":[
+        {"id":1,"front":[{"graph":"cornerDelta","who":"mate1"},{"graph":"cornerDelta","who":"me"},{"graph":"slip","who":"me"}],"back":[{"graph":"cornerDelta","who":"reference"},{"graph":"gear","who":"me"}]},
+        {"id":2,"front":[{"graph":"slip","who":"me"}],"back":[{"graph":"cornerDelta","who":"me"}]},
+        {"id":3,"front":[{"graph":"cornerDelta","who":"mate2"}],"back":[]}]}])" );
+    CHECK( isRead( l.stacks ) );
+    CHECK( metricsText( reread( l ) ) == metricsText( l ) );
+    PortableLayout file;
+    std::string error;
+    CHECK( parseLayoutFile( layoutFileText( portable( l ) ), file, error ) && isRead( file.stacks ) );
+}
+
 int wmain( int argc, wchar_t** argv )
 {
     setvbuf( stdout, NULL, _IONBF, 0 );  // a crash must not hide the failures before it
@@ -7457,6 +8548,7 @@ int wmain( int argc, wchar_t** argv )
     test_precision_and_big_seq();
     test_my_name();
     test_wire_name();
+    test_slip_angles();
     test_sample_slip();
     test_smoothed();
     test_gap_areas();
@@ -7518,6 +8610,36 @@ int wmain( int argc, wchar_t** argv )
     test_optimum_files();
     if( g_failures == beforeOptimum )
         printf( "suite optimum: ok\n" );  // and here
+
+    const int beforeCorners = g_failures;
+    test_full_throttle_stretches();
+    test_find_corners();
+    test_corner_details();
+    test_drove_on();
+    test_drive_history();
+    test_drive_incidents();
+    test_drive_pieces();
+    test_corner_board();
+    test_corner_board_reference();
+    test_corner_board_random();
+    test_last_lap_time();
+    test_garage61_times();
+    test_corner_rules();
+    if( g_failures == beforeCorners )
+        printf( "suite corners: ok\n" );  // and here
+
+    const int beforeCornerDisplay = g_failures;
+    test_corner_colors();
+    test_corner_texts();
+    test_corner_sections();
+    test_corner_metric();
+    test_corner_list_rows();
+    test_corner_list_room();
+    test_corner_flashes();
+    test_marker_timer();
+    test_marker_commands();
+    if( g_failures == beforeCornerDisplay )
+        printf( "suite corner-display: ok\n" );  // and here
 
     const int beforeCleanLaps = g_failures;
     test_lap_times();
@@ -7604,6 +8726,14 @@ int wmain( int argc, wchar_t** argv )
     if( g_failures == beforeLayouts )
         printf( "suite layouts: ok\n" );  // here too
 
+    const int beforeAutosave = g_failures;
+    test_autosave_keep();
+    test_autosave_keys();
+    test_autosave_settle();
+    test_autosave_commands();
+    if( g_failures == beforeAutosave )
+        printf( "suite autosave: ok\n" );  // here too
+
     const int beforeLayoutFile = g_failures;
     test_layoutfile();
     test_layoutfile_refused();
@@ -7612,17 +8742,6 @@ int wmain( int argc, wchar_t** argv )
     test_layoutfile_commands();
     if( g_failures == beforeLayoutFile )
         printf( "suite layoutfile: ok\n" );  // here too
-
-    const int beforeSharing = g_failures;
-    test_sharing_codes();
-    test_sharing_packets();
-    test_sharing_damaged();
-    test_sharing();
-    test_sharing_inbox();
-    test_sharing_online();
-    test_sharing_commands();
-    if( g_failures == beforeSharing )
-        printf( "suite sharing: ok\n" );
 
     const int beforeZoom = g_failures;
     test_zoom_setting();
@@ -7654,6 +8773,12 @@ int wmain( int argc, wchar_t** argv )
     if( g_failures == beforeVrSlots )
         printf( "suite vrslots: ok\n" );
 
+    const int beforeVrEight = g_failures;
+    test_vr_eight_slots();
+    test_vr_mapping();
+    if( g_failures == beforeVrEight )
+        printf( "suite vrslots-eight: ok\n" );  // the acceptance check looks for this one too
+
     const int beforeUpdate = g_failures;
     test_versions();
     test_signed_update();
@@ -7665,6 +8790,7 @@ int wmain( int argc, wchar_t** argv )
 
     const int beforeVersions = g_failures;
     test_packet_version();
+    test_old_layout_packets();
     test_outdated_peers();
     if( g_failures == beforeVersions )
         printf( "suite versions: ok\n" );

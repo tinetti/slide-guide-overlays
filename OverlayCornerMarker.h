@@ -1,0 +1,153 @@
+#pragma once
+
+#include <algorithm>
+#include <string>
+#include <vector>
+#include "Overlay.h"
+#include "Clock.h"
+#include "Config.h"
+#include "CornerDisplay.h"
+#include "Corners.h"
+#include "OverlaySlipAngleFrontRear.h"
+#include "TeamTelemetry.h"
+#include "Version.h"
+#include "iracing.h"
+
+// One side of the corner marker: the number of the next corner, which flashes three times, the last time where the reference
+// lifts or brakes. Each side has a place of its own, and both have one switch. When it flashes is in CornerDisplay.h.
+class OverlayCornerMarker : public Overlay
+{
+public:
+
+    explicit OverlayCornerMarker( bool left ) : Overlay( left ? "CornerMarkerLeft" : "CornerMarkerRight" ), m_left( left ) {}
+
+    // The user's own switch for both sides. Off, without a word in the settings, until it is switched on.
+    static bool isOn()
+    {
+        const picojson::value v = g_cfg.getValue( "CornerMarker", "enabled" );
+        return v.is<bool>() && v.get<bool>();
+    }
+
+    // The third flash is where the reference brakes, not where it lifts
+    static bool readAtBrake()
+    {
+        const picojson::value v = g_cfg.getValue( "General", "corner_marker_at" );
+        return v.is<std::string>() && v.get<std::string>() == "brake";
+    }
+
+    // From one flash to the next
+    static int readFlashMs()
+    {
+        const picojson::value v = g_cfg.getValue( "General", "corner_flash_ms" );   // can be anything
+        return v.is<double>() ? (int)lround( std::min( (double)MAX_FLASH_MS, std::max( (double)MIN_FLASH_MS, v.get<double>() ) ) ) : DEFAULT_FLASH_MS;
+    }
+
+    virtual bool isSwitchedOn() const { return isOn() && g_cfg.getBool( PANELS_SECTION, "enabled", true ); }
+
+protected:
+
+    virtual int  getVrSlot() const { return m_left ? VR_SLOT_CORNER_MARKER_LEFT : VR_SLOT_CORNER_MARKER_RIGHT; }
+    virtual bool hasCustomBackground() { return true; }
+    virtual bool isClickThrough() const { return true; }
+
+    // At the edges of the main screen, and in VR on both sides of straight ahead
+    virtual OverlayPlacement getDefaultPlacement()
+    {
+        const int size = 220;
+        OverlayPlacement p;
+        p.row = { m_left ? 0 : GetSystemMetrics( SM_CXSCREEN ) - size, ( GetSystemMetrics( SM_CYSCREEN ) - size ) / 2, size, size };
+        p.vr.posX = m_left ? -0.45f : 0.45f;
+        p.vr.posY = 0;
+        p.vr.pitchDeg = 0;
+        p.vr.widthM = 0.15f;
+        return p;
+    }
+
+    virtual void onConfigChanged()
+    {
+        m_opacity = OverlaySlipAngleFrontRear::readOpacity() / 100.0f;
+        m_interval = readFlashMs() / 1000.0;
+        m_atBrake = readAtBrake();
+    }
+
+    virtual void onDisable()
+    {
+        m_timer = MarkerTimer();
+        m_number = 0;
+    }
+
+    virtual void onSample()
+    {
+        RowData d;
+        const bool driving = localRowData( d );
+        const LapPos pos = driving ? team_myLapPos() : LapPos();
+        const std::vector<Corner>& corners = corners_board().corners();
+        const int corner = m_timer.update( cornerFlashes( corners, corners_board().refTimes(), m_interval, m_atBrake ), m_interval,
+                                           pos.valid && !pos.onPit ? pos.pct : -1, ir_SessionTime.getDouble(), clock_sec() );
+        m_number = 0;
+        if( corner >= 0 && corner < (int)corners.size() )   // they can change during a flash
+        {
+            m_number = corner + 1;
+            m_share = markerShare( corners[corner].turn, m_left );
+        }
+        else if( m_uiEditEnabled && !driving )
+        {
+            m_number = 1;
+            m_share = markerShare( 1, m_left );
+        }
+
+        // For the smoke tests, which skip time. Both sides flash at once.
+        static const bool dev = std::string( appVersion() ) == "dev";
+        if( const Flash* const f = m_timer.started() )
+            if( dev && m_left )
+                printf( "marker: corner %d, flash %d at %.1f%%\n", f->corner + 1, f->count, 100.0 * f->bin / LAP_BINS );
+    }
+
+    virtual void onUpdate()
+    {
+        m_renderTarget->BeginDraw();
+        m_renderTarget->Clear( float4( 0, 0, 0, 0 ) );
+        if( m_number > 0 )
+            drawNumber();
+        m_renderTarget->EndDraw();
+    }
+
+    // As large as fits with its outline, times m_share, in the middle
+    void drawNumber()
+    {
+        if( m_opacity < 1 )
+            m_renderTarget->PushLayer( D2D1::LayerParameters( D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::Matrix3x2F::Identity(), m_opacity ), nullptr );
+        const std::wstring text = std::to_wstring( m_number );
+        const float w = (float)m_drawWidth, h = (float)m_drawHeight;
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        D2D1_RECT_F ink = digits( text, 100, layout );
+        const float px = markerTextPx( w, h, ink.right - ink.left, ink.bottom - ink.top, MAX_OUTLINE, m_share );
+        ink = digits( text, px, layout );
+        const float2 pos( ( w - ink.left - ink.right ) / 2, ( h - ink.top - ink.bottom ) / 2 );
+        drawOutline( layout.Get(), pos, px );
+        m_brush->SetColor( float4( 1, 1, 1, 1 ) );
+        m_renderTarget->DrawTextLayout( pos, layout.Get(), m_brush.Get() );
+        if( m_opacity < 1 )
+            m_renderTarget->PopLayer();
+    }
+
+    // Returns where the digits themselves are in the layout: a line has room above and below them
+    D2D1_RECT_F digits( const std::wstring& text, float px, Microsoft::WRL::ComPtr<IDWriteTextLayout>& layout )
+    {
+        const float size = 10000;
+        Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
+        HRCHECK( m_dwriteFactory->CreateTextFormat( L"Consolas", NULL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, px, L"en-us", &format ) );
+        HRCHECK( m_dwriteFactory->CreateTextLayout( text.data(), (UINT32)text.size(), format.Get(), size, size, layout.ReleaseAndGetAddressOf() ) );
+        DWRITE_OVERHANG_METRICS out;
+        HRCHECK( layout->GetOverhangMetrics( &out ) );
+        return { -out.left, -out.top, size + out.right, size + out.bottom };
+    }
+
+    const bool  m_left;
+    MarkerTimer m_timer;
+    int         m_number = 0;       // that shows, 0 = none
+    float       m_share = 1;        // markerShare()
+    float       m_opacity = 1;
+    double      m_interval = DEFAULT_FLASH_MS / 1000.0;
+    bool        m_atBrake = false;
+};

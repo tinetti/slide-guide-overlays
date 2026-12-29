@@ -47,7 +47,7 @@ Shows the front and rear axle slip angles separately, so you can see which end o
 
 #### Panels and stacks
 
-A panel shows one or more metrics. A metric is a graph for one driver: "Brake" is your own brake, "Brake (Austin)" is Austin's. Up to 5 metrics are in the foreground and up to 5 in the background, where they are fainter. An older version of the app shows only the first 3 and 2 of a layout that you share or export. Panels directly above each other form a stack, which moves and resizes as one. You can have up to 4 stacks of up to 5 panels each, anywhere on the screen.
+A panel shows one or more metrics. A metric is a graph for one driver: "Brake" is your own brake, "Brake (Austin)" is Austin's. Up to 5 metrics are in the foreground and up to 5 in the background, where they are fainter. An older version of the app shows only the first 3 and 2 of a layout that you export. Panels directly above each other form a stack, which moves and resizes as one. You can have up to 4 stacks of up to 5 panels each, anywhere on the screen.
 
 1. To begin with there is one panel: your own slip angle. Click "Move & resize" in the Slide Guide window, drag the panel to where you want it, drag its bottom-right corner to resize it, and click "Done moving".
 2. On the "Panels" tab the window draws your stacks as they look on the screen, with sample curves instead of live ones. Above them are the metrics. Choose whose they are ("Me", "Reference", "Teammate 1" or "Teammate 2"), and drag one onto a panel: onto its top half for the foreground, or its bottom half for the background.
@@ -72,6 +72,7 @@ The Slide Guide window can be resized, and opens in the same size the next time.
 | Lap Delta | 2 seconds each way against that driver's **own** best lap; faster goes up |
 | Yaw Rate | 60 degrees per second each way |
 | Gear | A strip at the bottom of the panel, in blue: brighter for lower gears, with the gear's number where it fits. Neutral and reverse are gray, but the neutral of a normal shift isn't shown. The current gear is a large number in a box beside the panel |
+| Corner Delta | A strip at the top of the panel, only for you: a section for each corner with its number and how much longer it took you than the reference lap, in seconds. Green is faster, red slower and gray within 0.05 seconds; the color is full from 0.3 seconds. The corner you are in changes until the next one begins, so the straight after it counts too. Dark gray: no time, for example after an Active Reset into the corner |
 
 - **Gray lines:** every panel has the same three, at 10, 50 and 90% of the graph's height. The middle one is the brightest. Speed, for example, is 100 mph there, and steering is straight.
 - **Two or three gears in one panel:** the second and third go to the background, with a thinner strip and a smaller number below the first one's. Where the first gear in the background is another one than the gear in the foreground, the panel has a tint and the number has its color: white if the gear in the background is lower, pink if it is higher. Differences shorter than 0.3 seconds, from shifting a bit earlier or later, aren't marked.
@@ -89,12 +90,10 @@ The Slide Guide window can be resized, and opens in the same size the next time.
 
 A layout is a set of panels with their places on screen and in VR, for example one for practice and one for the race. The buttons on the "Panels" tab, above the metrics, are your layouts. Click one to switch to it. You start with "My layout", which has the panels you already had.
 
-- **Save and Reset:** an orange dot on the button means that you changed something since you last saved the layout: a metric, a panel, or where a stack is. "Save" keeps the changes, and "Reset" goes back to what you saved last. Changes you haven't saved are still there after a restart.
-- **Switching with unsaved changes:** the window asks whether to save them, discard them, or stay where you are.
-- **The "⋯" button** has "New" (a layout with one panel, your own slip angle), "Duplicate" (a copy of the open layout as it was saved), "Rename" and "Delete". You can have up to 20 layouts, and there is always one.
-- **Files:** "Export to file", also under "⋯", writes the panels as you see them now, with unsaved changes, to a `.sglayout` file that you can send to someone. "Import file" adds the layout in such a file to yours, without opening it. If it was made on a screen of another size, the panels keep their size and their distance to the middle of the screen. A file has no teammates or other settings in it.
-- **Share with teammates:** also under "⋯". It sends the panels as you see them now, with unsaved changes, to every teammate who is running the app, through the same connection as your data. A line below the layouts says who received it, for up to 10 seconds. Who isn't online then doesn't get it. Teammates who need a newer version of this app are named.
-- **When a teammate shares a layout,** a line on the "Panels" tab offers it, with "Add" and "Dismiss". Nothing changes on your screen. If you are on the "Settings" tab, "Panels" gets an orange dot. "Add" puts it with your layouts without opening it, like "Import file". A newer one from the same teammate replaces the one before. Offers are gone when you exit the app.
+- **Changes are kept by themselves:** when you change a metric, a panel, or where a stack is, that is part of the open layout at once.
+- **Undo** takes back the last change to the open layout, one with each click. Moving a stack with the mouse is one change, and so are key presses less than a second apart. It goes back up to 50 changes, but not to before you opened the layout or started the app. To try something out and keep the layout as it is, duplicate it first.
+- **Export and Import:** "Export" writes the panels as you see them now to a `.sglayout` file that you can send to someone. "Import" adds the layout in such a file to yours, without opening it. If it was made on a screen of another size, the panels keep their size and their distance to the middle of the screen. A file has no teammates or other settings in it.
+- **The "⋯" button** has "New" (a layout with one panel, your own slip angle), "Duplicate" (a copy of the open layout), "Rename" and "Delete", which asks first, because it can't be undone. You can have up to 20 layouts, and there is always one.
 - Names have up to 32 characters. A name that is already in use gets a number, like "Race (2)".
 - The two teammates and everything on the "Settings" tab are the same for all layouts, and saved right away.
 
@@ -148,7 +147,11 @@ All panels can be shown and hidden at runtime with "Hide panels" and "Show panel
 
 "Show throttle and brake only from 2 to 98%", on the same tab, is on to begin with. Switch it off to see the line of the Throttle and Brake graphs all the time. The Inputs graph always shows everything.
 
-The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "Seconds shown" (how much time all graphs show, whatever their width: fewer seconds scroll faster; drag the slider, type a value from 1 to 120 or use shift-ctrl-] for less and shift-ctrl-[ for more), the two zooms (`zoom_screen` and `zoom_vr` under `General` in config.json), the two text sizes (`text_screen` and `text_vr`), the four opacities (`opacity` for the panels, `slip_fill` for the area between the lines of a slip angle in the foreground, `border` and `gear_tint`) and "Your name for teammates" (leave it empty to use your iRacing name).
+The window also has "Show in VR headset", "VR support" (see [VR](#vr-openxr)), "Seconds shown" (how much time all graphs show, whatever their width: fewer seconds scroll faster; drag the slider, type a value from 1 to 120 or use shift-ctrl-] for less and shift-ctrl-[ for more), the two zooms (`zoom_screen` and `zoom_vr` under `General` in config.json), the two text sizes (`text_screen` and `text_vr`), the four opacities (`opacity` for the panels, `slip_fill` for the area between the lines of a slip angle in the foreground, `border` and `gear_tint`), "Corners" (what counts as a corner of your reference lap: how long you are at full throttle before it, how long off it, and how far before the lift it starts; `corner_full_ms`, `corner_off_ms` and `corner_border_m`), "Corner list" and "Corner marker" (see below) and "Your name for teammates" (leave it empty to use your iRacing name).
+
+"Corner list" in the same group, off to begin with, is a table of these corners: the time of the reference lap, your best clean one and your last one in this session, and how much longer or shorter the last one was, in green or red. A corner includes the straight after it. The last row is for the whole lap. Repeating one corner with Active Reset counts too. The corner you are in runs live. It has a place of its own: move and resize it in "Move & resize", also in VR. Its text follows its size, so the zooms and text sizes don't change it. If it is too low for all corners, it shows the ones around you. "Hide panels" and the switches for monitors and VR are for the list too. If it says "Import or save the reference again", your reference lap was saved by an older version, without the times for this.
+
+"Corner marker" in the same group, off to begin with, flashes the number of the next corner three times, on the left and on the right of the screen. The third flash is where your reference lap lifts, or where it brakes if you choose "Brake point" for "Last flash at" (a corner without braking keeps the lift). The first two count down to it. "Time between flashes" is 250 ms to begin with and can be from 100 to 2000 (`corner_marker_at` and `corner_flash_ms`). The number is larger on the side the corner turns to. Both sides can be moved and resized in "Move & resize", also in VR. Between flashes there is nothing to see, and clicks go to whatever is below.
 
 Certain aspects of the overlays, such as colors, font types, sizes etc. can be customized. To do that, open the file **config.json** that the application created and experiment by editing the (hopefully mostly self-explanatory) parameters. Exit the app first: it reads the file only when it starts, and overwrites your edits when it saves a setting.
 
@@ -167,11 +170,11 @@ Your panels can also be shown inside the headset: every stack, each in its own p
 3. Start iRacing in **OpenXR** mode (iRacing's native Oculus and OpenVR modes are not supported). For Oculus/Meta headsets, set Meta Quest Link (Oculus) as the active OpenXR runtime, or use SteamVR's.
 4. A stack appears in VR whenever it's showing on the desktop, or would be if "Show on monitors" weren't off.
 
-After an update of this app, start iRacing again: a layer from before this version shows only one stack.
+After an update of this app, start iRacing again: an older layer shows only your stacks, or only one of them, and not the corner list or the corner marker. The "Settings" tab says so if it notices.
 
-The stacks are fixed in the cockpit, relative to your recentered head position. To place them from inside the headset, press ctrl-shift-m to enter move & resize mode. The keys below change one stack, the one with the thick orange outline (with a single stack there is no such outline):
+The stacks are fixed in the cockpit, relative to your recentered head position. To place them from inside the headset, press ctrl-shift-m to enter move & resize mode. The keys below change one stack, the corner list or one side of the corner marker, the one with the thick orange outline (with a single stack and neither of the others there is no such outline):
 
-- **Ctrl-shift-n:** select the next stack (`vr_select_hotkey` under `General`). Clicking a stack on the desktop selects it too, and so does adding one. While you drag a stack with the mouse, the others disappear from the headset until you let go.
+- **Ctrl-shift-n:** select the next stack, and after them the corner list and both sides of the corner marker (`vr_select_hotkey` under `General`). Clicking a stack on the desktop selects it too, and so does adding one. While you drag a stack with the mouse, the others disappear from the headset until you let go.
 - **Arrow keys:** move it left, right, up and down
 - **Ctrl-up / ctrl-down:** move it farther away or closer
 - **Shift-right / shift-left:** make it wider or narrower
@@ -181,7 +184,7 @@ The stacks are fixed in the cockpit, relative to your recentered head position. 
 
 Shift-ctrl and + or - zoom all stacks in VR together: their size, and how far they are to the side and up or down from the default place, but not how far away they are. The keys above still change the saved placement, so a step looks smaller at a smaller zoom.
 
-Each press moves or resizes it 1 cm, or tilts or turns it 1° (`vr_move_step`, `vr_resize_step` and `vr_rotate_step` under `General`), and holding a key repeats. These keys only belong to the app while this mode is on. Press ctrl-shift-m again to leave it. The new placement is an unsaved change until you click "Save" on the "Panels" tab.
+Each press moves or resizes it 1 cm, or tilts or turns it 1° (`vr_move_step`, `vr_resize_step` and `vr_rotate_step` under `General`), and holding a key repeats. These keys only belong to the app while this mode is on. Press ctrl-shift-m again to leave it. The new placement is part of the open layout, and "Undo" on the "Panels" tab takes it back.
 
 You can also edit the placement directly in `config.json`, in each entry of `stacks` under `Layout` (while the app is not running). It describes one panel's height of the stack; the others are placed above and below it. `vr_enabled` ("Show in VR headset" in the window, `true` by default) is for all stacks, and is under `OverlaySlipAngleFrontRear`.
 

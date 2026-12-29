@@ -20,6 +20,7 @@
     <ClCompile Include="Garage61File.cpp" />
     <ClCompile Include="IbtFile.cpp" />
     <ClCompile Include="LapImport.cpp" />
+    <ClCompile Include="Corners.cpp" />
     <ClCompile Include="OptimumLap.cpp" />
     <ClCompile Include="ReferenceLap.cpp" />
     <ClCompile Include="SessionLog.cpp" />
@@ -30,7 +31,6 @@
     <ClCompile Include="PanelMessages.cpp" />
     <ClCompile Include="Layout.cpp" />
     <ClCompile Include="LayoutFile.cpp" />
-    <ClCompile Include="LayoutShare.cpp" />
     <ClCompile Include="Layouts.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -55,6 +55,8 @@
     <ClInclude Include="picojson.h" />
     <ClInclude Include="util.h" />
     <ClInclude Include="OverlaySlipAngleFrontRear.h" />
+    <ClInclude Include="OverlayCornerList.h" />
+    <ClInclude Include="OverlayCornerMarker.h" />
     <ClInclude Include="TeamTelemetry.h" />
     <ClInclude Include="Update.h" />
     <ClInclude Include="Version.h" />
@@ -63,15 +65,16 @@
     <ClInclude Include="LapTrace.h" />
     <ClInclude Include="Layout.h" />
     <ClInclude Include="LayoutFile.h" />
-    <ClInclude Include="LayoutShare.h" />
     <ClInclude Include="Layouts.h" />
     <ClInclude Include="Garage61File.h" />
     <ClInclude Include="IbtFile.h" />
     <ClInclude Include="LapImport.h" />
+    <ClInclude Include="Corners.h" />
     <ClInclude Include="OptimumLap.h" />
     <ClInclude Include="ReferenceLap.h" />
     <ClInclude Include="SessionLog.h" />
     <ClInclude Include="Gear.h" />
+    <ClInclude Include="CornerDisplay.h" />
     <ClInclude Include="DriverStrip.h" />
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />

@@ -1,0 +1,87 @@
+{
+  "projectName": "Corner Practice",
+  "slug": "corner-practice",
+  "date": "2026-12-29",
+  "branch": "ideation/corner-practice",
+  "baseBranch": "main",
+  "strict": true,
+  "summary": {
+    "completed": [
+      "Corners and their times",
+      "Corner delta bar",
+      "Corner list, and room in VR",
+      "Corner marker"
+    ],
+    "noops": [],
+    "failed": [],
+    "skipped": [],
+    "results": [
+      {
+        "title": "Corners and their times",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "661cee2650cccb7ef4df1333343ee7edac2aa316",
+        "summary": "Built the new Corners module (corner finding by three adjustable rules, driven history by track position, live and final corner times), the three rules in Settings, times by position for Garage 61 laps, session best and last lap times, and the unit suite and smoke case `corners`. All validation commands pass on the Sim PC. Step 0 is settled: 65 real Active Resets in John's .ibt files show a jump in one row while the time goes on and the incident count stays the same in that row. Two things to know: (1) docs/ideation/corner-practice/spec-phase-1.md was changed in the working tree by someone else at 09:17, during the build (braking that begins before the lift). I built to the changed text, did not edit that file, and left it out of filesChanged, so it is still uncommitted. (2) The Settings tab has only about 26 px left at the default window size, measured in a Mac browser, so phases 3 and 4 need a compact place for their controls. The full smoke run was not done; only the five cases in the spec were run (44 s). — The implementation matches the spec: corner rules, driven history, CornerBoard, Garage 61 times, the settings group, the smoke case and the docs are all there. By reading, cornerBorders() keeps its old behavior, and I found no logic errors in the wrap over the line, resets, incident waits or optimum improvements. The unit tests cover the spec's experiments, including the limits, 500 pieces and a randomized check. The two findings are cosmetic, so it is ready to commit once the spec's validation commands pass: this review only read the code, and nothing was built or run.",
+        "findings": [
+          "low/pattern-mismatch tests/smoke.ps1:3921 — Test-Corners was inserted between the comment \"# The open file dialogs, and the question whether to replace a file\" and the Get-Pickers function it describes, so that comment now sits on top of the corners case → Move the comment back to directly above `function Get-Pickers`",
+          "low/spec-deviation docs/ideation/corner-practice/spec-phase-1.md:121 — The spec still says `fullThrottleStretches( lap, shortestLift, shortestStraight )`, but OptimumLap.h declares `( full, at, shortestLift, shortestStraight, around )`. The reason is sound and is in the implementation notes: cornerBorders() must stay linear while findCorners() goes around the line → Keep the code and correct the signature in the spec, so later phases don't rely on the old one"
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Corner delta bar",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "dd0410ecb78e2399b2d3cd7e0d5e9c9343d5be30",
+        "summary": "Added the metric \"Corner Delta\" (`cornerDelta`, only for \"me\"): a strip along the top of a panel with one section per pass of a corner, showing its number and difference. The current section changes live, and curves, title and readout move below the strip. Layouts, files, sharing (code `e`), the panel menu and the page follow the same rule. All validation commands pass: 79 page rule tests, build, unit tests with `suite corner-display: ok`, and the 10 smoke cases in 116 s. The full smoke run against the 300 s limit was not done. A drivers' strip in the same panel and the made-up sections in Move & resize were only checked once by screenshot, not in the smoke case. Beyond the spec's file table, `Corners.h/.cpp` got `CornerBoard::cornerOf( pass )`, because a section needs its corner's number, and `README.md` got a table row. These decisions are in implementation-notes-phase-2.html. — The diff matches the spec: the me-only rule is in validMetric() and in the page's copy, passes are kept as a history of whole numbers and looked up when drawing, colors and texts are pure functions with tests, and only the guides, tint, curves, title and readout move below the strip. The additions outside the spec's file table (CornerBoard::cornerOf(), README.md) are needed and documented, and nothing re-introduces a rejected decision. No blocking findings, only three gaps in test coverage; this was a review by reading, and I did not run the build, unit or smoke tests, so the code is ready to commit once the spec's validation commands have passed.",
+        "findings": [
+          "medium/testing tests/smoke.ps1:4006 — The case already does an Active Reset into a corner, and Win.Corners() already maps 0x3c424b to \"none\", but nothing asserts that the section after the reset is the darker gray. The spec's failure mode \"Current section empty / after a reset into a corner / dark gray\" is therefore only covered at the level of cornerColor(NAN) and CornerBoard, not for what is drawn → After Reset(0.3), add one Wait-Until that Get-Strip ends in 'none'. It costs almost no time in the full run.",
+          "low/testing OverlaySlipAngleFrontRear.h:753 — cornerNote() has three reasons, in an order that matters, and no automated test. It reads the runtime board and laps_reference() directly, so the unit tests can't reach it, and the smoke case doesn't look at the title → Move the choice into CornerDisplay.h as a pure function (hasReference, cornerCount, hasTimes) and check all three texts and the empty one in the suite corner-display.",
+          "low/testing tests/smoke.ps1:3949 — The spec's experiment for the strip names a drivers' strip in the same panel, and section 3 asks for made-up sections in Move & resize without driving. The implementation notes say both were only looked at once by hand, so a later change to drawPanel()'s transforms could break them unnoticed → If the 300 s limit allows, add a 'cornerDelta me' metric to an existing panel in Test-Drivers and check its top strip there; otherwise keep the manual check in the notes for phases 3 and 4."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Corner list, and room in VR",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "3e6491720e520d2cd77556d9e0ecc3d512142a19",
+        "summary": "Built the corner list overlay (own switch, place and VR slot) and extended the VR shared memory to 8 slots, falling back to 4 when iRacing still holds an older version's memory. Build, unit tests and all 10 smoke cases in the spec pass, plus 13 other cases (all but update and updateinstall); the smoke case corners failed intermittently from a race in the new test code, which is fixed (8 repeat runs passed, 11-12 s). The VR layer itself is only build-checked, because testing it needs a headset. — I found nothing that blocks a commit. The diff matches the spec: the list, the shared switches, the selection, and the eight slots with a fallback to four that both sides bound by the number of mapped slots. The overlays release the shared memory when iRacing closes, so \\\"Restart iRacing\\\" does fix a missing slot, except if Move & resize stays on throughout, which the implementation notes record. The unit tests use real mappings of both sizes, and the smoke case covers the switches, a reset, restart, four stacks and an old mapping. This is a review by reading only: I ran no build or tests, so the spec's validation commands still need a passing run on this code.",
+        "findings": [
+          "low/logic /Users/tinetti/Projects/slide-guide-overlays/.worktrees/feat-corner-practice/main.cpp:selectable — The spec extends the selection to every overlay \"that shows in VR\", but the list is selectable whenever it is switched on, also when its slot isn't mapped (old layer, four slots). In the headset ctrl-shift-n then reaches a list that isn't there: no stack is marked and the arrow keys move something invisible → While VR is on, leave out an overlay whose slot VrPublisher::hasSlot() says is missing, or note in CLAUDE.md that this is accepted",
+          "low/testing /Users/tinetti/Projects/slide-guide-overlays/.worktrees/feat-corner-practice/tests/smoke.ps1:Wait-ListRow — The list logs \"-\" for a missing time, and [double]'-' throws. With $ErrorActionPreference = 'Stop' that ends the case with a cast error on the first try, instead of retrying for 1 s and naming the row that is wrong → Compare such a cell as text, or return false when a value isn't a number",
+          "low/pattern-mismatch /Users/tinetti/Projects/slide-guide-overlays/.worktrees/feat-corner-practice/OverlaySlipAngleFrontRear.h:1437 — Removing pressedStack() left two blank lines after \"protected:\" → Delete one"
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Corner marker",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "5d833c5fee1468ceb420be33804667b7f1f49fb8",
+        "summary": "Built the corner marker: two click-through overlays, left and right, flash the next corner's number three times, the last at the reference's lift or brake point, with a switch, two settings and VR slots 5 and 6. All validation commands pass, and so does the full smoke run (284 s of the 300 s limit, corners 17 s; x64/smoke-full-cbe8d2ed507ff3ab.txt). Repeat that run after any later change to code or tests, because its file name is a hash of them. Three points to check: by the spec's default places the left marker lies on top of the corner list; CS_OWNDC was removed from the window class of all overlays, because layered windows can't have it; the text outline is now at most 6 px wide. Not tested in a headset. — The implementation matches the spec: flash positions, timer, click-through windows, settings, VR slots 5 and 6, and tests are all there, and the deviations are explained in the implementation notes. I ran no tests myself; the saved full smoke run matches the current code's hash and passed (284 s of 300 s, case corners 17 s), and I saw no saved output of the unit tests. It is ready to commit, but the missing lower limit for the marker's font size, which can close the app when the marker is very flat, is worth the one-line fix first; that fix makes the saved smoke run invalid, so repeat it afterwards.",
+        "findings": [
+          "medium/logic OverlayCornerMarker.h:drawNumber — The font size is computed from m_drawHeight - 2 * MAX_OUTLINE (and the same for the width) with no lower limit. The window can't get below 30 px, but the VR image can. With vr_height 0 it follows the window's shape, so a marker dragged to about 940x30 or flatter gives 0.15 m * 2500 * 30/940 = 12 px of height or less. px is then 0 or negative, which CreateTextFormat should reject (E_INVALIDARG; from reading, not run). HRCHECK then shows 'Slide Guide has to close' and calls exit(1). The size is saved, so it would happen again at the next flash. A hand-edited vr_width of 0.02 needs only about 125x30. Rated medium because the shape is an unlikely one for a number. → Limit px to at least 1, as fitTextPx() does (std::max( 1.0f, ... )), or draw nothing when the image is smaller than the outline.",
+          "low/spec-deviation Overlay.cpp:drawOutline — The spec asks for the outline of the titles (px / 16). It is now capped at MAX_OUTLINE = 6 px, so on the default marker it is much thinner than a sixteenth of the text. The reason is in the implementation notes (the eight copies showed as steps), and by the notes the titles never reach the cap. → Keep it, and have John confirm in the manual check that the number stands out against a bright background.",
+          "low/spec-deviation CornerDisplay.h:MarkerTimer::update — The signature has two more parameters than in the spec (interval, driven). The reason is sound and documented: driving on is judged by SessionTime, because the app's loop isn't in step with iRacing's rows. → No code change needed; update the snippet in spec-phase-4.md if the spec is to stay the reference.",
+          "low/spec-deviation CLAUDE.md:Project Overview — The overview says 'A list of the times in corners is an overlay of its own' but doesn't mention the marker, which is now one too. → Add the corner marker to that sentence."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      }
+    ]
+  },
+  "verify": {
+    "line": "VERIFY corner-practice: commits=4/4 pass=7 fail=0 judgment=1",
+    "exitCode": 0
+  },
+  "notesFiles": [
+    "implementation-notes-phase-1.html",
+    "implementation-notes-phase-2.html",
+    "implementation-notes-phase-3.html",
+    "implementation-notes-phase-4.html"
+  ]
+}
