@@ -9,6 +9,8 @@ Removes steps from five smoke cases whose time goes to mouse actions and app sta
 
 Only `tests/smoke.ps1` changes. Find the steps by their texts; line numbers move.
 
+Main changed after this plan was approved (#42, #50 to #53). Steps that those added stay, for example five metrics in front and behind (`Add-Metrics`, `Remove-Metrics`) in palette, menu and metrics. If a step named here is gone or means something else now, leave it as it is and say so in the notes. In `update`, leave the wait for the web view alone: another PR removes it.
+
 ## Decisions Considered and Rejected
 
 - **Cut only steps that the clock can't make cheap** — rejected: make all proposed cuts now. The line-up and share expiry checks in the real window become cheap with the clock.
@@ -50,7 +52,7 @@ Then the page shows `Inputs|Slip Angle / Slip Angle (Reference) + Brake (Bert)|B
 
 ### menu
 
-1. Remove these checks: `nor can it be added to the background`, `Inputs has the brake too`, `nor for a third one in the background`, `or from the background`.
+1. Remove these checks: `nor can it be added to the background`, `Inputs has the brake too`, `nor for a sixth one in the background` (it was `a third one` before #52), `or from the background`.
 2. Remove the three actions after `and one to the background`: `one is left in the foreground`, `without it, the first one in the background moves up`, `and they change places`. In their place, without the mouse, set the state that the following steps expect: `Set-Layout` with stack 1 = `slip me`, `slip mate1 / slip reference`, `g reference`, stack 2 = `speed me`, and the same two teammates. Wait for the layout.
 3. Without the runtime, stop after `the menu works without the runtime`: remove `also to remove a metric`, `also to add a panel`, `which shows`, `also to remove a panel`, `which leaves the other one` and `the only panel can't be removed`.
 
