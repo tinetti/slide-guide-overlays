@@ -25,6 +25,7 @@ SOFTWARE.
 #pragma once
 
 #include "Overlay.h"
+#include "Clock.h"
 #include "Config.h"
 #include "iracing.h"
 #include "DriverStrip.h"
@@ -39,7 +40,6 @@ SOFTWARE.
 #include <cmath>
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <map>
 
 #ifndef M_PI
@@ -580,7 +580,7 @@ protected:
     virtual void onSample()
     {
         m_views.clear();
-        m_newSamples = m_sampleClock.due(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count());
+        m_newSamples = m_sampleClock.due(clock_sec() * 1000);
 
         Own own;
         own.onTrack = localRowData(own.data);
@@ -800,7 +800,7 @@ protected:
         const bool showSample = !live && m_uiEditEnabled;
         if (!live)
         {
-            data = showSample ? sampleRowData(GetTickCount64() / 1000.0) : RowData();
+            data = showSample ? sampleRowData(clock_sec()) : RowData();
             geom = SlipGeom();
         }
         separateSamples(t, showSample);

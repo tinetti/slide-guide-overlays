@@ -12,6 +12,7 @@
       <Filter>irsdk</Filter>
     </ClCompile>
     <ClCompile Include="iracing.cpp" />
+    <ClCompile Include="Clock.cpp" />
     <ClCompile Include="Config.cpp" />
     <ClCompile Include="Overlay.cpp" />
     <ClCompile Include="OverlayDebug.cpp" />
@@ -49,6 +50,7 @@
     </ClInclude>
     <ClInclude Include="iracing.h" />
     <ClInclude Include="Overlay.h" />
+    <ClInclude Include="Clock.h" />
     <ClInclude Include="Config.h" />
     <ClInclude Include="picojson.h" />
     <ClInclude Include="util.h" />

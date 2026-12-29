@@ -10,6 +10,7 @@
 #include <set>
 #include <stdexcept>
 #include "TeamTelemetry.h"
+#include "Clock.h"
 #include "Config.h"
 #include "LayoutShare.h"
 #include "Update.h"
@@ -605,12 +606,12 @@ namespace
 
 static double nowSec()
 {
-    return std::chrono::duration<double>( std::chrono::steady_clock::now().time_since_epoch() ).count();
+    return clock_sec();
 }
 
 static uint64_t nowUs()
 {
-    return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>( std::chrono::steady_clock::now().time_since_epoch() ).count();
+    return (uint64_t)( clock_sec() * 1e6 );
 }
 
 static void closeSocket()
