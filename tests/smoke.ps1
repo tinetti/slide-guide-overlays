@@ -997,7 +997,7 @@ public sealed class FakeSim : IDisposable
 
 // A team relay with any number of teammates driving at once. It sends in the background, because the
 // app drops a teammate after a second without packets. It refuses what the real one refuses (verify() and
-// handle() in relay/src/lib.rs), but sends no echoes.
+// handle() in src/lib.rs of the slide-guide-relay repo), but sends no echoes.
 public sealed class FakeRelay : IDisposable
 {
     public readonly string Key = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");  // throwaway
