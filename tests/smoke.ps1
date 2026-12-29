@@ -1928,7 +1928,16 @@ function Test-Settings {
     Wait-Page
     Wait-Until { (Get-Value 'duration') -eq '25' } 3 'the time shown is there after a restart'
     Assert ((Get-Value 'durationValue') -eq '25') 'also as a number'
-    Assert ((Invoke-Page "document.getElementById('vr').checked") -eq $false) 'VR is still off'
+    # This has failed once, for a reason that isn't known. NULL: Invoke-Page got no answer. True: the app's state was true too,
+    # or only the checkbox. A page that opened before the app started is the one from before the restart.
+    $checked = Invoke-Page "document.getElementById('vr').checked"
+    if ($checked -ne $false) {
+        $started = ([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds()
+        $page = try { Invoke-Page "'checkbox ' + document.getElementById('vr').checked + ', state.vr ' + (state && state.vr) + ', opened ' + Math.round(performance.timeOrigin - $started) + ' ms after the app started'" } catch { "$_" }
+        $file = Get-Setting $Mine 'vr_enabled'
+        Log "VR after the restart: the check got $(if ($null -eq $checked) { 'NULL' } else { $checked }); then the page: $page; the file: $(if ($null -eq $file) { 'NULL' } else { $file })"
+    }
+    Assert ($checked -eq $false) 'VR is still off'
     Assert ((Invoke-Page "document.getElementById('changingPedals').checked") -eq $false) 'pedals are still shown all the time'
     Assert ((Get-Value 'name') -ceq $name) 'the name is still there'
 
