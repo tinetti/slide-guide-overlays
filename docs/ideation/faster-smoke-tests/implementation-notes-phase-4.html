@@ -128,6 +128,17 @@
           <dd>Refusing an empty value.</dd>
         </dl>
       </section>
+      <section class="note-entry">
+        <h3>Repeated runs, from the logs</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec asks for each converted case three times in a row, one forced failure of each, and four tries of the limit.</dd>
+          <dt>Decision</dt>
+          <dd>Three times in a row: <code>reference</code> 19 s, <code>drivers</code> 7 s, <code>gear</code> 6 s, <code>share</code> 10 s, <code>metrics</code> 11 to 12 s, <code>stacks</code> 15 s, all passed. <code>graphs</code> first failed 2 of 3 (the click before the page knew the new state), then passed 5 of 5 at 11 to 12 s. With <code>SMOKE_FORCE_FAIL=1</code> all seven fail. <code>SMOKE_LIMIT=1</code>: <code>== PASS vrlayer</code> and <code>== OVER LIMIT: 6 s, limit 1 s</code>. <code>SMOKE_LIMIT=100</code> passes, without it there is no limit, and <code>SMOKE_LIMIT=x</code> prints the usage text.</dd>
+          <dt>Alternative</dt>
+          <dd>None.</dd>
+        </dl>
+      </section>
     </main>
   </body>
 </html>
