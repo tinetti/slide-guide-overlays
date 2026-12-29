@@ -4,9 +4,12 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
+#include <set>
 #include <utility>
 #include "ReferenceLap.h"
 #include "Config.h"
+#include "OptimumLap.h"
 #include "TeamTelemetry.h"
 #include "iracing.h"
 
@@ -22,10 +25,7 @@ bool lapComplete( const LapTrace& trace )
 bool LapRecorder::add( const LapPos& pos, const RowData& d, const SlipGeom& geom, double t )
 {
     if( !pos.valid )
-    {
-        interrupt();
-        return false;
-    }
+        return interrupt();
     if( pos.track != m_track )
     {
         clear();
@@ -34,55 +34,111 @@ bool LapRecorder::add( const LapPos& pos, const RowData& d, const SlipGeom& geom
     else if( t == m_prevTime )
         return false;  // iRacing's data hasn't been updated yet
 
+    const bool counted = pos.incidents >= 0;
+    const bool incident = counted && m_incidents >= 0 && pos.incidents != m_incidents;
+    if( counted )
+        m_incidents = pos.incidents;
+
     const bool continues = m_trace.add( pos.pct, d, t );
+    const bool line = continues && pos.pct < m_prevPct;
+    // When the car was at `place` laps, between the previous sample and this one
+    const auto passedAt = [&]( double place ) { return m_prevTime + ( place - m_prevPct ) / ( pos.pct + ( line ? 1.0 : 0.0 ) - m_prevPct ) * ( t - m_prevTime ); };
+    if( pos.car != m_car )
+        m_started = false;
+    m_car = pos.car;
+    if( m_started && continues )
+        for( int i = (int)( (double)m_prevPct * LAP_BINS ) + 1; i < LAP_BINS && ( line || i <= (double)pos.pct * LAP_BINS ); ++i )
+            m_at[i] = (float)( passedAt( (double)i / LAP_BINS ) - m_startedAt );
+
     if( !continues || pos.onPit )
         m_started = false;
-    else if( pos.pct < m_prevPct )  // over the line
+    else if( line )
     {
+        const double lineAt = passedAt( 1 );
+        // add() has filled in the positions between the line and this sample, which are the start of the new lap
+        LapTrace next;
+        RowData start;
+        for( int i = 0; i < LapTrace::bin( pos.pct ); ++i )
+            if( m_trace.getBin( i, start ) )
+                next.setBin( i, start );
+        next.add( pos.pct, d, t );
         if( m_started && lapComplete( m_trace ) )
         {
             m_finished = Lap();
             m_finished.track = m_track;
+            m_finished.drivenCar = m_car;
             m_finished.geom = geom;
             m_finished.trace = std::move( m_trace );
+            m_finished.at = std::move( m_at );
+            m_finished.mark = m_mark;
             m_waiting = true;
             m_finishedAt = t;
-            m_measured = (float)( t - m_startedAt );
+            m_measured = (float)( lineAt - m_startedAt );
             m_timeBefore = m_prevLastLap;  // not this sample's, which can already have the new time
         }
-        m_trace = LapTrace();
-        m_trace.add( pos.pct, d, t );
+        m_trace = std::move( next );
         m_started = true;
-        m_startedAt = t;
+        m_startedAt = lineAt;
+        m_mark = LapMark::Clean;
+        m_at.assign( LAP_BINS, 0.0f );
+        for( int i = 1; i <= (double)pos.pct * LAP_BINS; ++i )
+            m_at[i] = (float)( passedAt( 1 + (double)i / LAP_BINS ) - lineAt );
     }
     m_prevPct = pos.pct;
     m_prevTime = t;
     m_prevLastLap = pos.lastLap;
+
+    // For a while after the line an incident can be from before it, so it counts for both laps
+    const auto mark = [&]( LapMark& m )
+    {
+        if( incident )
+            m = LapMark::Incident;
+        else if( !counted && m == LapMark::Clean )
+            m = LapMark::Unknown;
+    };
+    mark( m_mark );
+    if( m_waiting )
+        mark( m_finished.mark );
 
     // iRacing publishes the time 0.2 to 0.33 s after the line. Until then it is an older lap's, which can be close
     // to this one's, so an unchanged time counts only after 1.5 s: two equal laps.
     if( !m_waiting )
         return false;
     const double waited = t - m_finishedAt;
-    if( waited < 0 || waited > 3 )
+    if( m_finished.time <= 0 )
     {
-        m_waiting = false;
-        return false;
+        if( waited < 0 || waited > 3 )
+        {
+            m_waiting = false;
+            return false;
+        }
+        if( pos.lastLap == m_timeBefore && waited < 1.5 )
+            return false;
+        if( pos.lastLap <= 0 || fabsf( pos.lastLap - m_measured ) > 0.5f )
+            return false;
+        m_finished.time = pos.lastLap;
+        for( float& at : m_finished.at )
+            at = std::min( pos.lastLap, (float)( (double)at * pos.lastLap / m_measured ) );
     }
-    if( pos.lastLap == m_timeBefore && waited < 1.5 )
-        return false;
-    if( pos.lastLap <= 0 || fabsf( pos.lastLap - m_measured ) > 0.5f )
-        return false;
+    else if( waited < 0 && m_finished.mark == LapMark::Clean )
+        m_finished.mark = LapMark::Unknown;  // the clock went back: another session
+    if( m_finished.mark == LapMark::Clean && waited < INCIDENT_DELAY )
+        return false;  // waiting can't make any other lap clean
     m_waiting = false;
     m_last = std::move( m_finished );
-    m_last.time = pos.lastLap;
     return true;
 }
 
-void LapRecorder::interrupt()
+bool LapRecorder::interrupt()
 {
     m_started = false;
     m_trace.clear();  // so the next sample doesn't continue the one before
+    if( !m_waiting || m_finished.time <= 0 )
+        return false;
+    m_waiting = false;
+    m_last = std::move( m_finished );
+    m_last.mark = LapMark::Unknown;
+    return true;
 }
 
 const Lap* LapRecorder::last() const
@@ -96,15 +152,17 @@ void LapRecorder::clear()
 }
 
 // ---------------------------------------------------------------------------------------------
-// Files: "SGL2", LAP_BINS, time, geometry, driver, track and car (a length byte, then the text), one byte of
-// flags per bin, then nine floats per bin, then the gear as one signed byte per bin. "SGL1" is the same without gears.
+// Files: "SGL3", LAP_BINS, time, geometry, driver, track and car (a length byte, then the text), session, mark, whether
+// the times are known, the number of sources, each with driver and geometry, one byte of flags per bin, then the source
+// per bin, then ten floats per bin (the last is the time), then the gear as one signed byte per bin.
+// "SGL2" has nothing between car and flags, no source per bin and nine floats. "SGL1" also has no gears.
 // ---------------------------------------------------------------------------------------------
 
-static const char   MAGIC[4] = { 'S', 'G', 'L', '2' };
-static const char   MAGIC_NO_GEAR[4] = { 'S', 'G', 'L', '1' };
+static const char   MAGIC[3] = { 'S', 'G', 'L' };   // then the version
 static const size_t MAX_TEXT = 128;
-static const int    VALUES = 9;
-static const size_t MAX_FILE = 4 + 4 + 4 * 4 + 3 * ( 1 + MAX_TEXT ) + LAP_BINS * ( 1 + VALUES * 4 + 1 );
+static const size_t MAX_SOURCES = 255;
+static const int    VALUES = 10;
+static const size_t MAX_FILE = 4 + 4 + 4 * 4 + 3 * ( 1 + MAX_TEXT ) + 4 + 3 + MAX_SOURCES * ( 1 + MAX_TEXT + 3 * 4 ) + LAP_BINS * ( 1 + 1 + VALUES * 4 + 1 );
 enum { FILLED = 1, EXTRA = 2, DELTA = 4 };
 
 static void put( std::string& out, const void* data, size_t len )
@@ -112,24 +170,47 @@ static void put( std::string& out, const void* data, size_t len )
     out.append( (const char*)data, len );
 }
 
+static bool putText( std::string& out, const std::string& text )
+{
+    if( text.size() > MAX_TEXT )
+        return false;
+    out += (char)text.size();
+    out += text;
+    return true;
+}
+
 bool lapWrite( const std::wstring& path, const Lap& lap )
 {
+    const bool times = !lap.at.empty();
+    if( lap.sources.size() > MAX_SOURCES )
+        return false;
     std::string out;
     out.reserve( MAX_FILE );
-    put( out, MAGIC, 4 );
+    put( out, MAGIC, 3 );
+    out += '3';
     const int bins = LAP_BINS;
     put( out, &bins, 4 );
     const float head[4] = { lap.time, lap.geom.cgToFront, lap.geom.cgToRear, lap.geom.steeringRatio };
     put( out, head, sizeof(head) );
     for( const std::string* text : { &lap.driver, &lap.track, &lap.car } )
     {
-        if( text->size() > MAX_TEXT )
+        if( !putText( out, *text ) )
             return false;
-        out += (char)text->size();
-        out += *text;
+    }
+    put( out, &lap.session, 4 );
+    out += (char)lap.mark;
+    out += (char)times;
+    out += (char)lap.sources.size();
+    for( const LapSource& source : lap.sources )
+    {
+        if( !putText( out, source.driver ) )
+            return false;
+        const float geom[3] = { source.geom.cgToFront, source.geom.cgToRear, source.geom.steeringRatio };
+        put( out, geom, sizeof(geom) );
     }
 
-    std::string values, gears;
+    std::string sources, values, gears;
+    sources.reserve( LAP_BINS );
     values.reserve( LAP_BINS * VALUES * 4 );
     gears.reserve( LAP_BINS );
     for( int i = 0; i < LAP_BINS; ++i )
@@ -138,10 +219,12 @@ bool lapWrite( const std::wstring& path, const Lap& lap )
         const bool filled = lap.trace.getBin( i, d );
         const bool delta = !isnan( d.delta );
         out += (char)( ( filled ? FILLED : 0 ) | ( d.extra ? EXTRA : 0 ) | ( delta ? DELTA : 0 ) );
-        const float v[VALUES] = { d.slip.vx, d.slip.vy, d.slip.yawRate, d.slip.steer, d.throttle, d.brake, d.lat, d.lon, delta ? d.delta : 0.0f };
+        sources += (char)( lap.sources.empty() ? 0 : lap.source[i] );
+        const float v[VALUES] = { d.slip.vx, d.slip.vy, d.slip.yawRate, d.slip.steer, d.throttle, d.brake, d.lat, d.lon, delta ? d.delta : 0.0f, times ? lap.at[i] : 0.0f };
         put( values, v, sizeof(v) );
         gears += (char)d.gear;
     }
+    out += sources;
     out += values;
     out += gears;
 
@@ -176,15 +259,27 @@ static bool parseLap( const std::string& file, Lap& out )
         return true;
     };
 
+    const auto getText = [&]( std::string& text )
+    {
+        unsigned char len = 0;
+        if( !get( &len, 1 ) || len > MAX_TEXT || file.size() - at < len )
+            return false;
+        text.assign( file, at, len );
+        at += len;
+        return true;
+    };
+
     Lap lap;
     char magic[4];
     int bins = 0;
     float head[4];
     if( !get( magic, 4 ) )
         return false;
-    const bool hasGear = memcmp( magic, MAGIC, 4 ) == 0;
-    if( !hasGear && memcmp( magic, MAGIC_NO_GEAR, 4 ) != 0 || !get( &bins, 4 ) || bins != LAP_BINS )
+    const int version = magic[3] - '0';
+    if( memcmp( magic, MAGIC, 3 ) != 0 || version < 1 || version > 3 || !get( &bins, 4 ) || bins != LAP_BINS )
         return false;
+    const bool hasGear = version >= 2;
+    const int values = version >= 3 ? VALUES : VALUES - 1;
     if( !get( head, sizeof(head) ) || !finite( head, 4 ) || head[0] <= 0 )
         return false;
     lap.time = head[0];
@@ -193,24 +288,58 @@ static bool parseLap( const std::string& file, Lap& out )
     lap.geom.steeringRatio = head[3];
     for( std::string* text : { &lap.driver, &lap.track, &lap.car } )
     {
-        unsigned char len = 0;
-        if( !get( &len, 1 ) || len > MAX_TEXT || file.size() - at < len )
+        if( !getText( *text ) )
             return false;
-        text->assign( file, at, len );
-        at += len;
+    }
+    bool times = false;
+    if( version >= 3 )
+    {
+        unsigned char known[3];  // mark, times, sources
+        if( !get( &lap.session, 4 ) || !get( known, 3 ) || known[0] > (int)LapMark::Incident || known[1] > 1 )
+            return false;
+        lap.mark = (LapMark)known[0];
+        times = known[1] != 0;
+        lap.sources.resize( known[2] );
+        for( LapSource& source : lap.sources )
+        {
+            float geom[3];
+            if( !getText( source.driver ) || !get( geom, sizeof(geom) ) || !finite( geom, 3 ) )
+                return false;
+            source.geom.cgToFront = geom[0];
+            source.geom.cgToRear = geom[1];
+            source.geom.steeringRatio = geom[2];
+        }
     }
 
-    if( file.size() - at != (size_t)LAP_BINS * ( 1 + VALUES * 4 + ( hasGear ? 1 : 0 ) ) )
+    if( file.size() - at != (size_t)LAP_BINS * ( 1 + ( version >= 3 ? 1 : 0 ) + values * 4 + ( hasGear ? 1 : 0 ) ) )
         return false;
     std::string flags( LAP_BINS, '\0' );
     get( &flags[0], flags.size() );
+    if( version >= 3 )
+    {
+        std::vector<uint8_t> source( LAP_BINS );
+        get( source.data(), source.size() );
+        for( const uint8_t s : source )
+            if( s >= std::max<size_t>( 1, lap.sources.size() ) )
+                return false;
+        if( !lap.sources.empty() )
+            lap.source = std::move( source );
+    }
+    if( times )
+        lap.at.resize( LAP_BINS );
     for( int i = 0; i < LAP_BINS; ++i )
     {
         float v[VALUES];
-        get( v, sizeof(v) );
+        get( v, values * sizeof(float) );
         const int gear = hasGear ? (signed char)file[file.size() - LAP_BINS + i] : GEAR_UNKNOWN;
-        if( !finite( v, VALUES ) || gear != GEAR_UNKNOWN && !validGear( gear ) )
+        if( !finite( v, values ) || gear != GEAR_UNKNOWN && !validGear( gear ) )
             return false;
+        if( times )
+        {
+            if( i == 0 ? v[9] != 0 : v[9] < lap.at[i - 1] || v[9] > lap.time )
+                return false;
+            lap.at[i] = v[9];
+        }
         if( !( flags[i] & FILLED ) )
             continue;
         RowData d;
@@ -260,11 +389,40 @@ std::string lapFileStem( const std::string& track, const std::string& car )
 }
 
 // ---------------------------------------------------------------------------------------------
-// Best and saved lap
+// Presets
 // ---------------------------------------------------------------------------------------------
 
-static const wchar_t* const BEST = L".best.lap";
-static const wchar_t* const SAVED = L".saved.lap";
+// In the order of PRESETS
+static const char* const    NAMES[PRESET_COUNT] = { "My best lap", "Saved lap", "Session best lap", "Session optimum", "All-time optimum",
+                                                      "Team best lap", "Team session optimum", "Teammate's optimum" };
+static const wchar_t* const EXTENSIONS[PRESET_COUNT] = { L".best.lap", L".saved.lap", L".session-best.lap", L".session-optimum.lap", L".optimum.lap" };  // the team's have no file
+
+static bool ofSession( int preset ) { return preset == PRESET_SESSION_BEST || preset == PRESET_SESSION_OPTIMUM; }
+static bool isOptimum( int preset ) { return preset == PRESET_SESSION_OPTIMUM || preset == PRESET_OPTIMUM; }
+
+static int presetIndex( const std::string& id )
+{
+    for( int i = 0; i < PRESET_COUNT; ++i )
+        if( id == PRESETS[i] )
+            return i;
+    return -1;
+}
+
+bool validPreset( const std::string& id )
+{
+    return presetIndex( id ) >= 0;
+}
+
+std::string presetName( const std::string& id )
+{
+    const int i = presetIndex( id );
+    return i < 0 ? "" : NAMES[i];
+}
+
+static std::string mateOptimumName( const std::string& name )
+{
+    return name + "'s optimum";
+}
 
 static std::wstring lapPath( const std::wstring& folder, const std::string& track, const std::string& car, const wchar_t* extension )
 {
@@ -277,60 +435,160 @@ bool lapSaveTo( const std::wstring& folder, const Lap& lap )
     if( folder.empty() || lap.track.empty() || lap.car.empty() )
         return false;
     SHCreateDirectoryExW( NULL, folder.c_str(), NULL );
-    return lapWrite( lapPath( folder, lap.track, lap.car, SAVED ), lap );
+    return lapWrite( lapPath( folder, lap.track, lap.car, EXTENSIONS[PRESET_SAVED] ), lap );
 }
 
-std::wstring LapStore::path( const wchar_t* extension ) const
+void LapStore::write( int preset ) const
 {
-    return lapPath( m_folder, m_track, m_car, extension );
-}
-
-void LapStore::write( const Lap& lap, const wchar_t* extension ) const
-{
+    if( !EXTENSIONS[preset] || ( ofSession( preset ) && !m_session ) )
+        return;
     if( !m_folder.empty() )
         SHCreateDirectoryExW( NULL, m_folder.c_str(), NULL );
-    if( m_folder.empty() || !lapWrite( path( extension ), lap ) )
-        printf( "laps: could not write %ls; the lap is kept until the track or car changes\n", fileName( path( extension ) ) );
+    const std::wstring path = lapPath( m_folder, m_track, m_car, EXTENSIONS[preset] );
+    if( m_folder.empty() || !lapWrite( path, m_laps[preset] ) )
+        printf( "laps: could not write %ls; the lap is kept until the track or car changes\n", fileName( path ) );
 }
 
-void LapStore::load( const std::wstring& folder, const std::string& track, const std::string& car )
+void LapStore::read( int preset )
+{
+    if( !EXTENSIONS[preset] || m_folder.empty() || m_track.empty() || m_car.empty() || ( ofSession( preset ) && !m_session ) )
+        return;
+    Lap lap;
+    if( !lapRead( lapPath( m_folder, m_track, m_car, EXTENSIONS[preset] ), lap ) )
+        return;
+    // Different names can become the same file name, and the session's files can be from an earlier one
+    if( lap.track == m_track && lap.car == m_car && ( !ofSession( preset ) || lap.session == m_session ) && ( !isOptimum( preset ) || !lap.sources.empty() ) )
+        put( preset, std::move( lap ) );
+}
+
+void LapStore::put( int preset, Lap lap )
+{
+    m_laps[preset] = std::move( lap );
+    m_changes[preset] = ++m_change;
+}
+
+void LapStore::empty( int preset )
+{
+    put( preset, Lap() );
+}
+
+void LapStore::load( const std::wstring& folder, const std::string& track, const std::string& car, int session )
 {
     m_folder = folder;
     m_track = track;
     m_car = car;
-    m_version++;
-    m_best = m_saved = Lap();
-    if( folder.empty() || track.empty() || car.empty() )
-        return;
-    const auto read = [&]( Lap& to, const wchar_t* extension )
+    m_session = session;
+    m_borders.clear();
+    for( int i = 0; i < PRESET_COUNT; ++i )
     {
-        Lap lap;
-        if( lapRead( path( extension ), lap ) && lap.track == track && lap.car == car )  // different names can become the same file name
-            to = std::move( lap );
-    };
-    read( m_best, BEST );
-    read( m_saved, SAVED );
+        empty( i );
+        read( i );
+    }
+    restartTeam();
+    updateVersion();
 }
 
-const Lap* LapStore::best() const
+void LapStore::restartTeam()
 {
-    return m_best.time > 0 ? &m_best : NULL;
+    put( PRESET_TEAM_BEST, m_laps[PRESET_SESSION_BEST] );
+    put( PRESET_TEAM_OPTIMUM, m_laps[PRESET_SESSION_OPTIMUM] );
+    m_mates.clear();
 }
 
-const Lap* LapStore::saved() const
+void LapStore::setSession( int session )
 {
-    return m_saved.time > 0 ? &m_saved : NULL;
+    if( session == m_session )
+        return;
+    m_session = session;
+    for( const int i : { PRESET_SESSION_BEST, PRESET_SESSION_OPTIMUM } )
+    {
+        empty( i );
+        read( i );
+    }
+    restartTeam();
+    updateVersion();
 }
 
-bool LapStore::offerBest( Lap lap )
+void LapStore::endSession()
 {
-    if( lap.track != m_track || m_car.empty() || ( best() && lap.time >= m_best.time ) )
+    if( m_session )
+        return;     // it goes on if iRacing comes back with the same number
+    empty( PRESET_SESSION_BEST );
+    empty( PRESET_SESSION_OPTIMUM );
+    restartTeam();
+    updateVersion();
+}
+
+void LapStore::improve( int preset, const Lap& lap, const std::vector<int>& borders )
+{
+    const bool first = m_laps[preset].time <= 0;
+    if( !improveOptimum( m_laps[preset], lap, borders ) )
+        return;
+    if( first )
+        m_changes[preset] = ++m_change;
+    write( preset );
+}
+
+bool LapStore::offer( Lap lap )
+{
+    if( lap.mark != LapMark::Clean || lap.time <= 0 || lap.track != m_track || m_car.empty() )
         return false;
     lap.car = m_car;
-    m_best = std::move( lap );
-    if( !saved() )
-        m_version++;
-    write( m_best, BEST );
+    lap.session = m_session;
+    const auto faster = [&]( int preset ) { return m_laps[preset].time <= 0 || lap.time < m_laps[preset].time; };
+    if( faster( PRESET_BEST ) )
+    {
+        put( PRESET_BEST, lap );
+        write( PRESET_BEST );
+    }
+
+    const std::vector<int> borders = cornerBorders( m_laps[PRESET_BEST] );
+    if( borders != m_borders )
+    {
+        printf( "laps: corners start at" );
+        for( const int b : borders )
+            printf( " %.1f%%", 100.0 * b / LAP_BINS );
+        printf( " of the lap\n" );
+        m_borders = borders;
+    }
+    improve( PRESET_SESSION_OPTIMUM, lap, borders );
+    improve( PRESET_OPTIMUM, lap, borders );
+    improve( PRESET_TEAM_OPTIMUM, lap, borders );
+    if( faster( PRESET_TEAM_BEST ) )
+        put( PRESET_TEAM_BEST, lap );
+    if( faster( PRESET_SESSION_BEST ) )
+    {
+        put( PRESET_SESSION_BEST, std::move( lap ) );
+        write( PRESET_SESSION_BEST );
+    }
+    updateVersion();
+    return true;
+}
+
+bool LapStore::offerTeam( const std::string& name, const Lap& theirs )
+{
+    if( theirs.mark != LapMark::Clean || theirs.time <= 0 || theirs.track != m_track || m_car.empty() || theirs.drivenCar.empty() || !validDriverName( name ) )
+        return false;
+    Lap lap = theirs;
+    lap.driver = name;
+    lap.car = m_car;
+    lap.session = m_session;
+    const std::vector<int> borders = cornerBorders( m_laps[PRESET_BEST] );
+    if( lap.drivenCar == m_car )
+        improve( PRESET_TEAM_OPTIMUM, lap, borders );
+
+    Mate& mate = m_mates[name];
+    if( mate.car != lap.drivenCar )
+    {
+        mate.car = lap.drivenCar;
+        mate.lap = Lap();
+        mate.change = ++m_change;
+    }
+    improveOptimum( mate.lap, lap, borders );
+
+    if( m_laps[PRESET_TEAM_BEST].time <= 0 || lap.time < m_laps[PRESET_TEAM_BEST].time )
+        put( PRESET_TEAM_BEST, std::move( lap ) );
+    updateVersion();
     return true;
 }
 
@@ -339,20 +597,108 @@ bool LapStore::save( Lap lap )
     if( lap.track != m_track || m_car.empty() )
         return false;
     lap.car = m_car;
-    m_saved = std::move( lap );
-    m_version++;
-    write( m_saved, SAVED );
+    put( PRESET_SAVED, std::move( lap ) );
+    write( PRESET_SAVED );
+    updateVersion();
     return true;
 }
 
-void LapStore::dropSaved()
+void LapStore::choose( const std::string& preset, const std::string& name )
 {
-    if( !saved() )
+    m_chosen = presetIndex( preset );
+    m_chosenMate.clear();
+    if( m_chosen == PRESET_MATE_OPTIMUM )
+    {
+        if( validDriverName( name ) )
+            m_chosenMate = name;
+        else
+            m_chosen = -1;
+    }
+    updateVersion();
+}
+
+std::string LapStore::chosen() const
+{
+    return PRESETS[m_chosen >= 0 ? m_chosen : m_laps[PRESET_SAVED].time > 0 ? PRESET_SAVED : PRESET_BEST];
+}
+
+std::string LapStore::chosenMate() const
+{
+    return m_chosenMate;
+}
+
+const Lap& LapStore::lapOf( int preset, const std::string& name ) const
+{
+    if( preset != PRESET_MATE_OPTIMUM )
+        return m_laps[preset];
+    static const Lap none;
+    const auto mate = m_mates.find( name );
+    return mate == m_mates.end() ? none : mate->second.lap;
+}
+
+const Lap* LapStore::preset( const std::string& id, const std::string& name ) const
+{
+    const int i = presetIndex( id );
+    return i >= 0 && lapOf( i, name ).time > 0 ? &lapOf( i, name ) : NULL;
+}
+
+int LapStore::shownIndex() const
+{
+    for( const int i : { presetIndex( chosen() ), (int)PRESET_SESSION_OPTIMUM, (int)PRESET_BEST } )
+        if( lapOf( i, m_chosenMate ).time > 0 )
+            return i;
+    return -1;
+}
+
+const Lap* LapStore::reference() const
+{
+    const int i = shownIndex();
+    return i < 0 ? NULL : &lapOf( i, m_chosenMate );
+}
+
+std::string LapStore::shown() const
+{
+    const int i = shownIndex();
+    return i < 0 ? "" : PRESETS[i];
+}
+
+void LapStore::updateVersion()
+{
+    const int i = shownIndex();
+    const unsigned shown = i < 0 ? 0 : i == PRESET_MATE_OPTIMUM ? m_mates.at( m_chosenMate ).change : m_changes[i];
+    if( shown == m_lastShown )
         return;
-    m_saved = Lap();
+    m_lastShown = shown;
     m_version++;
-    if( !m_folder.empty() && !DeleteFileW( path( SAVED ).c_str() ) && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND )
-        printf( "laps: could not delete %ls (error %u)\n", fileName( path( SAVED ) ), (unsigned)GetLastError() );
+}
+
+std::vector<PresetEntry> LapStore::entries( const std::vector<std::string>& names ) const
+{
+    std::vector<PresetEntry> all;
+    for( int i = 0; i < PRESET_MATE_OPTIMUM; ++i )
+    {
+        PresetEntry e;
+        e.id = PRESETS[i];
+        e.label = NAMES[i];
+        const Lap& lap = m_laps[i];
+        if( lap.time > 0 )
+        {
+            e.time = lapTimeText( lap.time );
+            if( i == PRESET_SAVED || i == PRESET_TEAM_BEST )
+                e.label += ": " + ( lap.driver.empty() ? "mine" : lap.driver );
+        }
+        all.push_back( e );
+    }
+
+    std::set<std::string> mates( names.begin(), names.end() );
+    if( !m_chosenMate.empty() )
+        mates.insert( m_chosenMate );
+    for( const std::string& name : mates )
+    {
+        const Lap& lap = lapOf( PRESET_MATE_OPTIMUM, name );
+        all.push_back( { PRESETS[PRESET_MATE_OPTIMUM], mateOptimumName( name ), lap.time > 0 ? lapTimeText( lap.time ) : "", name } );
+    }
+    return all;
 }
 
 std::string lapTimeText( float seconds, int decimals )
@@ -367,9 +713,16 @@ std::string lapTimeText( float seconds, int decimals )
     return s;
 }
 
-std::string lapLabel( const Lap& lap, bool saved )
+std::string lapLabel( const Lap& lap, const std::string& preset )
 {
-    return ( !lap.driver.empty() ? lap.driver : saved ? "My lap" : "My best lap" ) + " " + lapTimeText( lap.time );
+    std::string name = presetName( preset );
+    if( preset == PRESETS[PRESET_SAVED] )
+        name = lap.driver.empty() ? "My lap" : lap.driver;
+    else if( preset == PRESETS[PRESET_TEAM_BEST] )
+        name += " (" + ( lap.driver.empty() ? "mine" : lap.driver ) + ")";
+    else if( preset == PRESETS[PRESET_MATE_OPTIMUM] )
+        name = mateOptimumName( lap.driver );
+    return name + " " + lapTimeText( lap.time );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -378,6 +731,7 @@ std::string lapLabel( const Lap& lap, bool saved )
 
 static LapRecorder g_recorder;  // the user's
 static LapStore    g_store;
+static bool        g_noIncidentsLogged = false;
 
 static std::wstring lapsFolder()
 {
@@ -403,8 +757,27 @@ void laps_tick( ConnectionStatus status )
     if( ir_session.trackName != g_store.track() || car != g_store.car() )
     {
         g_recorder.clear();
-        g_store.load( lapsFolder(), ir_session.trackName, car );
+        g_store.load( lapsFolder(), ir_session.trackName, car, ir_session.subsessionId );
     }
+    // After iRacing closed, ir_session still has the last session
+    static ConnectionStatus last = ConnectionStatus::UNKNOWN;
+    if( status == ConnectionStatus::DISCONNECTED && status != last )
+    {
+        g_recorder.interrupt();
+        g_store.endSession();
+    }
+    else if( status != ConnectionStatus::DISCONNECTED && ir_session.subsessionId != g_store.session() )
+    {
+        g_recorder.interrupt();     // a lap that still waits is from the session before
+        g_store.setSession( ir_session.subsessionId );
+    }
+    last = status;
+
+    // Also those that don't count now, so that they aren't taken for new ones later. What teammates drive after iRacing
+    // closed isn't in the user's session any more.
+    for( const auto& kv : team_newLaps() )
+        if( status != ConnectionStatus::DISCONNECTED )
+            g_store.offerTeam( kv.first, *kv.second );
 
     RowData d;
     if( status != ConnectionStatus::DRIVING || car.empty() || !localRowData( d ) )
@@ -412,8 +785,14 @@ void laps_tick( ConnectionStatus status )
         g_recorder.interrupt();
         return;
     }
-    if( g_recorder.add( team_myLapPos(), d, readSlipGeom( "OverlaySlipAngleFrontRear" ), ir_SessionTime.getDouble() ) )
-        g_store.offerBest( *g_recorder.last() );
+    const LapPos pos = team_myLapPos();
+    if( pos.valid && pos.incidents < 0 && !g_noIncidentsLogged )
+    {
+        printf( "laps: no incident count, so no lap can become the best one\n" );
+        g_noIncidentsLogged = true;
+    }
+    if( g_recorder.add( pos, d, readSlipGeom( "OverlaySlipAngleFrontRear" ), ir_SessionTime.getDouble() ) )
+        g_store.offer( *g_recorder.last() );
 }
 
 const Lap* laps_reference()
@@ -421,19 +800,41 @@ const Lap* laps_reference()
     return g_store.reference();
 }
 
-const Lap* laps_best()
-{
-    return g_store.best();
-}
-
 const Lap* laps_last()
 {
     return g_recorder.last();
 }
 
-bool laps_isSaved()
+void laps_handleConfigChange()
 {
-    return g_store.saved() != NULL;
+    const auto text = []( const char* key )
+    {
+        const picojson::value v = g_cfg.getValue( "General", key );  // can be anything
+        return v.is<std::string>() ? v.get<std::string>() : std::string();
+    };
+    g_store.choose( text( "reference" ), text( "reference_mate" ) );
+}
+
+std::string laps_chosen()
+{
+    return g_store.chosen();
+}
+
+std::string laps_chosenMate()
+{
+    return g_store.chosenMate();
+}
+
+std::string laps_shown()
+{
+    return g_store.shown();
+}
+
+std::vector<PresetEntry> laps_presets()
+{
+    std::vector<std::string> names = team_names();
+    names.erase( std::remove( names.begin(), names.end(), team_myName() ), names.end() );
+    return g_store.entries( names );
 }
 
 unsigned laps_version()
@@ -444,7 +845,7 @@ unsigned laps_version()
 std::string laps_referenceLabel()
 {
     const Lap* lap = g_store.reference();
-    return lap ? lapLabel( *lap, laps_isSaved() ) : std::string();
+    return lap ? lapLabel( *lap, g_store.shown() ) : std::string();
 }
 
 bool laps_useLast( const std::string& teammate )
@@ -469,9 +870,4 @@ bool laps_saveImported( const Lap& lap )
 {
     // The store keeps a lap that can't be written, but only for the current track and car
     return lap.track == g_store.track() && lap.car == g_store.car() ? g_store.save( lap ) : lapSaveTo( lapsFolder(), lap );
-}
-
-void laps_useBest()
-{
-    g_store.dropSaved();
 }

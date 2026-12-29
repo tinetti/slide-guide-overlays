@@ -27,7 +27,9 @@ SOFTWARE.
 #include "Overlay.h"
 #include "Config.h"
 #include "iracing.h"
+#include "DriverStrip.h"
 #include "Gear.h"
+#include "OptimumLap.h"
 #include "ReferenceLap.h"
 #include "Layout.h"
 #include "TeamTelemetry.h"
@@ -130,6 +132,9 @@ public:
         g_cfg.setValue( "General", vr ? "text_vr" : "text_screen", picojson::value( (double)percent ) );
     }
 
+    // Whether the reference is the team optimum, not only chosen. Then its panels show who was quickest in each corner.
+    static bool showsDrivers() { return laps_shown() == PRESETS[PRESET_TEAM_OPTIMUM]; }
+
     // To watch teammates. Reads the config, because this is asked before onConfigChanged() and while the overlay is disabled.
     virtual bool canEnableWhileNotDriving() const
     {
@@ -174,7 +179,7 @@ protected:
         const RowRect in = insidePanel( m_width, rowH );
         const LONG top = row * rowH + in.y;
         LONG bottom = top + in.h - 5;
-        bottom -= std::min( (LONG)stripsHeight( m_panels[row], (float)in.h ), std::max( 0L, bottom - 28 - top ) );   // above the gears, as far as there is room
+        bottom -= std::min( (LONG)stripsHeight( m_panels[row], (float)in.h ), std::max( 0L, bottom - 28 - top ) );   // above the strips, as far as there is room
         left += in.x;
         return { left + 5, std::max( top, bottom - 28 ), left + 33, bottom };
     }
@@ -305,29 +310,26 @@ protected:
         MenuEntry menu;
         menu.label = "Reference lap";
         menu.separatorBefore = true;
-        const auto add = [&]( const std::string& label, const Lap* lap, const std::string& command ) -> MenuEntry&
+        const std::string chosen = laps_chosen(), mate = laps_chosenMate();
+        for( const PresetEntry& p : laps_presets() )
         {
-            MenuEntry e;
-            e.label = label + " (" + ( lap ? lapTimeText( lap->time ) : "none yet" ) + ")";
-            e.command = command;
+            MenuEntry e = entry( p.label + " (" + ( p.time.empty() ? "none yet" : p.time ) + ")", referenceCommandJson( p.id, p.name ) );
+            e.checked = p.id == chosen && p.name == mate;
+            e.radio = true;
             menu.children.push_back( e );
-            return menu.children.back();
-        };
-
-        if( laps_isSaved() )
-        {
-            MenuEntry saved;
-            saved.label = laps_referenceLabel();
-            saved.checked = true;
-            menu.children.push_back( saved );
         }
-        MenuEntry& best = add( "My best lap", laps_best(), useLapCommandJson( "best" ) );
-        best.checked = !laps_isSaved();
-        best.radio = true;
+
+        const size_t presets = menu.children.size();
+        const auto addLast = [&]( const std::string& label, const Lap& lap, const std::string& command )
+        {
+            MenuEntry e = entry( label + " (" + lapTimeText( lap.time ) + ")", command );
+            e.separatorBefore = menu.children.size() == presets;
+            menu.children.push_back( e );
+        };
         if( laps_last() )
-            add( "Use my last lap", laps_last(), useLapCommandJson( "mine" ) );
+            addLast( "Use my last lap", *laps_last(), useLapCommandJson( "mine" ) );
         for( const auto& kv : team_lastLaps( ir_session.trackName ) )
-            add( "Use " + kv.first + "'s last lap", kv.second, useLapCommandJson( "teammate", kv.first ) );
+            addLast( "Use " + kv.first + "'s last lap", *kv.second, useLapCommandJson( "teammate", kv.first ) );
         return menu;
     }
 
@@ -353,21 +355,28 @@ protected:
         return std::any_of( p.front.begin(), p.front.end(), isGear ) || std::any_of( p.back.begin(), p.back.end(), isGear );
     }
 
-    // Of all gear strips of a panel
+    static bool hasDrivers( const Panel& p )
+    {
+        const auto isReference = []( const Metric& m ) { return m.who == "reference"; };
+        return showsDrivers() && ( std::any_of( p.front.begin(), p.front.end(), isReference ) || std::any_of( p.back.begin(), p.back.end(), isReference ) );
+    }
+
+    // Of all gear strips of a panel and the one for the drivers
     static float stripsHeight( const Panel& p, float rowHeight )
     {
         return std::count_if( p.front.begin(), p.front.end(), isGear ) * gearStripHeight( rowHeight, false )
-             + std::count_if( p.back.begin(), p.back.end(), isGear ) * gearStripHeight( rowHeight, true );
+             + std::count_if( p.back.begin(), p.back.end(), isGear ) * gearStripHeight( rowHeight, true )
+             + ( hasDrivers( p ) ? gearStripHeight( rowHeight, false ) : 0 );
     }
 
-    // For the numbers of the gears, if any panel has one
+    // For the numbers of the gears and the drivers' names, if any panel has one
     virtual int getSideBox() const
     {
         const Layout layout = readLayout();
         const Stack* stack = findStack( layout, m_stackId );
         if( !stack )
             return m_box.width;     // as in getStack()
-        return std::any_of( stack->panels.begin(), stack->panels.end(), hasGear ) ? zoomLength( GEAR_BOX_WIDTH, getZoom( false ) ) : 0;
+        return std::any_of( stack->panels.begin(), stack->panels.end(), []( const Panel& p ) { return hasGear( p ) || hasDrivers( p ); } ) ? zoomLength( GEAR_BOX_WIDTH, getZoom( false ) ) : 0;
     }
 
     virtual OverlayPlacement readPlacement()
@@ -471,6 +480,7 @@ protected:
         std::vector<float> rearSlip;
         std::array<std::vector<float>, 3> values; // The lines of the other graphs, like y above; NAN = no value
         std::vector<int> gears;
+        std::vector<int> drivers; // Ids of driverColors(), only for the team optimum. What is drawn keeps its driver when the optimum changes.
         float lastFrontSlip = 0.0f;
         float lastRearSlip = 0.0f;
         float lastForwardSpeed = 0.0f;
@@ -506,7 +516,7 @@ protected:
         std::vector<float> front(n), rear(n);
         std::array<std::vector<float>, 3> values;
         values.fill(std::vector<float>(n, NAN));
-        std::vector<int> gears(n, GEAR_UNKNOWN);
+        std::vector<int> gears(n, GEAR_UNKNOWN), drivers(n, NO_DRIVER);
         const int oldN = (int)t.frontSlip.size();
         for (int i = 0; i < n; ++i)
         {
@@ -517,12 +527,16 @@ protected:
             for (size_t k = 0; have && k < values.size(); ++k)
                 values[k][i] = t.values[k][src];
             if (have)
+            {
                 gears[i] = t.gears[src];
+                drivers[i] = t.drivers[src];
+            }
         }
         t.frontSlip.swap(front);
         t.rearSlip.swap(rear);
         t.values.swap(values);
         t.gears.swap(gears);
+        t.drivers.swap(drivers);
     }
 
     virtual void onSample()
@@ -534,6 +548,7 @@ protected:
         own.onTrack = localRowData(own.data);
         own.spot = own.onTrack ? team_myLapPos() : LapPos();
         own.geom = readSlipGeom(m_name);  // can be tuned per car for accuracy
+        driverColors().setUser(team_myName());
         for (const Panel& p : m_panels)
         {
             const bool alone = p.front.size() + p.back.size() == 1;
@@ -604,7 +619,7 @@ protected:
         m_renderTarget->SetTransform(D2D1::Matrix3x2F::Translation((float)(rowLeft() + in.x), (float)(top + in.y)));
         m_renderTarget->PushLayer(D2D1::LayerParameters(D2D1::RectF(0, 0, (float)in.w, h), insideShape(in)), nullptr);
 
-        // The gears are at the bottom, and everything else gets the height above them. In a very low row there is none left.
+        // The strips are at the bottom, and everything else gets the height above them. In a very low row there is none left.
         const std::vector<GearStrip> strips = gearStrips(p, h);
         const std::vector<GearDifference> differences = gearDifferencesOf(strips);
         const float graphH = std::max(h - stripsHeight(p, h), lineThickness() + 1.0f);
@@ -619,6 +634,10 @@ protected:
             drawMetric(p.front[i], m_traces[traceKey(p, p.front[i])], false, graphH);
         for (size_t i = 0; i < strips.size(); ++i)
             drawGearStrip(strips[i], i == 0, h);
+        const bool drivers = hasDrivers(p);
+        const std::vector<int> driverIds = drivers ? driversOf(p) : std::vector<int>();
+        if (drivers)
+            drawDriverStrip(driverIds, strips.empty(), h);
         const PanelView& view = m_views[p.id];
         drawTitle(view.front, view.back, h);
 
@@ -633,8 +652,11 @@ protected:
         const float edge = PANEL_BORDER / 2.0f;
         m_brush->SetColor(COLOR_BORDER);
         m_renderTarget->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(edge, edge, rowWidth() - edge, height - edge), PANEL_RADIUS - edge, PANEL_RADIUS - edge), m_brush.Get(), (float)PANEL_BORDER);
-        if (!strips.empty())
-            drawGearBox(strips, differences, (float)height);
+        std::vector<BoxText> texts = gearTexts(strips, differences);
+        if (drivers)
+            texts.push_back(driverText(driverIds.empty() ? NO_DRIVER : driverIds.back(), (float)height));
+        if (!texts.empty())
+            drawSideBox(texts, (float)height);
         m_renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
     }
 
@@ -685,7 +707,8 @@ protected:
         }
 
         // The reference lap at the user's spot, also on pit road. A resting car where it has no data.
-        bool known = true;
+        bool known = true, optimum = false;
+        int driver = NO_DRIVER;
         if (m.who == "reference")
         {
             const Lap* lap = laps_reference();
@@ -693,7 +716,15 @@ protected:
             if (!known)
                 data = RowData();
             if (lap)
-                geom = lap->geom;
+            {
+                const LapSource part = lapSourceAt(*lap, own.spot.pct);
+                geom = part.geom;  // an optimum can have parts from different cars
+                if (live && known && showsDrivers())
+                    driver = driverColors().id(part.driver);
+                optimum = !lap->sources.empty();
+                if (laps_shown() != laps_chosen())  // the substitute is never a teammate's optimum. There is no such lap yet, so say which one this is
+                    addNote(presetName(laps_shown()));
+            }
             else
                 addNote("none yet");
             live = live && lap;
@@ -714,7 +745,7 @@ protected:
         {
             addNote(sourceNote(source));
             if (live && known && source != RowSource::NotHereYet && m.graph == "delta" && std::isnan(data.delta))
-                addNote("no best lap yet");
+                addNote(optimum ? "not for an optimum" : "no best lap yet");
             // Without positions sourceNote() has said it already
             if (live && known && source != RowSource::NotHereYet && source != RowSource::LiveOldVersion && isGear(m) && !validGear(data.gear) && m.who != "me")
                 addNote(slot >= 0 ? "needs the new version" : "no gear in this lap");
@@ -727,6 +758,7 @@ protected:
             geom = SlipGeom();
         }
         separateSamples(t, showSample);
+        addGears(t.drivers, driver, m_newSamples);
         if (m.graph == "slip")
             addSlip(t, data.slip, geom);
         else if (isGear(m))
@@ -854,21 +886,73 @@ protected:
                 m_renderTarget->FillRectangle(D2D1::RectF(left, s.top, left + 1, bottom), m_brush.Get());
             }
 
-            if (s.height < 9 || right - left < 5)
-                continue;
-            DWRITE_TEXT_METRICS size;
-            const auto text = gearLayout(section.gear, s.height * 0.85f, right - left, size);
-            if (text && right - left > size.width + 4)
-            {
-                m_brush->SetColor(float4(1, 1, 1, 1));
-                m_renderTarget->DrawTextLayout(float2(left + 3, s.top + (s.height - size.height) / 2), text.Get(), m_brush.Get());
-            }
+            drawStripText(gearText(section.gear), left, right, s.top, s.height, float4(1, 1, 1, 1));
         }
         if (!first)
+            drawStripEdge(s.top);
+    }
+
+    // At the start of a section, if it fits there
+    void drawStripText(const std::string& utf8, float left, float right, float top, float height, const float4& color)
+    {
+        if (height < 9 || right - left < 5)
+            return;
+        DWRITE_TEXT_METRICS size;
+        const auto text = stripLayout(utf8, height * 0.85f, right - left, size);
+        if (text && right - left > size.width + 4)
         {
-            m_brush->SetColor(D2D1::ColorF(0x14171c));
-            m_renderTarget->FillRectangle(D2D1::RectF(0, s.top, (float)m_innerWidth, s.top + 1), m_brush.Get());
+            m_brush->SetColor(color);
+            m_renderTarget->DrawTextLayout(float2(left + 3, top + (height - size.height) / 2), text.Get(), m_brush.Get());
         }
+    }
+
+    // Between a strip and the one above it
+    void drawStripEdge(float top)
+    {
+        m_brush->SetColor(D2D1::ColorF(0x14171c));
+        m_renderTarget->FillRectangle(D2D1::RectF(0, top, (float)m_innerWidth, top + 1), m_brush.Get());
+    }
+
+    // The same for all stacks, so that a driver has one color
+    static DriverColors& driverColors()
+    {
+        static DriverColors colors;
+        return colors;
+    }
+
+    // Who drove what the panel's reference metrics show. They agree, but one that was just added has a shorter history.
+    std::vector<int> driversOf(const Panel& p)
+    {
+        std::vector<int> ids;
+        for (const std::vector<Metric>* metrics : { &p.front, &p.back })
+        {
+            for (const Metric& m : *metrics)
+            {
+                if (m.who != "reference")
+                    continue;
+                const std::vector<int>& more = m_traces[traceKey(p, m)].drivers;
+                ids.resize(more.size(), NO_DRIVER);
+                for (size_t i = 0; i < ids.size(); ++i)
+                    if (ids[i] == NO_DRIVER)
+                        ids[i] = more[i];
+            }
+        }
+        return ids;
+    }
+
+    // At the bottom of the row, below the gears. h: of the area inside the border
+    void drawDriverStrip(const std::vector<int>& ids, bool first, float h)
+    {
+        const float height = gearStripHeight(h, false), top = h - height;
+        for (const DriverSection& section : driverSections(ids))
+        {
+            const float left = gearX(section.from, ids.size()), right = gearX(section.to + 1, ids.size());
+            m_brush->SetColor(D2D1::ColorF(driverColors().color(section.id)));
+            m_renderTarget->FillRectangle(D2D1::RectF(left, top, right, h), m_brush.Get());
+            drawStripText(driverColors().shortName(section.id), left, right, top, height, D2D1::ColorF(0x14171c));  // all of the colors are bright
+        }
+        if (!first)
+            drawStripEdge(top);
     }
 
     // White, from nothing at its start to where the strip begins. The caller sets the two points.
@@ -884,45 +968,65 @@ protected:
         return m_fade.Get();
     }
 
-    // Beside the panel, as high as all of it: the newest gear of each strip, in the same order
-    void drawGearBox(const std::vector<GearStrip>& strips, const std::vector<GearDifference>& differences, float h)
+    // One line of the box beside a panel. part: how high it is, as a part of the row
+    struct BoxText { std::string text; float4 color; float part; };
+
+    // The newest gear of each strip, in the same order
+    std::vector<BoxText> gearTexts(const std::vector<GearStrip>& strips, const std::vector<GearDifference>& differences) const
+    {
+        std::vector<BoxText> texts;
+        for (size_t i = 0; i < strips.size(); ++i)
+        {
+            const GearStrip& s = strips[i];
+            const int count = (int)s.gears->size();
+            const bool differs = i == 1 && !differences.empty() && differences.back().to == count - 1;
+            const int gear = newestGear(s.sections, count);
+            texts.push_back({ gearText(gear), differs ? (differences.back().higher ? COLOR_HIGHER_GEAR : COLOR_LOWER_GEAR)
+                                                      : float4(1, 1, 1, s.back || gear == GEAR_UNKNOWN ? 0.55f : 1.0f), s.back ? 0.25f : 0.5f });
+        }
+        return texts;
+    }
+
+    // Whose corner it is now. 22 pixels high in a box of 48, whatever the height of the row.
+    BoxText driverText(int id, float rowHeight) const
+    {
+        const float4 color = id == NO_DRIVER ? float4(1, 1, 1, 0.55f) : float4(D2D1::ColorF(driverColors().color(id)));
+        return { driverColors().shortName(id), color, 22.0f / GEAR_BOX_WIDTH * m_drawBox.width / rowHeight };
+    }
+
+    // Beside the panel, as high as all of it
+    void drawSideBox(const std::vector<BoxText>& texts, float h)
     {
         const float w = (float)m_drawBox.width;
         const float left = m_drawBox.left ? -w : (float)rowWidth();
         m_brush->SetColor(COLOR_GEAR_BOX);
         m_renderTarget->FillRectangle(D2D1::RectF(left, 0, left + w, h), m_brush.Get());
 
-        // Half the row and a quarter, but three have to share it
-        const auto part = [&](const GearStrip& s) { return s.back ? 0.25f : 0.5f; };
+        // Each has its part of the row, but if there are too many they have to share it
         const float gap = 0.06f;
-        float total = gap * (strips.size() - 1);
-        for (const GearStrip& s : strips)
-            total += part(s);
+        float total = gap * (texts.size() - 1);
+        for (const BoxText& t : texts)
+            total += t.part;
         const float scale = h * std::min(1.0f, 0.95f / total);
         float y = (h - total * scale) / 2;
-        for (size_t i = 0; i < strips.size(); ++i)
+        for (const BoxText& t : texts)
         {
-            const GearStrip& s = strips[i];
-            const int count = (int)s.gears->size();
-            const float height = part(s) * scale;
-            const bool differs = i == 1 && !differences.empty() && differences.back().to == count - 1;
-            const int gear = newestGear(s.sections, count);
+            const float height = t.part * scale;
             DWRITE_TEXT_METRICS size;
-            if (const auto text = gearLayout(gear, height, w * 0.9f, size))
+            if (const auto text = stripLayout(t.text, height, w * 0.9f, size))
             {
-                m_brush->SetColor(differs ? (differences.back().higher ? COLOR_HIGHER_GEAR : COLOR_LOWER_GEAR)
-                                          : float4(1, 1, 1, s.back || gear == GEAR_UNKNOWN ? 0.55f : 1.0f));
+                m_brush->SetColor(t.color);
                 m_renderTarget->DrawTextLayout(float2(left + (w - size.width) / 2, y + (height - size.height) / 2), text.Get(), m_brush.Get());
             }
             y += height + gap * scale;
         }
     }
 
-    // A gear's text at this font size, or a smaller one if it would be wider than `width`
-    Microsoft::WRL::ComPtr<IDWriteTextLayout> gearLayout(int gear, float fontSize, float width, DWRITE_TEXT_METRICS& size)
+    // A gear or a name at this font size, or a smaller one if it would be wider than `width`
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> stripLayout(const std::string& utf8, float fontSize, float width, DWRITE_TEXT_METRICS& size)
     {
-        const std::string text = gearText(gear);
-        const std::wstring wide(text.begin(), text.end());
+        std::wstring wide(MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), NULL, 0), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), &wide[0], (int)wide.size());
         const DWRITE_TEXT_RANGE all = { 0, (UINT32)wide.size() };
         if (!m_gearFormat)
             HRCHECK(m_dwriteFactory->CreateTextFormat(L"Consolas", NULL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL,

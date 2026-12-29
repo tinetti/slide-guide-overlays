@@ -1,0 +1,144 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 1 (phase number, twice), Reference Presets, 2026-12-28, Corners and optimum laps —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 1</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 1</h1>
+      <p class="doc-meta">Reference Presets · 2026-12-28 · Corners and optimum laps</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>INCIDENT_DELAY — 2.5 s, measured</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Step 0 asks for the longest plausible delay, at most 2.5 s. The Sim PC has 226 .ibt files (read only, nothing copied).</dd>
+          <dt>Decision</dt>
+          <dd>2.5 s. For the 546 first incidents of an excursion, counted while the car was off track or within 2 s after, the time since it went off was 0.3 s in the median, about 0.8 s at 95% and over 2.5 s for 6. The slowest were still off track when it was counted, so the car may have left the track only partly at first. 74 other incidents came in files where PlayerTrackSurface had never said off track yet, so nothing can be said about their delay. Offline test sessions do count incidents (31 files). A new best lap now shows about 2.5 s after the line instead of 0.3 s.</dd>
+          <dt>Alternative</dt>
+          <dd>1.5 s, the spec&#x27;s value without a measurement: it would miss about 12 of the 546.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Recorder — only a lap that looks clean waits</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Step 3 lets every finished lap wait for its time and for INCIDENT_DELAY. Imports and teammates have no incident count, and a file can end 1 s after the line.</dd>
+          <dt>Decision</dt>
+          <dd>A lap that is already Incident or Unknown is delivered as soon as it has its time, because waiting can&#x27;t make it clean. Imports and teammates&#x27; laps work as before.</dd>
+          <dt>Alternative</dt>
+          <dd>Let all laps wait, which loses the last lap of some files.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Recorder — leaving the car while a timed lap waits</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec doesn&#x27;t say what happens to a timed lap if the user leaves the car, or the session changes, within the delay. Before, that lap was already delivered.</dd>
+          <dt>Decision</dt>
+          <dd>It is delivered as Unknown, so &quot;Use my last lap&quot; still has it, but it can&#x27;t become the best lap. interrupt() returns whether it did that; laps_tick() ignores it, since such a lap changes no preset.</dd>
+          <dt>Alternative</dt>
+          <dd>Drop it, or count it as clean.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>LapTrace.h — bin() is public</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec doesn&#x27;t list LapTrace.h. lapSourceAt() needs the bin of a position.</dd>
+          <dt>Decision</dt>
+          <dd>Made the existing bin() public, so there is one rule for it.</dd>
+          <dt>Alternative</dt>
+          <dd>Repeat the formula in OptimumLap.cpp.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>improveOptimum() — refuses another optimum</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec doesn&#x27;t say what happens if the lap has sources of its own.</dd>
+          <dt>Decision</dt>
+          <dd>It does nothing and says so in the header. Phase 3 can copy the session optimum as its starting point.</dd>
+          <dt>Alternative</dt>
+          <dd>Merge the sources of both, which nothing needs yet.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Corner borders — unknown positions</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec doesn&#x27;t say what a position without data means for a full-throttle stretch.</dd>
+          <dt>Decision</dt>
+          <dd>It isn&#x27;t full throttle, so a short gap is ignored like a short lift. Tried on the real files: borders at Monza are at 0, 24, 40, 46, 57 and 78%, and the ones estimated without times differ by at most about 0.1%. Laps with traffic or mistakes differ in one to three borders.</dd>
+          <dt>Alternative</dt>
+          <dd>Count it as the position before it.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>CLAUDE.md — not edited, needs the user</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec lists CLAUDE.md under File Changes. The builder agent was told that no agent message can authorize it to change CLAUDE.md. The gear run did the same.</dd>
+          <dt>Decision</dt>
+          <dd>Left alone. Proposed text, for &quot;Reference laps&quot;. First paragraph, after &quot;(two equal laps)&quot;: &quot;It also records when the car passed each bin (Lap::at, scaled to iRacing&#x27;s lap time) and marks the lap: Incident if PlayerCarMyIncidentCount changed, Unknown if it wasn&#x27;t known all the time (imports, teammates), otherwise Clean. A lap that looks clean waits INCIDENT_DELAY (2.5 s, measured in .ibt files with --ibt) after the line; a change in that time marks both laps. Leaving the car during the wait delivers it as Unknown. add() returns every timed lap, but offerBest() takes only clean ones.&quot; Files bullet: &quot;SGL3 is SGL2 plus session, mark, times and sources (who drove which bin). All three formats are read, only SGL3 is written; an older app ignores it.&quot; New bullet: &quot;OptimumLap.h/.cpp (pure): cornerBorders() puts a border in the middle, by time, of each full-throttle stretch of the best lap; improveOptimum() takes over every corner in which a clean lap is faster, so its time never goes up. An optimum is an ordinary Lap with sources; lapSourceAt() gives driver and geometry of a position. Nothing in the app uses them until the presets.&quot; Unit test list: add OptimumLap.h.</dd>
+          <dt>Alternative</dt>
+          <dd>Edit it because the spec says so.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>
