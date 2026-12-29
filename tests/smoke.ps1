@@ -4853,10 +4853,25 @@ function Test-Layouts {
         [void](Invoke-Page "document.getElementById('addAbove-1').click(); document.getElementById('duplicateLayout').click()")
         Wait-Bar 'Practice|Race|Race (2)*' 'Duplicate right after a change'
         Wait-Rects $p '361 417 240 240' 'has it in the copy'
-        Click-Control 'deleteLayout'
-        Click-Control 'askYes'
-        Wait-Bar 'Practice|Race*' 'back again'
+        Open-Layout 2 'Practice|Race*|Race (2)'
         Wait-Rects $p '361 417 240 240' 'and in the first one'
+
+        # Commands that open no other layout keep the steps
+        Click-Control 'addBelow-1'
+        Wait-Rects $p '361 417 240 360' 'a change'
+        Wait-Undo $true 'can be undone'
+        Rename-Layout 'Rain'
+        Wait-Bar 'Practice|Rain*|Race (2)' 'the open layout is renamed'
+        Assert (-not (Test-Disabled 'undoLayout')) 'and the change can still be undone'
+        Rename-Layout 'Race'
+        Wait-Bar 'Practice|Race*|Race (2)' 'it gets its name back'
+        $copy = @(Get-Setting 'Layout' 'saved' | ForEach-Object { $_ })[2].id
+        [void](Invoke-Page "send({ cmd: 'openLayout', layout: 2 }); send({ cmd: 'deleteLayout', layout: $copy })")
+        Wait-Bar 'Practice|Race*' 'the open layout is opened again, and another one is deleted'
+        Assert (-not (Test-Disabled 'undoLayout')) 'and the change can still be undone'
+        Click-Control 'undoLayout'
+        Wait-Rects $p '361 417 240 240' 'which works'
+        Wait-Undo $false 'and it was the only step'
 
         # After a restart
         Click-Control 'addBelow-1'
