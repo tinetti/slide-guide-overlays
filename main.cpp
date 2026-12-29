@@ -533,6 +533,9 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.zoomVr = OverlaySlipAngleFrontRear::readZoom( true );
     s.textScreen = OverlaySlipAngleFrontRear::readTextSize( false );
     s.textVr = OverlaySlipAngleFrontRear::readTextSize( true );
+    s.opacity = OverlaySlipAngleFrontRear::readOpacity();
+    s.gearTint = OverlaySlipAngleFrontRear::readGearTint();
+    s.showText = g_cfg.getBool( "OverlaySlipAngleFrontRear", "show_text", true );
     s.teamName = g_cfg.getString( "General", "team_name", "" );
     s.layout = OverlaySlipAngleFrontRear::readLayout();
     s.layouts = g_layouts;
@@ -1012,6 +1015,13 @@ int main()
                     break;
                 case PanelCommand::TextSize:
                     OverlaySlipAngleFrontRear::writeTextSize( cmd.textVr, cmd.textSize );
+                    break;
+                case PanelCommand::Opacity:
+                    OverlaySlipAngleFrontRear::writeOpacity( cmd.gearTint, cmd.opacity );
+                    break;
+                case PanelCommand::ShowText:
+                    g_cfg.getBool( "OverlaySlipAngleFrontRear", "show_text", true );
+                    g_cfg.setBool( "OverlaySlipAngleFrontRear", "show_text", cmd.on );
                     break;
                 case PanelCommand::Reference:
                     g_cfg.setValue( "General", "reference", picojson::value( cmd.preset ) );

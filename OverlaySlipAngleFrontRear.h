@@ -29,6 +29,7 @@ SOFTWARE.
 #include "iracing.h"
 #include "DriverStrip.h"
 #include "Gear.h"
+#include "Opacity.h"
 #include "OptimumLap.h"
 #include "ReferenceLap.h"
 #include "Layout.h"
@@ -130,6 +131,26 @@ public:
     static void writeTextSize( bool vr, int percent )
     {
         g_cfg.setValue( "General", vr ? "text_vr" : "text_screen", picojson::value( (double)percent ) );
+    }
+
+    // How strongly the panels show on this PC, on screen and in VR, percent
+    static int readOpacity()
+    {
+        const picojson::value v = g_cfg.getValue( "General", "opacity" );
+        return v.is<double>() ? limitOpacity( v.get<double>(), MIN_OPACITY ) : DEFAULT_OPACITY;
+    }
+
+    // The same for the tint where two gears differ, before the opacity of the panels
+    static int readGearTint()
+    {
+        const picojson::value v = g_cfg.getValue( "General", "gear_tint" );
+        return v.is<double>() ? limitOpacity( v.get<double>(), 0 ) : DEFAULT_GEAR_TINT;
+    }
+
+    // In memory only: callers save
+    static void writeOpacity( bool gearTint, int percent )
+    {
+        g_cfg.setValue( "General", gearTint ? "gear_tint" : "opacity", picojson::value( (double)percent ) );
     }
 
     // Whether the reference is the team optimum, not only chosen. Then its panels show who was quickest in each corner.
@@ -413,7 +434,6 @@ protected:
     float4 COLOR_LOWER_GEAR = float4(1.0f, 1.0f, 1.0f, 1.0f);        // White: the gear behind is lower
     float4 COLOR_HIGHER_GEAR = D2D1::ColorF(0xff5fc4);               // Pink
     float4 COLOR_GEAR_BOX = float4(0.0f, 0.0f, 0.0f, 0.75f);
-    static constexpr float GEAR_TINT_OPACITY = 0.2f;
 
     // The lines of a graph other than slip angles, in the order of graphValues()
     static std::array<float4, 3> lineColors(const std::string& graph, bool back)
@@ -437,6 +457,9 @@ protected:
     virtual void onConfigChanged()
     {
         m_onlyChangingPedals = g_cfg.getBool(m_name, "only_changing_pedals", true);
+        m_showText = g_cfg.getBool(m_name, "show_text", true);
+        m_opacity = readOpacity() / 100.0f;
+        m_gearTint = readGearTint() / 100.0f;
 
         const int n = durationSamples(readDuration());
 
@@ -568,10 +591,15 @@ protected:
         // From the panels read in onConfigChanged(), which also places the window for them
         if (!m_panels.empty())
         {
+            // As one picture, so what is behind something else in a panel doesn't start to show through it
+            if (m_opacity < 1)
+                m_renderTarget->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::Matrix3x2F::Identity(), m_opacity), nullptr);
             const int rowH = drawnRowHeight();
             for (int i = 0; i < (int)m_panels.size(); ++i)
                 drawPanel(m_panels[i], i * rowH, rowH);
             drawButtons();
+            if (m_opacity < 1)
+                m_renderTarget->PopLayer();
         }
 
         m_renderTarget->EndDraw();
@@ -639,11 +667,12 @@ protected:
         if (drivers)
             drawDriverStrip(driverIds, strips.empty(), h);
         const PanelView& view = m_views[p.id];
-        drawTitle(view.front, view.back, h);
+        if (m_showText)
+            drawTitle(view.front, view.back, h);
 
         // Not the old "show_current_values" key: existing config.json files have its former default (true) saved.
         const auto slip = std::find_if(p.front.begin(), p.front.end(), [](const Metric& m) { return m.graph == "slip"; });
-        if (slip != p.front.end() && g_cfg.getBool(m_name, "show_readout", false))
+        if (m_showText && slip != p.front.end() && g_cfg.getBool(m_name, "show_readout", false))
             drawReadout(m_traces[traceKey(p, *slip)], h);
 
         m_renderTarget->PopLayer();
@@ -853,7 +882,7 @@ protected:
         for (const GearDifference& d : differences)
         {
             const float4& color = d.higher ? COLOR_HIGHER_GEAR : COLOR_LOWER_GEAR;
-            m_brush->SetColor(float4(color.r, color.g, color.b, GEAR_TINT_OPACITY));
+            m_brush->SetColor(float4(color.r, color.g, color.b, m_gearTint));
             m_renderTarget->FillRectangle(D2D1::RectF(gearX(d.from, count), 0, gearX(d.to + 1, count), h), m_brush.Get());
         }
     }
@@ -1347,6 +1376,10 @@ protected:
     SampleClock m_sampleClock;
     int m_newSamples = 1; // To add to each history in this update
     bool m_onlyChangingPedals = true; // Throttle and brake graphs have a gap where the pedal is released or fully pressed
+
+    bool m_showText = true; // The title and the readout. Gears and drivers' names belong to their strips and always show.
+    float m_opacity = 1; // Of everything but the marks of Move & resize
+    float m_gearTint = DEFAULT_GEAR_TINT / 100.0f;
 
     // The areas of gapAreas(), in the same place as the lines of createValuePath() with `count` values
     Microsoft::WRL::ComPtr<ID2D1PathGeometry1> createGapPath(const std::vector<std::vector<GapPoint>>& areas, size_t count, float h, float thickness)

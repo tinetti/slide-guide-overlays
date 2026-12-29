@@ -2581,6 +2581,18 @@ function Test-Gear {
         $gears = Get-Shifts ([Win]::Gears($row, 400, 104))
         Assert ($cycle.Contains($gears.Substring(0, 5))) "the reference lap has its gears ($gears)"
 
+        # The tint has a slider
+        function Get-Tinted {
+            $row = [Win]::Crop([Win]::Capture((Get-Overlay $p $others)), 448, 3, 240, 394, 120)
+            $tint = [Win]::Tint($row, 394, 42, $front, $back, 49.5)
+            return $tint[0] + $tint[1]
+        }
+        Wait-Until { (Get-Tinted) -gt 50 } 5 'the panel has a tint'
+        Set-Control 'gearTint' '0'
+        Wait-Until { (Get-Setting 'General' 'gear_tint') -eq 0 -and (Get-Tinted) -eq 0 } 3 'at 0% it has none'
+        Set-Control 'gearTint' '20'
+        Wait-Until { (Get-Tinted) -gt 50 } 5 'and at 20% it is back'
+
         # Both panels of the first stack at the same time
         Wait-Until {
             $all = [Win]::Capture((Get-Overlay $p $own))
@@ -3917,6 +3929,23 @@ function Test-Zoom {
     Send-Ignored "{ cmd: 'textSize', where: 'vr', value: 49 }" 'a text size that is too small'
     Assert ((Get-Texts) -ceq $texts -and (Get-Zooms) -ceq '100 100') 'nothing about the stacks or the zoom has changed'
 
+    # The title is between the gray lines, and too dark to count at 30%: a capture is the panel on black
+    function Get-TitleText { return [Win]::CountText([Win]::Capture((Get-Overlay $p '544 203 240 121')), 240, 8, 28) }
+    Assert ((Get-TitleText) -gt 50) 'the panel has a title'
+    Click-Control 'showText'
+    Wait-Until { (Get-Setting $Mine 'show_text') -eq $false -and (Get-TitleText) -eq 0 } 3 'the switch hides it'
+    Click-Control 'showText'
+    Wait-Until { (Get-Setting $Mine 'show_text') -eq $true -and (Get-TitleText) -gt 50 } 3 'and shows it again'
+    Set-Control 'opacity' '30'
+    Wait-Until { (Get-Setting 'General' 'opacity') -eq 30 -and (Get-TitleText) -eq 0 } 3 'the panels fade with their opacity'
+    Set-Control 'opacityValue' '1'
+    Wait-Until { (Get-Setting 'General' 'opacity') -eq 10 } 3 'but never disappear'
+    Set-Control 'opacity' '100'
+    Wait-Until { (Get-TitleText) -gt 50 } 3 'and come back'
+    Set-Control 'gearTint' '0'
+    Wait-Until { (Get-Setting 'General' 'gear_tint') -eq 0 -and (Get-Setting 'General' 'opacity') -eq 100 } 3 'the gear mismatch has an opacity of its own'
+    Send-Ignored "{ cmd: 'opacity', where: 'panels', value: 9 }" 'an opacity that is too low'
+
     # A real drag, in one jump
     [Win]::DragIn((Get-Overlay $p '301 203 243 242'), 120, 60, 181, 97)
     $first = '362 240 243 121'
@@ -3998,6 +4027,7 @@ function Test-Zoom {
     Wait-Page
     Wait-Zooms '50 73' 'both are there after a restart'
     Assert ((Invoke-Page "state.textScreen + ' ' + state.textVr") -ceq '100 150') 'and so are the text sizes'
+    Assert ((Invoke-Page "state.opacity + ' ' + state.gearTint + ' ' + state.showText") -ceq '100 0 true') 'and the opacities'
     Exit-App $p
 }
 
