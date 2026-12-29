@@ -15,7 +15,7 @@
 #include "Rows.h"
 
 enum class ConnectionStatus;
-struct Offer;           // LayoutShare.h, which would bring windows.h into everything that includes this
+struct Offer;           // LayoutShare.h
 struct PortableLayout;  // LayoutFile.h
 
 static const size_t TEAM_MAX_DATAGRAM = 1200;
