@@ -56,7 +56,7 @@ A run with every case, however it was started, fails if the cases take over 300 
 Anything else is verified by building and running the exe against a live iRacing session (most overlays only render while DRIVING).
 
 **Build configurations:**
-- Debug|x64 - Debug build with debug symbols, MultiThreadedDebug runtime; also enables `OverlayDebug` and appends every session YAML string to `sessionYaml.txt` in the working directory (useful for finding YAML paths to parse)
+- Debug|x64 - Debug build with debug symbols, MultiThreadedDebug runtime; also appends every session YAML string to `sessionYaml.txt` in the working directory (useful for finding YAML paths to parse)
 - Release|x64 - Optimized release build with MultiThreaded runtime, profiling enabled
 - Win32 configurations exist in the project but lack `PICOJSON_USE_RVALUE_REFERENCE=0`; use x64
 
@@ -162,11 +162,10 @@ Each overlay is a class inheriting from `Overlay`:
   - **Reference lap:** a metric with `who` = `reference` shows `laps_reference()` at the user's position, with the geometry of who drove that part (`lapSourceAt()`), also on pit road. The history restarts when `laps_version()` changes, so two laps are never in one curve. It doesn't count for `canEnableWhileNotDriving()`
   - **Who is quickest:** while `laps_shown()` is `teamOptimum` (`showsDrivers()`), panels with a metric for `reference` have a strip with a color per driver at the bottom, below any gears, and the short name in the box beside the panel. There is no setting for it. Names, colors and sections are pure code in `DriverStrip.h`, with one `DriverColors` for the whole app; id 0 is the user. A trace keeps driver ids, not indexes into `Lap::sources`, so what is drawn keeps its driver when a lap changes the optimum. `getSideBox()` depends on it, so the main loop calls `handleConfigChange()` when `showsDrivers()` changes
   - **Menu button:** three lines in the lower left corner of every panel (`isButton()` / `onButton()`; `windowProc` handles the click in and outside of Move & resize). It opens that panel's menu if the mouse is pressed and released on the same button. `showMenu()` builds it with everything the page can do to a panel, plus the reference lap; entries without a command are disabled. The menu has no rules of its own: `dropEntry()` and `mateMenu()` try each choice on a copy of the layout. One that would go to the background instead of the foreground is disabled. It is a snapshot: a command for a panel that is gone by then is ignored. The menu opens on the management window's thread through `panel_showStackMenu()`, because a native menu blocks the thread it runs on and the main loop must keep drawing and sending. Its owner is a hidden window, because an owner comes to the front and the Slide Guide window would cover iRacing. The main thread passes finished `MenuEntry` trees, each choice with its own command (`dropMetricJson()` and the other builders in `PanelMessages.h`), which that thread queues as an opaque string. The people who can be a teammate, in the menu and on the page, come from `peopleEntries()`
-- **OverlayDebug.h/.cpp** - Debug overlay (only instantiated in Debug builds); also defines `dbg()`, so it must stay in the build
 
 Overlays use Direct2D for rendering.
 
-Besides `onUpdate()`, overlays can override `onSample`, `onEnable`/`onDisable`, `onConfigChanged` (re-read `g_cfg` values here, not every frame), `getDefaultSize`, `hasCustomBackground`, and the `canEnableWhile*` predicates.
+Besides `onUpdate()`, overlays can override `onSample`, `onDisable`, `onConfigChanged` (re-read `g_cfg` values here, not every frame), `getDefaultSize`, `hasCustomBackground`, and `canEnableWhileNotDriving`.
 
 The math behind the slip angle overlay is documented in `SLIP_ANGLE_FRONT_REAR.md`.
 
@@ -352,11 +351,11 @@ The process runs at normal priority. `General.high_priority` (default false, rea
 ### Connection States
 
 Overlays behave differently based on connection status:
-- DISCONNECTED - Most overlays disabled, waiting for iRacing
+- DISCONNECTED - Overlays disabled, waiting for iRacing
 - CONNECTED - iRacing running but not in car
 - DRIVING - In car with physics running
 
-Check `canEnableWhileNotDriving()` and `canEnableWhileDisconnected()` in overlay implementations.
+Check `canEnableWhileNotDriving()` in overlay implementations.
 
 ### UI Edit Mode
 

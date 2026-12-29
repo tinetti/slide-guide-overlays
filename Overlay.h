@@ -50,7 +50,6 @@ class Overlay
 
         std::string     getName() const;
         virtual bool    canEnableWhileNotDriving() const;
-        virtual bool    canEnableWhileDisconnected() const;
 
         void            enable( bool on );
         bool            isEnabled() const;
@@ -88,7 +87,6 @@ class Overlay
 
         static bool&    vrAvailable() { static bool on = false; return on; }
 
-        virtual void    onEnable();
         virtual void    onDisable();
         virtual void    onSample();           // once in each update, before anything is drawn
         virtual void    onUpdate();           // draws into m_renderTarget: in one update for the window, for VR or for both

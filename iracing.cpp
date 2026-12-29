@@ -401,17 +401,6 @@ ConnectionStatus ir_tick()
         ir_session.trackDisplayName = displayName( sessionYaml, "WeekendInfo:TrackDisplayName:" );
         ir_session.trackConfigName = displayName( sessionYaml, "WeekendInfo:TrackConfigName:" );
 
-        // Current session type
-        std::string sessionNameStr;
-        sprintf( path, "SessionInfo:Sessions:SessionNum:{%d}SessionName:", ir_SessionNum.getInt() );
-        parseYamlStr( sessionYaml, path, sessionNameStr );
-        if( sessionNameStr == "PRACTICE" )
-            ir_session.sessionType = SessionType::PRACTICE;
-        if( sessionNameStr == "QUALIFY" )
-            ir_session.sessionType = SessionType::QUALIFY;
-        else if( sessionNameStr == "RACE" )
-            ir_session.sessionType = SessionType::RACE;
-
         // Driver/car info
         parseYamlInt( sessionYaml, "DriverInfo:DriverCarIdx:", &ir_session.driverCarIdx );
         parseYamlInt( sessionYaml, "DriverInfo:DriverUserID:", &ir_session.localUserId );

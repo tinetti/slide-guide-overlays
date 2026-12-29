@@ -117,11 +117,6 @@ inline bool saveFile( const std::wstring& path, const std::string& s )
     return false;
 }
 
-inline std::wstring toWide( const std::string& narrow )
-{
-    return std::wstring(narrow.begin(),narrow.end());
-}
-
 //-----------------------------------------------------------------------------
 // MurmurHash2, by Austin Appleby
 

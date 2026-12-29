@@ -41,18 +41,8 @@ enum class ConnectionStatus
 };
 static const char* const ConnectionStatusStr[] = {"UNKNOWN","DISCONNECTED","CONNECTED","DRIVING"};
 
-enum class SessionType
-{
-    UNKNOWN = 0,
-    PRACTICE,
-    QUALIFY,
-    RACE
-};
-static const char* const SessionTypeStr[] = {"UNKNOWN","PRACTICE","QUALIFY","RACE"};
-
 struct Session
 {
-    SessionType     sessionType = SessionType::UNKNOWN;
     int             driverCarIdx = -1;
     int             localUserId = 0;     // DriverInfo:DriverUserID, the user running this sim
     std::string     trackName;           // WeekendInfo:TrackName, includes the layout; printable ASCII, empty while unknown

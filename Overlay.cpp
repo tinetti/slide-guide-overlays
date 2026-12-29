@@ -221,7 +221,6 @@ void Overlay::enable( bool on )
         //
 
         m_enabled = true;
-        onEnable();
     }
     else if( !on && m_hwnd ) // disable
     {
@@ -643,12 +642,6 @@ bool Overlay::canEnableWhileNotDriving() const
     return false;
 }
 
-bool Overlay::canEnableWhileDisconnected() const
-{
-    return false;
-}
-
-void Overlay::onEnable() {}
 void Overlay::onDisable() {}
 void Overlay::onSample() {}
 void Overlay::onUpdate() {}
