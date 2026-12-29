@@ -2696,6 +2696,12 @@ function Test-Metrics {
         Assert ($n -gt 1500) "behind at 25% ($n pixels)"
         $bright = [Win]::Brightest([Win]::Capture($hwnds[2]), 200)
         Assert ($bright -lt 80) "and there are no lines ($bright)"
+        Set-Control 'slipFill' '0'
+        Wait-Until { (Get-Setting 'General' 'slip_fill') -eq 0 -and (Measure-Color $hwnds[0] 1 0 $front.slip[0] 10) -lt 500 } 3 'at 0% the area is gone in front'
+        $n = Measure-Color $hwnds[2] 1 0 $back.slip[0] 6
+        Assert ($n -gt 1500) "but not behind ($n pixels)"
+        Set-Control 'slipFill' '75'
+        Wait-Until { (Get-Setting 'General' 'slip_fill') -eq 75 -and (Measure-Color $hwnds[0] 1 0 $front.slip[0] 10) -gt 1500 } 3 'and it comes back'
         $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
         $c.$Mine | Add-Member show_balance_fill $false -Force
         Write-Config ($c | ConvertTo-Json -Depth 32)
@@ -3973,6 +3979,10 @@ function Test-Zoom {
     Wait-Until { (Get-TitleText) -gt 50 } 3 'and come back'
     Set-Control 'gearTint' '0'
     Wait-Until { (Get-Setting 'General' 'gear_tint') -eq 0 -and (Get-Setting 'General' 'opacity') -eq 100 } 3 'the gear mismatch has an opacity of its own'
+    Set-Control 'slipFill' '40'
+    Wait-Until { (Get-Setting 'General' 'slip_fill') -eq 40 -and (Get-Setting 'General' 'opacity') -eq 100 } 3 'and so has the slip angle'
+    Set-Control 'border' '30'
+    Wait-Until { (Get-Setting 'General' 'border') -eq 30 -and (Get-Setting 'General' 'slip_fill') -eq 40 } 3 'and the border'
     Send-Ignored "{ cmd: 'opacity', where: 'panels', value: 9 }" 'an opacity that is too low'
 
     # A real drag, in one jump
@@ -4056,7 +4066,7 @@ function Test-Zoom {
     Wait-Page
     Wait-Zooms '50 73' 'both are there after a restart'
     Assert ((Invoke-Page "state.textScreen + ' ' + state.textVr") -ceq '100 150') 'and so are the text sizes'
-    Assert ((Invoke-Page "state.opacity + ' ' + state.gearTint + ' ' + state.showText") -ceq '100 0 true') 'and the opacities'
+    Assert ((Invoke-Page "state.opacity + ' ' + state.gearTint + ' ' + state.slipFill + ' ' + state.border + ' ' + state.showText") -ceq '100 0 40 30 true') 'and the opacities'
     Exit-App $p
 }
 

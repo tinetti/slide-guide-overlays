@@ -333,6 +333,20 @@ input[type=text], input[type=password], input[type=number] {
         </span>
     </div>
     <div class="row">
+        <label for="slipFill">Opacity of the slip angle, %</label>
+        <span class="duration">
+            <input type="range" id="slipFill" min="0" max="100" step="5">
+            <input type="number" id="slipFillValue" min="0" max="100" step="1" aria-label="Opacity of the slip angle, exact percentage">
+        </span>
+    </div>
+    <div class="row">
+        <label for="border">Opacity of the border, %</label>
+        <span class="duration">
+            <input type="range" id="border" min="0" max="100" step="5">
+            <input type="number" id="borderValue" min="0" max="100" step="1" aria-label="Opacity of the border, exact percentage">
+        </span>
+    </div>
+    <div class="row">
         <label for="gearTint">Opacity of the gear mismatch, %</label>
         <span class="duration">
             <input type="range" id="gearTint" min="0" max="100" step="5">
@@ -552,7 +566,7 @@ function sampleGear(who) {
 // The gray lines behind every graph: position from 0 (bottom) to 1 (top) and opacity, like GUIDE_LINES in Rows.h
 const GUIDES = [[0.1, 0.195], [0.5, 0.65], [0.9, 0.195]];
 
-function drawPlot(svg, panel, onlyChanging, gearTint) {
+function drawPlot(svg, panel, onlyChanging, gearTint, slipFill) {
     // Gears are strips at the bottom, the foreground's above the others, and the curves get the rest: as drawPanel() in the overlay
     const gearOf = ({ graph }) => graph === "gear";
     const frontGear = panel.front.find(gearOf), backGears = panel.back.filter(gearOf);
@@ -591,7 +605,7 @@ function drawPlot(svg, panel, onlyChanging, gearTint) {
             for (const [upper, lower] of [lines, [lines[1], lines[0]]]) {
                 const edge = upper.ys.map((y, i) => Math.min(y, lower.ys[i]));
                 const under = lower.ys.map((y, i) => 2 * i + " " + y.toFixed(1)).reverse().join("L");
-                add(line(edge) + "L" + under + "Z", { fill: upper.color, opacity: back ? 0.25 : 0.75 });
+                add(line(edge) + "L" + under + "Z", { fill: upper.color, opacity: back ? 0.25 : slipFill / 100 });
             }
             if (back) return;
         }
@@ -861,10 +875,10 @@ function renderLane(s, p, at, where) {
 function renderPanel(s, p, at, first, last, only) {
     renderLane(s, p, "front", at);
     renderLane(s, p, "back", at);
-    const plot = $("panel-" + p.id).querySelector(".plot"), key = JSON.stringify([p.front, p.back, state.changingPedals, state.gearTint]);
+    const plot = $("panel-" + p.id).querySelector(".plot"), key = JSON.stringify([p.front, p.back, state.changingPedals, state.gearTint, state.slipFill]);
     if (plot.dataset.key !== key) {
         plot.dataset.key = key;
-        drawPlot(plot, p, state.changingPedals, state.gearTint);
+        drawPlot(plot, p, state.changingPedals, state.gearTint, state.slipFill);
     }
     $("up-" + p.id).disabled = first;
     $("down-" + p.id).disabled = last;
@@ -1476,7 +1490,7 @@ function render() {
     $("duration").max = Math.max(60, state.duration);  // a longer time, typed or from config.json, is shown, not changed
     setValue($("duration"), String(state.duration));
     if (!inUse($("duration"))) setValue($("durationValue"), String(state.duration));  // it follows the slider while that is dragged
-    for (const id of ["zoomScreen", "zoomVr", "textScreen", "textVr", "opacity", "gearTint"]) {
+    for (const id of ["zoomScreen", "zoomVr", "textScreen", "textVr", "opacity", "gearTint", "slipFill", "border"]) {
         setValue($(id), String(state[id]));
         if (!inUse($(id))) setValue($(id + "Value"), String(state[id]));
     }
@@ -1528,7 +1542,7 @@ $("durationValue").addEventListener("change", () => {
     if (app) setTimeout(render, 1000);
 });
 for (const [id, cmd, where] of [["zoomScreen", "zoom", "screen"], ["zoomVr", "zoom", "vr"], ["textScreen", "textSize", "screen"], ["textVr", "textSize", "vr"],
-    ["opacity", "opacity", "panels"], ["gearTint", "opacity", "gearTint"]]) {
+    ["opacity", "opacity", "panels"], ["gearTint", "opacity", "gearTint"], ["slipFill", "opacity", "slipFill"], ["border", "opacity", "border"]]) {
     const slider = $(id), exact = $(id + "Value");
     sendOnChange(slider, () => ({ cmd, where, value: Number(slider.value) }));
     slider.addEventListener("input", () => { exact.value = slider.value; });
@@ -1544,7 +1558,7 @@ for (const [id, cmd, where] of [["zoomScreen", "zoom", "screen"], ["zoomVr", "zo
     });
 }
 // Leaving the field saves the value and lets it follow the hotkeys again
-for (const id of ["durationValue", "zoomScreenValue", "zoomVrValue", "textScreenValue", "textVrValue", "opacityValue", "gearTintValue"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") $(id).blur(); });
+for (const id of ["durationValue", "zoomScreenValue", "zoomVrValue", "textScreenValue", "textVrValue", "opacityValue", "gearTintValue", "slipFillValue", "borderValue"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") $(id).blur(); });
 sendOnChange($("name"), () => ({ cmd: "teamName", value: $("name").value }));
 // The app never sends the key back, so the field is empty unless someone is typing. A pasted key is saved at once.
 $("key").addEventListener("input", () => {
@@ -1562,7 +1576,7 @@ $("key").addEventListener("change", () => {
     render();
 });
 for (const slot of [1, 2]) sendOnChange($("person" + slot), () => ({ cmd: "setMate", slot, name: $("person" + slot).value }));
-for (const id of ["duration", "durationValue", "zoomScreen", "zoomScreenValue", "zoomVr", "zoomVrValue", "textScreen", "textScreenValue", "textVr", "textVrValue", "opacity", "opacityValue", "gearTint", "gearTintValue", "name", "person1", "person2", "preset"]) renderOnBlur($(id));
+for (const id of ["duration", "durationValue", "zoomScreen", "zoomScreenValue", "zoomVr", "zoomVrValue", "textScreen", "textScreenValue", "textVr", "textVrValue", "opacity", "opacityValue", "gearTint", "gearTintValue", "slipFill", "slipFillValue", "border", "borderValue", "name", "person1", "person2", "preset"]) renderOnBlur($(id));
 sendOnChange($("preset"), () => ({ cmd: "reference", ...JSON.parse($("preset").value) }));
 $("addStack").addEventListener("click", () => send({ cmd: "addPanel", at: "new" }));
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });
@@ -1616,7 +1630,7 @@ if (app) {
     state = {
         iracing: "driving", teamSetUp: true, teammate: "Jörg Müller", outdated: ["Austin"],
         overlays: { OverlaySlipAngleFrontRear: true },
-        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, zoomScreen: 100, zoomVr: 80, textScreen: 100, textVr: 120, opacity: 100, gearTint: 20, showText: true, teamName: "",
+        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, zoomScreen: 100, zoomVr: 80, textScreen: 100, textVr: 120, opacity: 100, gearTint: 20, slipFill: 75, border: 90, showText: true, teamName: "",
         stacks: [
             { id: 1, canAdd: true, panels: [
                 { id: 1, front: [{ graph: "slip", who: "me" }], back: [{ graph: "slip", who: "reference" }] },

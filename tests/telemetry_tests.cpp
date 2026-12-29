@@ -501,6 +501,8 @@ static void test_panel_state()
     s.textVr = 50;
     s.opacity = 60;
     s.gearTint = 0;
+    s.slipFill = 40;
+    s.border = 25;
     s.showText = false;
     s.teamName = "Zo\xc3\xab \"Z\"";
     s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
@@ -534,7 +536,7 @@ static void test_panel_state()
     CHECK( v.get( "duration" ).get<double>() == 12.5 );
     CHECK( v.get( "zoomScreen" ).get<double>() == 75 && v.get( "zoomVr" ).get<double>() == 130 );
     CHECK( v.get( "textScreen" ).get<double>() == 150 && v.get( "textVr" ).get<double>() == 50 );
-    CHECK( v.get( "opacity" ).get<double>() == 60 && v.get( "gearTint" ).get<double>() == 0 );
+    CHECK( v.get( "opacity" ).get<double>() == 60 && v.get( "gearTint" ).get<double>() == 0 && v.get( "slipFill" ).get<double>() == 40 && v.get( "border" ).get<double>() == 25 );
     CHECK( v.contains( "showText" ) && !v.get( "showText" ).get<bool>() );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
@@ -577,7 +579,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 37 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 39 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -1059,14 +1061,18 @@ static void test_opacity()
 {
     CHECK( limitOpacity( 100, MIN_OPACITY ) == 100 && limitOpacity( 62.4, MIN_OPACITY ) == 62 && limitOpacity( 0, MIN_OPACITY ) == 10 );
     CHECK( limitOpacity( 0, 0 ) == 0 && limitOpacity( 1e300, 0 ) == 100 && limitOpacity( -1e300, 0 ) == 0 );
-    CHECK( PanelState().opacity == DEFAULT_OPACITY && PanelState().gearTint == DEFAULT_GEAR_TINT && PanelState().showText );
+    CHECK( PanelState().opacity == DEFAULT_OPACITY && PanelState().gearTint == DEFAULT_GEAR_TINT && PanelState().slipFill == DEFAULT_SLIP_FILL && PanelState().border == DEFAULT_BORDER && PanelState().showText );
 
     PanelCommand c;
-    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"panels","value":10})", c ) && c.type == PanelCommand::Opacity && !c.gearTint && c.opacity == 10 );
-    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"panels","value":100})", c ) && c.type == PanelCommand::Opacity && !c.gearTint && c.opacity == 100 );
-    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"gearTint","value":0})", c ) && c.type == PanelCommand::Opacity && c.gearTint && c.opacity == 0 );
+    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"panels","value":10})", c ) && c.type == PanelCommand::Opacity && c.opacityOf == OpacityOf::Panels && c.opacity == 10 );
+    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"panels","value":100})", c ) && c.type == PanelCommand::Opacity && c.opacityOf == OpacityOf::Panels && c.opacity == 100 );
+    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"gearTint","value":0})", c ) && c.type == PanelCommand::Opacity && c.opacityOf == OpacityOf::GearTint && c.opacity == 0 );
+    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"slipFill","value":0})", c ) && c.type == PanelCommand::Opacity && c.opacityOf == OpacityOf::SlipFill && c.opacity == 0 );
+    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"border","value":0})", c ) && c.type == PanelCommand::Opacity && c.opacityOf == OpacityOf::Border && c.opacity == 0 );
+    CHECK( opacityKey( OpacityOf::Panels ) == std::string( "opacity" ) && opacityKey( OpacityOf::GearTint ) == std::string( "gear_tint" ) );
+    CHECK( opacityKey( OpacityOf::SlipFill ) == std::string( "slip_fill" ) && opacityKey( OpacityOf::Border ) == std::string( "border" ) );
     for( const char* bad : { R"("where":"panels")", R"("value":75)", R"("where":"vr","value":75)", R"("where":"panels","value":9)", R"("where":"panels","value":101)",
-                             R"("where":"gearTint","value":-1)", R"("where":"gearTint","value":101)", R"("where":"gearTint","value":2.5)", R"("where":"panels","value":"75")" } )
+                             R"("where":"gearTint","value":-1)", R"("where":"gearTint","value":101)", R"("where":"gearTint","value":2.5)", R"("where":"slipFill","value":101)", R"("where":"border","value":-1)", R"("where":"panels","value":"75")" } )
         CHECK( !parsePanelCommand( std::string( R"({"cmd":"opacity",)" ) + bad + "}", c ) );
 
     CHECK( parsePanelCommand( R"({"cmd":"showText","on":true})", c ) && c.type == PanelCommand::ShowText && c.on );

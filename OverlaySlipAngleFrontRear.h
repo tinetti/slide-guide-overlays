@@ -147,10 +147,24 @@ public:
         return v.is<double>() ? limitOpacity( v.get<double>(), 0 ) : DEFAULT_GEAR_TINT;
     }
 
-    // In memory only: callers save
-    static void writeOpacity( bool gearTint, int percent )
+    // And for the area between the lines of a slip angle in the foreground
+    static int readSlipFill()
     {
-        g_cfg.setValue( "General", gearTint ? "gear_tint" : "opacity", picojson::value( (double)percent ) );
+        const picojson::value v = g_cfg.getValue( "General", "slip_fill" );
+        return v.is<double>() ? limitOpacity( v.get<double>(), 0 ) : DEFAULT_SLIP_FILL;
+    }
+
+    // And for the border of every panel
+    static int readBorder()
+    {
+        const picojson::value v = g_cfg.getValue( "General", "border" );
+        return v.is<double>() ? limitOpacity( v.get<double>(), 0 ) : DEFAULT_BORDER;
+    }
+
+    // In memory only: callers save
+    static void writeOpacity( OpacityOf of, int percent )
+    {
+        g_cfg.setValue( "General", opacityKey( of ), picojson::value( (double)percent ) );
     }
 
     // Whether the reference is the team optimum, not only chosen. Then its panels show who was quickest in each corner.
@@ -425,12 +439,11 @@ protected:
     float4 COLOR_FRONT_SLIP = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
     float4 COLOR_REAR_SLIP = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
     float4 COLOR_GUIDE = D2D1::ColorF(0xaaaaaa);                 // Gray, with the opacity of GUIDE_LINES
-    float4 COLOR_BORDER = D2D1::ColorF(0xebf0f5, 0.9f);          // Almost white
+    float4 COLOR_BORDER = D2D1::ColorF(0xebf0f5);                // Almost white, with m_border as its opacity
     float4 COLOR_TEXT_OUTLINE = float4(0.0f, 0.0f, 0.0f, 0.6f);  // Overlaps itself, so it ends up darker
     float4 COLOR_NEUTRAL = float4(0.3f, 0.3f, 1.0f, 0.9f);       // Blue
     float4 COLOR_UNDERSTEER = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
     float4 COLOR_OVERSTEER = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
-    static constexpr float BALANCE_FILL_OPACITY = 0.75f;
     float4 COLOR_LOWER_GEAR = float4(1.0f, 1.0f, 1.0f, 1.0f);        // White: the gear behind is lower
     float4 COLOR_HIGHER_GEAR = D2D1::ColorF(0xff5fc4);               // Pink
     float4 COLOR_GEAR_BOX = float4(0.0f, 0.0f, 0.0f, 1.0f);
@@ -460,6 +473,8 @@ protected:
         m_showText = g_cfg.getBool(m_name, "show_text", true);
         m_opacity = readOpacity() / 100.0f;
         m_gearTint = readGearTint() / 100.0f;
+        m_slipFill = readSlipFill() / 100.0f;
+        m_border = readBorder() / 100.0f;
 
         const int n = durationSamples(readDuration());
 
@@ -681,7 +696,7 @@ protected:
 
         m_renderTarget->SetTransform(wholePanel);
         const float edge = PANEL_BORDER / 2.0f;
-        m_brush->SetColor(COLOR_BORDER);
+        m_brush->SetColor(float4(COLOR_BORDER.r, COLOR_BORDER.g, COLOR_BORDER.b, m_border));
         m_renderTarget->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(edge, edge, rowWidth() - edge, height - edge), PANEL_RADIUS - edge, PANEL_RADIUS - edge), m_brush.Get(), (float)PANEL_BORDER);
         std::vector<BoxText> texts = gearTexts(strips, differences);
         if (drivers)
@@ -1122,7 +1137,7 @@ protected:
 
         if (back || g_cfg.getBool(m_name, "show_balance_fill", true))
         {
-            const float opacity = back ? 0.25f : BALANCE_FILL_OPACITY;
+            const float opacity = back ? 0.25f : m_slipFill;
             m_brush->SetColor(float4(frontCol.r, frontCol.g, frontCol.b, opacity));
             m_renderTarget->FillGeometry(createGapPath(gapAreas(front, rear), front.size(), h, thickness).Get(), m_brush.Get());
             m_brush->SetColor(float4(rearCol.r, rearCol.g, rearCol.b, opacity));
@@ -1382,6 +1397,8 @@ protected:
     bool m_showText = true; // The title and the readout. Gears and drivers' names belong to their strips and always show.
     float m_opacity = 1; // Of everything but the marks of Move & resize
     float m_gearTint = DEFAULT_GEAR_TINT / 100.0f;
+    float m_slipFill = DEFAULT_SLIP_FILL / 100.0f;
+    float m_border = DEFAULT_BORDER / 100.0f;
 
     // The areas of gapAreas(), in the same place as the lines of createValuePath() with `count` values
     Microsoft::WRL::ComPtr<ID2D1PathGeometry1> createGapPath(const std::vector<std::vector<GapPoint>>& areas, size_t count, float h, float thickness)

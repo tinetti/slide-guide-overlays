@@ -535,6 +535,8 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.textVr = OverlaySlipAngleFrontRear::readTextSize( true );
     s.opacity = OverlaySlipAngleFrontRear::readOpacity();
     s.gearTint = OverlaySlipAngleFrontRear::readGearTint();
+    s.slipFill = OverlaySlipAngleFrontRear::readSlipFill();
+    s.border = OverlaySlipAngleFrontRear::readBorder();
     s.showText = g_cfg.getBool( "OverlaySlipAngleFrontRear", "show_text", true );
     s.teamName = g_cfg.getString( "General", "team_name", "" );
     s.layout = OverlaySlipAngleFrontRear::readLayout();
@@ -1016,7 +1018,7 @@ int main()
                     OverlaySlipAngleFrontRear::writeTextSize( cmd.textVr, cmd.textSize );
                     break;
                 case PanelCommand::Opacity:
-                    OverlaySlipAngleFrontRear::writeOpacity( cmd.gearTint, cmd.opacity );
+                    OverlaySlipAngleFrontRear::writeOpacity( cmd.opacityOf, cmd.opacity );
                     break;
                 case PanelCommand::ShowText:
                     g_cfg.getBool( "OverlaySlipAngleFrontRear", "show_text", true );
