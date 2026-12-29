@@ -75,7 +75,7 @@ class Overlay
         // The user moved or resized the window to `window`: saves the anchor row, not the whole window
         void            placedByUser( const RECT& window, bool resized );
         bool            isPlacing() const;       // the app places the window itself: nothing to save
-        void            applySavedPos();         // after a drag: whole rows, and what depends on the size. Not from the window procedure.
+        bool            applySavedPos();         // after a drag: whole rows, and what depends on the size. False if there was none. Not from the window procedure.
 
         // The mouse was pressed on it in Move & resize. Called from its window procedure, so only take note of it.
         virtual void    onSelect() {}

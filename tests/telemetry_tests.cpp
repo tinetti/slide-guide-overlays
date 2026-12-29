@@ -5455,10 +5455,9 @@ static void test_layouts()
     CHECK( inUse.mates[0] == "Austin" );
     CHECK( !openLayout( l, 4, inUse ) && !openLayout( l, 0, inUse ) && l.open == 3 && panelCount( inUse ) == 3 );
 
-    // Save and Reset
+    // Saving
     CHECK( removePanel( inUse, 1 ) && hasUnsaved( l, inUse ) );
-    CHECK( openLayout( l, l.open, inUse ) && panelCount( inUse ) == 3 && !hasUnsaved( l, inUse ) );
-    CHECK( removePanel( inUse, 1 ) && saveLayout( l, inUse ) && !hasUnsaved( l, inUse ) );
+    CHECK( saveLayout( l, inUse ) && !hasUnsaved( l, inUse ) );
     CHECK( findLayout( l, 3 )->stacks[0].panels.size() == 2 && findLayout( l, 2 )->stacks[0].panels[0].id == 1 );
     CHECK( !saveLayout( l, Layout() ) && findLayout( l, 3 )->stacks.size() == 1 );
 
@@ -5590,7 +5589,7 @@ static void test_layouts_unsaved()
     CHECK( setMate( inUse, 0, "Austin" ) && !hasUnsaved( l, inUse ) );
 }
 
-// "My layout" without unsaved changes, from the panel format of today and the one with a graph for each panel
+// "My layout" with the same panels, from the panel format of today and the one with a graph for each panel
 static void test_layouts_old_formats()
 {
     const std::string place = "\"id\":1,\"x\":100,\"y\":900,\"w\":640,\"h\":150,\"top\":-1,\"vr_yaw\":30,\"vr_pos_x\":0.12,";
@@ -5614,20 +5613,9 @@ static void test_layouts_old_formats()
 static void test_layouts_commands()
 {
     PanelCommand c;
-    const std::pair<const char*, PanelCommand::Type> leaving[] = { { "openLayout", PanelCommand::OpenLayout }, { "newLayout", PanelCommand::NewLayout }, { "duplicateLayout", PanelCommand::DuplicateLayout } };
-    for( const auto& cmd : leaving )
-    {
-        const std::string start = std::string( "{\"cmd\":\"" ) + cmd.first + "\",\"layout\":2";
-        CHECK( parsePanelCommand( start + "}", c ) && c.type == cmd.second && c.unsaved.empty() );
-        CHECK( parsePanelCommand( start + ",\"unsaved\":\"save\"}", c ) && c.unsaved == "save" );
-        CHECK( parsePanelCommand( start + ",\"unsaved\":\"discard\"}", c ) && c.unsaved == "discard" );
-        for( const char* bad : { "\"\"", "\"keep\"", "true", "null" } )
-            CHECK( !parsePanelCommand( start + ",\"unsaved\":" + bad + "}", c ) );
-    }
-    CHECK( parsePanelCommand( "{\"cmd\":\"newLayout\"}", c ) && parsePanelCommand( "{\"cmd\":\"duplicateLayout\"}", c ) );
-    CHECK( parsePanelCommand( "{\"cmd\":\"openLayout\",\"layout\":2}", c ) && c.layout == 2 );
-    CHECK( parsePanelCommand( "{\"cmd\":\"saveLayout\"}", c ) && c.type == PanelCommand::SaveLayout );
-    CHECK( parsePanelCommand( "{\"cmd\":\"resetLayout\"}", c ) && c.type == PanelCommand::ResetLayout );
+    CHECK( parsePanelCommand( "{\"cmd\":\"newLayout\"}", c ) && c.type == PanelCommand::NewLayout );
+    CHECK( parsePanelCommand( "{\"cmd\":\"duplicateLayout\"}", c ) && c.type == PanelCommand::DuplicateLayout );
+    CHECK( parsePanelCommand( "{\"cmd\":\"openLayout\",\"layout\":2}", c ) && c.type == PanelCommand::OpenLayout && c.layout == 2 );
     CHECK( parsePanelCommand( "{\"cmd\":\"deleteLayout\",\"layout\":3}", c ) && c.type == PanelCommand::DeleteLayout && c.layout == 3 );
     CHECK( parsePanelCommand( "{\"cmd\":\"renameLayout\",\"layout\":2,\"name\":\" Race wet \"}", c ) && c.type == PanelCommand::RenameLayout && c.layout == 2 && c.text == "Race wet" );
     for( const char* cmd : { "openLayout", "deleteLayout", "renameLayout" } )
@@ -5639,11 +5627,221 @@ static void test_layouts_commands()
     PanelState s;
     s.layouts = threeLayouts();
     s.layouts.open = 2;
-    s.unsaved = true;
     const picojson::value v = parsed( panelStateJson( s ) );
     const picojson::array layouts = v.get( "layouts" ).get<picojson::array>();
     CHECK( layouts.size() == 3 && layouts[1].get( "id" ).get<double>() == 2 && layouts[1].get( "name" ).get<std::string>() == "Race" && layouts[1].get<picojson::object>().size() == 2 );
-    CHECK( v.get( "openLayout" ).get<double>() == 2 && v.get( "unsaved" ).get<bool>() );
+    CHECK( v.get( "openLayout" ).get<double>() == 2 );
+}
+
+// ---- Keeping changes and undo ----
+
+static std::string stacksOf( const Layouts& l, int id )
+{
+    Layout copy;
+    copy.stacks = findLayout( l, id )->stacks;
+    return layoutText( copy );
+}
+
+static void test_autosave_keep()
+{
+    Layouts l = threeLayouts();
+    Layout inUse;
+    LayoutUndo undo;
+    CHECK( openLayout( l, 2, inUse ) && setMate( inUse, 0, "Austin" ) );
+    CHECK( !undoChange( l, inUse, undo ) );
+
+    // Nothing to keep. The teammates are no change.
+    std::string before = layoutsToJson( l ).serialize();
+    CHECK( !keepChange( l, inUse, undo, false, 0 ) && !keepChange( l, inUse, undo, true, 0 ) && undo.steps.empty() );
+    CHECK( !keepChange( l, Layout(), undo, false, 0 ) && undo.steps.empty() );
+    CHECK( layoutsToJson( l ).serialize() == before );
+
+    // Three different changes, in the open layout and in no other
+    const std::string first = stacksOf( l, 1 ), third = stacksOf( l, 3 );
+    std::vector<std::string> states = { layoutText( inUse ) };
+    const auto change = [&]( bool ok )
+    {
+        CHECK( ok && keepChange( l, inUse, undo, false, 1 ) && !keepChange( l, inUse, undo, false, 1 ) );
+        states.push_back( layoutText( inUse ) );
+        CHECK( stacksOf( l, 2 ) == states.back() && stacksOf( l, 1 ) == first && stacksOf( l, 3 ) == third );
+        CHECK( undo.steps.size() == states.size() - 1 );
+    };
+    change( addPanel( inUse, 1, true, { "yaw", "me" } ) );
+    inUse.stacks[0].row.x += 50;
+    change( true );
+    change( addStack( inUse, { "slip", "me" }, 1920, 1080 ) );
+    CHECK( setMate( inUse, 1, "Pauly" ) );
+    for( size_t i = states.size() - 1; i-- > 0; )
+    {
+        CHECK( undoChange( l, inUse, undo ) && layoutText( inUse ) == states[i] && stacksOf( l, 2 ) == states[i] );
+        CHECK( !hasUnsaved( l, inUse ) && undo.steps.size() == i );
+    }
+    CHECK( inUse.mates[0] == "Austin" && inUse.mates[1] == "Pauly" );
+    CHECK( !undoChange( l, inUse, undo ) && layoutText( inUse ) == states[0] && layoutsToJson( l ).serialize() == before );
+
+    // At most 50 steps
+    for( int n : { 50, 51 } )
+    {
+        l = threeLayouts();
+        CHECK( openLayout( l, 2, inUse ) );
+        undo = LayoutUndo();
+        const int x = inUse.stacks[0].row.x;
+        for( int i = 0; i < n; ++i )
+        {
+            inUse.stacks[0].row.x++;
+            CHECK( keepChange( l, inUse, undo, false, i ) );
+        }
+        int undone = 0;
+        while( undoChange( l, inUse, undo ) )
+            ++undone;
+        CHECK( undone == 50 && inUse.stacks[0].row.x == x + n - 50 );
+    }
+
+    // A number that is only written in another way
+    for( const float x : { 0.123f, 0.997f, -0.997f, -0.003f, 0.0f, -0.0f, 0.125f, 12.3456f } )
+    {
+        inUse = oneStack( 2, -1, 0.123f );
+        inUse.stacks[0].vr.posX = inUse.stacks[0].vr.yawDeg = x;
+        l = Layouts();
+        undo = LayoutUndo();
+        CHECK( ensureLayouts( l, inUse ) );
+        l = reread( l );
+        CHECK( !keepChange( l, inUse, undo, false, 0 ) && !keepChange( l, reread( inUse ), undo, false, 0 ) && undo.steps.empty() );
+    }
+}
+
+static void test_autosave_keys()
+{
+    Layouts l;
+    Layout inUse;
+    LayoutUndo undo;
+    const auto start = [&]()
+    {
+        inUse = oneStack( 1 );
+        l = Layouts();
+        undo = LayoutUndo();
+        CHECK( ensureLayouts( l, inUse ) );
+    };
+    const auto move = [&]( int by, bool keys, double now )
+    {
+        inUse.stacks[0].row.x += by;
+        CHECK( keepChange( l, inUse, undo, keys, now ) && !hasUnsaved( l, inUse ) );
+    };
+    const auto undone = [&]() { return undoChange( l, inUse, undo ) ? inUse.stacks[0].row.x : -1; };
+
+    // One step for keys less than a second apart, however long it takes
+    start();
+    for( const double now : { 10.0, 10.5, 11.49, 12.48 } )
+        move( 1, true, now );
+    CHECK( undo.steps.size() == 1 && undone() == 100 && undone() == -1 );
+
+    start();
+    move( 1, true, 10 );
+    move( 1, true, 11 );
+    CHECK( undo.steps.size() == 2 && undone() == 101 && undone() == 100 );
+
+    // There and back, and then on
+    start();
+    move( 5, false, 9 );
+    move( 1, true, 10 );
+    move( -1, true, 10.2 );
+    CHECK( undo.steps.size() == 1 );
+    move( 1, true, 10.4 );
+    CHECK( undo.steps.size() == 2 && undone() == 105 && undone() == 100 && undone() == -1 );
+
+    // A drag between keys
+    start();
+    move( 1, true, 10 );
+    move( 10, false, 10.2 );
+    move( 1, true, 10.4 );
+    CHECK( undo.steps.size() == 3 && undone() == 111 && undone() == 101 && undone() == 100 );
+
+    // A call without a change between them doesn't end the step
+    start();
+    move( 1, true, 10 );
+    CHECK( !keepChange( l, inUse, undo, false, 10.2 ) );
+    move( 1, true, 10.4 );
+    CHECK( undo.steps.size() == 1 );
+
+    // Undo does
+    start();
+    move( 1, false, 9 );
+    move( 1, true, 10 );
+    CHECK( undone() == 101 );
+    move( 1, true, 10.2 );
+    CHECK( undo.steps.size() == 2 && undone() == 101 && undone() == 100 );
+}
+
+// The rows of the table for reading the settings. As in the app: from the text in the file.
+static void test_autosave_settle()
+{
+    const auto settle = []( Layouts& l, const std::string& saved, const std::string& open, const std::string& stacks, Layout& inUse )
+    {
+        bool openFound = true;
+        l = layoutsFromJson( parsed( saved ), parsed( open ), nullptr, &openFound );
+        inUse = layoutFromJson( parsed( stacks ), parsed( "[\"Austin\",\"\"]" ) );
+        const bool kept = settleLayouts( l, openFound, inUse );
+        CHECK( findLayout( l, l.open ) && !hasUnsaved( l, inUse ) && inUse.mates[0] == "Austin" );
+        return kept;
+    };
+    const std::string saved = layoutsToJson( threeLayouts() ).serialize();
+    Layout changed = oneStack( 2 );
+    changed.stacks[0].row.x = 777;
+    const std::string other = layoutText( changed );
+    const std::string startText = layoutText( orStartLayout( Layout() ) );
+    const std::string one = layoutText( oneStack( 1 ) ), two = layoutText( oneStack( 2 ) ), three = layoutText( oneStack( 3 ) );
+    const char* const unusable[] = { "null", "[]", "{}", "\"x\"", "[{\"id\":1,\"panels\":[]}]" };
+    Layouts l;
+    Layout inUse;
+
+    // No layouts
+    CHECK( settle( l, "null", "null", other, inUse ) && layoutsText( l ) == "1 My layout*" && stacksOf( l, 1 ) == other && layoutText( inUse ) == other );
+    for( const char* bad : unusable )
+        CHECK( settle( l, "[]", "3", bad, inUse ) && layoutsText( l ) == "1 My layout*" && stacksOf( l, 1 ) == startText && layoutText( inUse ) == startText );
+
+    // The panels in use win, as with changes that an older version didn't save
+    CHECK( settle( l, saved, "2", other, inUse ) && layoutsText( l ) == "1 Practice|2 Race*|3 Enduro" );
+    CHECK( stacksOf( l, 1 ) == one && stacksOf( l, 2 ) == other && stacksOf( l, 3 ) == three && layoutText( inUse ) == other );
+
+    // Without usable ones, the open layout, or the first
+    for( const char* bad : unusable )
+    {
+        CHECK( settle( l, saved, "2", bad, inUse ) && layoutsText( l ) == "1 Practice|2 Race*|3 Enduro" && layoutText( inUse ) == two );
+        CHECK( layoutsToJson( l ).get( 1 ).serialize() == layoutsToJson( threeLayouts() ).get( 1 ).serialize() );
+        CHECK( settle( l, saved, "9", bad, inUse ) && layoutsText( l ) == "1 Practice*|2 Race|3 Enduro" && layoutText( inUse ) == one );
+        CHECK( stacksOf( l, 2 ) == two && stacksOf( l, 3 ) == three );
+    }
+
+    // Without a usable open one: the layout with the same panels, or a new one
+    CHECK( settle( l, saved, "null", three, inUse ) && layoutsText( l ) == "1 Practice|2 Race|3 Enduro*" && layoutText( inUse ) == three );
+    CHECK( layoutsToJson( l ).serialize() == layoutsToJson( threeLayouts() ).serialize() );
+    CHECK( settle( l, saved, "9", other, inUse ) && layoutsText( l ) == "1 Practice|2 Race|3 Enduro|4 My layout*" && layoutText( inUse ) == other );
+    CHECK( stacksOf( l, 1 ) == one && stacksOf( l, 2 ) == two && stacksOf( l, 3 ) == three && stacksOf( l, 4 ) == other );
+    Layouts taken = threeLayouts();
+    CHECK( renameLayout( taken, 1, "My layout" ) );
+    CHECK( settle( l, layoutsToJson( taken ).serialize(), "9", other, inUse ) && layoutsText( l ) == "1 My layout|2 Race|3 Enduro|4 My layout (2)*" );
+
+    // No room for a new one
+    while( taken.all.size() < MAX_LAYOUTS )
+        CHECK( addLayout( taken, "Race", oneStack( 1 ).stacks ) );
+    CHECK( !settle( l, layoutsToJson( taken ).serialize(), "null", other, inUse ) && l.open == 1 && layoutText( inUse ) == one );
+    CHECK( layoutsToJson( l ).serialize() == layoutsToJson( taken ).serialize() );
+}
+
+static void test_autosave_commands()
+{
+    PanelCommand c;
+    CHECK( parsePanelCommand( "{\"cmd\":\"undoLayout\"}", c ) && c.type == PanelCommand::UndoLayout );
+    for( const char* gone : { "saveLayout", "resetLayout" } )
+        CHECK( !parsePanelCommand( std::string( "{\"cmd\":\"" ) + gone + "\"}", c ) );
+
+    for( const bool can : { false, true } )
+    {
+        PanelState s;
+        s.canUndo = can;
+        const picojson::value v = parsed( panelStateJson( s ) );
+        CHECK( v.get( "canUndo" ).is<bool>() && v.get( "canUndo" ).get<bool>() == can && !v.contains( "unsaved" ) );
+    }
 }
 
 // ---- Layout files ----
@@ -6683,6 +6881,14 @@ int wmain( int argc, wchar_t** argv )
     test_layouts_commands();
     if( g_failures == beforeLayouts )
         printf( "suite layouts: ok\n" );  // here too
+
+    const int beforeAutosave = g_failures;
+    test_autosave_keep();
+    test_autosave_keys();
+    test_autosave_settle();
+    test_autosave_commands();
+    if( g_failures == beforeAutosave )
+        printf( "suite autosave: ok\n" );  // here too
 
     const int beforeLayoutFile = g_failures;
     test_layoutfile();

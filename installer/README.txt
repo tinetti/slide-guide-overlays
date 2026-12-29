@@ -102,16 +102,15 @@ LAYOUTS
   one for practice and one for the race. The buttons above the metrics on the
   "Panels" tab are your layouts: click one to switch. You start with "My
   layout", which has the panels you already had.
-  - An orange dot means that you changed panels or moved a stack since you last
-    saved the layout. "Save" keeps the changes, "Reset" goes back to what you
-    saved last. Unsaved changes are still there after a restart.
-  - If you switch with unsaved changes, the window asks whether to save or
-    discard them.
+  - Every change to the panels, or to where a stack is, is kept in the open
+    layout at once.
+  - "Undo" takes back the last change, one with each click: up to 50, but not to
+    before you opened the layout or started the app.
+  - "Export" writes the panels as you see them now to a file (.sglayout) that you
+    can send to someone, and "Import" adds the layout in such a file to yours
+    without opening it.
   - The "..." button has New, Duplicate, Rename and Delete. You can have up to 20
     layouts.
-  - It also has "Export to file", which writes the panels as you see them now to
-    a file (.sglayout) that you can send to someone, and "Import file", which
-    adds the layout in such a file to yours without opening it.
   - The two teammates and everything on the "Settings" tab are the same for all
     layouts.
 

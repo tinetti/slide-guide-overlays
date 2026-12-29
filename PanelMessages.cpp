@@ -255,12 +255,10 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         c.type = cmd == "openLayout" ? PanelCommand::OpenLayout : cmd == "newLayout" ? PanelCommand::NewLayout : PanelCommand::DuplicateLayout;
         if( cmd == "openLayout" && !getPanelId( o, c.layout, "layout" ) )
             return false;
-        if( o.count( "unsaved" ) && ( !getStr( o, "unsaved", c.unsaved ) || c.unsaved != "save" && c.unsaved != "discard" ) )
-            return false;
     }
-    else if( cmd == "saveLayout" || cmd == "resetLayout" )
+    else if( cmd == "undoLayout" )
     {
-        c.type = cmd == "saveLayout" ? PanelCommand::SaveLayout : PanelCommand::ResetLayout;
+        c.type = PanelCommand::UndoLayout;
     }
     else if( cmd == "exportLayout" || cmd == "importLayout" )
     {
@@ -559,7 +557,7 @@ std::string panelStateJson( const PanelState& s )
     o["canAddStack"] = picojson::value( s.layout.stacks.size() < MAX_STACKS );
     o["layouts"] = picojson::value( layouts );
     o["openLayout"] = picojson::value( (double)s.layouts.open );
-    o["unsaved"] = picojson::value( s.unsaved );
+    o["canUndo"] = picojson::value( s.canUndo );
     o["layoutNote"] = picojson::value( s.layoutNote );
     o["mates"] = matesToJson( s.layout );
     o["people"] = picojson::value( people );

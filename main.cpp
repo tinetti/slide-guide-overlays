@@ -232,6 +232,9 @@ static void convertLayout()
 // The saved layouts, as in Layout.saved and Layout.open
 static Layouts g_layouts;
 
+// The changes to the open one that can be taken back
+static LayoutUndo g_undo;
+
 // In memory only: callers save
 static void setLayouts( const Layouts& l )
 {
@@ -240,39 +243,50 @@ static void setLayouts( const Layouts& l )
     g_cfg.setValue( "Layout", "open", picojson::value( (double)l.open ) );
 }
 
-// Doesn't save the first layout, made from the panels in use: until something else is saved, the next start makes the same.
-// Must run after convertLayout().
+// Puts what the user changed into the open layout. Whatever changes the stacks must call this, but never from a window
+// procedure, which runs many times during a drag. keys: with the VR keys. In memory only: callers save.
+static void keepLayout( bool keys = false )
+{
+    Layouts l = g_layouts;
+    if( keepChange( l, OverlaySlipAngleFrontRear::readLayout(), g_undo, keys, GetTickCount64() / 1000.0 ) )
+        setLayouts( l );
+}
+
+// Makes the panels in use and the open layout the same. Doesn't save that: until something else is saved, the next start
+// does the same. Must run after convertLayout().
 static void loadLayouts()
 {
+    g_undo = LayoutUndo();
     size_t leftOut = 0;
-    Layouts l = layoutsFromJson( g_cfg.getValue( "Layout", "saved" ), g_cfg.getValue( "Layout", "open" ), &leftOut );
+    bool openFound = false;
+    Layouts l = layoutsFromJson( g_cfg.getValue( "Layout", "saved" ), g_cfg.getValue( "Layout", "open" ), &leftOut, &openFound );
     if( leftOut )
         printf( "layouts: left out %d in config.json that can't be used\n", (int)leftOut );
-    ensureLayouts( l, OverlaySlipAngleFrontRear::readLayout() );
+    // Not readLayout(): its start layout would replace a good one
+    Layout inUse = layoutFromJson( g_cfg.getValue( "Layout", "stacks" ), g_cfg.getValue( "Layout", "mates" ) );
+    const std::string before = layoutToJson( inUse ).serialize();
+    const bool first = l.all.empty();
+    if( !settleLayouts( l, openFound, inUse ) )
+        printf( "layouts: left out the panels in use, which belong to no layout: there is no room for another one\n" );
     setLayouts( l );
+    if( !first && layoutToJson( inUse ).serialize() != before )     // not the start layout: readDuration() checks whether there are stacks
+        OverlaySlipAngleFrontRear::writeLayout( inUse );
 }
 
 static bool isLayoutsCommand( const PanelCommand& cmd )
 {
     return cmd.type == PanelCommand::OpenLayout || cmd.type == PanelCommand::NewLayout || cmd.type == PanelCommand::DuplicateLayout ||
-           cmd.type == PanelCommand::SaveLayout || cmd.type == PanelCommand::ResetLayout ||
-           cmd.type == PanelCommand::RenameLayout || cmd.type == PanelCommand::DeleteLayout;
+           cmd.type == PanelCommand::UndoLayout || cmd.type == PanelCommand::RenameLayout || cmd.type == PanelCommand::DeleteLayout;
 }
 
-// What a window command asks for, in memory only. opened: the panels in use are now others, or as they were saved.
-// False, without a change, when it's impossible, or would lose changes that the page didn't know about yet.
+// What a window command asks for, in memory only. opened: another layout is open now. False, without a change,
+// when it's impossible.
 static bool changeLayouts( const PanelCommand& cmd, bool& opened )
 {
+    keepLayout();   // whatever came before, so that nothing is lost
     Layouts l = g_layouts;
     Layout inUse = OverlaySlipAngleFrontRear::readLayout();
-    const bool leaves = cmd.type == PanelCommand::OpenLayout || cmd.type == PanelCommand::NewLayout || cmd.type == PanelCommand::DuplicateLayout;
-    if( leaves && hasUnsaved( l, inUse ) )
-    {
-        if( cmd.unsaved.empty() || cmd.unsaved == "save" && !saveLayout( l, inUse ) )
-            return false;
-    }
     bool ok = false;
-    opened = leaves || cmd.type == PanelCommand::ResetLayout || cmd.type == PanelCommand::DeleteLayout && cmd.layout == l.open;
     switch( cmd.type )
     {
     case PanelCommand::OpenLayout:
@@ -287,11 +301,8 @@ static bool changeLayouts( const PanelCommand& cmd, bool& opened )
         ok = addLayout( l, from.name, from.stacks ) && openLayout( l, l.all.back().id, inUse );
         break;
     }
-    case PanelCommand::SaveLayout:
-        ok = saveLayout( l, inUse );
-        break;
-    case PanelCommand::ResetLayout:
-        ok = openLayout( l, l.open, inUse );
+    case PanelCommand::UndoLayout:
+        ok = undoChange( l, inUse, g_undo );
         break;
     case PanelCommand::RenameLayout:
         ok = renameLayout( l, cmd.layout, cmd.text );
@@ -302,15 +313,18 @@ static bool changeLayouts( const PanelCommand& cmd, bool& opened )
     }
     if( !ok )
         return false;
-    setLayouts( l );
+    opened = l.open != g_layouts.open;
     if( opened )
+        g_undo = LayoutUndo();
+    setLayouts( l );
+    if( opened || cmd.type == PanelCommand::UndoLayout )
         OverlaySlipAngleFrontRear::writeLayout( inUse );
     return true;
 }
 
 static const char* const NO_ROOM_FOR_LAYOUT = "Delete a layout first";
 
-// The panels in use, also with unsaved changes, under the open layout's name
+// The panels in use, under the open layout's name
 static PortableLayout portableLayout()
 {
     PortableLayout p;
@@ -541,7 +555,7 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.teamName = g_cfg.getString( "General", "team_name", "" );
     s.layout = OverlaySlipAngleFrontRear::readLayout();
     s.layouts = g_layouts;
-    s.unsaved = hasUnsaved( g_layouts, s.layout );
+    s.canUndo = !g_undo.steps.empty();
     s.layoutNote = layoutNote;
     const std::vector<std::string> names = team_names();
     s.people = peopleEntries( names, s.layout, team_myName() );
@@ -814,8 +828,15 @@ int main()
         }
 
         // Stacks that were moved or resized. A drag keeps this loop waiting, so it has ended.
+        bool placed = false;
         for( Overlay* o : overlays )
-            o->applySavedPos();
+            placed |= o->applySavedPos();
+        if( placed )
+        {
+            keepLayout();
+            g_cfg.save();
+            keysUnsaved = false;   // saved too
+        }
 
         // A file to import laps or a layout from
         PickedFile picked;
@@ -863,6 +884,7 @@ int main()
             {
                 if( cmd.at == "new" )
                     g_selectedStack = OverlaySlipAngleFrontRear::readLayout().stacks.back().id;  // likely the next one to be placed
+                keepLayout();
                 g_cfg.save();
                 handleConfigChange( overlays, status, uiEdit );
                 if( cmd.at == "new" )
@@ -875,6 +897,8 @@ int main()
                 keysUnsaved = false;   // saved too
                 if( opened )
                     openPanels();
+                else if( cmd.type == PanelCommand::UndoLayout )
+                    handleConfigChange( overlays, status, uiEdit );     // not openPanels(): the curves and the selected stack stay
             }
             else if( cmd.type == PanelCommand::ExportLayout )  // changes no setting
             {
@@ -1051,12 +1075,14 @@ int main()
                     const float move = g_cfg.getFloat( "General", "vr_move_step", 0.01f );
                     const float size = g_cfg.getFloat( "General", "vr_resize_step", 0.01f );
                     const float turn = g_cfg.getFloat( "General", "vr_rotate_step", 1.0f );
+                    keepLayout();   // a drag that has just ended is a step of its own
                     for( Overlay* o : overlays )
                     {
                         const OverlaySlipAngleFrontRear* stack = dynamic_cast<OverlaySlipAngleFrontRear*>( o );
                         if( stack && stack->stackId() == g_selectedStack && o->nudgeVr( k.dx * move, k.dy * move, k.dz * move, k.dw * size, k.dh * size, k.dpitch * turn, k.dyaw * turn ) )
                             keysUnsaved = true;
                     }
+                    keepLayout( true );
                 }
                 else if( msg.wParam >= (int)Hotkey::ZoomFirst && msg.wParam < (int)Hotkey::ZoomFirst + ZoomKeyCount )
                 {

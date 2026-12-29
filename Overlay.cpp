@@ -549,12 +549,13 @@ void Overlay::placedByUser( const RECT& r, bool resized )
     update();  // draw window content while moving/resizing
 }
 
-void Overlay::applySavedPos()
+bool Overlay::applySavedPos()
 {
     if( !m_posSaved )
-        return;
+        return false;
     m_posSaved = false;
     configChanged();
+    return true;
 }
 
 OverlayPlacement Overlay::readPlacement()

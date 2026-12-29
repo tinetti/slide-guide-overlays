@@ -1,5 +1,87 @@
 # Context Map: layout-autosave
 
+**Phase**: 2 (phase 1 is done, commit 4c33fd8; its map is at the end)
+**Gates**: 5/5 ready
+**Verdict**: GO
+
+Line numbers in the phase 2 part are from commit 4c33fd8 with a clean tree. The spec's own line numbers are from before phase 1 and are off (see "Where things are"). Paths are relative to the worktree `/Users/tinetti/Projects/slide-guide-overlays/.worktrees/feat-layout-autosave`.
+
+## Gates
+
+| Gate                 | Status (phase 2) | Evidence | Phase 1 |
+| -------------------- | ---------------- | -------- | ------- |
+| Scope clarity        | ready | The spec names every file and function; a grep for `unsaved`, `saveLayout`, `resetLayout`, `leaving` and `hasUnsaved` found matches only in those files. | ready |
+| Pattern familiarity  | ready | Read `Layouts.h/.cpp`, the layout code and loop in `main.cpp`, `Overlay` placement code, the page's bar and layout script, the layout unit tests, and the smoke cases `layouts`, `layoutfile` and `zoom`. | ready |
+| Dependency awareness | ready | All callers of `readLayout()` / `writeLayout()`, `layoutsFromJson()`, `ensureLayouts()` and `applySavedPos()` are listed below. | ready |
+| Edge case coverage   | ready | The spec's tables, plus the cases found in the code (see "Edge cases, phase 2"). | ready |
+| Test strategy        | ready | Commands are in the spec. `bun test tests/panel-rules.test.js` passes now (73), and the Sim PC answers over SSH. No build or smoke run was started by the scout. | ready |
+
+## Where things are
+
+- **`Layouts.h/.cpp`**: `layoutsFromJson()` h:28, cpp:58-95 (an unknown `open` becomes the first layout at :92-93: that is where "open was found" must be reported); `fileText()` cpp:116-122 (static, use it to compare with every saved layout); `ensureLayouts()` cpp:134; `hasUnsaved()` cpp:139; `saveLayout()` cpp:145; `openLayout()` cpp:157; `addLayout()` cpp:167. Comments about unsaved changes or Reset: h:3-5, h:46-47.
+- **`main.cpp`**: `changeLayout()` :170; `g_layouts` :233; `setLayouts()` :236; `loadLayouts()` :245-253; `isLayoutsCommand()` :255; `changeLayouts()` :264-309; comment on `portableLayout()` :313; `addPortableLayout()` :332; `syncStacks()` :348; `g_selectedStack` / `selectStack()` :386-401; `handleConfigChange()` :411; state :543-544; start :595-596; `keysUnsaved` :647; `setUiEdit` :670; `openPanels` :706-721; rename of the user as a mate :773-783; `applySavedPos()` loop :816-818 (spec says 829); command loop :853-905; nudge :1047-1060 (spec says 1092); zoom keys :1061-1073.
+- **`Overlay.h`** :76-78, :130; **`Overlay.cpp`** `placedByUser()` :535-550, `applySavedPos()` :552-558, `nudgeVr()` :605.
+- **`PanelMessages.h`**: enum :17; `unsaved` :37; state :100; command comments :136-140. **`PanelMessages.cpp`**: :252-264; state :562.
+- **`ui/panel.html`**: CSS :43-66, :53 and :209 (the dot); bar :237-259 (spec says 246-275); question :260-265; script :1160-1312; call of `askAfterRefusal()` :1573; sample state :1593. The comment at :708 mentions `askFirst()`: keep that name or change the comment.
+- **`tests/telemetry_tests.cpp`**: `parsed()`, `layoutsText()`, `reread()`, `threeLayouts()`, `panelCount()` :5402-5437; `test_layouts()` :5439 (Save and Reset :5458-5463); `test_layouts_unsaved()` :5549; `test_layouts_old_formats()` :5594; `test_layouts_commands()` :5614-5647; the `layouts` suite in `main()` :6677-6685 is the model for `autosave`.
+- **`tests/smoke.ps1`**: `Test-Zoom` :4182-4184, :4215; `Get-Bar` :4261-4272; `Test-Layouts` :4275-4475; `Test-LayoutFile` :4479 (marks "!" at :4502, :4519, :4541; `saveLayout` at :4562). Helpers: `Set-Layout` :1555, `Get-Stack` :1589, `Get-Overlay`, `Get-VrPlaces` :3968, `[Win]::DragIn` :435, `[Win]::PostHotkey` :461. Hotkey ids: select 5, right 101, up 102 (`Test-VrStacks` :3982).
+- **Documentation**: `README.md` :92-95 and :182 (spec says 184; it says a VR placement is an unsaved change until "Save"); `installer/README.txt` :105-114; `CLAUDE.md` :106, :109, :148 and the "Layout files" point after it.
+
+## Key Patterns, phase 2
+
+- `Layouts.cpp:139-155` (`hasUnsaved()`, `saveLayout()`) - pure functions that return false and change nothing when impossible. Comparison is on file text, which rounds to 2 decimals.
+- `Layouts.cpp:134` (`ensureLayouts()`) - the model for `settleLayouts()`. `addLayout()` already gives "My layout" a number when the name is taken, and `openLayout()` leaves the teammates alone.
+- `main.cpp:236-242` (`setLayouts()`) - changes `g_layouts` and the config in memory; callers save.
+- `main.cpp:264-309` (`changeLayouts()`) - works on copies `l` and `inUse` and writes them only if `ok`. Take these copies after `keepLayout()`, or its change is overwritten by the old copy.
+- `ui/panel.html:248-258` - the "more" button and its menu; arrow keys use `button:enabled`, so removing items needs no change there.
+- `tests/telemetry_tests.cpp:5549-5591` - the numbers whose text changes in the file, and changes undone by hand.
+
+## Dependencies, phase 2
+
+- `OverlaySlipAngleFrontRear::writeLayout()` - all writers of the stacks: `main.cpp:204` (`changeLayout()`), `:224` (`convertLayout()`, before `loadLayouts()`), `:307` (`changeLayouts()`), `:778` (rename of a mate: only teammates, needs no `keepLayout()`), and `OverlaySlipAngleFrontRear.h:434` (`writePlacement()`, from `placedByUser()` and `nudgeVr()`).
+- `layoutsFromJson()` - consumed by `main.cpp:248` and the unit tests (:5424, :5491, :5499, :5510, :5517, :5606). Add a new result as a last parameter with a default, so those calls keep compiling.
+- `ensureLayouts()` - consumed by `main.cpp:251` and the tests :5447, :5556, :5580, :5607. Keep it (`settleLayouts()` can call it), or change these tests.
+- `Overlay::applySavedPos()` - called only at `main.cpp:818`; not virtual.
+- `PanelState::unsaved` -> `panelStateJson()` -> `ui/panel.html` and `state.unsaved` in the smoke tests. Change all together.
+- `loadSettings` - every smoke case that uses `Set-Layout` goes through `loadLayouts()`. `Set-Layout` removes the whole `Layout` section first, so there is no saved layout then and the first row of the table applies.
+
+## Conventions, phase 2
+
+As in phase 1. Also: constants are `static const` in the header; the time is passed in as a parameter in pure code; `std::chrono::steady_clock` or `GetTickCount64()` is real time, `clock_sec()` is not.
+
+## Edge cases, phase 2
+
+- **Removing a step after a burst that ends where it began**: set `lastKey` to long ago as well. Otherwise the next key press within a second goes into the older, unrelated step.
+- **A call without a change must not touch `lastKey`**, because `keepLayout()` is called in many places where nothing changed.
+- **`keepChange()` with no stacks in use**: `hasUnsaved()` is true then, but `saveLayout()` refuses. Add no step.
+- **A key press right after a drag**: both can be handled in one run of the message pump (`main.cpp:1027-1100`), before `applySavedPos()` runs. The nudge's `keepLayout( true )` would then take the drag into a key step. Calling `keepLayout()` just before `nudgeVr()` keeps them apart.
+- **After a drag, save even if `keepLayout()` did nothing new**: the window procedure has already written `Layout.stacks` to the file, but not `Layout.saved`. Call `applySavedPos()` for every overlay; don't let `||` skip some. It should return true for a disabled overlay too, where `configChanged()` returns early.
+- **Small steps**: `vr_move_step` below 0.01 can stay under the 2 decimals of the comparison. The change stays in the panels in use and is kept once it is large enough. No step until then.
+- **A nudge at its limit** (90 degrees, -0.05 m) returns true without a change.
+- **`openLayout` with the open id**: no change, and the steps stay.
+- **A panel command and `openLayout` in one pass of the loop**: covered by `keepLayout()` after `changeLayout()` and at the start of `changeLayouts()`.
+- **Undo of a removed stack**: `syncStacks()` makes a new overlay with the lowest free VR slot, and `handleConfigChange()` turns Move & resize on for it.
+
+## Risks, phase 2
+
+- **`settleLayouts()` returns nothing in the spec, but the caller must log that the panels in use were left out** (20 layouts, no open one). Let it return that, or compare before and after in `loadLayouts()`.
+- **Don't write `Layout.stacks` at a start where the settings had none.** `readDuration()` (`OverlaySlipAngleFrontRear.h:87-100`) runs after `loadLayouts()` and uses "is there a `Layout.stacks`" to convert an old `scroll_speed`: 800 pixels without one, else the width of the first stack (1000 in the start layout). Writing the start layout there changes the time shown for users of very old settings. The smoke case `settings` (`tests/smoke.ps1:2027`) has a config with `scroll_speed`. Writing is needed only when the panels came from a saved layout.
+- **The contract's check finds any "unsaved" in `ui/panel.html`**, also in comments and in the sample state. `answer(unsaved)` and the CSS class have to go too.
+- **`answer()` loses its parameter**: check both listeners at :1308-1309, and `closeLayoutPart()`, which also uses `ask`.
+- **Room on the bar**: the smallest window is 560 px wide (`WindowSize.h`), with 48 px of padding. Four buttons leave roughly 260 px (estimate) for the layouts, and while renaming the name field, Rename and Cancel share that space. Look at both states in a browser.
+- **`handleConfigChange()` for Undo, never `openPanels()`**: `openPanels()` deletes all overlays and sets `g_selectedStack` to 0.
+- **Time limits of the smoke tests**: a case is stopped after 120 s (`tests/sim-pc.ps1:216`), and a full run must stay under 300 s. The new `layouts` case has pauses of over a second in real time; its log lines "after N s" show how close it gets. Phase 1 removed the `share` case, which gives some room.
+- **`Get-Bar` is used by `layouts` and `layoutfile`**: every expected text with "!" changes. After a change there is no mark to wait for any more: wait for the file, the rectangles, `state.canUndo` or the VR places instead, and wait for the page's state before the next click on a layout.
+- **`vrstacks` asserts that nudges aren't in the file yet** (`nothing is saved yet`). `keepLayout( true )` must not save.
+- **The sharing check of phase 1 is case-insensitive and reads the documentation too**: don't write "Share with teammates" or the old command names in the README files or `CLAUDE.md`.
+- **The full run's file name is a hash of all files except `docs` and `*.md`**: do it last. A later change to a source file, also from a review, needs a new full run.
+- **Sim PC**: smoke cases refuse to start while iRacing or the app runs there.
+- **Decision log**: no contradictions. Checked in the code: everything reads the panels from `Layout.stacks`, `openPanels()` resets the selected stack, and several commands are handled in one pass of the loop.
+
+---
+
+# Phase 1 (done, commit 4c33fd8)
+
 **Phase**: 1
 **Gates**: 5/5 ready
 **Verdict**: GO

@@ -4179,9 +4179,10 @@ function Test-Zoom {
     Wait-Until { (Get-SavedRect 1) -ceq $first } 3 'a drag saves the new place'
     Start-Sleep -Milliseconds 500
     Wait-Rects $p (Get-All $first 100) 'and the stack stays where it was dropped'
-    Wait-Until { (Invoke-Page 'state.unsaved') -eq $true } 3 'it is an unsaved change'
-    Click-Control 'saveLayout'
-    Wait-Until { (Invoke-Page 'state.unsaved') -eq $false } 3 'until the layout is saved'
+    Wait-Undo $true 'it can be undone'
+    Assert ((Get-SavedStacks 1) -ceq (Get-SavedStacks)) 'and is in the open layout'
+    Load-Settings
+    Wait-Undo $false 'until the settings are read again'
 
     # On screen, with the keys, out to the smallest and back
     $texts = Get-Texts
@@ -4212,11 +4213,12 @@ function Test-Zoom {
     [Win]::PressCtrlShift($add)
     [Win]::PressCtrlShift($plus)
     Wait-Zooms '100 60' 'and in again'
-    Assert ((Invoke-Page 'state.unsaved') -eq $false) 'the layout has no unsaved changes'
+    Start-Sleep -Milliseconds 500
+    Assert (Test-Disabled 'undoLayout') 'zooming is no change to the layout'
 
     Switch-Move 'Move & resize'
     Wait-Until { (Get-Setting 'General' 'zoom_vr') -eq 60 -and (Get-Setting 'General' 'zoom_screen') -eq 100 } 3 'leaving the mode saves both'
-    Assert ((Get-Texts) -ceq $texts) 'and the stacks are saved as before'
+    Assert ((Get-Texts) -ceq $texts -and (Get-SavedStacks 1) -ceq (Get-SavedStacks)) 'and the stacks are saved as before'
     $file = Read-Config
     [Win]::PressCtrl($subtract)
     [Win]::PressCtrl($add)
@@ -4258,11 +4260,11 @@ function Test-Zoom {
     Exit-App $p
 }
 
-# The layouts on the page: "Practice*!|Race", with * for the open one and ! for unsaved changes. Then the question, if there is one.
+# The layouts on the page: "Practice*|Race", with * for the open one. Then the question, if there is one.
 function Get-Bar {
     return Invoke-Page @"
 (() => {
-    const names = [...document.querySelectorAll('#layoutNames button')].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '') + (b.classList.contains('unsaved') ? '!' : ''));
+    const names = [...document.querySelectorAll('#layoutNames button')].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : ''));
     const buttons = [...document.querySelectorAll('#ask button')].filter(b => !b.hidden).map(b => b.textContent);
     return names.join('|') + (document.getElementById('ask').hidden ? '' : ' ' + document.getElementById('askText').textContent + ' ' + buttons.join('/'));
 })()
@@ -4271,10 +4273,18 @@ function Get-Bar {
 
 function Wait-Bar([string]$want, [string]$text) { Wait-Until { (Get-Bar) -ceq $want } 3 "$text ($want)" }
 
-# Several layouts: switching, changing, saving, and what happens to unsaved changes
+# What is saved of a layout: its stacks. Without an id, the panels in use.
+function Get-SavedStacks([int]$id = 0) {
+    $stacks = if ($id) { (Get-Setting 'Layout' 'saved' | ForEach-Object { $_ } | Where-Object { $_.id -eq $id }).stacks } else { Get-Setting 'Layout' 'stacks' }
+    return @($stacks | ForEach-Object { $_ } | ForEach-Object { $_ | ConvertTo-Json -Depth 8 -Compress }) -join ','
+}
+
+function Wait-Undo([bool]$on, [string]$text) { Wait-Until { (Test-Disabled 'undoLayout') -eq (-not $on) } 3 $text }
+
+# Several layouts: switching, changing and Undo. Every change is kept at once, and nothing but Delete asks.
 function Test-Layouts {
     $places = '100 100 240 120', '500 100 240 120'
-    $right = 101  # Hotkey id in main.cpp
+    $select = 5; $right = 101  # Hotkey ids in main.cpp
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $sim = $null
     $settings = "`"General`":{$LapsSetting},`"$Mine`":{`"enabled`":true,`"vr_enabled`":true,`"duration_s`":4,`"background_col`":[0,0,0,1]}"
@@ -4283,7 +4293,18 @@ function Test-Layouts {
         [void](Invoke-Page "document.getElementById('layoutName').value = '$name'")
         Click-Control 'renameOk'
     }
-    function Get-SavedNames { return @(Get-Setting 'Layout' 'saved' | ForEach-Object { $_ } | ForEach-Object { $_.name }) -join '|' }
+    function Send-Key([int]$id) { [Win]::PostHotkey((Get-VisibleOverlays $p)[0], $id) }
+    function Open-Layout([int]$id, [string]$bar) {
+        Click-Control "layout-$id"
+        Wait-Bar $bar "one click opens layout $id"
+    }
+    # The panels in use and the copy in this layout, in the file
+    function Wait-Kept([int]$id, [string]$rect, [string]$vrX, [string]$text) {
+        Wait-Until {
+            $s = Get-Stack 1
+            (Get-SavedRect 1) -ceq $rect -and ('{0:0.00}' -f $s.vr_pos_x) -ceq $vrX -and (Get-SavedStacks) -ceq (Get-SavedStacks $id)
+        } 3 "$text ($rect, $vrX)"
+    }
     try {
         # From before a panel could have several metrics
         $old = '{"stacks":[{"id":1,"x":600,"y":300,"w":240,"h":120,"top":0,"panels":[{"id":11,"graph":"brake","who":"me"},{"id":12,"graph":"slip","who":"mate","name":"Bert","lined_up":"off"}]}]}'
@@ -4293,124 +4314,57 @@ function Test-Layouts {
         $script:flip = [bool]$ForceFail
         Wait-Bar 'My layout*' 'one graph for each panel becomes a layout'
         Assert ((Get-Choices) -ceq 'Brake|Slip Angle (Bert)') "with the same panels ($(Get-Choices))"
-        Exit-App $p
+        Assert ((Test-Disabled 'undoLayout') -and (Test-Disabled 'deleteLayout')) 'there is nothing to undo, and the only layout stays'
 
         # From before there were several layouts
-        $sim = New-Object FakeSim
         $stacks = foreach ($i in 0, 1) {
             $s = New-Stack ($i + 1) $places[$i] @('slip me', 'speed me')[$i]
             $s.vr_pos_x = -0.4 + 0.4 * $i; $s.vr_pos_y = -0.1; $s.vr_pos_z = -0.123
             $s
         }
-        Write-Config "{$settings,`"Layout`":$(Get-LayoutJson $stacks 'Bert')}"
-        $p = Start-App
-        Wait-Text 'status' 'On track' 20
-        Wait-Bar 'My layout*' 'panels with several metrics become a layout too'
-        Assert ((Get-Choices) -ceq 'Slip Angle/Speed') 'with the same panels'
-        Wait-Rects $p $places 'in the same places'
-        $practiceVr = '0:-0.40 -0.10 -0.12; 1:0.00 -0.10 -0.12'
-        Wait-VrPlaces $practiceVr 'also in VR'
-        Assert ((Test-Disabled 'saveLayout') -and (Test-Disabled 'resetLayout') -and (Test-Disabled 'deleteLayout')) 'there is nothing to save or reset, and the only layout stays'
+        Set-Layout $stacks 'Bert'
+        Wait-Until { (Get-Choices) -ceq 'Slip Angle/Speed' } 3 'panels with several metrics become a layout too'
+        Assert ((Get-Bar) -ceq 'My layout*') 'with the same name'
         Rename-Layout ' Practice '
         Wait-Bar 'Practice*' 'it can be renamed'
-        Wait-Until { (Get-SavedNames) -ceq 'Practice' } 3 'which is saved'
+        Wait-Until { @(Get-Setting 'Layout' 'saved' | ForEach-Object { $_ })[0].name -ceq 'Practice' } 3 'which is saved'
+        Exit-App $p
 
-        # A new one, without a question
+        # From an older version, with changes to Race that were not saved in it
+        $sim = New-Object FakeSim
+        $race = New-Stack 1 '700 300 240 120' 'slip me', 'brake me'
+        $race.vr_pos_x = 0.3; $race.vr_pos_y = -0.1; $race.vr_pos_z = -0.7
+        $changed = New-Stack 1 '300 500 240 120' 'slip me'
+        $changed.vr_pos_x = 0.2; $changed.vr_pos_y = -0.1; $changed.vr_pos_z = -0.7
+        $c = Get-ConfigJson
+        $c.Layout.saved = @($c.Layout.saved | ForEach-Object { $_ }) + @{ id = 2; name = 'Race'; stacks = @($race) }
+        $c.Layout.open = 2
+        $c.Layout.stacks = @($changed)
+        Write-Config ($c | ConvertTo-Json -Depth 32)
+        $practice = Get-SavedStacks 1
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        Wait-Bar 'Practice|Race*' 'changes that an older version did not save'
+        Wait-Rects $p '300 500 240 120' 'are still on screen'
+        Wait-VrPlaces '0:0.20 -0.10 -0.70' 'and in VR'
+        Assert (Test-Disabled 'undoLayout') 'and there is nothing to undo'
+        Open-Layout 1 'Practice*|Race'
+        Wait-Rects $p $places 'with its own panels'
+        $practiceVr = '0:-0.40 -0.10 -0.12; 1:0.00 -0.10 -0.12'
+        Wait-VrPlaces $practiceVr 'also in VR'
+        Open-Layout 2 'Practice|Race*'
+        Wait-Rects $p '300 500 240 120' 'the changes are in the layout now'
+        Wait-Kept 2 '300 500 240 120' '0.20' 'also in the file'
+        Assert ((Get-SavedStacks 1) -ceq $practice) 'and the other layout is as it was'
+
+        # A new one, and deleting it
         Click-Control 'newLayout'
-        Wait-Bar 'Practice|New layout*' 'New opens a new one'
+        Wait-Bar 'Practice|Race|New layout*' 'New opens a new one'
         Wait-Rects $p '40 40 1000 120' 'with only one panel on screen'
-        Wait-Until { [VrSlot]::Showing().Count -eq 1 } 3 'and in VR'
         Assert ((Get-Choices) -ceq 'Slip Angle') 'my slip angle'
         Assert ((Get-Mates) -ceq 'Bert|') 'the teammates stay'
         Rename-Layout 'Practice'
-        Wait-Bar 'Practice|Practice (2)*' 'a name in use gets a number'
-        Rename-Layout 'Race'
-        Wait-Bar 'Practice|Race*' 'it gets another name'
-
-        # Each kind of change
-        Switch-Move 'Done moving'
-        Assert ((Get-Bar) -ceq 'Practice|Race*') 'Move & resize changes nothing by itself'
-        [void][Win]::Place((Get-Overlay $p '40 40 1000 120'), 300, 500, 240, 120)
-        Wait-Bar 'Practice|Race*!' 'a moved stack is an unsaved change'
-        Assert ((Invoke-Page "document.getElementById('layout-2').title") -ceq 'Race: unsaved changes') 'and the button says so'
-        Click-Control 'saveLayout'
-        Wait-Bar 'Practice|Race*' 'Save keeps it'
-        $was = Get-VrPlaces
-        [Win]::PostHotkey((Get-VisibleOverlays $p)[0], $right)
-        Wait-Bar 'Practice|Race*!' 'so is a move in VR'
-        $raceVr = Get-VrPlaces
-        Assert ($raceVr -cne $was) "$was became $raceVr"
-        Click-Control 'saveLayout'
-        Wait-Bar 'Practice|Race*' 'and Save keeps that'
-        Assert ("$((Get-Setting 'Layout' 'saved')[1].stacks[0].vr_pos_x)" -ceq "$((Get-Stack 1).vr_pos_x)") 'in the file, still in this mode'
-        [Win]::PostHotkey((Get-VisibleOverlays $p)[0], $right)
-        Wait-Bar 'Practice|Race*!' 'another one'
-        Click-Control 'resetLayout'
-        Wait-Bar 'Practice|Race*' 'can be undone'
-        Wait-VrPlaces $raceVr 'with Reset'
-        Click-Control 'addBelow-1'
-        Wait-Rects $p '300 500 240 240' 'a panel is added'
-        Wait-Bar 'Practice|Race*!' 'which is a change too'
-        Click-Control 'resetLayout'
-        Wait-Rects $p '300 500 240 120' 'and Reset removes it'
-        Wait-Bar 'Practice|Race*' 'and the mark'
-        Click-Control 'layout-1'
-        Wait-Rects $p $places 'switching works in this mode'
-        Start-Sleep -Milliseconds 700
-        Assert ((Get-Bar) -ceq 'Practice*|Race') "and isn't a change"
-        Assert ((Get-SavedRect 1) -ceq $places[0]) 'nothing moved'
-        Switch-Move 'Move & resize'
-        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
-
-        # On track
-        Click-Control 'layout-2'
-        Wait-Until { (Get-Rects $p) -join '; ' -ceq '300 500 240 120' -and (Get-VrPlaces) -ceq $raceVr } 1 'within a second only the other panels show, on screen and in VR'
-        Wait-Bar 'Practice|Race*' 'the page shows it too'  # until then a click on the first layout does nothing
-        Click-Control 'layout-1'
-        Wait-Until { (Get-Rects $p) -join '; ' -ceq ($places -join '; ') -and (Get-VrPlaces) -ceq $practiceVr } 1 'and back'
-        Wait-Bar 'Practice*|Race' 'without a change'
-
-        # Unsaved changes
-        Click-Control 'remove-21'
-        Wait-Bar 'Practice*!|Race' 'a panel is removed'
-        Send-Ignored "{ cmd: 'openLayout', layout: 2 }" 'switching as if there were no changes'
-        $ask = 'Practice*!|Race Save the changes to "Practice"? Save/Discard/Cancel'
-        foreach ($id in 'layout-2', 'newLayout', 'duplicateLayout') {
-            Click-Control $id
-            Wait-Bar $ask "$id asks"
-            Click-Control 'askCancel'
-            Wait-Bar 'Practice*!|Race' 'Cancel stays'
-        }
-        Wait-Rects $p $places[0] 'with the change'
-        Click-Control 'layout-2'
-        Click-Control 'askDiscard'
-        Wait-Bar 'Practice|Race*' 'Discard switches'
-        Click-Control 'layout-1'
-        Wait-Rects $p $places 'and the change is gone'
-        Wait-Bar 'Practice*|Race' 'without a mark'
-        # The page doesn't know about the change yet when the layout is clicked
-        [void](Invoke-Page "send({ cmd: 'removePanel', panel: 21 }); document.getElementById('layout-2').click()")
-        Wait-Bar $ask 'a click right after a change asks as well'
-        Click-Control 'askYes'
-        Wait-Bar 'Practice|Race*' 'Save switches'
-        Click-Control 'layout-1'
-        Wait-Rects $p $places[0] 'and the change is there'
-        Wait-Bar 'Practice*|Race' 'as saved'
-        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
-
-        # A copy has the same ids. With steady data the curves stand still once they fill the panel.
-        Wait-Until { (Get-MovingRows (Get-Overlay $p $places[0]) 1) -eq '' } 12 'the curves fill the panel'
-        $window = Get-Overlay $p $places[0]
-        $full = [Win]::Capture($window)
-        Click-Control 'duplicateLayout'
-        Wait-Bar 'Practice|Race|Practice (2)*' 'Duplicate opens the copy'
-        Wait-Until { (Get-Rects $p) -join '; ' -ceq $places[0] } 3 'in the same place'
-        $copy = Get-Overlay $p $places[0]
-        Start-Sleep -Milliseconds 300
-        $different = [Win]::CountDifferent($full, [Win]::Capture($copy))
-        Assert ($copy -ne $window -and $different -gt 50) "with new curves ($different pixels differ)"
-
-        # Deleting
+        Wait-Bar 'Practice|Race|Practice (2)*' 'a name in use gets a number'
         Click-Control 'deleteLayout'
         Wait-Bar 'Practice|Race|Practice (2)* Delete "Practice (2)"? Delete/Cancel' 'Delete asks'
         Click-Control 'askCancel'
@@ -4420,47 +4374,142 @@ function Test-Layouts {
         Wait-Bar 'Practice|Race*' 'Delete opens the one before it'
         Wait-Rects $p '300 500 240 120' 'with its panels'
 
-        # The two other answers for New and Duplicate
-        Click-Control 'addAbove-1'
-        Wait-Bar 'Practice|Race*!' 'a change'
-        Click-Control 'newLayout'
-        Click-Control 'askDiscard'
-        Wait-Bar 'Practice|Race|New layout*' 'New can discard it'
-        Click-Control 'deleteLayout'
-        Click-Control 'askYes'
-        Wait-Bar 'Practice|Race*' 'back again'
-        Wait-Rects $p '300 500 240 120' 'it is gone'
-        Click-Control 'addAbove-1'
-        Wait-Bar 'Practice|Race*!' 'the same change'
+        # A drag, with the real mouse
+        Switch-Move 'Done moving'
+        Start-Sleep -Milliseconds 300
+        Assert (Test-Disabled 'undoLayout') 'Move & resize changes nothing by itself'
+        Send-Ignored "{ cmd: 'undoLayout' }" 'Undo without a change'
+        foreach ($again in $false, $true) {
+            $x = if ($again) { 80 } else { 120 }  # twice at the same point would be a double-click
+            [Win]::DragIn((Get-Overlay $p '300 500 240 120'), $x, 60, ($x + 61), 97)
+            Wait-Kept 2 '361 537 240 120' '0.20' 'a dragged stack is kept in the layout'
+            Wait-Undo $true 'and can be undone'
+            if ($again) { break }
+            Click-Control 'undoLayout'
+            Wait-Rects $p '300 500 240 120' 'Undo moves it back'
+            Wait-Kept 2 '300 500 240 120' '0.20' 'also in the file'
+            Wait-Undo $false 'a drag is one step'
+        }
+
+        # The VR keys
+        Send-Key $right
+        Wait-VrPlaces '0:0.21 -0.10 -0.70' 'a key moves it in VR'
+        Click-Control 'undoLayout'
+        Wait-VrPlaces '0:0.20 -0.10 -0.70' 'Undo moves it back'
+        Wait-Kept 2 '361 537 240 120' '0.20' 'without the drag before it'
+        Send-Key $right
+        Wait-VrPlaces '0:0.21 -0.10 -0.70' 'a key moves it again'
+        Open-Layout 1 'Practice*|Race'
+        Wait-Rects $p $places 'also in this mode'
+        Wait-VrPlaces $practiceVr 'on screen and in VR'
+        Assert (Test-Disabled 'undoLayout') 'another layout has nothing to undo'
+        Wait-Until { $s = @(Get-Setting 'Layout' 'saved' | ForEach-Object { $_ })[1].stacks[0]; "$($s.x) $('{0:0.00}' -f $s.vr_pos_x)" -ceq '361 0.21' } 3 'the drag and the key are kept in the other one'
+
+        foreach ($i in 1..3) { Send-Key $right }
+        Wait-VrPlaces '0:-0.37 -0.10 -0.12; 1:0.00 -0.10 -0.12' 'three quick keys'
+        Wait-Undo $true 'can be undone'
+        Click-Control 'undoLayout'
+        Wait-VrPlaces $practiceVr 'as one step'
+        Wait-Undo $false 'the only one'
+        Send-Key $right
+        Start-Sleep -Milliseconds 1300  # real time, as the app measures it
+        Send-Key $right
+        Wait-VrPlaces '0:-0.38 -0.10 -0.12; 1:0.00 -0.10 -0.12' 'two keys with a pause'
+        Wait-Undo $true 'can be undone too'
+        Click-Control 'undoLayout'
+        Wait-VrPlaces '0:-0.39 -0.10 -0.12; 1:0.00 -0.10 -0.12' 'one'
+        Click-Control 'undoLayout'
+        Wait-VrPlaces $practiceVr 'by one'
+        Wait-Undo $false 'until nothing is left'
+        Send-Key $select
+        Send-Key $right
+        Wait-VrPlaces '0:-0.40 -0.10 -0.12; 1:0.01 -0.10 -0.12' 'the second stack is moved'
+        Wait-Undo $true 'which can be undone'
+        Click-Control 'undoLayout'
+        Wait-VrPlaces $practiceVr 'and is'
+        Send-Key $right
+        Wait-VrPlaces '0:-0.40 -0.10 -0.12; 1:0.01 -0.10 -0.12' 'it is still the selected one'
+        Switch-Move 'Move & resize'
+        Wait-Until { ('{0:0.00}' -f (Get-Stack 2).vr_pos_x) -ceq '0.01' -and (Get-SavedStacks) -ceq (Get-SavedStacks 1) } 3 'leaving the mode saves it, in the layout too'
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+
+        # On track
+        $practiceVr = '0:-0.40 -0.10 -0.12; 1:0.01 -0.10 -0.12'
+        Click-Control 'layout-2'
+        Wait-Until { (Get-Rects $p) -join '; ' -ceq '361 537 240 120' -and (Get-VrPlaces) -ceq '0:0.21 -0.10 -0.70' } 1 'within a second only the other panels show, on screen and in VR'
+        Wait-Bar 'Practice|Race*' 'the page shows it too'  # until then a click on the first layout does nothing
+        Click-Control 'layout-1'
+        Wait-Until { (Get-Rects $p) -join '; ' -ceq ($places -join '; ') -and (Get-VrPlaces) -ceq $practiceVr } 1 'and back'
+        Wait-Bar 'Practice*|Race' 'without a question'
+
+        # Panels. With steady data the curves stand still once they fill the panel.
+        Wait-Until { (Get-MovingRows (Get-Overlay $p $places[0]) 1) -eq '' } 12 'the curves fill the panel'
+        $window = Get-Overlay $p $places[0]
+        $full = [Win]::Capture($window)
+        Click-Control 'addBelow-1'
+        Wait-Rects $p '100 100 240 240', $places[1] 'a panel is added'
+        Wait-Undo $true 'which can be undone'
+        Click-Control 'undoLayout'
+        Wait-Rects $p $places 'and is'
+        Wait-Undo $false 'in one step'
+        Start-Sleep -Milliseconds 300
+        $different = [Win]::CountDifferent($full, [Win]::Capture($window))
+        Assert ((Get-Overlay $p $places[0]) -eq $window -and $different -lt 50) "in the same window, where the curves went on ($different pixels differ)"
+        Click-Control 'remove-21'
+        Wait-Rects $p $places[0] 'a stack is removed'
+        Wait-Undo $true 'which can be undone'
+        Click-Control 'undoLayout'
+        Wait-Rects $p $places 'it is back'
+        Wait-VrPlaces $practiceVr 'also in VR'
+        Wait-Undo $false 'and nothing is left to undo'
+        Assert ((Get-SavedStacks 1) -ceq (Get-SavedStacks)) 'in the file too'
+
+        # A copy has the same ids
         Click-Control 'duplicateLayout'
+        Wait-Bar 'Practice|Race|Practice (2)*' 'Duplicate opens the copy'
+        Wait-Rects $p $places 'in the same place'
+        $copy = Get-Overlay $p $places[0]
+        Start-Sleep -Milliseconds 300
+        $different = [Win]::CountDifferent($full, [Win]::Capture($copy))
+        Assert ($copy -ne $window -and $different -gt 50) "with new curves ($different pixels differ)"
+        Click-Control 'deleteLayout'
         Click-Control 'askYes'
-        Wait-Bar 'Practice|Race|Race (2)*' 'Duplicate can save it'
-        Wait-Rects $p '300 380 240 240' 'the copy has it'
+        Wait-Bar 'Practice|Race*' 'it is deleted'
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+
+        # A change and a click right after each other, before the page knows about the change
+        Open-Layout 1 'Practice*|Race'
+        [void](Invoke-Page "send({ cmd: 'removePanel', panel: 21 }); document.getElementById('layout-2').click()")
+        Wait-Bar 'Practice|Race*' 'a click right after a change switches'
+        Open-Layout 1 'Practice*|Race'
+        Wait-Rects $p $places[0] 'and the change is there'
+        Assert (Test-Disabled 'undoLayout') 'from before the layout was opened, so without Undo'
+        Open-Layout 2 'Practice|Race*'
+        [void](Invoke-Page "document.getElementById('addAbove-1').click(); document.getElementById('duplicateLayout').click()")
+        Wait-Bar 'Practice|Race|Race (2)*' 'Duplicate right after a change'
+        Wait-Rects $p '361 417 240 240' 'has it in the copy'
         Click-Control 'deleteLayout'
         Click-Control 'askYes'
         Wait-Bar 'Practice|Race*' 'back again'
-        Wait-Rects $p '300 380 240 240' 'and so has the first one'
-        Click-Control 'remove-2'
-        Wait-Bar 'Practice|Race*!' 'without it again'
-        Click-Control 'saveLayout'
-        Wait-Bar 'Practice|Race*' 'for the rest of the test'
+        Wait-Rects $p '361 417 240 240' 'and in the first one'
 
         # After a restart
-        Click-Control 'addAbove-1'
-        Wait-Bar 'Practice|Race*!' 'a change that is not saved'
-        Wait-Rects $p '300 380 240 240' 'shows'
-        $places2 = Get-VrPlaces
+        Click-Control 'addBelow-1'
+        Wait-Rects $p '361 417 240 360' 'one more change'
+        Wait-Undo $true 'that can be undone'
         $saved = Get-Setting 'Layout' 'saved' | ConvertTo-Json -Depth 12 -Compress
         Exit-App $p
         $p = Start-App
         Wait-Text 'status' 'On track' 20
-        Wait-Bar 'Practice|Race*!' 'after a restart all is as it was'
-        Wait-Rects $p '300 380 240 240' 'also on screen'
-        Wait-VrPlaces $places2 'and in VR'
-        Click-Control 'resetLayout'
-        Wait-Bar 'Practice|Race*' 'and can still be reset'
-        Wait-Rects $p '300 500 240 120' 'to what was saved'
-        Assert ((Get-Setting 'Layout' 'saved' | ConvertTo-Json -Depth 12 -Compress) -ceq $saved) 'which is the same in the file'
+        Wait-Bar 'Practice|Race*' 'after a restart all is as it was'
+        Wait-Rects $p '361 417 240 360' 'also on screen'
+        Wait-VrPlaces '0:0.21 -0.10 -0.70' 'and in VR'
+        Assert (Test-Disabled 'undoLayout') 'but there is nothing to undo'
+        Open-Layout 1 'Practice*|Race'
+        Wait-Rects $p $places[0] 'the other layout has its changes too'
+        Open-Layout 2 'Practice|Race*'
+        Wait-Rects $p '361 417 240 360' 'and so has this one'
+        Assert ((Get-Setting 'Layout' 'saved' | ConvertTo-Json -Depth 12 -Compress) -ceq $saved) 'the same as before in the file'
 
         # A damaged one between the others
         $c = Get-ConfigJson
@@ -4499,7 +4548,10 @@ function Test-LayoutFile {
     [void](Invoke-Page "send({ cmd: 'renameLayout', layout: 1, name: 'Race <b>v1.2' })")
     Wait-Bar 'Race <b>v1.2*' 'its name can look like markup'
     Click-Control 'remove-12'
-    Wait-Bar 'Race <b>v1.2*!' 'it has an unsaved change'
+    Wait-Undo $true 'it has a change'
+    foreach ($id in 'exportLayout', 'importLayout') {
+        Assert ((Invoke-Page "(() => { const b = document.getElementById('$id'); return document.getElementById('layoutMenu').hidden && !b.closest('#layoutMenu') && b.offsetParent !== null; })()") -eq $true) "$id is on the bar, outside the closed menu"
+    }
 
     # Export
     $picker = Open-Picker $p 'exportLayout'
@@ -4514,7 +4566,6 @@ function Test-LayoutFile {
     Assert ((Get-Text 'layoutNote') -ceq '') 'and says nothing'
     Select-File $p $file 'exportLayout'
     Wait-Text 'layoutNote' 'Layout exported' 3
-    Assert ((Get-Bar) -ceq 'Race <b>v1.2*!') 'the change is still not saved'
     $made = Get-Content -Raw -Encoding UTF8 $file | ConvertFrom-Json
     Assert ($made.slide_guide_layout -eq 1 -and $made.name -ceq 'Race <b>v1.2' -and $made.screen.Count -eq 2) "the file has the name and the screen ($($made.screen))"
     Assert (($made.stacks | ConvertTo-Json -Depth 8 -Compress) -ceq (Get-StackText 1)) 'and the panels in use, with the change'
@@ -4536,7 +4587,7 @@ function Test-LayoutFile {
     # Import
     Select-File $p $file 'importLayout'
     Wait-Text 'layoutNote' '"Race <b>v1.2 (2)" added' 3
-    Assert ((Get-Bar) -ceq 'Race <b>v1.2*!|Race <b>v1.2 (2)') 'it gets a free name and is not opened'
+    Assert ((Get-Bar) -ceq 'Race <b>v1.2*|Race <b>v1.2 (2)') 'it gets a free name and is not opened'
     Assert ((Invoke-Page "document.querySelectorAll('#layouts b').length") -eq 0) 'its name is only text'
     Assert (((Get-Saved)[1].stacks | ConvertTo-Json -Depth 8 -Compress) -ceq (Get-StackText 1)) 'it is saved with the same panels'
     Assert ((Get-Mates) -ceq 'Bert|') 'the teammates stay'
@@ -4559,9 +4610,10 @@ function Test-LayoutFile {
     }
     Assert ((Get-Bar) -ceq $bar) 'a file that is refused adds nothing'
     Assert ((Invoke-Page "document.getElementById('import').hidden") -eq $true) 'and is no lap'
-    Click-Control 'saveLayout'
+    Click-Control 'undoLayout'
     Wait-Text 'layoutNote' '' 3
-    Wait-Bar 'Race <b>v1.2*|Race <b>v1.2 (2)|Wide' 'the next change of a layout clears the message'
+    Wait-Until { (Get-Stack 1).panels.Count -eq 2 } 3 'Undo still works after an import, and clears the message'
+    Wait-Bar 'Race <b>v1.2*|Race <b>v1.2 (2)|Wide' 'the layouts stay'
     Click-Control 'layout-3'
     Wait-Until { (Get-SavedRect 1) -ceq '0 50 240 120' } 3 'an imported layout can be opened'
 
