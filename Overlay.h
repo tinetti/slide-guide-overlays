@@ -35,6 +35,7 @@ SOFTWARE.
 #include "util.h"
 #include "StackLayout.h"
 #include "VrPublisher.h"
+#include "Zoom.h"
 
 // What is saved about where an overlay is: its row on screen (StackLayout.h) and in VR
 struct OverlayPlacement { RowRect row; VrPlacement vr; };
@@ -66,7 +67,9 @@ class Overlay
         virtual void    onButton( int x, int y, bool down ) {}  // pressed or released on one
 
         void            setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindowPos=true );
-        void            saveWindowPosAndSize();  // saves the anchor row, not the whole window
+        // The user moved or resized the window to `window`: saves the anchor row, not the whole window
+        void            placedByUser( const RECT& window, bool resized );
+        bool            isPlacing() const;       // the app places the window itself: nothing to save
         void            applySavedPos();         // after a drag: whole rows, and what depends on the size. Not from the window procedure.
 
         // The mouse was pressed on it in Move & resize. Called from its window procedure, so only take note of it.
@@ -90,12 +93,18 @@ class Overlay
         virtual OverlayPlacement readPlacement();                        // from g_cfg, here from the section m_name
         virtual void    writePlacement( const OverlayPlacement& p );     // to g_cfg, in memory only: callers save
         virtual int     getVrSlot() const;    // its own slot in VrShared.h, mirrored into VR via the OpenXR layer. -1 = not shown in VR.
+        virtual int     getZoom( bool vr ) const;    // percent, on screen or in VR
+        int             minRowHeight() const;        // of the rows in the window
         bool            canShowInVr() const;
         void            updateOnMonitors();   // shows or hides the window; in Move & resize it always shows
 
         std::string     m_name;
         VrPublisher*    m_vr = nullptr;
-        VrPlacement     m_vrPlacement;
+        VrPlacement     m_vrPlacement;        // as saved, without the zoom
+        RowRect         m_savedRow = {};      // the same
+        RowRect         m_placedRow = {};     // what it was when configChanged() placed the window: a drag is calculated from there
+        int             m_zoomScreen = 100;   // since configChanged()
+        int             m_zoomVr = 100;
         HWND            m_hwnd = 0;
         bool            m_enabled = false;
         bool            m_uiEditEnabled = false;
@@ -103,6 +112,7 @@ class Overlay
         FramePace       m_vrPace;             // used then
         bool            m_selected = false;
         bool            m_posSaved = false;  // since applySavedPos()
+        bool            m_placing = false;   // see isPlacing()
         int             m_xpos = 0;
         int             m_ypos = 0;
         int             m_width = 0;

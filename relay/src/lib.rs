@@ -223,6 +223,44 @@ mod tests {
         assert!(recv(&a).is_none());
     }
 
+    // A shared layout and the answer have no telemetry, and are passed on as they are
+    #[test]
+    fn forward_layout() {
+        let (relay, a, b) = (sock(), sock(), sock());
+        let mut r = Relay::new(KEY.to_vec());
+        let now = Instant::now();
+        let (john, austin) = (a.local_addr().unwrap(), b.local_addr().unwrap());
+        r.handle(&relay, &tel("Austin", 1), austin, now);
+        recv(&b).unwrap();
+        r.handle(&relay, &tel("John", 8), john, now);
+        recv(&a).unwrap();
+        recv(&b).unwrap();
+
+        let share = |seq: u64| {
+            pkt(
+                KEY,
+                &format!(
+                    r#"{{"name":"John","seq":{seq},"share":{{"id":9,"k":[[-40,2.50,800,200,-1,0,-0.25,-0.60,0,20,0.30,0,"A\/J,CD"]],"n":"Race","s":[2560,1440]}},"ts":0,"v":1}}"#
+                ),
+            )
+        };
+        r.handle(&relay, &share(9), john, now);
+        assert_eq!(recv(&b).unwrap(), share(9));
+        recv(&a).unwrap(); // John's echo
+        r.handle(&relay, &share(9), john, now); // a repeat needs a new seq
+        assert!(recv(&b).is_none());
+        r.handle(&relay, &share(10), john, now);
+        assert_eq!(recv(&b).unwrap(), share(10));
+        recv(&a).unwrap();
+
+        let got = pkt(
+            KEY,
+            r#"{"got":{"from":"John","id":9},"name":"Austin","seq":2,"ts":0,"v":1}"#,
+        );
+        r.handle(&relay, &got, austin, now);
+        assert_eq!(recv(&a).unwrap(), got);
+    }
+
     #[test]
     fn replay_reject() {
         let (relay, a, b) = (sock(), sock(), sock());

@@ -27,6 +27,9 @@
     <ClCompile Include="ControlPanel.cpp" />
     <ClCompile Include="PanelMessages.cpp" />
     <ClCompile Include="Layout.cpp" />
+    <ClCompile Include="LayoutFile.cpp" />
+    <ClCompile Include="LayoutShare.cpp" />
+    <ClCompile Include="Layouts.cpp" />
   </ItemGroup>
   <ItemGroup>
     <Filter Include="irsdk">
@@ -57,12 +60,16 @@
     <ClInclude Include="PanelMessages.h" />
     <ClInclude Include="LapTrace.h" />
     <ClInclude Include="Layout.h" />
+    <ClInclude Include="LayoutFile.h" />
+    <ClInclude Include="LayoutShare.h" />
+    <ClInclude Include="Layouts.h" />
     <ClInclude Include="Garage61File.h" />
     <ClInclude Include="IbtFile.h" />
     <ClInclude Include="LapImport.h" />
     <ClInclude Include="ReferenceLap.h" />
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />
+    <ClInclude Include="Zoom.h" />
     <ClInclude Include="WindowSize.h" />
     <ClInclude Include="webview2\WebView2.h" />
     <ClInclude Include="VrLayerSetup.h" />

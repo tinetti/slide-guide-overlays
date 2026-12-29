@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 1</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 1</h1>
+      <p class="doc-meta">panel-layouts · 2026-12-28 · Layouts, Save and Reset</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Rules: unsaved changes compare a normal form (deviation)</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec compares the serialized panels directly, because picojson writes two decimals. That isn't always stable: 0.997 is written as 1.00, read as 1 and written as 1, and -0.003 becomes -0.</dd>
+          <dt>Decision</dt>
+          <dd><code>hasUnsaved()</code> compares the text after writing, reading and writing again, for both sides. <code>layoutToJson()</code> writes -0 as 0. Tested with 0.123, 0.997 and -0.003.</dd>
+          <dt>Alternative</dt>
+          <dd>Serializing once, as in the spec: the dot could stay after a restart.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Page: a click before it knows about a change</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The app refuses such a command. The spec doesn't say what the user sees then.</dd>
+          <dt>Decision</dt>
+          <dd>The page remembers the command for 2 seconds and asks Save, Discard or Cancel when the state with the change arrives.</dd>
+          <dt>Alternative</dt>
+          <dd>Setting <code>unsaved</code> in the page after a drop: doesn't cover the arrows, a panel's menu or a dragged stack.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Rules: a name that is in the file twice</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Names are unique, and what is invalid is left out. The app never writes one twice, so this takes a file edited by hand.</dd>
+          <dt>Decision</dt>
+          <dd>The second one is left out and counted in the log, like a double id.</dd>
+          <dt>Alternative</dt>
+          <dd>Giving it a number.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Start: the first "My layout" isn't saved by itself</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec doesn't say when it reaches the file.</dd>
+          <dt>Decision</dt>
+          <dd>It is in memory until something else is saved. The next start makes the same one, and a fresh install still has no config.json until a change.</dd>
+          <dt>Alternative</dt>
+          <dd>Saving at the start.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Bar: at most three rows of layouts</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>20 layouts can take ten rows in a narrow window, and the list of panels must keep its height.</dd>
+          <dt>Decision</dt>
+          <dd>Beyond three rows the list of layouts scrolls, and the open one is scrolled into view.</dd>
+          <dt>Alternative</dt>
+          <dd>Letting it grow.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Question: the focus goes to the question, not to a button</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec doesn't say where the focus goes.</dd>
+          <dt>Decision</dt>
+          <dd>Tab goes to its first button. A key that is still down can't answer it.</dd>
+          <dt>Alternative</dt>
+          <dd>Focus on Save or Delete.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Not handled: a panel's menu that is open during a switch</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The menu is a snapshot with panel ids, and ids repeat between layouts. A choice made after a switch would change the panel with that id in the new layout.</dd>
+          <dt>Decision</dt>
+          <dd>Left as it is: switching takes a click in the window, which should close the menu. Not tested.</dd>
+          <dt>Alternative</dt>
+          <dd>A layout id in every panel command.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

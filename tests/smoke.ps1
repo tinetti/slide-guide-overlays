@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'import', 'update', 'updateinstall')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'share', 'import', 'update', 'updateinstall')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -41,7 +41,7 @@ function Wait-Until([scriptblock]$test, [double]$seconds, [string]$what) {
     Assert $ok $what
 }
 
-Add-Type -ReferencedAssemblies System.Drawing, System.Core -TypeDefinition @'
+Add-Type -ReferencedAssemblies System.Drawing, System.Core, System.Web.Extensions -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -87,6 +87,14 @@ public static class Win
     {
         IntPtr old = SetThreadDpiAwarenessContext((IntPtr)(-1));
         try { RECT r; GetWindowRect(h, out r); return new int[] { r.l, r.t, r.r - r.l, r.b - r.t }; }
+        finally { SetThreadDpiAwarenessContext(old); }
+    }
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    // Width and height of the main screen, in the same coordinates
+    public static int[] Screen()
+    {
+        IntPtr old = SetThreadDpiAwarenessContext((IntPtr)(-1));
+        try { return new int[] { GetSystemMetrics(0), GetSystemMetrics(1) }; }
         finally { SetThreadDpiAwarenessContext(old); }
     }
     // One of several equally high rows of a capture
@@ -211,16 +219,27 @@ public static class Win
     [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, string l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, StringBuilder l);
-    // Types a path into a file picker. False while it isn't ready.
-    public static bool TypeFile(IntPtr picker, string path)
+    // The box for the file name in a file dialog: 1148 to open, 1001 to save
+    static IntPtr FileBox(IntPtr picker)
     {
         IntPtr edit = IntPtr.Zero;
-        EnumChildWindows(picker, (h, l) => { if (ClassOf(h) == "Edit" && GetDlgCtrlID(h) == 1148) edit = h; return true; }, IntPtr.Zero);
+        EnumChildWindows(picker, (h, l) => { if (ClassOf(h) == "Edit" && (GetDlgCtrlID(h) == 1148 || GetDlgCtrlID(h) == 1001)) edit = h; return true; }, IntPtr.Zero);
+        return edit;
+    }
+    public static string TypedFile(IntPtr picker)
+    {
+        IntPtr edit = FileBox(picker);
+        var typed = new StringBuilder(1024);
+        if (edit != IntPtr.Zero) SendMessage(edit, 0x000D, (IntPtr)typed.Capacity, typed);  // WM_GETTEXT: GetWindowText can't read another process's edit box
+        return typed.ToString();
+    }
+    // Types a path into a file dialog. False while it isn't ready.
+    public static bool TypeFile(IntPtr picker, string path)
+    {
+        IntPtr edit = FileBox(picker);
         if (edit == IntPtr.Zero) return false;
         SendMessage(edit, 0x000C, IntPtr.Zero, path);  // WM_SETTEXT
-        var typed = new StringBuilder(1024);
-        SendMessage(edit, 0x000D, (IntPtr)typed.Capacity, typed);  // WM_GETTEXT: GetWindowText can't read another process's edit box
-        return typed.ToString() == path;
+        return TypedFile(picker) == path;
     }
     public static bool HasTrayIcon(IntPtr h, uint id)
     {
@@ -301,6 +320,11 @@ public static class Win
         foreach (byte key in new byte[] { 0x11, 0x10, vk }) keybd_event(key, 0, 0, UIntPtr.Zero);
         foreach (byte key in new byte[] { vk, 0x10, 0x11 }) keybd_event(key, 0, 2, UIntPtr.Zero);
     }
+    public static void PressCtrl(byte vk)
+    {
+        foreach (byte key in new byte[] { 0x11, vk }) keybd_event(key, 0, 0, UIntPtr.Zero);
+        foreach (byte key in new byte[] { vk, 0x11 }) keybd_event(key, 0, 2, UIntPtr.Zero);
+    }
     // As if the hotkey was pressed, without pressing keys that another program might take
     public static void PostHotkey(IntPtr anyWindowOfThread, int id)
     {
@@ -342,7 +366,7 @@ public sealed class VrSlot
     public int Index;
     public uint Generation, Frame;
     public string Texture;
-    public float X, Y, Z;
+    public float X, Y, Z, Width, Height;
     [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
 
     // The slots that the layer would show. Opened anew each time: a handle would keep the memory alive after the app ends.
@@ -361,7 +385,8 @@ public sealed class VrSlot
                     var name = new StringBuilder();
                     for (int c = 0; c < 96 && mem.ReadChar(at + 32 + 2 * c) != 0; c++) name.Append(mem.ReadChar(at + 32 + 2 * c));
                     found.Add(new VrSlot { Index = i, Frame = mem.ReadUInt32(at + 16), Generation = mem.ReadUInt32(at + 20), Texture = name.ToString(),
-                        X = mem.ReadSingle(at + 228), Y = mem.ReadSingle(at + 232), Z = mem.ReadSingle(at + 236) });
+                        X = mem.ReadSingle(at + 228), Y = mem.ReadSingle(at + 232), Z = mem.ReadSingle(at + 236),
+                        Width = mem.ReadSingle(at + 248), Height = mem.ReadSingle(at + 252) });
                 }
         }
         catch (FileNotFoundException) { }
@@ -615,20 +640,24 @@ public sealed class FakeSim : IDisposable
 }
 
 // A team relay with any number of teammates driving at once. It sends in the background, because the
-// app drops a teammate after a second without packets.
+// app drops a teammate after a second without packets. It refuses what the real one refuses (verify() and
+// handle() in relay/src/lib.rs), but sends no echoes.
 public sealed class FakeRelay : IDisposable
 {
     public readonly string Key = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");  // throwaway
     public readonly int Port;
     readonly UdpClient udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
     readonly HMACSHA256 hmac;
-    sealed class Driver { public bool Data; public string Channel, Version; public double Swing; public double? Offset; public double Shift, Since; }
+    sealed class Driver { public bool Data; public string Channel, Version; public double Swing; public double? Offset; public double Shift, Since; public bool Shares, Answers; }
     readonly Dictionary<string, Driver> drivers = new Dictionary<string, Driver>();
     readonly Timer timer;
     long seq = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     IPEndPoint app;  // known from its keepalives
     int received = 0;
     bool closed = false;
+    readonly Dictionary<string, long> lastSeq = new Dictionary<string, long>();
+    readonly List<string> refused = new List<string>(), shared = new List<string>(), answered = new List<string>();
+    int loseShares = 0, loseAnswers = 0;
 
     public FakeRelay()
     {
@@ -648,7 +677,114 @@ public sealed class FakeRelay : IDisposable
     public void DriveData(string name, string channel, double swing) { lock (drivers) drivers[name] = new Driver { Data = true, Channel = channel, Swing = swing }; }
     // The laps of Lap, this far ahead of the simulated session (in laps), with positions. The marked stretch is moved by `shift` laps.
     public void DriveLap(string name, double offset, double shift) { lock (drivers) drivers[name] = new Driver { Data = true, Offset = offset, Shift = shift, Since = Lap.Clock.Elapsed.TotalSeconds }; }
+    // Can receive layouts, as the ones above can't. answers: says so when it gets one.
+    public void DriveSharing(string name, bool answers) { lock (drivers) drivers[name] = new Driver { Channel = "VelocityY", Shares = true, Answers = answers }; }
     public void Stop(string name) { lock (drivers) drivers.Remove(name); }
+
+    // Why packets from the app were refused, or empty
+    public string Refused { get { lock (drivers) return string.Join("; ", refused); } }
+    // The layouts from the app that got through, one line for each attempt: "id name screen stacks"
+    public string[] Shared { get { lock (drivers) return shared.ToArray(); } }
+    // The app's answers: "from id"
+    public string[] Answered { get { lock (drivers) return answered.ToArray(); } }
+    // The next ones get lost on their way: layouts from the app, and answers to it
+    public void Lose(int shares, int answers) { lock (drivers) { loseShares = shares; loseAnswers = answers; } }
+
+    // This teammate shares a layout. rest: the packet's "share" without the id. id: of an earlier one to repeat it, or 0. Returns the id.
+    public long Share(string name, string rest, long id)
+    {
+        lock (drivers)
+        {
+            seq++;
+            if (id == 0) id = seq;
+            Send("{\"v\":1,\"name\":" + Quoted(name) + ",\"seq\":" + seq + ",\"ts\":0,\"share\":{\"id\":" + id + "," + rest + "}}");
+            return id;
+        }
+    }
+
+    static string Quoted(string s) { return "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; }
+
+    void Send(string json)
+    {
+        byte[] body = Encoding.UTF8.GetBytes(json);
+        byte[] tag = hmac.ComputeHash(body);
+        var packet = new byte[tag.Length + body.Length];
+        tag.CopyTo(packet, 0);
+        body.CopyTo(packet, tag.Length);
+        udp.Send(packet, packet.Length, app);
+    }
+
+    // The body, or null with the reason why the real relay would drop this packet
+    Dictionary<string, object> Check(byte[] packet, out string why)
+    {
+        why = "size " + packet.Length;
+        if (packet.Length < 33 || packet.Length > 1200) return null;
+        why = "tag";
+        byte[] tag = hmac.ComputeHash(packet, 32, packet.Length - 32);
+        for (int i = 0; i < 32; i++) if (tag[i] != packet[i]) return null;
+        why = "JSON";
+        Dictionary<string, object> body;
+        try
+        {
+            string json = new UTF8Encoding(false, true).GetString(packet, 32, packet.Length - 32);
+            body = new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+        }
+        catch (ArgumentException) { return null; }  // also for text that isn't UTF-8
+        if (body == null) return null;
+        long version, number, time;
+        object name;
+        why = "v";
+        if (!Whole(body, "v", out version) || version != 1) return null;
+        why = "name";
+        if (!body.TryGetValue("name", out name) || !(name is string)) return null;
+        int chars = new StringInfo((string)name).String.Length;
+        foreach (char c in (string)name) if (char.IsLowSurrogate(c)) chars--;
+        if (chars < 1 || chars > 32) return null;
+        why = "ts";
+        if (body.ContainsKey("ts") && !Whole(body, "ts", out time)) return null;
+        why = "seq";
+        if (!Whole(body, "seq", out number)) return null;
+        long last;
+        why = "seq " + number + " isn't higher than the last";
+        if (lastSeq.TryGetValue((string)name, out last) && number <= last) return null;
+        lastSeq[(string)name] = number;
+        return body;
+    }
+
+    static bool Whole(Dictionary<string, object> o, string key, out long number)
+    {
+        object v;
+        number = 0;
+        if (!o.TryGetValue(key, out v) || !(v is int || v is long)) return false;
+        number = Convert.ToInt64(v);
+        return number >= 0;
+    }
+
+    void FromApp(byte[] packet)
+    {
+        received++;
+        string why;
+        var body = Check(packet, out why);
+        if (body == null) { refused.Add(why); return; }
+        if (body.ContainsKey("got"))
+        {
+            var got = (Dictionary<string, object>)body["got"];
+            answered.Add(got["from"] + " " + got["id"]);
+        }
+        if (!body.ContainsKey("share")) return;
+        if (loseShares > 0) { loseShares--; return; }
+        var share = (Dictionary<string, object>)body["share"];
+        var stacks = new List<string>();
+        foreach (object[] stack in (object[])share["k"]) stacks.Add(string.Join(",", Array.ConvertAll(stack, n => Convert.ToString(n, CultureInfo.InvariantCulture))));
+        shared.Add(share["id"] + " " + share["n"] + " " + string.Join("x", (object[])share["s"]) + " " + string.Join(" ", stacks));
+        foreach (var d in drivers)
+        {
+            if (!d.Value.Answers) continue;
+            if (loseAnswers > 0) { loseAnswers--; continue; }
+            seq++;
+            Send("{\"v\":1,\"name\":" + Quoted(d.Key) + ",\"seq\":" + seq + ",\"ts\":0,\"got\":{\"from\":" + Quoted((string)body["name"]) + ",\"id\":" + share["id"] + "}}");
+        }
+    }
 
     void OnTick(object state)
     {
@@ -657,7 +793,7 @@ public sealed class FakeRelay : IDisposable
             if (closed) return;
             try
             {
-                while (udp.Available > 0) { udp.Receive(ref app); received++; }
+                while (udp.Available > 0) FromApp(udp.Receive(ref app));
                 if (app == null) return;
                 foreach (var d in drivers)
                 {
@@ -670,15 +806,10 @@ public sealed class FakeRelay : IDisposable
                     string lap = !laps ? "" : "\"lap\":{\"pct\":" + pct.ToString("F6", CultureInfo.InvariantCulture) + ",\"track\":\"smoke track\",\"last\":" + Lap.Last(seconds, d.Value.Since, d.Value.Offset.Value).ToString("F1", CultureInfo.InvariantCulture) + ",\"pit\":false},";
                     Func<string, double, string> field = (key, middle) => "\"" + key + "\":" +
                         (middle + (key == d.Value.Channel ? d.Value.Swing * Math.Sin(seq * 0.3) : 0)).ToString("F4", CultureInfo.InvariantCulture);
-                    byte[] body = Encoding.UTF8.GetBytes("{\"v\":1,\"name\":\"" + d.Key.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\",\"driving\":true,\"seq\":" + seq + ",\"ts\":" + (long)(seconds * 1e6) + "," + (d.Value.Version == null ? "" : "\"app\":\"" + d.Value.Version + "\",") + lap +
+                    Send("{\"v\":1,\"name\":" + Quoted(d.Key) + (d.Value.Shares ? ",\"shares\":true" : "") + ",\"driving\":true,\"seq\":" + seq + ",\"ts\":" + (long)(seconds * 1e6) + "," + (d.Value.Version == null ? "" : "\"app\":\"" + d.Value.Version + "\",") + lap +
                         "\"slip\":{" + field("VelocityX", 40) + "," + field("VelocityY", laps ? Lap.Slide(marks) : 3) + "," + field("YawRate", 0.1) + "," + field("SteeringWheelAngle", laps ? Lap.Steer(marks) : 0.2) + "}," +
                         (d.Value.Data ? "\"inputs\":{" + field("throttle", 0.5) + "," + field("brake", laps ? Lap.Brake(marks) : 0.5) + "," + field("lat", 5) + "," + field("lon", 5) + "," + field("delta", 0.5) + "}," : "") +
                         "\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}}");
-                    byte[] tag = hmac.ComputeHash(body);
-                    var packet = new byte[tag.Length + body.Length];
-                    tag.CopyTo(packet, 0);
-                    body.CopyTo(packet, tag.Length);
-                    udp.Send(packet, packet.Length, app);
                 }
             }
             catch (SocketException) { }  // the app has exited
@@ -914,6 +1045,9 @@ function Exit-App($p) {
     Assert ($p.WaitForExit(8000)) 'Exit ends the process'
     Assert ($p.ExitCode -eq 0) 'the exit code is 0'
 }
+
+# The real relay would drop these, and nothing else here would notice. Before Exit-App.
+function Assert-Relay($relay) { Assert ($relay.Refused -eq '') "the relay refused nothing the app sent ($($relay.Refused))" }
 
 # What a user does: set the control, then the browser's change event
 function Set-Control([string]$id, [string]$value) {
@@ -1308,6 +1442,7 @@ function Test-Status {
         $p = Start-App
         Wait-Page
         Wait-Until { (Get-People) -ceq 'Nobody yet|Smoke Driver (relay)' } 5 'my name is known without iRacing after a restart'
+        Assert-Relay $relay
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
@@ -1839,6 +1974,7 @@ function Test-Stacks {
         Wait-Text 'status' 'On track' 20
         Wait-Rects $p $four[3] 'also after a restart'
         Wait-Until { (Get-Choices) -ceq 'Inputs' } 3 'with its graph'
+        Assert-Relay $relay
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
@@ -1964,6 +2100,7 @@ function Test-Graphs {
             $a, $b = $new, $old | ForEach-Object { [Win]::CountText([Win]::Row($_, 3, $i), 400, 8, 32) }
             Assert ($b -gt $a + 50) "row $i says why it has no data ($a and $b pixels)"
         }
+        Assert-Relay $relay
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
@@ -2157,6 +2294,7 @@ function Test-Metrics {
         Write-Config $json
         Load-Settings
         Wait-Until { (Get-Layout) -ceq 'slip mate1|speed me/g mate2|slip reference' } 3 'old settings that are loaded later are converted too'
+        Assert-Relay $relay
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
@@ -2243,6 +2381,7 @@ function Test-LineUp {
         $relay.Drive('B', 2)
         Wait-Until { (Get-Label) -gt $live + 50 } 3 "an older version gets another label (from $live pixels)"
         Wait-Moving 'and its row moves'
+        Assert-Relay $relay
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
@@ -2470,6 +2609,7 @@ function Test-Menu {
         Wait-Rects $p '600 320 200 120' 'which leaves the other one'
         $items = Get-MenuText $p '600 320 200 120' 0
         Assert ($items -clike '*|Remove-') "the only panel can't be removed ($items)"
+        Assert-Relay $relay
     }
     finally { foreach ($d in $sim, $iracing, $other, $relay) { if ($d) { $d.Dispose() } } }
 }
@@ -2637,6 +2777,7 @@ function Test-Choices {
         Wait-Until { (Get-Layout) -ceq 'slip me|g mate2/speed mate1' -and (Get-Mates) -ceq 'Bert|New Name' } 5 'and follows my new name'
         Wait-Until { (Get-Choices) -ceq 'Slip Angle|G-Forces (New Name)/Speed (Bert)' -and (Get-People) -ceq "Nobody yet|Bert|$odd|New Name (relay)-" } 3 'which leaves nothing under the old one'
         Log 'suite choices-teammates: ok'
+        Assert-Relay $relay
         Exit-App $p
     }
     finally { $relay.Dispose() }
@@ -2715,25 +2856,33 @@ function Test-Reference {
         Wait-Stretch $true 'also after another restart'
         $files = @(Get-ChildItem $Work -Recurse -Force | ForEach-Object { $_.Name })
         Assert ("$files" -eq 'config.json') "only config.json is in the settings folder ($files)"
+        Assert-Relay $relay
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
+# The open file dialogs, and the question whether to replace a file
+function Get-Pickers($p) { return @([Win]::Find($p.Id, '#32770') | Where-Object { [Win]::IsWindowVisible($_) }) }
+
+# Opens a file dialog with a button of the page
+function Open-Picker($p, [string]$button) {
+    Click-Control $button
+    Wait-Until { (Get-Pickers $p).Count -eq 1 } 10 "$button opens the file picker"
+    return (Get-Pickers $p)[0]
+}
+
+function Push-Button($dialog, [int]$id) { [void][Win]::PostMessage($dialog, 0x0111, [IntPtr]$id, [IntPtr]::Zero) }  # 1: Open or Save, 2: Cancel
+
+function Select-File($p, [string]$path, [string]$button) {
+    $picker = Open-Picker $p $button
+    Wait-Until { [Win]::TypeFile($picker, $path) } 10 'a file can be typed in'
+    Push-Button $picker 1
+    Wait-Until { (Get-Pickers $p).Count -eq 0 } 5 'the button closes the picker'
+}
+
 function Test-Import {
     function Click([string]$js) { [void](Invoke-Page "document.$js.click()") }
-    function Get-Pickers { return @([Win]::Find($p.Id, '#32770') | Where-Object { [Win]::IsWindowVisible($_) }) }
-    function Open-Picker([string]$button = 'importLap') {
-        Click "getElementById('$button')"
-        Wait-Until { (Get-Pickers).Count -eq 1 } 10 "$button opens the file picker"
-        return (Get-Pickers)[0]
-    }
-    function Select-File([string]$path, [string]$button = 'importLap') {
-        $picker = Open-Picker $button
-        Wait-Until { [Win]::TypeFile($picker, $path) } 10 'a file can be typed in'
-        [void][Win]::PostMessage($picker, 0x0111, [IntPtr]1, [IntPtr]::Zero)  # Open
-        Wait-Until { (Get-Pickers).Count -eq 0 } 5 'Open closes the picker'
-    }
     function Get-LapList { return Invoke-Page "[...document.querySelectorAll('#importLaps li')].map(l => l.textContent).join('|')" }
     $saved = Join-Path $Laps 'smoke_ring__smokecar_gt3.saved.lap'
     $ibt = Join-Path $RunDir 'smoke file.ibt'
@@ -2748,15 +2897,15 @@ function Test-Import {
     Assert ((Get-Text 'importLap') -ceq 'Import iRacing IBT') 'there is a button for .ibt files'
     Assert ((Get-Text 'importGarage61') -ceq 'Import Garage61 CSV') 'and one for Garage 61 files'
 
-    $picker = Open-Picker
+    $picker = Open-Picker $p 'importLap'
     Click "getElementById('importLap')"
     Start-Sleep -Milliseconds 500
-    Assert ((Get-Pickers).Count -eq 1) 'a second click opens no second picker'
-    [void][Win]::PostMessage($picker, 0x0111, [IntPtr]2, [IntPtr]::Zero)  # Cancel
-    Wait-Until { (Get-Pickers).Count -eq 0 } 5 'Cancel closes the picker'
+    Assert ((Get-Pickers $p).Count -eq 1) 'a second click opens no second picker'
+    Push-Button $picker 2
+    Wait-Until { (Get-Pickers $p).Count -eq 0 } 5 'Cancel closes the picker'
     Assert ((Invoke-Page "document.getElementById('import').hidden") -eq $true) 'and imports nothing'
 
-    Select-File $ibt
+    Select-File $p $ibt 'importLap'
     Wait-Until { (Get-LapList) -ceq 'Lap 120.000Use|Lap 219.000fastestUse' } 5 'the window lists the laps in the file'
     Assert ((Get-Text 'importFile') -ceq "smokecar gt3 $([char]0xb7) smoke ring $([char]0xb7) File Driver") 'with the car, track and driver'
     Assert (-not (Test-Path $saved)) 'no lap is saved yet'
@@ -2765,7 +2914,7 @@ function Test-Import {
     Assert (Test-Path $saved) "the lap is saved for the file's track and car, without iRacing"
     Assert ("$(Get-ChildItem $Laps | ForEach-Object { $_.Name })" -ceq (Split-Path $saved -Leaf)) 'and nothing else is'
 
-    Select-File $bad
+    Select-File $p $bad 'importLap'
     Wait-Text 'importStatus' "This isn't an iRacing telemetry file, or it is damaged" 5
     Assert ((Get-LapList) -eq '') 'a bad file has no laps'
     Click "getElementById('importClose')"
@@ -2783,7 +2932,7 @@ function Test-Import {
     $other = Join-Path $RunDir "Garage 61 - Other Driver - $car - Smoke Track (Short) - 00.20.017 - 01ABCDEFGHJKMNPQRSTVWXYZ01.csv"
     [Garage61]::Write($csv)
     [Garage61]::Write($other)
-    Select-File $csv 'importGarage61'
+    Select-File $p $csv 'importGarage61'
     Wait-Until { (Get-LapList) -ceq 'Lap 120.000fastestUse' } 5 'the window lists the lap in a Garage 61 file'
     Assert ((Get-Text 'importFile') -ceq $driver) 'with the driver'
     Assert ((Get-Text 'importNames') -ceq "File: Smoke Track (Full Course) $dot $car") 'and the track and car from its name'
@@ -2803,7 +2952,7 @@ function Test-Import {
         Assert (Test-Path $csvSaved) "the lap is saved for the session's track and car"
         Wait-Text 'reference' "Reference lap: $driver 20.0" 3
 
-        Select-File $other 'importGarage61'
+        Select-File $p $other 'importGarage61'
         Wait-Text 'importStatus' 'This lap looks like it is from another track.' 5
         Assert (Test-Use 'Use anyway' $true) 'a lap from another track can still be used'
         Click "querySelector('#importLaps button')"
@@ -2817,7 +2966,7 @@ function Test-Import {
     # The settings are still found where they were, and the app can end with the picker open
     Click "getElementById('mine')"
     Wait-Until { (Get-Enabled $Mine) -eq $false } 3 'settings are still saved in the same folder'
-    [void](Open-Picker)
+    [void](Open-Picker $p 'importLap')
     Exit-App $p
 
     $f = [IO.File]::ReadAllBytes($saved)
@@ -2983,6 +3132,588 @@ function Test-VrStacks {
     Wait-VrPlaces '2:0.42 -0.29 -0.70' 'and the arrow keys move it'
     Assert (Test-Disabled 'remove-31') "its only panel can't be removed"
     Exit-App $p
+}
+
+# The zoom changes what shows, on screen and in VR, but nothing that is saved about the stacks
+function Test-Zoom {
+    $screen = [Win]::Screen()
+    # The window of a stack at a zoom. rect: its saved row; top: of its first panel, from that row
+    function Get-Zoomed([string]$rect, [int]$rows, [int]$top, [int]$percent) {
+        function Round([double]$v) { return [int][Math]::Round($v, [MidpointRounding]::AwayFromZero) }
+        $x, $y, $w, $h = $rect -split ' ' | ForEach-Object { [int]$_ }
+        $rowH = Round ($h * $percent / 100)
+        $left = Round ($screen[0] / 2 + ($x - $screen[0] / 2) * $percent / 100)
+        $rowTop = Round ($screen[1] / 2 + ($y - $screen[1] / 2) * $percent / 100)
+        return "$left $($rowTop + $top * $rowH) $(Round ($w * $percent / 100)) $($rows * $rowH)"
+    }
+    # All three. first: the saved row of the first one
+    function Get-All([string]$first, [int]$percent) { return (Get-Zoomed $first 2 0 $percent), (Get-Zoomed '544 203 240 121' 1 0 $percent), (Get-Zoomed '901 157 240 121' 1 2 $percent) }
+    function Get-Texts { return @(1..3 | ForEach-Object { Get-StackText $_ }) -join "`n" }
+    function Get-Zooms { return Invoke-Page "state.zoomScreen + ' ' + state.zoomVr" }
+    function Wait-Zooms([string]$want, [string]$text) { Wait-Until { (Get-Zooms) -ceq $want } 5 "$text ($want)" }
+    # "slot:x y z width height"
+    function Get-VrSizes { return @([VrSlot]::Showing() | ForEach-Object { [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0}:{1:0.000} {2:0.000} {3:0.000} {4:0.000} {5:0.000}', $_.Index, $_.X, $_.Y, $_.Z, $_.Width, $_.Height) }) -join '; ' }
+    $plus = 0xBB; $minus = 0xBD; $add = 0x6B; $subtract = 0x6D  # VK_OEM_PLUS...
+
+    Write-Config "{`"General`":{$LapsSetting},`"$Mine`":{`"enabled`":true,`"vr_enabled`":true}}"
+    $p = Start-App
+    Wait-Page
+    $script:flip = [bool]$ForceFail
+    # Two that touch, and one whose anchor row is above its only panel
+    $stacks = (New-Stack 1 '301 203 243 121' 'slip me', 'speed me'), (New-Stack 2 '544 203 240 121' 'brake me'), (New-Stack 3 '901 157 240 121' 'g me' 2)
+    $stacks[1].vr_pos_x = 0.4; $stacks[1].vr_pos_y = -0.05; $stacks[1].vr_pos_z = -0.7; $stacks[1].vr_width = 0.24  # its height follows its shape
+    Set-Layout $stacks
+    Switch-Move 'Done moving'
+    Wait-Rects $p (Get-All '301 203 243 121' 100) 'three stacks show'
+    Assert ((Get-Zooms) -ceq '100 100') 'without a zoom'
+
+    # A real drag, in one jump
+    [Win]::DragIn((Get-Overlay $p '301 203 243 242'), 120, 60, 181, 97)
+    $first = '362 240 243 121'
+    Wait-Until { (Get-SavedRect 1) -ceq $first } 3 'a drag saves the new place'
+    Start-Sleep -Milliseconds 500
+    Wait-Rects $p (Get-All $first 100) 'and the stack stays where it was dropped'
+    Wait-Until { (Invoke-Page 'state.unsaved') -eq $true } 3 'it is an unsaved change'
+    Click-Control 'saveLayout'
+    Wait-Until { (Invoke-Page 'state.unsaved') -eq $false } 3 'until the layout is saved'
+
+    # On screen, with the keys, out to the smallest and back
+    $texts = Get-Texts
+    $file = Get-Content -Raw -Encoding UTF8 -Path $Config
+    $vr = Get-VrSizes
+    Assert ($vr -clike '*1:0.400 -0.050 -0.700 0.240 0.121*') "a VR height of 0 is the shape of the saved row ($vr)"
+    foreach ($i in 1..10) { [Win]::PressCtrl($minus) }
+    Wait-Zooms '50 100' 'ctrl and - zooms out'
+    Wait-Rects $p (Get-All $first 50) 'all stacks, around the middle of the screen'
+    Assert ((Get-VrSizes) -ceq $vr) 'but not in VR'
+    Assert ((Get-Content -Raw -Encoding UTF8 -Path $Config) -ceq $file) 'nothing is saved yet'
+    foreach ($i in 1..7) { [Win]::PressCtrl($subtract) }
+    Wait-Zooms '25 100' 'the number pad too, down to the smallest'
+    Wait-Rects $p (Get-All $first 25) 'where they show smaller than they can be saved'
+    Start-Sleep -Milliseconds 500
+    Assert ((Get-VrSizes) -ceq $vr) 'still the same in VR'
+    foreach ($i in 1..8) { [Win]::PressCtrl($add) }
+    foreach ($i in 1..7) { [Win]::PressCtrl($plus) }
+    Wait-Zooms '100 100' 'and back with +'
+    Wait-Rects $p (Get-All $first 100) 'to exactly the same places'
+
+    # In VR
+    foreach ($i in 1..9) { [Win]::PressCtrlShift($minus) }
+    [Win]::PressCtrlShift($subtract)
+    Wait-Zooms '100 50' 'with shift they zoom in VR'
+    Wait-Until { (Get-VrSizes) -clike '*1:0.200 -0.150 -0.700 0.120 0.061*' } 3 'around the default place, at the same distance'
+    Wait-Rects $p (Get-All $first 100) 'and not on screen'
+    [Win]::PressCtrlShift($add)
+    [Win]::PressCtrlShift($plus)
+    Wait-Zooms '100 60' 'and in again'
+    Assert ((Invoke-Page 'state.unsaved') -eq $false) 'the layout has no unsaved changes'
+
+    Switch-Move 'Move & resize'
+    Wait-Until { (Get-Setting 'General' 'zoom_vr') -eq 60 -and (Get-Setting 'General' 'zoom_screen') -eq 100 } 3 'leaving the mode saves both'
+    Assert ((Get-Texts) -ceq $texts) 'and the stacks are saved as before'
+    $file = Get-Content -Raw -Encoding UTF8 -Path $Config
+    [Win]::PressCtrl($subtract)
+    [Win]::PressCtrl($add)
+    [Win]::PressCtrlShift($subtract)
+    Start-Sleep -Milliseconds 800
+    Assert ((Get-Zooms) -ceq '100 60' -and (Get-Content -Raw -Encoding UTF8 -Path $Config) -ceq $file) 'the keys do nothing outside of this mode'
+
+    # In Settings
+    Set-Control 'zoomScreen' '50'
+    Wait-Until { (Get-Setting 'General' 'zoom_screen') -eq 50 } 3 'the slider saves the zoom at once'
+    Wait-Until { (Get-Value 'zoomScreenValue') -eq '50' } 3 'and shows it as a number'
+    Set-Control 'zoomVrValue' '999'
+    Wait-Until { (Get-Setting 'General' 'zoom_vr') -eq 200 } 3 'a typed one that is too high becomes the highest'
+    Set-Control 'zoomVrValue' '72.6'
+    Wait-Until { (Get-Setting 'General' 'zoom_vr') -eq 73 } 3 'and one with decimals is rounded'
+    Send-Ignored "{ cmd: 'zoom', where: 'screen', value: 24 }" 'a zoom that is too small'
+
+    # Dragged and resized while zoomed
+    Switch-Move 'Done moving'
+    Wait-Rects $p (Get-All $first 50) 'the stacks show at that zoom'
+    $others = (Get-StackText 2) + (Get-StackText 3)
+    $x, $y, $w, $h = (Get-Zoomed $first 2 0 50) -split ' ' | ForEach-Object { [int]$_ }
+    [Win]::DragIn((Get-Overlay $p "$x $y $w $h"), 60, 30, 91, 11)
+    Wait-Until { $s = Get-Stack 1; [Math]::Abs($s.x - 424) -le 1 -and [Math]::Abs($s.y - 202) -le 1 } 3 'a drag at 50% is saved as twice that'
+    Assert ((Get-Stack 1).w -eq 243 -and (Get-Stack 1).h -eq 121) 'with the size it had'
+    Start-Sleep -Milliseconds 500
+    Assert ((Get-Rects $p) -ccontains "$($x + 31) $($y - 19) $w $h") 'and the stack stays where it was dropped'
+    $was = Get-SavedRect 1
+    Assert ([Win]::Place((Get-Overlay $p "$($x + 31) $($y - 19) $w $h"), $x + 31, $y - 19, $w, 140)) 'it is made higher'
+    Wait-Until { (Get-SavedRect 1) -ceq ($was -replace '\d+$', '140') } 3 'which changes only the height'
+    Assert ((Get-StackText 2) + (Get-StackText 3) -ceq $others) 'the others are saved as before'
+    Exit-App $p
+
+    $p = Start-App
+    Wait-Page
+    Wait-Zooms '50 73' 'both are there after a restart'
+    Exit-App $p
+}
+
+# The layouts on the page: "Practice*!|Race", with * for the open one and ! for unsaved changes. Then the question, if there is one.
+function Get-Bar {
+    return Invoke-Page @"
+(() => {
+    const names = [...document.querySelectorAll('#layoutNames button')].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '') + (b.classList.contains('unsaved') ? '!' : ''));
+    const buttons = [...document.querySelectorAll('#ask button')].filter(b => !b.hidden).map(b => b.textContent);
+    return names.join('|') + (document.getElementById('ask').hidden ? '' : ' ' + document.getElementById('askText').textContent + ' ' + buttons.join('/'));
+})()
+"@
+}
+
+function Wait-Bar([string]$want, [string]$text) { Wait-Until { (Get-Bar) -ceq $want } 3 "$text ($want)" }
+
+# Several layouts: switching, changing, saving, and what happens to unsaved changes
+function Test-Layouts {
+    $places = '100 100 240 120', '500 100 240 120'
+    $right = 101  # Hotkey id in main.cpp
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $sim = $null
+    $settings = "`"General`":{$LapsSetting},`"$Mine`":{`"enabled`":true,`"vr_enabled`":true,`"duration_s`":4,`"background_col`":[0,0,0,1]}"
+    function Rename-Layout([string]$name) {
+        Click-Control 'renameLayout'
+        [void](Invoke-Page "document.getElementById('layoutName').value = '$name'")
+        Click-Control 'renameOk'
+    }
+    function Get-SavedNames { return @(Get-Setting 'Layout' 'saved' | ForEach-Object { $_ } | ForEach-Object { $_.name }) -join '|' }
+    try {
+        # From before a panel could have several metrics
+        $old = '{"stacks":[{"id":1,"x":600,"y":300,"w":240,"h":120,"top":0,"panels":[{"id":11,"graph":"brake","who":"me"},{"id":12,"graph":"slip","who":"mate","name":"Bert","lined_up":"off"}]}]}'
+        Write-Config "{$settings,`"Layout`":$old}"
+        $p = Start-App
+        Wait-Page
+        $script:flip = [bool]$ForceFail
+        Wait-Bar 'My layout*' 'one graph for each panel becomes a layout'
+        Assert ((Get-Choices) -ceq 'Brake|Slip Angle (Bert)') "with the same panels ($(Get-Choices))"
+        Exit-App $p
+
+        # From before there were several layouts
+        $sim = New-Object FakeSim
+        $stacks = foreach ($i in 0, 1) {
+            $s = New-Stack ($i + 1) $places[$i] @('slip me', 'speed me')[$i]
+            $s.vr_pos_x = -0.4 + 0.4 * $i; $s.vr_pos_y = -0.1; $s.vr_pos_z = -0.123
+            $s
+        }
+        Write-Config "{$settings,`"Layout`":$(Get-LayoutJson $stacks 'Bert')}"
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        Wait-Bar 'My layout*' 'panels with several metrics become a layout too'
+        Assert ((Get-Choices) -ceq 'Slip Angle/Speed') 'with the same panels'
+        Wait-Rects $p $places 'in the same places'
+        $practiceVr = '0:-0.40 -0.10 -0.12; 1:0.00 -0.10 -0.12'
+        Wait-VrPlaces $practiceVr 'also in VR'
+        Assert ((Test-Disabled 'saveLayout') -and (Test-Disabled 'resetLayout') -and (Test-Disabled 'deleteLayout')) 'there is nothing to save or reset, and the only layout stays'
+        Rename-Layout ' Practice '
+        Wait-Bar 'Practice*' 'it can be renamed'
+        Wait-Until { (Get-SavedNames) -ceq 'Practice' } 3 'which is saved'
+
+        # A new one, without a question
+        Click-Control 'newLayout'
+        Wait-Bar 'Practice|New layout*' 'New opens a new one'
+        Wait-Rects $p '40 40 800 200' 'with only one panel on screen'
+        Wait-Until { [VrSlot]::Showing().Count -eq 1 } 3 'and in VR'
+        Assert ((Get-Choices) -ceq 'Slip Angle') 'my slip angle'
+        Assert ((Get-Mates) -ceq 'Bert|') 'the teammates stay'
+        Rename-Layout 'Practice'
+        Wait-Bar 'Practice|Practice (2)*' 'a name in use gets a number'
+        Rename-Layout 'Race'
+        Wait-Bar 'Practice|Race*' 'it gets another name'
+
+        # Each kind of change
+        Switch-Move 'Done moving'
+        Assert ((Get-Bar) -ceq 'Practice|Race*') 'Move & resize changes nothing by itself'
+        [void][Win]::Place((Get-Overlay $p '40 40 800 200'), 300, 500, 240, 120)
+        Wait-Bar 'Practice|Race*!' 'a moved stack is an unsaved change'
+        Assert ((Invoke-Page "document.getElementById('layout-2').title") -ceq 'Race: unsaved changes') 'and the button says so'
+        Click-Control 'saveLayout'
+        Wait-Bar 'Practice|Race*' 'Save keeps it'
+        $was = Get-VrPlaces
+        [Win]::PostHotkey((Get-VisibleOverlays $p)[0], $right)
+        Wait-Bar 'Practice|Race*!' 'so is a move in VR'
+        $raceVr = Get-VrPlaces
+        Assert ($raceVr -cne $was) "$was became $raceVr"
+        Click-Control 'saveLayout'
+        Wait-Bar 'Practice|Race*' 'and Save keeps that'
+        Assert ("$((Get-Setting 'Layout' 'saved')[1].stacks[0].vr_pos_x)" -ceq "$((Get-Stack 1).vr_pos_x)") 'in the file, still in this mode'
+        [Win]::PostHotkey((Get-VisibleOverlays $p)[0], $right)
+        Wait-Bar 'Practice|Race*!' 'another one'
+        Click-Control 'resetLayout'
+        Wait-Bar 'Practice|Race*' 'can be undone'
+        Wait-VrPlaces $raceVr 'with Reset'
+        Click-Control 'addBelow-1'
+        Wait-Rects $p '300 500 240 240' 'a panel is added'
+        Wait-Bar 'Practice|Race*!' 'which is a change too'
+        Click-Control 'resetLayout'
+        Wait-Rects $p '300 500 240 120' 'and Reset removes it'
+        Wait-Bar 'Practice|Race*' 'and the mark'
+        Click-Control 'layout-1'
+        Wait-Rects $p $places 'switching works in this mode'
+        Start-Sleep -Milliseconds 700
+        Assert ((Get-Bar) -ceq 'Practice*|Race') "and isn't a change"
+        Assert ((Get-SavedRect 1) -ceq $places[0]) 'nothing moved'
+        Switch-Move 'Move & resize'
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+
+        # On track
+        Click-Control 'layout-2'
+        Wait-Until { (Get-Rects $p) -join '; ' -ceq '300 500 240 120' -and (Get-VrPlaces) -ceq $raceVr } 1 'within a second only the other panels show, on screen and in VR'
+        Click-Control 'layout-1'
+        Wait-Until { (Get-Rects $p) -join '; ' -ceq ($places -join '; ') -and (Get-VrPlaces) -ceq $practiceVr } 1 'and back'
+        Wait-Bar 'Practice*|Race' 'without a change'
+
+        # Unsaved changes
+        Click-Control 'remove-21'
+        Wait-Bar 'Practice*!|Race' 'a panel is removed'
+        Send-Ignored "{ cmd: 'openLayout', layout: 2 }" 'switching as if there were no changes'
+        $ask = 'Practice*!|Race Save the changes to "Practice"? Save/Discard/Cancel'
+        foreach ($id in 'layout-2', 'newLayout', 'duplicateLayout') {
+            Click-Control $id
+            Wait-Bar $ask "$id asks"
+            Click-Control 'askCancel'
+            Wait-Bar 'Practice*!|Race' 'Cancel stays'
+        }
+        Wait-Rects $p $places[0] 'with the change'
+        Click-Control 'layout-2'
+        Click-Control 'askDiscard'
+        Wait-Bar 'Practice|Race*' 'Discard switches'
+        Click-Control 'layout-1'
+        Wait-Rects $p $places 'and the change is gone'
+        Wait-Bar 'Practice*|Race' 'without a mark'
+        # The page doesn't know about the change yet when the layout is clicked
+        [void](Invoke-Page "send({ cmd: 'removePanel', panel: 21 }); document.getElementById('layout-2').click()")
+        Wait-Bar $ask 'a click right after a change asks as well'
+        Click-Control 'askYes'
+        Wait-Bar 'Practice|Race*' 'Save switches'
+        Click-Control 'layout-1'
+        Wait-Rects $p $places[0] 'and the change is there'
+        Wait-Bar 'Practice*|Race' 'as saved'
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+
+        # A copy has the same ids. With steady data the curves stand still once they fill the panel.
+        Wait-Until { (Get-MovingRows (Get-Overlay $p $places[0]) 1) -eq '' } 12 'the curves fill the panel'
+        $window = Get-Overlay $p $places[0]
+        $full = [Win]::Capture($window)
+        Click-Control 'duplicateLayout'
+        Wait-Bar 'Practice|Race|Practice (2)*' 'Duplicate opens the copy'
+        Wait-Until { (Get-Rects $p) -join '; ' -ceq $places[0] } 3 'in the same place'
+        $copy = Get-Overlay $p $places[0]
+        Start-Sleep -Milliseconds 300
+        $different = [Win]::CountDifferent($full, [Win]::Capture($copy))
+        Assert ($copy -ne $window -and $different -gt 50) "with new curves ($different pixels differ)"
+
+        # Deleting
+        Click-Control 'deleteLayout'
+        Wait-Bar 'Practice|Race|Practice (2)* Delete "Practice (2)"? Delete/Cancel' 'Delete asks'
+        Click-Control 'askCancel'
+        Wait-Bar 'Practice|Race|Practice (2)*' 'Cancel keeps it'
+        Click-Control 'deleteLayout'
+        Click-Control 'askYes'
+        Wait-Bar 'Practice|Race*' 'Delete opens the one before it'
+        Wait-Rects $p '300 500 240 120' 'with its panels'
+
+        # The two other answers for New and Duplicate
+        Click-Control 'addAbove-1'
+        Wait-Bar 'Practice|Race*!' 'a change'
+        Click-Control 'newLayout'
+        Click-Control 'askDiscard'
+        Wait-Bar 'Practice|Race|New layout*' 'New can discard it'
+        Click-Control 'deleteLayout'
+        Click-Control 'askYes'
+        Wait-Bar 'Practice|Race*' 'back again'
+        Wait-Rects $p '300 500 240 120' 'it is gone'
+        Click-Control 'addAbove-1'
+        Wait-Bar 'Practice|Race*!' 'the same change'
+        Click-Control 'duplicateLayout'
+        Click-Control 'askYes'
+        Wait-Bar 'Practice|Race|Race (2)*' 'Duplicate can save it'
+        Wait-Rects $p '300 380 240 240' 'the copy has it'
+        Click-Control 'deleteLayout'
+        Click-Control 'askYes'
+        Wait-Bar 'Practice|Race*' 'back again'
+        Wait-Rects $p '300 380 240 240' 'and so has the first one'
+        Click-Control 'remove-2'
+        Wait-Bar 'Practice|Race*!' 'without it again'
+        Click-Control 'saveLayout'
+        Wait-Bar 'Practice|Race*' 'for the rest of the test'
+
+        # After a restart
+        Click-Control 'addAbove-1'
+        Wait-Bar 'Practice|Race*!' 'a change that is not saved'
+        Wait-Rects $p '300 380 240 240' 'shows'
+        $places2 = Get-VrPlaces
+        $saved = Get-Setting 'Layout' 'saved' | ConvertTo-Json -Depth 12 -Compress
+        Exit-App $p
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        Wait-Bar 'Practice|Race*!' 'after a restart all is as it was'
+        Wait-Rects $p '300 380 240 240' 'also on screen'
+        Wait-VrPlaces $places2 'and in VR'
+        Click-Control 'resetLayout'
+        Wait-Bar 'Practice|Race*' 'and can still be reset'
+        Wait-Rects $p '300 500 240 120' 'to what was saved'
+        Assert ((Get-Setting 'Layout' 'saved' | ConvertTo-Json -Depth 12 -Compress) -ceq $saved) 'which is the same in the file'
+
+        # A damaged one between the others
+        $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+        $c.Layout.saved = @($c.Layout.saved[0], @{ id = 9; name = 'Broken'; stacks = 'none' }, $c.Layout.saved[1])
+        Write-Config ($c | ConvertTo-Json -Depth 32)
+        Load-Settings
+        Wait-Until { Select-String -Path $AppLog -SimpleMatch 'layouts: left out 1' -Quiet } 3 'a damaged layout is left out and logged'
+        Wait-Bar 'Practice|Race*' 'and the others are kept'
+        Exit-App $p
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+    }
+    finally { if ($sim) { $sim.Dispose() } }
+}
+
+# Layouts to and from files, with the real dialogs. Not in the layouts case, because a case is stopped after 120 s.
+function Test-LayoutFile {
+    $file = Join-Path $RunDir 'my layout.sglayout'
+    $sent = Join-Path $RunDir 'sent.sglayout'
+    function Get-Saved { return @(Get-Setting 'Layout' 'saved' | ForEach-Object { $_ }) }
+    function Write-Text([string]$path, [string]$text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding($false))) }
+    # Answers a dialog until it is gone. TDM_CLICK_BUTTON, for a task dialog, and WM_COMMAND, for a message box.
+    function Answer-Replace($picker, [int]$id) {
+        Wait-Until { (Get-Pickers $p).Count -eq 2 } 5 'it asks before it replaces a file'
+        $question = Get-Pickers $p | Where-Object { $_ -ne $picker } | Select-Object -First 1
+        [void][Win]::PostMessage($question, 0x0466, [IntPtr]$id, [IntPtr]::Zero)
+        Push-Button $question $id
+        Wait-Until { -not [Win]::IsWindowVisible($question) } 5 "button $id closes the question"
+    }
+    $stack = New-Stack 1 '100 100 240 120' 'slip me + speed mate1 / slip reference', 'brake me'
+    Write-Config "{`"$Mine`":{`"enabled`":true,`"vr_enabled`":false},`"Layout`":$(Get-LayoutJson @($stack) 'Bert')}"
+    $p = Start-App
+    Wait-Page
+    $script:flip = [bool]$ForceFail
+    Wait-Bar 'My layout*' 'there is one layout'
+    Assert ((Get-Text 'layoutNote') -ceq '') 'and nothing to say about files'
+    [void](Invoke-Page "send({ cmd: 'renameLayout', layout: 1, name: 'Race <b>v1.2' })")
+    Wait-Bar 'Race <b>v1.2*' 'its name can look like markup'
+    Click-Control 'remove-12'
+    Wait-Bar 'Race <b>v1.2*!' 'it has an unsaved change'
+
+    # Export
+    $picker = Open-Picker $p 'exportLayout'
+    Wait-Until { [Win]::TypedFile($picker) -clike 'Race bv1.2*' } 5 'the file name is that of the layout, without what Windows refuses'
+    Log "suggested: $([Win]::TypedFile($picker))"
+    Click-Control 'importLayout'
+    Start-Sleep -Milliseconds 500
+    Assert ((Get-Pickers $p).Count -eq 1) 'there is one dialog at a time'
+    Push-Button $picker 2
+    Wait-Until { (Get-Pickers $p).Count -eq 0 } 5 'Cancel closes it'
+    Start-Sleep -Milliseconds 500
+    Assert ((Get-Text 'layoutNote') -ceq '') 'and says nothing'
+    Select-File $p $file 'exportLayout'
+    Wait-Text 'layoutNote' 'Layout exported' 3
+    Assert ((Get-Bar) -ceq 'Race <b>v1.2*!') 'the change is still not saved'
+    $made = Get-Content -Raw -Encoding UTF8 $file | ConvertFrom-Json
+    Assert ($made.slide_guide_layout -eq 1 -and $made.name -ceq 'Race <b>v1.2' -and $made.screen.Count -eq 2) "the file has the name and the screen ($($made.screen))"
+    Assert (($made.stacks | ConvertTo-Json -Depth 8 -Compress) -ceq (Get-StackText 1)) 'and the panels in use, with the change'
+    Assert ((Get-Content -Raw -Encoding UTF8 $file) -notlike '*Bert*') 'but no teammate'
+    Assert (@(Get-ChildItem $RunDir -Filter '*.tmp').Count -eq 0) 'no temporary file is left'
+
+    # Replacing a file
+    Write-Text $file 'older'
+    $picker = Open-Picker $p 'exportLayout'
+    Wait-Until { [Win]::TypeFile($picker, $file) } 10 'the same file can be typed in'
+    Push-Button $picker 1
+    Answer-Replace $picker 7
+    Assert ((Get-Content -Raw $file) -ceq 'older') 'No keeps it'
+    Push-Button $picker 1
+    Answer-Replace $picker 6
+    Wait-Text 'layoutNote' 'Layout exported' 3
+    Assert ((Get-Content -Raw -Encoding UTF8 $file | ConvertFrom-Json).name -ceq 'Race <b>v1.2') 'Yes replaces it'
+
+    # Import
+    Select-File $p $file 'importLayout'
+    Wait-Text 'layoutNote' '"Race <b>v1.2 (2)" added' 3
+    Assert ((Get-Bar) -ceq 'Race <b>v1.2*!|Race <b>v1.2 (2)') 'it gets a free name and is not opened'
+    Assert ((Invoke-Page "document.querySelectorAll('#layouts b').length") -eq 0) 'its name is only text'
+    Assert (((Get-Saved)[1].stacks | ConvertTo-Json -Depth 8 -Compress) -ceq (Get-StackText 1)) 'it is saved with the same panels'
+    Assert ((Get-Mates) -ceq 'Bert|') 'the teammates stay'
+    $made.name = 'Wide'
+    $made.screen = @(($made.screen[0] + 200), ($made.screen[1] + 100))
+    Write-Text $sent ($made | ConvertTo-Json -Depth 8 -Compress)
+    Select-File $p $sent 'importLayout'
+    Wait-Text 'layoutNote' '"Wide" added' 3
+    $s = (Get-Saved)[2].stacks[0]
+    Assert ("$($s.x) $($s.y) $($s.w) $($s.h)" -ceq '0 50 240 120') "one from a larger screen is centered on this one ($($s.x) $($s.y) $($s.w) $($s.h))"
+    $bar = Get-Bar
+    foreach ($bad in @(
+        @('{"slide_guide_layout":1,"name":"Ra', 'This layout file is damaged'),
+        @('{"slide_guide_layout":2}', 'This layout was made by a newer version of Slide Guide'),
+        @((Get-Content -Raw -Encoding UTF8 $Config), "This isn't a Slide Guide layout"),
+        @((' ' * 70000), 'This file is too large to be a layout'))) {
+        Write-Text $sent $bad[0]
+        Select-File $p $sent 'importLayout'
+        Wait-Text 'layoutNote' $bad[1] 3
+    }
+    Assert ((Get-Bar) -ceq $bar) 'a file that is refused adds nothing'
+    Assert ((Invoke-Page "document.getElementById('import').hidden") -eq $true) 'and is no lap'
+    Click-Control 'saveLayout'
+    Wait-Text 'layoutNote' '' 3
+    Wait-Bar 'Race <b>v1.2*|Race <b>v1.2 (2)|Wide' 'the next change of a layout clears the message'
+    Click-Control 'layout-3'
+    Wait-Until { (Get-SavedRect 1) -ceq '0 50 240 120' } 3 'an imported layout can be opened'
+
+    # The settings are still found where they were
+    Click-Control 'mine'
+    Wait-Until { (Get-Enabled $Mine) -eq $false } 3 'settings are still saved in the same folder'
+
+    # As many as there can be
+    $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+    $c.Layout.saved = @(1..20 | ForEach-Object { @{ id = $_; name = "L$_"; stacks = $c.Layout.stacks } })
+    Write-Config ($c | ConvertTo-Json -Depth 32)
+    Load-Settings
+    Wait-Until { (Invoke-Page 'state.layouts.length') -eq 20 } 3 'there are 20 layouts'
+    Click-Control 'importLayout'
+    Wait-Text 'layoutNote' 'Delete a layout first' 3
+    Assert ((Get-Pickers $p).Count -eq 0) 'without asking for a file'
+
+    # The app can end while it asks
+    $picker = Open-Picker $p 'exportLayout'
+    Wait-Until { [Win]::TypeFile($picker, $file) } 10 'a file that exists'
+    $was = Get-Content -Raw -Encoding UTF8 $file
+    Push-Button $picker 1
+    Wait-Until { (Get-Pickers $p).Count -eq 2 } 5 'the question is open'
+    Exit-App $p
+    Assert ((Get-Content -Raw -Encoding UTF8 $file) -ceq $was) 'the file is as it was'
+}
+
+# Sharing a layout, and getting one, with teammates that the relay simulates
+function Test-Share {
+    $relay = New-Object FakeRelay
+    $sim = $null
+    $old = "Zo$([char]0xEB) <b>"
+    $places = '100 100 240 240', '500 100 240 120'
+    function Get-Note { return Get-Text 'layoutNote' }
+    function Get-Offers { return Invoke-Page "[...document.querySelectorAll('.offer')].map(o => o.querySelector('p').textContent + ' ' + [...o.querySelectorAll('button')].map(b => b.textContent).join('/')).join('|')" }
+    function Wait-Offers([string]$want, [string]$text) { Wait-Until { (Get-Offers) -ceq $want } 3 "$text ($want)" }
+    function Test-Dot { return (Invoke-Page "getComputedStyle(document.getElementById('tabPanels'), '::after').content") -cne 'none' }
+    function Answer-Offer([int]$button) { [void](Invoke-Page "document.querySelectorAll('.offer button')[$button].click()") }  # 0: Add, 1: Dismiss
+    function Get-Panels { return "$((Get-Rects $p) -join '; ') $(Get-StackText 1) $(Get-StackText 2) $(Get-Mates)" }
+    try {
+        Write-Config @"
+{"General":{"team_name":"John \"<i>\"","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},"$Mine":{"enabled":true,"vr_enabled":false},
+ "Layout":$(Get-LayoutJson (New-Stack 1 '100 100 240 120' 'slip me / slip reference', 'throttle me + brake me'), (New-Stack 2 $places[1] 'speed mate1') 'Austin')}
+"@
+        $sim = New-Object FakeSim
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        $script:flip = [bool]$ForceFail
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        Wait-Rects $p $places 'both stacks show'
+        Assert ((Test-Disabled 'shareLayout') -and (Get-Text 'shareWhy') -ceq 'Enter the team key in Settings first') 'without a team key nothing can be shared'
+        Enter-TeamKey $relay.Key
+        Wait-Text 'shareWhy' 'No teammate is online' 3
+        Assert (Test-Disabled 'shareLayout') 'nor without teammates'
+        [void](Invoke-Page "send({ cmd: 'renameLayout', layout: 1, name: 'Race / <b>' })")
+        Wait-Bar 'Race / <b>*' 'the layout has a name'
+
+        # One answers, one doesn't, one can't. The first packet and the first answer get lost.
+        $relay.DriveSharing('Austin', $true)
+        $relay.DriveSharing('Pauly', $false)
+        $relay.Drive($old, 0)
+        Wait-Until { (Get-People) -ceq "Nobody yet|Austin|Pauly|$old|John `"<i>`" (relay)" } 5 'three teammates are heard from'
+        Wait-Until { -not (Test-Disabled 'shareLayout') -and (Get-Text 'shareWhy') -ceq '' } 3 'now it can be shared'
+        Click-Control 'addBelow-2'
+        Wait-Bar 'Race / <b>*!' 'there is an unsaved change'
+        $before = Get-Panels
+        $received = $relay.Received
+        $relay.Lose(1, 1)
+        Click-Control 'shareLayout'
+        Wait-Text 'layoutNote' "Sharing `"Race / <b>`"... $old needs a newer version of Slide Guide." 1
+        Wait-Text 'layoutNote' "Received by Austin. Waiting for Pauly. $old needs a newer version of Slide Guide." 5
+        Wait-Text 'layoutNote' "Received by Austin. Not received by Pauly. $old needs a newer version of Slide Guide." 10
+        $sent = $relay.Shared
+        Assert ($sent.Count -eq 9 -and @($sent | Select-Object -Unique).Count -eq 1) "every attempt was the same, and only the first got lost ($($sent.Count))"
+        $id, $rest = $sent[0] -split ' ', 2
+        Assert ($rest -clike 'Race / <b> *x* 100,100,240,120,0,*,A/J,CD 500,100,240,120,0,*,X,A') "with the change, and without who the teammates are ($rest)"
+        $screen = @([regex]::Match($rest, ' (\d+)x(\d+) ').Groups[1, 2] | ForEach-Object { [int]$_.Value })
+        Assert ($relay.Received - $received -gt 150) "telemetry went on meanwhile ($($relay.Received - $received) packets)"
+        Assert ((Get-Panels) -ceq $before -and (Get-Bar) -ceq 'Race / <b>*!') 'nothing changed here'
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+
+        # Until everyone has it
+        $relay.DriveSharing('Pauly', $true)
+        $relay.DriveSharing($old, $true)
+        Start-Sleep -Milliseconds 300
+        Click-Control 'shareLayout'
+        Wait-Until { (Get-Note) -clike 'Received by *' -and (Get-Note) -notlike '*.*.*' } 3 'all three have the next one'
+        Log (Get-Note)
+        Start-Sleep -Milliseconds 1500
+        $sent = $relay.Shared
+        Assert ($sent.Count -eq 10 -and ($sent[9] -split ' ')[0] -cne $id) 'which is sent once, with another id'
+        Click-Control 'saveLayout'
+        Wait-Text 'layoutNote' '' 3
+
+        # A teammate shares one, made on a screen that is 200 wider and 100 higher. The app is on the other tab.
+        $stack = '"s":[{0},{1}],"k":[[400,350,300,120,0,0,-0.25,-0.60,0,20,0.30,0,"H/Q?,S"]]' -f ($screen[0] + 200), ($screen[1] + 100)
+        $before = Get-Panels
+        Click-Control 'tabSettings'
+        Assert (-not (Test-Dot)) 'nobody shared anything yet'
+        $first = $relay.Share('Austin', "`"n`":`"Wet <b>`",$stack", 0)
+        Wait-Offers 'Austin shared "Wet <b>" Add/Dismiss' 'a layout from a teammate is offered'
+        Assert (Test-Dot) 'with a dot on the Panels tab'
+        Assert ((Invoke-Page "document.getElementById('panels').hidden") -eq $true) 'which doesn''t open by itself'
+        Click-Control 'tabPanels'
+        Assert (-not (Test-Dot)) 'the dot goes when it opens'
+        Assert ((Invoke-Page "document.querySelectorAll('#offers b').length") -eq 0) 'the names are only text'
+        [void]$relay.Share('Austin', "`"n`":`"Wet <b>`",$stack", $first)
+        Wait-Until { ($relay.Answered -join '|') -ceq "Austin $first|Austin $first" } 3 'a repeat is answered again'
+        Assert ((Get-Offers) -ceq 'Austin shared "Wet <b>" Add/Dismiss') 'but not shown twice'
+        Start-Sleep -Milliseconds 500
+        Assert ((Get-Panels) -ceq $before -and (Get-Bar) -ceq 'Race / <b>*') 'nothing on screen or in the settings changed'
+
+        # Add
+        Answer-Offer 0
+        Wait-Text 'layoutNote' '"Wet <b>" added' 3
+        Wait-Offers '' 'the offer is gone'
+        Assert ((Get-Bar) -ceq 'Race / <b>*|Wet <b>' -and (Get-Panels) -ceq $before) 'it is a new layout, and not opened'
+        $saved = @(Get-Setting 'Layout' 'saved' | ForEach-Object { $_ })[1].stacks
+        Assert ("$($saved.x) $($saved.y) $($saved.w) $($saved.h)" -ceq '300 300 300 120') "it is centered on this screen ($($saved.x) $($saved.y) $($saved.w) $($saved.h))"
+        [void]$relay.Share('Austin', "`"n`":`"Wet <b>`",$stack", $first)
+        Wait-Until { $relay.Answered.Count -eq 3 } 3 'one more repeat is answered'
+        Start-Sleep -Milliseconds 500
+        Assert ((Get-Offers) -ceq '') 'and not offered again'
+
+        # The latest of each teammate
+        $second = $relay.Share('Austin', "`"n`":`"Two`",$stack", 0)
+        [void]$relay.Share('Pauly', "`"n`":`"Other`",$stack", 0)
+        Wait-Offers 'Austin shared "Two" Add/Dismiss|Pauly shared "Other" Add/Dismiss' 'each teammate has one'
+        $third = $relay.Share('Austin', "`"n`":`"Three`",$stack", 0)
+        Wait-Offers 'Austin shared "Three" Add/Dismiss|Pauly shared "Other" Add/Dismiss' 'a newer one replaces it'
+        [void](Invoke-Page "send({ cmd: 'addShared', from: 'Austin', id: $second })")
+        Wait-Until { Select-String -Path $AppLog -SimpleMatch "Ignored a shared layout that isn't offered any more" -Quiet } 3 'the older one can no longer be added'
+        Assert ((Get-Bar) -ceq 'Race / <b>*|Wet <b>') 'and nothing is added'
+        Answer-Offer 1
+        Wait-Offers 'Pauly shared "Other" Add/Dismiss' 'Dismiss takes one away'
+        [void]$relay.Share('Austin', "`"n`":`"Three`",$stack", $third)
+        Start-Sleep -Milliseconds 600
+        Assert ((Get-Offers) -ceq 'Pauly shared "Other" Add/Dismiss') 'for good'
+        Click-Control 'layout-2'
+        Wait-Until { (Get-Layout) -ceq 'delta me / delta reference|slip mate1' } 3 'the added layout can be opened, without what this version does not know'
+        Wait-Rects $p '300 300 300 240' 'on screen too'
+
+        # As many as there can be
+        $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+        $c.Layout.saved = @(1..20 | ForEach-Object { @{ id = $_; name = "L$_"; stacks = $c.Layout.stacks } })
+        Write-Config ($c | ConvertTo-Json -Depth 32)
+        Load-Settings
+        Wait-Until { (Invoke-Page 'state.layouts.length') -eq 20 } 3 'there are 20 layouts'
+        Answer-Offer 0
+        Wait-Text 'layoutNote' 'Delete a layout first' 3
+        Assert ((Get-Offers) -ceq 'Pauly shared "Other" Add/Dismiss') 'the offer stays'
+        Click-Control 'deleteLayout'
+        Click-Control 'askYes'
+        Wait-Until { (Invoke-Page 'state.layouts.length') -eq 19 } 3 'after deleting one'
+        Answer-Offer 0
+        Wait-Text 'layoutNote' '"Other" added' 3
+        Assert-Relay $relay
+        Exit-App $p
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+    }
+    finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
 # The tray icon's menu, opened as Windows does on a right-click
@@ -3247,9 +3978,14 @@ try {
         'reference' { Test-Reference }
         'vrlayer' { Test-VrLayer }
         'vrstacks' { Test-VrStacks }
+        'zoom' { Test-Zoom }
+        'layouts' { Test-Layouts }
+        'layoutfile' { Test-LayoutFile }
+        'share' { Test-Share }
         'import' { Test-Import }
         'update' { Test-Update }
         'updateinstall' { Test-UpdateInstall }
+        default { throw "no test for $Case" }
     }
     $result = 'PASS'
 }
