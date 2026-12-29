@@ -417,6 +417,7 @@ static void handleConfigChange( std::vector<Overlay*>& overlays, ConnectionStatu
     registerHotkeys();
 
     ir_handleConfigChange();
+    laps_handleConfigChange();
     team_init();
 
     const bool somewhere = g_cfg.getBool( "OverlaySlipAngleFrontRear", "monitor_enabled", true ) || Overlay::isVrOn( "OverlaySlipAngleFrontRear" );
@@ -544,6 +545,9 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.people = peopleEntries( names, s.layout, team_myName() );
     s.heardFromMate = heardFromMate( names, team_myName() );
     s.reference = laps_referenceLabel();
+    s.preset = laps_chosen();
+    s.presetMate = laps_chosenMate();
+    s.presets = laps_presets();
     s.import = lapImport.state();
     if( s.import.garage61 )
     {
@@ -658,6 +662,15 @@ int main()
         sharing = false;
     };
 
+    // After a lap was saved, so that it is also the one that is shown
+    const auto chooseSavedLap = [&]()
+    {
+        g_cfg.setValue( "General", "reference", picojson::value( PRESETS[PRESET_SAVED] ) );
+        g_cfg.save();
+        keysUnsaved = false;   // saved too
+        handleConfigChange( overlays, status, uiEdit );
+    };
+
     const auto exitApp = [&]()
     {
         if( keysUnsaved )
@@ -725,6 +738,7 @@ int main()
     panel_start( savedWindowSide( "window_w" ), savedWindowSide( "window_h" ) );
 
     std::string myName;  // last known
+    bool showsDrivers = false;
 
     while( !quit )
     {
@@ -741,6 +755,12 @@ int main()
         if( vrLayer.installed() != hadVrLayer )
         {
             Overlay::setVrAvailable( vrLayer.installed() );
+            handleConfigChange( overlays, status, uiEdit );
+        }
+        // The strip and the box for who is quickest come and go with the lap that is shown, which can change by itself
+        if( OverlaySlipAngleFrontRear::showsDrivers() != showsDrivers )
+        {
+            showsDrivers = !showsDrivers;
             handleConfigChange( overlays, status, uiEdit );
         }
         if( status != prevStatus )
@@ -915,18 +935,16 @@ int main()
             {
                 setUiEdit( cmd.on );
             }
-            else if( cmd.type == PanelCommand::UseLap )  // changes files, not settings
+            else if( cmd.type == PanelCommand::UseLap )
             {
-                if( cmd.from == "best" )
-                    laps_useBest();
-                else
-                    laps_useLast( cmd.text );
+                if( laps_useLast( cmd.text ) )
+                    chooseSavedLap();
             }
             else if( cmd.type == PanelCommand::ImportLap || cmd.type == PanelCommand::ImportGarage61 )
             {
                 panel_pickFile( cmd.type == PanelCommand::ImportGarage61 ? PickFor::Garage61 : PickFor::Ibt );
             }
-            else if( cmd.type == PanelCommand::UseImported )  // changes files, not settings
+            else if( cmd.type == PanelCommand::UseImported )
             {
                 const bool garage61 = lapImport.state().garage61;
                 const auto save = [garage61]( const Lap& lap )
@@ -942,6 +960,8 @@ int main()
                     printf( "Ignored a lap for a session that isn't the current one\n" );
                 else if( !lapImport.use( cmd.import, cmd.lap, save ) )
                     printf( "Ignored a lap that isn't in the list any more\n" );
+                else if( !lapImport.state().saveFailed )
+                    chooseSavedLap();
             }
             else if( cmd.type == PanelCommand::CloseImport )
             {
@@ -992,6 +1012,11 @@ int main()
                     break;
                 case PanelCommand::TextSize:
                     OverlaySlipAngleFrontRear::writeTextSize( cmd.textVr, cmd.textSize );
+                    break;
+                case PanelCommand::Reference:
+                    g_cfg.setValue( "General", "reference", picojson::value( cmd.preset ) );
+                    if( !cmd.text.empty() )
+                        g_cfg.setValue( "General", "reference_mate", picojson::value( cmd.text ) );
                     break;
                 case PanelCommand::TeamName:
                     g_cfg.setString( "General", "team_name", cmd.text );

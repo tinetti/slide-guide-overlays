@@ -43,6 +43,8 @@ struct Peer
     LapTrace    trace;      // what they did where on `traceTrack`. Large: never copy a Peer per frame
     std::string traceTrack; // not in `last`, because packets sent while not driving have no position
     LapRecorder recorder;   // their complete laps
+    unsigned    finished = 0;   // how many so far
+    unsigned    taken = 0;      // `finished` as of takeNewLaps()
 };
 typedef std::map<std::string, Peer> PeerTable;
 
@@ -54,7 +56,8 @@ std::string encodePacket( const Packet& p, const std::string& key, std::vector<s
 
 // Verifies the MAC over the body bytes as received, then requires v==1 and a 1..32 character name;
 // telemetry (non-echo) packets also need numeric seq and slip/geom fields. "inputs", "lap" and "app" are optional:
-// malformed ones are left out (RowData::extra and LapPos::valid false, `app` empty), and so is a malformed gear alone. Unknown keys are ignored.
+// malformed ones are left out (RowData::extra and LapPos::valid false, `app` empty), and so is a malformed gear, car or
+// incident count alone. Unknown keys are ignored.
 bool        decodePacket( const uint8_t* buf, size_t len, const std::string& key, Packet& out );
 
 // What teammates send: telemetry (or an echo of my own), a layout, or that they got one.
@@ -78,6 +81,9 @@ float       p95( std::vector<float> samples );
 // accepted one (kept forever; senders seed seq from wall-clock ms so a restart still goes up).
 // Accepted packets are stored, and added to the sender's trace and laps by the sender's clock.
 bool        peerAccept( PeerTable& peers, const Packet& p, double now );
+
+// The lap that each teammate finished since the last call, by name. Not `myName`'s, which are dropped.
+std::vector<std::pair<std::string,const Lap*>> takeNewLaps( PeerTable& peers, const std::string& myName );
 
 // iRacing's texts are CP-1252
 std::string cp1252ToUtf8( const std::string& cp1252 );
@@ -138,6 +144,7 @@ bool        localRowData( RowData& out );               // the user's own data s
 LapPos      team_myLapPos();                            // the user's own position, invalid when iRacing has none
 RowSource   team_row( const std::string& name, const LapPos& mine, RowData& data, SlipGeom& geom );  // rowSource() for this driver, lined up if possible; my own name is always live, an empty one None
 std::vector<std::pair<std::string,const Lap*>> team_lastLaps( const std::string& track );   // teammates with a complete lap there, by name; good until the next team_tick()
+std::vector<std::pair<std::string,const Lap*>> team_newLaps();   // takeNewLaps(); good until the next team_tick()
 std::vector<std::string> team_names();                  // heard from this session, plus my own name; sorted
 std::vector<std::string> team_outdated( const std::string& version );   // outdatedPeers() for this app's version
 std::string team_myName();                              // name sent to teammates, or empty while unknown

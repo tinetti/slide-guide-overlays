@@ -1,0 +1,155 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 2 (phase number, twice), Reference Presets, 2026-12-28, Team presets —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 3</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 3</h1>
+      <p class="doc-meta">Reference Presets · 2026-12-28 · Team presets</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Team best lap — how it says whose it is</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec says that it also shows whose it is, but gives no text.</dd>
+          <dt>Decision</dt>
+          <dd>In the lists it follows the saved lap: &quot;Team best lap: Pauly (1:46.8)&quot; or &quot;Team best lap: mine (1:46.8)&quot;. The line in the window says &quot;Reference lap: Team best lap (Pauly) 1:46.8&quot;, because a second colon there reads badly. The panel&#x27;s title gives a preset&#x27;s name only for a substitute, and the team&#x27;s presets are never one.</dd>
+          <dt>Alternative</dt>
+          <dd>Only the driver&#x27;s name in the line, as for the saved lap, which would hide that it is the team&#x27;s best.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>&quot;Heard in this session&quot; — since the app started</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The menu lists each teammate heard in this session, but the app keeps no such list per session.</dd>
+          <dt>Decision</dt>
+          <dd>team_names() is used: everyone heard since the app started or the team key changed. So a teammate from an earlier iRacing session, or with an older version, is listed with &quot;none yet&quot;. The user&#x27;s own name is left out, and the chosen teammate is always there once.</dd>
+          <dt>Alternative</dt>
+          <dd>Only teammates who have an optimum. Then nobody could be chosen before their first lap.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Laps after iRacing closed don&#x27;t count</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Teammates&#x27; packets still arrive then, and iracing.cpp keeps the last track and car.</dd>
+          <dt>Decision</dt>
+          <dd>Such laps are taken from the peers and dropped, so they can&#x27;t refill what endSession() emptied or show up later as new. While iRacing runs they count, also if the user isn&#x27;t in the car.</dd>
+          <dt>Alternative</dt>
+          <dd>Leave them until iRacing is back, which would put old laps in a new session.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Changes are numbered across all presets</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>version() compared the preset and how often it changed. Two teammates&#x27; optimums are the same preset with maybe the same count.</dd>
+          <dt>Decision</dt>
+          <dd>Every change that makes a preset another lap gets a number of its own, so comparing that number is enough.</dd>
+          <dt>Alternative</dt>
+          <dd>Compare the teammate&#x27;s name too.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>A car that changes at the line</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec says that a lap on which the car changes is dropped.</dd>
+          <dt>Decision</dt>
+          <dd>That also holds for a car that becomes known or unknown. If the change is in the sample right after the line, the lap before it is dropped and the new one counts. A lap that is already over and waits for incidents keeps the car it was driven with. A lap without a car counts nowhere.</dd>
+          <dt>Alternative</dt>
+          <dd>Drop the new lap too.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>A chosen teammate without a valid name</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>General.reference_mate can be missing or anything, because the file can be edited.</dd>
+          <dt>Decision</dt>
+          <dd>It then counts as no choice, like an unknown preset. Choosing another preset leaves reference_mate in the file, where nothing uses it.</dd>
+          <dt>Alternative</dt>
+          <dd>Show the substitute for a teammate without a name.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke — B first has the older version</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec asks for B in the same car, C in another, and a sender without the new values.</dd>
+          <dt>Decision</dt>
+          <dd>B drives without them during the steps for the user&#x27;s own presets, where &quot;B&#x27;s optimum&quot; stays &quot;none yet&quot; and the team&#x27;s laps are the user&#x27;s. Then B &quot;updates&quot; and C joins. That saves a teammate and about 13 s, and tests the change of version. That an older sender&#x27;s row works is checked by smoke lineup and gear, which use the same packets. The case takes 97 s of the 120 s that tests/sim-pc.ps1 allows, so phase 4 should have a case of its own, as its spec says.</dd>
+          <dt>Alternative</dt>
+          <dd>Raise the limit.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>CLAUDE.md — not edited, needs the user</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec lists CLAUDE.md under File Changes, but no agent message can authorize changing it. The same as in phases 1 and 2.</dd>
+          <dt>Decision</dt>
+          <dd>Left alone. Proposed text, for &quot;Team telemetry&quot;, in the line about `lap`: &quot;`lap` (`pct`, `track`, `last`, `pit`, and since the team presets `car`, 1 to 64 printable ASCII characters, and `inc`, the incident count from 0 to 100000). A malformed or unknown `car` or `inc` is left out alone. Laps without a car or count don&#x27;t count in the team&#x27;s presets.&quot; For &quot;Reference laps&quot;, after the text proposed in phase 2: &quot;The team&#x27;s presets (teamBest, teamOptimum, mateOptimum) are only in memory. peerAccept() counts each peer&#x27;s finished laps, takeNewLaps() hands each one out once, and laps_tick() gives them to offerTeam(), also while the user isn&#x27;t in the car, but not after iRacing closed. Lap::drivenCar is the car the teammate drove; Lap::car stays the user&#x27;s own, because files are named by it. teamOptimum takes only laps with the user&#x27;s car, the others any car. They start again from session best and session optimum with another session, track or car (restartTeam()). mateOptimum is one optimum per teammate; the command has their name, saved in General.reference_mate.&quot; For the smoke tests: &quot;FakeRelay.DrivePlan() drives the laps of LapPlan with a car and incidents; DriveLap() sends neither, like older versions.&quot;</dd>
+          <dt>Alternative</dt>
+          <dd>Edit it because the spec says so.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

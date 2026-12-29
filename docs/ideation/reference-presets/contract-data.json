@@ -1,0 +1,363 @@
+{
+  "projectName": "Reference Presets",
+  "slug": "reference-presets",
+  "date": "2026-12-28",
+  "status": "Approved",
+  "gates": {
+    "dimensions": [
+      {
+        "key": "problem",
+        "label": "Problem Clarity",
+        "status": "ready",
+        "evidence": "John wants a better target to copy in each corner: his best lap has weak corners in it, and the app shows only that lap or one saved lap."
+      },
+      {
+        "key": "goals",
+        "label": "Goal Definition",
+        "status": "ready",
+        "evidence": "John confirmed eight presets, optimums made of the fastest clean corners, and that laps and choice survive a restart; the wording on moved borders was added after review and is his to accept with this contract."
+      },
+      {
+        "key": "criteria",
+        "label": "Success Criteria",
+        "status": "ready",
+        "evidence": "John confirmed unit tests, the reference smoke case and his own look at the joins in a live session as the checks."
+      },
+      {
+        "key": "scope",
+        "label": "Scope Boundaries",
+        "status": "ready",
+        "evidence": "John confirmed the list of exclusions, and turned down a preset per panel, team all-time optimum and old .ibt laps for this version."
+      },
+      {
+        "key": "consistency",
+        "label": "Consistency",
+        "status": "ready",
+        "evidence": "'Any car' conflicted with a drivable team optimum; John settled it: the team optimum takes only cars like his, team best and one teammate's optimum take any car."
+      }
+    ]
+  },
+  "problem": [
+    "John and his teammates follow a reference lap to copy its slip angles and inputs. It is their best lap or one saved lap, and every such lap has corners that were driven better on another lap.",
+    "Those better corners are lost: a lap slower than the best is thrown away when it ends. Teammates' laps can only be used by saving their most recent one by hand, during the session.",
+    "iRacing's own optimal lap joins fixed sectors, which contain several corners, and gives only a time and not the inputs to copy."
+  ],
+  "goals": [
+    "In the Slide Guide window and in every panel's menu, the user can pick a preset for the reference: my best lap, saved lap, session best lap, session optimum and all-time optimum (MVP); team best lap, team session optimum and one teammate's optimum (Full).",
+    "After each clean lap, every corner in which that lap was faster than the optimum replaces the optimum's corner, so the optimum's total time never goes up. When a new best lap moves the borders, corners from earlier laps are not looked at again.",
+    "A lap that this version records with an incident never enters an optimum or a best lap.",
+    "The chosen preset, the all-time optimum and the user's own session laps survive a restart of the app. Session laps start again in a new iRacing session, and in offline testing also when iRacing or the app closes.",
+    "While the team optimum is the reference, every panel that shows the reference also shows whose corner is quickest: a strip with a color per driver, and the driver's short name in a box beside the panel (Full)."
+  ],
+  "successCriteria": [
+    {
+      "criterion": "The app and the VR layer build in Release x64 on the Sim PC",
+      "check": {
+        "cmd": "tests/sim-pc.sh build",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests for corners and joining pass: borders lie 0.5 s before the lift that ends a full-throttle stretch of the best lap, and the straight after the line is a part of its own; short lifts and short full-throttle blips make no border; a lap without full throttle is one corner; a faster corner replaces the optimum's, also from a lap that is slower overall; the total equals the sum of the corners and never goes up, also when the borders move; and every piece keeps its own driver and car geometry",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite optimum: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests for recording pass: the time at each position agrees with the lap time within 0.05 s at 60 and 20 samples a second; a lap is marked clean, not clean or unknown, and only clean ones enter best laps and optimums; an incident just before the line belongs to the lap that ended; and imported laps and 'use last lap' work as before, whatever the mark",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite cleanlaps: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests for presets pass: each preset gives the right lap; an empty one falls back to session optimum and then to the best lap; without a choice yet the saved lap is shown if there is one, otherwise the best; a new store reads session best, session optimum and all-time optimum back from files for the same session number, and starts the session presets empty for another number or none; another track or car empties them; the team optimum takes only cars like the user's, team best and one teammate's optimum any car; and a best lap file of an older version still loads and gives borders",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite presets: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests for team packets pass: car and incident count arrive as sent, malformed ones are ignored, packets without them stay valid but their laps don't count in the new presets, and the largest packet, with a car name of 64 characters, still fits in 1200 bytes",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite teamlaps: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "In the real app, with simulated laps that each have a different fastest corner: every own preset can be picked from the window and from a panel's menu, the reference row changes with it, the label names the lap shown, the optimum's time is lower than every single lap's, a faster lap with an incident changes nothing, an empty preset shows its substitute, changes come only at the finish line, picking another preset keeps the saved lap, and choice, session laps and all-time optimum are back after a restart",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh smoke reference) && printf '%s\\n' \"$out\" | grep -q 'suite reference-presets: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "In the real app, team best lap, team session optimum and one teammate's optimum can be picked and show laps received through the simulated relay, and a teammate in another car is left out of the team optimum only",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh smoke reference) && printf '%s\\n' \"$out\" | grep -q 'suite reference-team: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Importing a lap saves it and selects the saved lap, also when another preset was chosen",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh smoke import) && printf '%s\\n' \"$out\" | grep -q 'suite import-presets: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The panel menu still does everything else it did",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke menu",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Lined-up teammates still work with the new packets",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke lineup",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The page's rules for dropping a metric still agree with the app's",
+      "check": {
+        "cmd": "bun test tests/panel-rules.test.js",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests for the driver strip pass: every driver keeps one color, the user's is always the same, short names are cut by characters and told apart where possible, and an optimum with corners of three drivers gives the right sections",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite drivers: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "In the real app, the strip and the box show the driver of each corner while the team optimum is shown, and disappear with any other preset or a substitute; they appear with the first team lap without a click; and the curves and the saved placement stay as they are",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke drivers",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Gear and the VR panels still work with the driver strip",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke gear vrstacks",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "In a live session no corner that John drives separately is missing or merged with another, and he can follow the curves through each join",
+      "check": {
+        "judgment": "John drives about 10 laps on a track he knows with session optimum selected, compares the corner borders in the app's log (in % of the lap) with the track, and watches the Reference panel"
+      }
+    }
+  ],
+  "scope": {
+    "mvp": [
+      {
+        "item": "Record the time at each position, and save it with laps",
+        "reason": "Corner times can't be compared without it"
+      },
+      {
+        "item": "Split a lap into corners by the full-throttle stretches of the user's best lap",
+        "reason": "This is the definition John asked for, with the same borders for every lap"
+      },
+      {
+        "item": "Join the fastest corners into an optimum, and update it at the finish line",
+        "reason": "The core of the request"
+      },
+      {
+        "item": "Leave out laps with an incident",
+        "reason": "A cut corner would otherwise stay in the optimum for good"
+      },
+      {
+        "item": "Session best, session optimum and all-time optimum",
+        "reason": "The presets that need only the user's own laps"
+      },
+      {
+        "item": "One app-wide choice of preset, in the window and in the panel menu, saved in the settings, with the substitute rule and a label that names the lap shown",
+        "reason": "How presets are used"
+      },
+      {
+        "item": "Keep the user's session best and session optimum on disk for the current iRacing session",
+        "reason": "John wants a restart not to lose them"
+      },
+      {
+        "item": "'Use my last lap', 'use a teammate's last lap' and import stay, and select the saved lap",
+        "reason": "They are how the saved-lap preset gets its lap"
+      }
+    ],
+    "full": [
+      {
+        "item": "Send car and incident count to teammates",
+        "reason": "Needed to tell clean laps and matching cars"
+      },
+      {
+        "item": "Team best lap, team session optimum and one teammate's optimum, for any teammate heard in this session",
+        "reason": "John asked for team presets; they build on the first tier"
+      },
+      {
+        "item": "A strip and a short name for the driver of each corner, on every panel with the reference while the team optimum is shown",
+        "reason": "John wants to see whose corner is quickest; it reuses the strip and box of the gear metric"
+      }
+    ],
+    "outOfScope": [
+      {
+        "item": "Time lost per corner against the reference",
+        "reason": "John wants a target to copy, not numbers"
+      },
+      {
+        "item": "A preset per panel",
+        "reason": "John chose one choice for the whole app"
+      },
+      {
+        "item": "Team optimum from mixed cars",
+        "reason": "The fastest car would win nearly every corner"
+      },
+      {
+        "item": "Smoothing the speed where two pieces meet",
+        "reason": "It would show values nobody drove"
+      }
+    ],
+    "future": [
+      "Team all-time optimum (teammates' corners would have to be saved on each PC)",
+      "Fill the all-time optimum from .ibt files (it needs a way to keep other drivers' files out)"
+    ],
+    "stretch": []
+  },
+  "decisions": [
+    {
+      "decision": "One preset for the whole app",
+      "rejected": "A preset per Reference panel",
+      "reason": "John's choice; simpler, although two presets can't be seen together"
+    },
+    {
+      "decision": "A session is one iRacing session (its SubSessionID); without a number, as in offline testing, it ends when iRacing or the app closes",
+      "rejected": "Separate practice, qualifying and race, or since the app started",
+      "reason": "Sessions of one event belong together and a restart shouldn't lose laps"
+    },
+    {
+      "decision": "Leave out the whole lap after an incident",
+      "rejected": "Leave out only that corner",
+      "reason": "John's choice; stricter and simpler"
+    },
+    {
+      "decision": "The incident rule also applies to 'my best lap' from now on; the file already there stays",
+      "rejected": "Only the new presets",
+      "reason": "John asked for the simplest of the two: one rule in the recorder"
+    },
+    {
+      "decision": "Borders come from the user's best lap",
+      "rejected": "Where all laps are at full throttle, or iRacing's sectors",
+      "reason": "One careless lap would merge corners, and sectors are too coarse. Without a best lap yet, laps are compared whole"
+    },
+    {
+      "decision": "Team optimum only from cars like the user's; team best and one teammate's optimum from any car",
+      "rejected": "Any car everywhere",
+      "reason": "John wants to compare cars, which works with one driver's lap but not with a mix"
+    },
+    {
+      "decision": "An empty preset shows session optimum, then my best lap",
+      "rejected": "A flat panel",
+      "reason": "There is always something to follow, and the label says what it is"
+    },
+    {
+      "decision": "An optimum is stored as an ordinary lap with a time at each position",
+      "rejected": "Keep every lap and calculate again",
+      "reason": "It can be improved corner by corner, also with new borders, without a growing store of laps"
+    },
+    {
+      "decision": "Teammates' laps count whichever iRacing session they are in, from what this PC received in the user's session",
+      "rejected": "Only teammates in the same iRacing session",
+      "reason": "Teammates often practise in separate sessions"
+    },
+    {
+      "decision": "When the borders move, the optimum keeps its lap and only later laps are compared at the new borders",
+      "rejected": "Promise that every corner is always the fastest ever driven (the wording before review)",
+      "reason": "That promise needs every lap to be kept or the borders to be frozen; the total still never goes up"
+    },
+    {
+      "decision": "The smoke checks look for their own result line and use laps that differ per corner",
+      "rejected": "Only running the existing reference case (before review)",
+      "reason": "That case passes today, so it would prove nothing about presets"
+    },
+    {
+      "decision": "A best lap from an older version gives borders, but doesn't enter the all-time optimum, which starts empty",
+      "rejected": "Estimate its corner times from speed",
+      "reason": "The file has no times, and an estimate could keep a wrong corner for good. At first the all-time optimum can be slower than my best lap"
+    },
+    {
+      "decision": "Picking a preset no longer deletes the saved lap",
+      "rejected": "Today's rule that 'My best lap' deletes it",
+      "reason": "The saved lap is now one of the presets"
+    },
+    {
+      "decision": "Build after the gear metric, and use SGL3 for lap files",
+      "rejected": "SGL2, and building right after the saved layouts",
+      "reason": "The gear metric takes SGL2, and this plan reuses its strip and box. All three formats can be read, and an optimum keeps the gear of each corner"
+    },
+    {
+      "decision": "The driver strip appears by itself on every panel with the reference, while the team optimum is shown",
+      "rejected": "A metric of its own in the palette, or only on the first such panel of a stack",
+      "reason": "John's choice"
+    },
+    {
+      "decision": "The driver's name is in the box, shortened to three letters",
+      "rejected": "In the panel's title, or only inside the strip",
+      "reason": "John's choice; it works like the gear's number"
+    },
+    {
+      "decision": "Drivers are not blue and green next to each other",
+      "rejected": "The first mockup's colors",
+      "reason": "John finds those two hard to tell apart"
+    }
+  ],
+  "execution": {
+    "strategy": "Sequential",
+    "phases": [
+      {
+        "title": "Corners and optimum laps",
+        "risk": "high",
+        "blocking": true,
+        "specPath": "docs/ideation/reference-presets/spec-phase-1.md",
+        "notes": "Starts after the saved layouts (PR #39) and the gear metric are built and merged. Time at each position, clean mark, corner borders, joining, files. Unit tests only. Starts by measuring in real telemetry how late iRacing counts an incident, also in offline testing, because a finished lap must wait that long."
+      },
+      {
+        "title": "Own presets and choosing them",
+        "risk": "medium",
+        "blocking": true,
+        "prereqs": [
+          "Corners and optimum laps"
+        ],
+        "specPath": "docs/ideation/reference-presets/spec-phase-2.md",
+        "notes": "Session and all-time presets, the setting and its default after an update, window, menu and label. The simulated session gets full-throttle stretches, laps that differ per corner and an incident count. The end of a session without a number comes from the connection status."
+      },
+      {
+        "title": "Team presets",
+        "risk": "medium",
+        "blocking": true,
+        "prereqs": [
+          "Own presets and choosing them"
+        ],
+        "specPath": "docs/ideation/reference-presets/spec-phase-3.md",
+        "notes": "Car and incident count in packets and in the simulated relay, a field for the car that drove a lap, and the team presets. The chosen teammate's name is saved with the preset. Works fully only once every teammate has installed the release."
+      },
+      {
+        "title": "Whose corner is quickest",
+        "risk": "medium",
+        "blocking": false,
+        "prereqs": [
+          "Team presets"
+        ],
+        "specPath": "docs/ideation/reference-presets/spec-phase-4.md",
+        "notes": "Reuses the strip, the box and the wider window of the gear metric. The box can appear while driving, with the first clean team lap."
+      }
+    ]
+  },
+  "supersedes": null,
+  "approvedOn": "2026-12-28",
+  "approvedBy": "John Tinetti"
+}

@@ -1,0 +1,199 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 4 (phase number, twice), Reference Presets, 2026-12-28, Whose corner is quickest —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 4</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 4</h1>
+      <p class="doc-meta">Reference Presets · 2026-12-28 · Whose corner is quickest</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>The user&#x27;s name — a setter</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The class in the spec has no way to learn the user&#x27;s name, and the pure code can&#x27;t call team_myName().</dd>
+          <dt>Decision</dt>
+          <dd>DriverColors::setUser(), called with each sample. Short names are worked out each time from the full ones, because the user&#x27;s name can come later or change. While it isn&#x27;t known (without a team key there is none), the text is &quot;ME&quot;.</dd>
+          <dt>Alternative</dt>
+          <dd>A parameter of shortName(), which would change the signature in the spec.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Short names — cases the spec leaves open</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Names of one word have no last name for the second rule. Three characters can also end in a space (&quot;Bo X&quot;), and a name can have three words.</dd>
+          <dt>Decision</dt>
+          <dd>Without a last name both drivers keep the same text. Spaces at the ends are cut (&quot;BO&quot;). The last word is the last name. Capitals come from Windows, so accents stay whole characters.</dd>
+          <dt>Alternative</dt>
+          <dd>Numbers for namesakes, which the spec doesn&#x27;t have.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Dark names in the strip</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec gives no color for the names in the strip. White can&#x27;t be read on the white, yellow and orange sections.</dd>
+          <dt>Decision</dt>
+          <dd>The same dark color for all of them. All six colors are bright enough for it. In the box the name has the driver&#x27;s color.</dd>
+          <dt>Alternative</dt>
+          <dd>White or dark depending on the section.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>A thin dark line between the gears and the driver strip</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec says there are no lines at the borders. That is read as the borders between drivers.</dd>
+          <dt>Decision</dt>
+          <dd>None between drivers. Between the two strips there is the same dark line of one pixel as between two gear strips, because the user&#x27;s blue is close to the blue of the gears.</dd>
+          <dt>Alternative</dt>
+          <dd>No line at all.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Several reference metrics in one panel</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Each has its own history, and one that was just added has a short one.</dd>
+          <dt>Decision</dt>
+          <dd>Each sample takes the first known driver of any of them, so adding a metric doesn&#x27;t empty the strip.</dd>
+          <dt>Alternative</dt>
+          <dd>The first metric&#x27;s history.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Nobody at the current spot</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The box is there as long as the team optimum is shown, also in Move &amp; resize, off track or where the lap has no data.</dd>
+          <dt>Decision</dt>
+          <dd>A faint &quot;-&quot;, like the box of a gear that isn&#x27;t known.</dd>
+          <dt>Alternative</dt>
+          <dd>An empty box.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Pink and white have two meanings</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The third driver is pink and the fourth white. A second gear&#x27;s number uses the same two colors for higher and lower.</dd>
+          <dt>Decision</dt>
+          <dd>Left as the spec says. It only matters in a panel with two gears and a third or fourth driver.</dd>
+          <dt>Alternative</dt>
+          <dd>Another color for one of them.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>No wait for a drag</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec asks to wait until a drag in Move &amp; resize has ended.</dd>
+          <dt>Decision</dt>
+          <dd>No code for it: a drag runs its own message loop, so the main loop and this check stand still until it ends. It is the same reason why applySavedPos() needs none. Not tested separately.</dd>
+          <dt>Alternative</dt>
+          <dd>A flag.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Gear.h — not changed</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec lists it. addGears() and gearStripHeight() work for drivers as they are. gearSections() doesn&#x27;t: 0 is the user here, but neutral there, and it would drop short sections of 0.</dd>
+          <dt>Decision</dt>
+          <dd>driverSections() is in DriverStrip.h, and the box now takes a list of texts with a color and a height (BoxText).</dd>
+          <dt>Alternative</dt>
+          <dd>A template for both kinds of sections.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>A short gap at the start/finish line</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Found by the smoke test. A recorded lap has no data between the line and its first sample: up to one frame for the user&#x27;s laps and 50 ms for a teammate&#x27;s. The curves and the gears of a reference lap already had this gap.</dd>
+          <dt>Decision</dt>
+          <dd>First left as the spec says. After the review LapRecorder was changed instead: a new lap starts with the positions between the line and its first sample, which were already known. So new laps have no gap, and the smoke test accepts none. Laps saved before that keep theirs.</dd>
+          <dt>Alternative</dt>
+          <dd>Keep the driver over short gaps, which would leave the gap in the curves.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Test-Reference — changed too</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>It shows the team optimum, so its window is wider and its rows have a strip.</dd>
+          <dt>Decision</dt>
+          <dd>It cuts off the box and the strip, and opens one menu from the other stack.</dd>
+          <dt>Alternative</dt>
+          <dd>-</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>CLAUDE.md — not edited, needs the user</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec lists CLAUDE.md under File Changes, but no agent message can authorize changing it. The same as in phases 1 to 3.</dd>
+          <dt>Decision</dt>
+          <dd>Left alone. Proposed text, for the list under OverlaySlipAngleFrontRear.h: &quot;**Who is quickest:** while laps_shown() is teamOptimum (showsDrivers()), panels with a metric for `reference` have a strip with a color for each driver at the bottom, below any gears, and the short name in the box beside the panel. There is no setting for it. Names, colors and sections are pure code in DriverStrip.h, with one DriverColors for the whole app; id 0 is the user. A trace keeps driver ids, not indexes into Lap::sources, so what is drawn keeps its driver when a lap changes the optimum. getSideBox() depends on it, so the main loop calls handleConfigChange() when showsDrivers() changes.&quot; For the smoke cases: add `drivers` after `reference` in the list, and to the cases that simulate a session (`FakeSim`). For the unit tests: &quot;names and colors of drivers (DriverStrip.h)&quot;.</dd>
+          <dt>Alternative</dt>
+          <dd>Edit it because the spec says so.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>
