@@ -2148,6 +2148,7 @@ body {
             <div class="masthead-dates">
               <span class="meta">drafted 2026-12-28</span>
               <span class="meta">approved 2026-12-28 · John Tinetti</span>
+              <span class="meta">supersedes contract-2026-12-28.html</span>
             </div>
             <button type="button" class="theme-toggle" id="theme-toggle" data-mode="auto" aria-label="Colour theme: follow system">
       <svg class="i-auto" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="M8 3v10" /><path d="M8 3a5 5 0 010 10z" fill="currentColor" stroke="none"/></svg>
@@ -2156,7 +2157,7 @@ body {
             </button>
           </div>
         </div>
-        <p class="masthead-lede"><strong>3 build phases</strong> across 3 dependency waves, delivering 10 committed scope items. Completion is decided by <strong>11 of 12</strong> criteria a machine can check and 1 a human must.</p>
+        <p class="masthead-lede"><strong>4 build phases</strong> across 4 dependency waves, delivering 11 committed scope items. Completion is decided by <strong>14 of 15</strong> criteria a machine can check and 1 a human must.</p>
         <div class="flightstrip">
           <div class="fs-cell">
             <span class="kicker">gates</span>
@@ -2166,25 +2167,25 @@ body {
           </div>
           <div class="fs-cell">
             <span class="kicker">phases</span>
-            <span class="fs-figure"><span class="num">03</span></span>
-            <span class="fs-note">3 dependency waves · 3 expected to commit</span>
+            <span class="fs-figure"><span class="num">04</span></span>
+            <span class="fs-note">4 dependency waves · 4 expected to commit</span>
           </div>
           <div class="fs-cell">
             <span class="kicker">checkable</span>
-            <span class="fs-figure"><span class="num">11</span><span class="fs-of">/12</span></span>
+            <span class="fs-figure"><span class="num">14</span><span class="fs-of">/15</span></span>
             <span class="fs-note">1 needs a human to look</span>
-            <div class="meter" aria-hidden="true"><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class=""></span></div>
+            <div class="meter" aria-hidden="true"><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span><span class=""></span></div>
           </div>
           <div class="fs-cell">
             <span class="kicker">scope</span>
-            <span class="fs-figure"><span class="num">10</span></span>
-            <span class="fs-note">8 MVP · 2 full · 0 stretch · 4 refused</span>
+            <span class="fs-figure"><span class="num">11</span></span>
+            <span class="fs-note">8 MVP · 3 full · 0 stretch · 4 refused</span>
           </div>
           <div class="fs-cell">
             <span class="kicker">risk</span>
             <span class="fs-figure"><span class="num">1</span><span class="fs-of">high</span></span>
-            <span class="fs-note">of 3 phases · 1 high · 2 medium</span>
-            <div class="riskbar" aria-hidden="true"><i class="r-high" style="width:33.3%"></i><i class="r-medium" style="width:66.7%"></i></div>
+            <span class="fs-note">of 4 phases · 1 high · 3 medium</span>
+            <div class="riskbar" aria-hidden="true"><i class="r-high" style="width:25.0%"></i><i class="r-medium" style="width:75.0%"></i></div>
           </div>
         </div>
       </div>
@@ -2233,7 +2234,7 @@ body {
           <span class="stamp is-caution">watch</span>
           <span class="advice-mode">Stay at the desk</span>
           <span class="advice-gloss">Something here needs a human at the failure gate. Run it, but do not leave the session — a green result would not mean what you want it to mean.</span>
-          <span class="meta">RUNMODE reference-presets: watch  phases=3 cmd=11 judgment=1 risk=high</span>
+          <span class="meta">RUNMODE reference-presets: watch  phases=4 cmd=14 judgment=1 risk=high</span>
         </div>
         <ul class="advice-reasons">
           <li><span class="r-mark m-no" aria-hidden="true">✗</span><span><span class="sr-only">Against: </span>phase &quot;Corners and optimum laps&quot; is risk=high — be present for the failure gate</span></li>
@@ -2271,13 +2272,14 @@ body {
           <div class="tier-hd">
             <h3>Goals</h3>
             <span class="hrule"></span>
-            <span class="sec-count">×4</span>
+            <span class="sec-count">×5</span>
           </div>
           <ol class="goals">
             <li>In the Slide Guide window and in every panel's menu, the user can pick a preset for the reference: my best lap, saved lap, session best lap, session optimum and all-time optimum (MVP); team best lap, team session optimum and one teammate's optimum (Full).</li>
             <li>After each clean lap, every corner in which that lap was faster than the optimum replaces the optimum's corner, so the optimum's total time never goes up. When a new best lap moves the borders, corners from earlier laps are not looked at again.</li>
             <li>A lap that this version records with an incident never enters an optimum or a best lap.</li>
             <li>The chosen preset, the all-time optimum and the user's own session laps survive a restart of the app. Session laps start again in a new iRacing session, and in offline testing also when iRacing or the app closes.</li>
+            <li>While the team optimum is the reference, every panel that shows the reference also shows whose corner is quickest: a strip with a color per driver, and the driver's short name in a box beside the panel (Full).</li>
           </ol>
         </div>
       </div>
@@ -2291,13 +2293,13 @@ body {
           <h2 id="scope-h">What is in, and what was refused</h2>
           <p class="sec-sub">MVP nests inside Full nests inside Stretch — each ring contains the one before it. Select a ring to isolate its items.</p>
         </div>
-        <span class="sec-count">10 committed · 4 refused</span>
+        <span class="sec-count">11 committed · 4 refused</span>
       </div>
       <div class="scope">
         <div>
           <div class="nest">
             <button type="button" class="nest-ring nest-stretch" data-tier="stretch" aria-pressed="false"><span class="nest-label">Stretch ×0</span></button>
-            <button type="button" class="nest-ring nest-full" data-tier="full" aria-pressed="false"><span class="nest-label">Full ×2</span></button>
+            <button type="button" class="nest-ring nest-full" data-tier="full" aria-pressed="false"><span class="nest-label">Full ×3</span></button>
             <button type="button" class="nest-ring nest-mvp" data-tier="mvp" aria-pressed="false"><span class="nest-label">MVP ×8</span></button>
           </div>
           <p class="nest-caption">Cutting to the inner ring is always a legal move. Adding a ring is not — that is a new revision that supersedes this one.</p>
@@ -2324,11 +2326,12 @@ body {
             <div class="tier-hd">
               <h3>Full — the target outcome</h3>
               <span class="hrule"></span>
-              <span class="sec-count">×2</span>
+              <span class="sec-count">×3</span>
             </div>
             <ul class="items">
               <li><strong>Send car and incident count to teammates</strong> <span class="why">— Needed to tell clean laps and matching cars</span></li>
               <li><strong>Team best lap, team session optimum and one teammate's optimum, for any teammate heard in this session</strong> <span class="why">— John asked for team presets; they build on the first tier</span></li>
+              <li><strong>A strip and a short name for the driver of each corner, on every panel with the reference while the team optimum is shown</strong> <span class="why">— John wants to see whose corner is quickest; it reuses the strip and box of the gear metric</span></li>
             </ul>
           </div>
 
@@ -2363,14 +2366,15 @@ body {
           <h2 id="plan-h">What gets built, in what order</h2>
           <p class="sec-sub">Sequential. Columns are dependency waves — nothing in a column waits on anything else in it, but two phases naming the same file are still serialised, so a column is an upper bound on concurrency rather than a promise of it.</p>
         </div>
-        <span class="sec-count">3 phases</span>
+        <span class="sec-count">4 phases</span>
       </div>
-      <div class="graph" id="graph" data-edges="[[0,1],[1,2]]">
-        <div class="graph-grid" aria-label="Phase dependency graph: 01 Corners and optimum laps (wave 1); 02 Own presets and choosing them (wave 2); 03 Team presets (wave 3)" style="grid-template-columns: repeat(3, max-content)">
+      <div class="graph" id="graph" data-edges="[[0,1],[1,2],[2,3]]">
+        <div class="graph-grid" aria-label="Phase dependency graph: 01 Corners and optimum laps (wave 1); 02 Own presets and choosing them (wave 2); 03 Team presets (wave 3); 04 Whose corner is quickest (wave 4)" style="grid-template-columns: repeat(4, max-content)">
           <svg class="graph-edges" aria-hidden="true"></svg>
           <div class="wave-label" style="grid-column:1">wave 1</div>
           <div class="wave-label" style="grid-column:2">wave 2</div>
           <div class="wave-label" style="grid-column:3">wave 3</div>
+          <div class="wave-label" style="grid-column:4">wave 4</div>
           <button type="button" class="pnode" data-phase="0" data-risk="high" aria-pressed="false"
             style="grid-column:1; grid-row:2">
             <span class="pnode-top">
@@ -2400,6 +2404,17 @@ body {
             </span>
             <span class="pnode-title">Team presets</span>
             <span class="pnode-foot">
+              <span class="chip">blocking</span>
+              <span class="chip chip-caution">medium risk</span>
+            </span>
+          </button>
+          <button type="button" class="pnode" data-phase="3" data-risk="medium" aria-pressed="false"
+            style="grid-column:4; grid-row:2">
+            <span class="pnode-top">
+              <span class="pnode-n">04</span>
+            </span>
+            <span class="pnode-title">Whose corner is quickest</span>
+            <span class="pnode-foot">
               <span class="chip chip-caution">medium risk</span>
             </span>
           </button>
@@ -2422,8 +2437,8 @@ body {
             </div>
           </div>
           <div class="lrow-body">
-            Time at each position, clean mark, corner borders, joining, files. Unit tests only. Starts by measuring in real telemetry how late iRacing counts an incident, also in offline testing, because a finished lap must wait that long.
-            <div style="margin-top: var(--s2)">If this fails, 2 downstream phases are skipped, not attempted: Own presets and choosing them, Team presets.</div>
+            Starts after the saved layouts (PR #39) and the gear metric are built and merged. Time at each position, clean mark, corner borders, joining, files. Unit tests only. Starts by measuring in real telemetry how late iRacing counts an incident, also in offline testing, because a finished lap must wait that long.
+            <div style="margin-top: var(--s2)">If this fails, 3 downstream phases are skipped, not attempted: Own presets and choosing them, Team presets, Whose corner is quickest.</div>
             <span class="spec">docs/ideation/reference-presets/spec-phase-1.md</span>
           </div>
         </div>
@@ -2441,7 +2456,7 @@ body {
           <div class="lrow-body">
             Session and all-time presets, the setting and its default after an update, window, menu and label. The simulated session gets full-throttle stretches, laps that differ per corner and an incident count. The end of a session without a number comes from the connection status.
             <div style="margin-top: var(--s2)">Waits for <strong>Corners and optimum laps</strong>.</div>
-            <div style="margin-top: var(--s2)">If this fails, 1 downstream phase is skipped, not attempted: Team presets.</div>
+            <div style="margin-top: var(--s2)">If this fails, 2 downstream phases are skipped, not attempted: Team presets, Whose corner is quickest.</div>
             <span class="spec">docs/ideation/reference-presets/spec-phase-2.md</span>
           </div>
         </div>
@@ -2451,6 +2466,7 @@ body {
             <h3>Team presets</h3>
             <div class="lrow-tags">
               <span class="chip">phase</span>
+              <span class="chip chip-caution">blocking</span>
               <span class="chip chip-caution">medium risk</span>
               <span class="chip">wave 3</span>
             </div>
@@ -2458,7 +2474,24 @@ body {
           <div class="lrow-body">
             Car and incident count in packets and in the simulated relay, a field for the car that drove a lap, and the team presets. The chosen teammate's name is saved with the preset. Works fully only once every teammate has installed the release.
             <div style="margin-top: var(--s2)">Waits for <strong>Own presets and choosing them</strong>.</div>
+            <div style="margin-top: var(--s2)">If this fails, 1 downstream phase is skipped, not attempted: Whose corner is quickest.</div>
             <span class="spec">docs/ideation/reference-presets/spec-phase-3.md</span>
+          </div>
+        </div>
+        <div class="lrow" id="phase-3" data-phase="3">
+          <div class="lrow-n">04</div>
+          <div class="lrow-head">
+            <h3>Whose corner is quickest</h3>
+            <div class="lrow-tags">
+              <span class="chip">phase</span>
+              <span class="chip chip-caution">medium risk</span>
+              <span class="chip">wave 4</span>
+            </div>
+          </div>
+          <div class="lrow-body">
+            Reuses the strip, the box and the wider window of the gear metric. The box can appear while driving, with the first clean team lap.
+            <div style="margin-top: var(--s2)">Waits for <strong>Team presets</strong>.</div>
+            <span class="spec">docs/ideation/reference-presets/spec-phase-4.md</span>
           </div>
         </div>
       </div>
@@ -2527,15 +2560,15 @@ body {
         <div class="rules">
           <div class="rule">
             <h3>Waves, not a queue</h3>
-            <p>Phases are grouped into 3 waves from their declared prerequisites. A wave dispatches together; the next one waits for all of it. No phase here declares <code>files</code>, but autopilot derives them from each spec&rsquo;s File Changes tables before dispatch, so colliding phases can still be serialised. A phase whose spec has no readable File Changes section is treated as parallel-safe, and the engine logs a warning saying so.</p>
+            <p>Phases are grouped into 4 waves from their declared prerequisites. A wave dispatches together; the next one waits for all of it. No phase here declares <code>files</code>, but autopilot derives them from each spec&rsquo;s File Changes tables before dispatch, so colliding phases can still be serialised. A phase whose spec has no readable File Changes section is treated as parallel-safe, and the engine logs a warning saying so.</p>
           </div>
           <div class="rule">
             <h3>Failure strands, it does not retry</h3>
-            <p>A failed phase is not retried, and everything downstream of it is marked <code>SKIPPED</code> rather than attempted. Here that means <strong>Corners and optimum laps</strong> failing costs 2 more phases, and <strong>Own presets and choosing them</strong> failing costs 1 more phase.</p>
+            <p>A failed phase is not retried, and everything downstream of it is marked <code>SKIPPED</code> rather than attempted. Here that means <strong>Corners and optimum laps</strong> failing costs 3 more phases, and <strong>Own presets and choosing them</strong> failing costs 2 more phases.</p>
           </div>
           <div class="rule">
             <h3>Resume is a git question</h3>
-            <p>Re-running skips any phase whose spec path already appears in a commit body — which is why the commit stage writes it there. 3 build phases are expected to leave one.</p>
+            <p>Re-running skips any phase whose spec path already appears in a commit body — which is why the commit stage writes it there. 4 build phases are expected to leave one.</p>
           </div>
           <div class="rule">
             <h3>Non-strict: it degrades loudly</h3>
@@ -2553,14 +2586,14 @@ body {
           <h2 id="done-h">How you will know it worked</h2>
           <p class="sec-sub">These are not aspirations — the ones with a command are executed by <code>verify.mjs</code>, and their result is what an unattended run is judged on.</p>
         </div>
-        <span class="sec-count">11 of 12 mechanical</span>
+        <span class="sec-count">14 of 15 mechanical</span>
       </div>
       <div class="score">
         <div class="score-panel">
           <span class="kicker">completion predicate</span>
-          <div class="score-figure"><span class="num">11</span><span class="of">/12</span></div>
+          <div class="score-figure"><span class="num">14</span><span class="of">/15</span></div>
           <p class="score-label">1 criterion is a judgment call — printed, but never counted. A green run does not cover it.</p>
-          <div class="verify-line"><span class="vk">VERIFY</span> reference-presets: commits=<span class="vg">3/3</span> pass=<span class="vg">11</span> fail=<span class="vg">0</span> judgment=1</div>
+          <div class="verify-line"><span class="vk">VERIFY</span> reference-presets: commits=<span class="vg">4/4</span> pass=<span class="vg">14</span> fail=<span class="vg">0</span> judgment=1</div>
           <p class="verify-cap">Mechanical verification only, as <code>verify.mjs</code> will print it — a green line here is necessary, not sufficient. The judgment criterion above is uncounted, so this contract is not finished until it has been signed off too.</p>
           <div class="cmd">
             <span class="cmd-text" id="cmd-verify">node ${CLAUDE_PLUGIN_ROOT}/scripts/verify.mjs docs/ideation/reference-presets/contract-data.json</span>
@@ -2569,7 +2602,7 @@ body {
         </div>
         <div>
       <div class="crit-group">
-        <h3>Mechanically checked <span class="hrule"></span> <span class="sec-count">×11</span></h3>
+        <h3>Mechanically checked <span class="hrule"></span> <span class="sec-count">×14</span></h3>
         <ul class="crits">
           <li class="crit">
             <span class="crit-n">01</span>
@@ -2615,13 +2648,25 @@ body {
             <span class="crit-n">11</span>
             <span class="crit-text">The page's rules for dropping a metric still agree with the app's<code class="crit-check">bun test tests/panel-rules.test.js</code></span>
           </li>
+          <li class="crit">
+            <span class="crit-n">12</span>
+            <span class="crit-text">Unit tests for the driver strip pass: every driver keeps one color, the user's is always the same, short names are cut by characters and told apart where possible, and an optimum with corners of three drivers gives the right sections<code class="crit-check">out=$(tests/sim-pc.sh unit) &amp;&amp; printf '%s\n' &quot;$out&quot; | grep -q 'suite drivers: ok'</code></span>
+          </li>
+          <li class="crit">
+            <span class="crit-n">13</span>
+            <span class="crit-text">In the real app, the strip and the box show the driver of each corner while the team optimum is shown, and disappear with any other preset or a substitute; they appear with the first team lap without a click; and the curves and the saved placement stay as they are<code class="crit-check">tests/sim-pc.sh smoke drivers</code></span>
+          </li>
+          <li class="crit">
+            <span class="crit-n">14</span>
+            <span class="crit-text">Gear and the VR panels still work with the driver strip<code class="crit-check">tests/sim-pc.sh smoke gear vrstacks</code></span>
+          </li>
         </ul>
       </div>
       <div class="crit-group">
         <h3>Judgment calls <span class="hrule"></span> <span class="sec-count">×1 · a human must look</span></h3>
         <ul class="crits">
           <li class="crit crit-judge">
-            <span class="crit-n">12</span>
+            <span class="crit-n">15</span>
             <span class="crit-text">In a live session no corner that John drives separately is missing or merged with another, and he can follow the curves through each join<span class="crit-check">John drives about 10 laps on a track he knows with session optimum selected, compares the corner borders in the app's log (in % of the lap) with the track, and watches the Reference panel</span></span>
           </li>
         </ul>
@@ -2638,7 +2683,7 @@ body {
           <h2 id="decisions-h">What was considered and turned down</h2>
           <p class="sec-sub">A rejected alternative is evidence, not an oversight. Before proposing one of these, read why it lost.</p>
         </div>
-        <span class="sec-count">×13</span>
+        <span class="sec-count">×17</span>
       </div>
       <ul class="decisions">
         <li class="decision">
@@ -2693,6 +2738,22 @@ body {
           <h3>Picking a preset no longer deletes the saved lap</h3>
           <p><span class="rejected">Instead of</span> Today's rule that 'My best lap' deletes it. The saved lap is now one of the presets</p>
         </li>
+        <li class="decision">
+          <h3>Build after the gear metric, and use SGL3 for lap files</h3>
+          <p><span class="rejected">Instead of</span> SGL2, and building right after the saved layouts. The gear metric takes SGL2, and this plan reuses its strip and box. All three formats can be read, and an optimum keeps the gear of each corner</p>
+        </li>
+        <li class="decision">
+          <h3>The driver strip appears by itself on every panel with the reference, while the team optimum is shown</h3>
+          <p><span class="rejected">Instead of</span> A metric of its own in the palette, or only on the first such panel of a stack. John's choice</p>
+        </li>
+        <li class="decision">
+          <h3>The driver's name is in the box, shortened to three letters</h3>
+          <p><span class="rejected">Instead of</span> In the panel's title, or only inside the strip. John's choice; it works like the gear's number</p>
+        </li>
+        <li class="decision">
+          <h3>Drivers are not blue and green next to each other</h3>
+          <p><span class="rejected">Instead of</span> The first mockup's colors. John finds those two hard to tell apart</p>
+        </li>
       </ul>
       </div>
     </section>
@@ -2730,14 +2791,14 @@ body {
 3. Then run the ideation plugin's `scripts/verify.mjs` against `docs/ideation/reference-presets/contract-data.json` and leave its VERIFY line in the conversation. Resolve the plugin's install directory first — `${CLAUDE_PLUGIN_ROOT}/scripts/verify.mjs` is a placeholder, not a shell variable, and bash will not expand it. That line is the only evidence this goal is judged on.
 4. If anything failed, fix the spec or the implementation and go back to step 1. Autopilot skips phases that already have commits.
 
-Done when the most recent VERIFY line reads fail=0 and commits=3/3 — or when two consecutive VERIFY lines are identical and still failing, in which case name the failing checks and stop, because a contract whose checks have rotted must not trap the run.</span>
+Done when the most recent VERIFY line reads fail=0 and commits=4/4 — or when two consecutive VERIFY lines are identical and still failing, in which case name the failing checks and stop, because a contract whose checks have rotted must not trap the run.</span>
             <button type="button" class="copy" data-copy="cmd-goal">copy</button>
           </div>
         </div>
       </details>
 
       <details class="fold">
-        <summary>One phase at a time (3)</summary>
+        <summary>One phase at a time (4)</summary>
         <div class="fold-body">
           <p>No orchestration, no failure gating, no resume — you are the scheduler. Start with <strong>Corners and optimum laps</strong>.</p>
           <div class="phase-cmds">
@@ -2765,6 +2826,14 @@ Done when the most recent VERIFY line reads fail=0 and commits=3/3 — or when t
             <button type="button" class="copy" data-copy="cmd-3">copy</button>
           </div>
             </div>
+            <div class="phase-cmd">
+              <span class="n">04</span>
+              <span class="t">Whose corner is quickest</span>
+              <div class="cmd">
+            <span class="cmd-text" id="cmd-4">/ideation:execute-spec docs/ideation/reference-presets/spec-phase-4.md</span>
+            <button type="button" class="copy" data-copy="cmd-4">copy</button>
+          </div>
+            </div>
           </div>
         </div>
       </details>
@@ -2777,7 +2846,7 @@ Done when the most recent VERIFY line reads fail=0 and commits=3/3 — or when t
           <div>
             <span class="kicker">the commitment</span>
             <h2 id="close-h">This plan is what was agreed.</h2>
-            <p>3 phases · Sequential. Scope changes mean a new revision that supersedes this document — not silent drift.</p>
+            <p>4 phases · Sequential. Scope changes mean a new revision that supersedes this document — not silent drift.</p>
           </div>
           <div class="close-meta">
             <span class="stamp is-go">approved</span>

@@ -4,7 +4,7 @@
 **Readiness**: All 5 gates ready
 **Status**: Approved
 **Approval**: Interactive review
-**Supersedes**: None
+**Supersedes**: contract-2026-12-28.html
 
 ## Problem Statement
 
@@ -20,6 +20,7 @@ iRacing's own optimal lap joins fixed sectors, which contain several corners, an
 2. After each clean lap, every corner in which that lap was faster than the optimum replaces the optimum's corner, so the optimum's total time never goes up. When a new best lap moves the borders, corners from earlier laps are not looked at again.
 3. A lap that this version records with an incident never enters an optimum or a best lap.
 4. The chosen preset, the all-time optimum and the user's own session laps survive a restart of the app. Session laps start again in a new iRacing session, and in offline testing also when iRacing or the app closes.
+5. While the team optimum is the reference, every panel that shows the reference also shows whose corner is quickest: a strip with a color per driver, and the driver's short name in a box beside the panel (Full).
 
 ## Success Criteria
 
@@ -34,6 +35,9 @@ iRacing's own optimal lap joins fixed sectors, which contain several corners, an
 - [ ] The panel menu still does everything else it did — check: `tests/sim-pc.sh smoke menu` → exits 0
 - [ ] Lined-up teammates still work with the new packets — check: `tests/sim-pc.sh smoke lineup` → exits 0
 - [ ] The page's rules for dropping a metric still agree with the app's — check: `bun test tests/panel-rules.test.js` → exits 0
+- [ ] Unit tests for the driver strip pass: every driver keeps one color, the user's is always the same, short names are cut by characters and told apart where possible, and an optimum with corners of three drivers gives the right sections — check: `out=$(tests/sim-pc.sh unit) && printf '%s\n' "$out" | grep -q 'suite drivers: ok'` → exits 0
+- [ ] In the real app, the strip and the box show the driver of each corner while the team optimum is shown, and disappear with any other preset or a substitute; they appear with the first team lap without a click; and the curves and the saved placement stay as they are — check: `tests/sim-pc.sh smoke drivers` → exits 0
+- [ ] Gear and the VR panels still work with the driver strip — check: `tests/sim-pc.sh smoke gear vrstacks` → exits 0
 - [ ] In a live session no corner that John drives separately is missing or merged with another, and he can follow the curves through each join — judgment call: John drives about 10 laps on a track he knows with session optimum selected, compares the corner borders in the app's log (in % of the lap) with the track, and watches the Reference panel
 
 ## Scope Boundaries
@@ -50,6 +54,7 @@ iRacing's own optimal lap joins fixed sectors, which contain several corners, an
 - 'Use my last lap', 'use a teammate's last lap' and import stay, and select the saved lap — They are how the saved-lap preset gets its lap
 - Send car and incident count to teammates — Needed to tell clean laps and matching cars
 - Team best lap, team session optimum and one teammate's optimum, for any teammate heard in this session — John asked for team presets; they build on the first tier
+- A strip and a short name for the driver of each corner, on every panel with the reference while the team optimum is shown — John wants to see whose corner is quickest; it reuses the strip and box of the gear metric
 
 ### Out of Scope
 
@@ -78,6 +83,10 @@ iRacing's own optimal lap joins fixed sectors, which contain several corners, an
 - **The smoke checks look for their own result line and use laps that differ per corner** — rejected: Only running the existing reference case (before review). That case passes today, so it would prove nothing about presets
 - **A best lap from an older version gives borders, but doesn't enter the all-time optimum, which starts empty** — rejected: Estimate its corner times from speed. The file has no times, and an estimate could keep a wrong corner for good. At first the all-time optimum can be slower than my best lap
 - **Picking a preset no longer deletes the saved lap** — rejected: Today's rule that 'My best lap' deletes it. The saved lap is now one of the presets
+- **Build after the gear metric, and use SGL3 for lap files** — rejected: SGL2, and building right after the saved layouts. The gear metric takes SGL2, and this plan reuses its strip and box. All three formats can be read, and an optimum keeps the gear of each corner
+- **The driver strip appears by itself on every panel with the reference, while the team optimum is shown** — rejected: A metric of its own in the palette, or only on the first such panel of a stack. John's choice
+- **The driver's name is in the box, shortened to three letters** — rejected: In the panel's title, or only inside the strip. John's choice; it works like the gear's number
+- **Drivers are not blue and green next to each other** — rejected: The first mockup's colors. John finds those two hard to tell apart
 
 ## Execution Plan
 
@@ -89,6 +98,7 @@ _Added during Phase 5 handoff. Pick up this contract cold and know exactly how t
 Corners and optimum laps
   └── Own presets and choosing them  (blocked by Corners and optimum laps)
         └── Team presets  (blocked by Own presets and choosing them)
+              └── Whose corner is quickest  (blocked by Team presets)
 ```
 
 ### Execution Steps
@@ -109,7 +119,7 @@ Corners and optimum laps
 3. Then run the ideation plugin's `scripts/verify.mjs` against `docs/ideation/reference-presets/contract-data.json` and leave its VERIFY line in the conversation. Resolve the plugin's install directory first — `${CLAUDE_PLUGIN_ROOT}/scripts/verify.mjs` is a placeholder, not a shell variable, and bash will not expand it. That line is the only evidence this goal is judged on.
 4. If anything failed, fix the spec or the implementation and go back to step 1. Autopilot skips phases that already have commits.
 
-Done when the most recent VERIFY line reads fail=0 and commits=3/3 — or when two consecutive VERIFY lines are identical and still failing, in which case name the failing checks and stop, because a contract whose checks have rotted must not trap the run.
+Done when the most recent VERIFY line reads fail=0 and commits=4/4 — or when two consecutive VERIFY lines are identical and still failing, in which case name the failing checks and stop, because a contract whose checks have rotted must not trap the run.
 ```
 
 **Or run phases manually** in dependency order:
@@ -128,10 +138,16 @@ Done when the most recent VERIFY line reads fail=0 and commits=3/3 — or when t
    /ideation:execute-spec docs/ideation/reference-presets/spec-phase-2.md
    ```
 
-3. **Phase 3** — Team presets _(blocked by Own presets and choosing them)_
+3. **Phase 3** — Team presets _(blocking)_
 
    ```bash
    /ideation:execute-spec docs/ideation/reference-presets/spec-phase-3.md
+   ```
+
+4. **Phase 4** — Whose corner is quickest _(blocked by Team presets)_
+
+   ```bash
+   /ideation:execute-spec docs/ideation/reference-presets/spec-phase-4.md
    ```
 
 ---

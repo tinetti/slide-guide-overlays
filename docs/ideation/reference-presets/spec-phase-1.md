@@ -9,7 +9,7 @@ A lap gets three new things: the time at every position, a mark that says whethe
 
 Everything in this phase is pure code with unit tests. The only change in the running app is that a lap with an incident no longer becomes the best lap. Presets come in phase 2, teammates in phase 3.
 
-Start from `main` after `feat/panel-layouts` is merged. Functions are named here instead of line numbers, because that branch moves them.
+Start from `main` after `feat/panel-layouts` and the gear metric (`docs/ideation/gear-metric/`) are built and merged. Functions are named here instead of line numbers, because those branches move them. The gear is part of every sample by then, so joining corners takes it along without extra code.
 
 ## Decisions Considered and Rejected
 
@@ -44,7 +44,7 @@ _Carried from the contract; consult before making gap decisions._
 | File Path | Changes |
 | --- | --- |
 | `Rows.h` | `LapPos::incidents` (-1 = unknown) |
-| `ReferenceLap.h`, `ReferenceLap.cpp` | New fields of `Lap`; times and clean mark in `LapRecorder`; file format `SGL2`; `offerBest()` takes only clean laps |
+| `ReferenceLap.h`, `ReferenceLap.cpp` | New fields of `Lap`; times and clean mark in `LapRecorder`; file format `SGL3`; `offerBest()` takes only clean laps |
 | `TeamTelemetry.cpp` | `team_myLapPos()` fills `incidents` from `ir_PlayerCarMyIncidentCount` if `isValid()` |
 | `tests/telemetry_tests.cpp` | Suites `optimum` and `cleanlaps`; `--ibt` also shows incident timing |
 | `tests/smoke.ps1` | `FakeSim` publishes `PlayerCarMyIncidentCount` = 0, or no simulated lap counts any more |
@@ -142,7 +142,7 @@ const LapSource lapSourceAt( const Lap& lap, float pct );    // `driver` and `ge
 
 **Pattern to follow**: `lapWrite()` and `parseLap()`
 
-`SGL2` has the content of `SGL1` in the same order, plus: after the car, `session` (int), `mark` (byte), whether there are times (byte) and the number of sources (byte), each with driver and geometry; per bin one source byte beside the flags, and a tenth float, the time. `lapRead()` accepts both, `lapWrite()` writes only `SGL2`. Reject times that aren't finite, go backwards or exceed the lap time, and source indexes that are out of range. Update `MAX_FILE`.
+`SGL3` has the content of `SGL2` (the gear metric's format: `SGL1` and a gear byte per bin) in the same order, plus: after the car, `session` (int), `mark` (byte), whether there are times (byte) and the number of sources (byte), each with driver and geometry; per bin one source byte beside the flags, and a tenth float, the time. `lapRead()` accepts all three, `lapWrite()` writes only `SGL3`. A file in either older format has no times. Reject times that aren't finite, go backwards or exceed the lap time, and source indexes that are out of range. Update `MAX_FILE`.
 
 ## Testing Requirements
 
@@ -158,14 +158,15 @@ const LapSource lapSourceAt( const Lap& lap, float pct );    // `driver` and `ge
 - A lap that is slower overall improves one corner, and only that one changes
 - The total equals the sum of the corners, and never goes up over 200 random laps with borders that change
 - Each position gives the driver and geometry it came from, also after writing and reading
-- An `SGL1` file loads, has no times, gives borders, and is refused by `improveOptimum()`
+- An `SGL1` and an `SGL2` file load, have no times, give borders, and are refused by `improveOptimum()`; the `SGL2` one keeps its gears
+- Each position of an optimum has the gear of the lap it came from, also after writing and reading
 
 **Key test cases** (`cleanlaps`):
 
 - Times agree with the lap time, and with the known times at three positions, within 0.05 s at 60 and 20 samples a second
 - The marks for each incident case above, and the lap after an incident is clean
 - `offerBest()` takes only clean laps; `last()` still has the others
-- Damaged `SGL2` files are ignored: cut off, a bad source index, times that go backwards
+- Damaged `SGL3` files are ignored: cut off, a bad source index, times that go backwards
 
 ### Regression
 
@@ -179,7 +180,7 @@ const LapSource lapSourceAt( const Lap& lap, float pct );    // `driver` and `ge
 | Recorder | No lap ever counts | The incident variable is missing | Best lap never changes | Log once: "laps: no incident count" |
 | Borders | One border too few or many | Unusual throttle use | Coarser or finer corners | Total still never goes up; borders are logged in phase 2 |
 | Joining | Step in speed at a join | Two laps with different exit speed | A jump in the curve | Accepted; borders are in mid-straight |
-| Files | An older app ignores `SGL2` | Going back to an older version | It starts a new best lap over it | Accepted, mention in the PR |
+| Files | An older app ignores `SGL3` | Going back to an older version | It starts a new best lap over it | Accepted, mention in the PR |
 
 ## Validation Commands
 

@@ -46,7 +46,8 @@
     "In the Slide Guide window and in every panel's menu, the user can pick a preset for the reference: my best lap, saved lap, session best lap, session optimum and all-time optimum (MVP); team best lap, team session optimum and one teammate's optimum (Full).",
     "After each clean lap, every corner in which that lap was faster than the optimum replaces the optimum's corner, so the optimum's total time never goes up. When a new best lap moves the borders, corners from earlier laps are not looked at again.",
     "A lap that this version records with an incident never enters an optimum or a best lap.",
-    "The chosen preset, the all-time optimum and the user's own session laps survive a restart of the app. Session laps start again in a new iRacing session, and in offline testing also when iRacing or the app closes."
+    "The chosen preset, the all-time optimum and the user's own session laps survive a restart of the app. Session laps start again in a new iRacing session, and in offline testing also when iRacing or the app closes.",
+    "While the team optimum is the reference, every panel that shows the reference also shows whose corner is quickest: a strip with a color per driver, and the driver's short name in a box beside the panel (Full)."
   ],
   "successCriteria": [
     {
@@ -127,6 +128,27 @@
       }
     },
     {
+      "criterion": "Unit tests for the driver strip pass: every driver keeps one color, the user's is always the same, short names are cut by characters and told apart where possible, and an optimum with corners of three drivers gives the right sections",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite drivers: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "In the real app, the strip and the box show the driver of each corner while the team optimum is shown, and disappear with any other preset or a substitute; they appear with the first team lap without a click; and the curves and the saved placement stay as they are",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke drivers",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Gear and the VR panels still work with the driver strip",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke gear vrstacks",
+        "expect": "exits 0"
+      }
+    },
+    {
       "criterion": "In a live session no corner that John drives separately is missing or merged with another, and he can follow the curves through each join",
       "check": {
         "judgment": "John drives about 10 laps on a track he knows with session optimum selected, compares the corner borders in the app's log (in % of the lap) with the track, and watches the Reference panel"
@@ -176,6 +198,10 @@
       {
         "item": "Team best lap, team session optimum and one teammate's optimum, for any teammate heard in this session",
         "reason": "John asked for team presets; they build on the first tier"
+      },
+      {
+        "item": "A strip and a short name for the driver of each corner, on every panel with the reference while the team optimum is shown",
+        "reason": "John wants to see whose corner is quickest; it reuses the strip and box of the gear metric"
       }
     ],
     "outOfScope": [
@@ -267,6 +293,26 @@
       "decision": "Picking a preset no longer deletes the saved lap",
       "rejected": "Today's rule that 'My best lap' deletes it",
       "reason": "The saved lap is now one of the presets"
+    },
+    {
+      "decision": "Build after the gear metric, and use SGL3 for lap files",
+      "rejected": "SGL2, and building right after the saved layouts",
+      "reason": "The gear metric takes SGL2, and this plan reuses its strip and box. All three formats can be read, and an optimum keeps the gear of each corner"
+    },
+    {
+      "decision": "The driver strip appears by itself on every panel with the reference, while the team optimum is shown",
+      "rejected": "A metric of its own in the palette, or only on the first such panel of a stack",
+      "reason": "John's choice"
+    },
+    {
+      "decision": "The driver's name is in the box, shortened to three letters",
+      "rejected": "In the panel's title, or only inside the strip",
+      "reason": "John's choice; it works like the gear's number"
+    },
+    {
+      "decision": "Drivers are not blue and green next to each other",
+      "rejected": "The first mockup's colors",
+      "reason": "John finds those two hard to tell apart"
     }
   ],
   "execution": {
@@ -277,7 +323,7 @@
         "risk": "high",
         "blocking": true,
         "specPath": "docs/ideation/reference-presets/spec-phase-1.md",
-        "notes": "Time at each position, clean mark, corner borders, joining, files. Unit tests only. Starts by measuring in real telemetry how late iRacing counts an incident, also in offline testing, because a finished lap must wait that long."
+        "notes": "Starts after the saved layouts (PR #39) and the gear metric are built and merged. Time at each position, clean mark, corner borders, joining, files. Unit tests only. Starts by measuring in real telemetry how late iRacing counts an incident, also in offline testing, because a finished lap must wait that long."
       },
       {
         "title": "Own presets and choosing them",
@@ -292,12 +338,22 @@
       {
         "title": "Team presets",
         "risk": "medium",
-        "blocking": false,
+        "blocking": true,
         "prereqs": [
           "Own presets and choosing them"
         ],
         "specPath": "docs/ideation/reference-presets/spec-phase-3.md",
         "notes": "Car and incident count in packets and in the simulated relay, a field for the car that drove a lap, and the team presets. The chosen teammate's name is saved with the preset. Works fully only once every teammate has installed the release."
+      },
+      {
+        "title": "Whose corner is quickest",
+        "risk": "medium",
+        "blocking": false,
+        "prereqs": [
+          "Team presets"
+        ],
+        "specPath": "docs/ideation/reference-presets/spec-phase-4.md",
+        "notes": "Reuses the strip, the box and the wider window of the gear metric. The box can appear while driving, with the first clean team lap."
       }
     ]
   },
