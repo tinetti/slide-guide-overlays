@@ -7,8 +7,10 @@
 #include <vector>
 #include "ReferenceLap.h"
 
-// Bins where a corner starts, ascending; the first is always 0, the line. {0} if nothing is known. A border is in the
-// middle, by time, of each stretch at full throttle.
+// Bins where a corner starts, ascending; the first is always 0, the line. {0} if nothing is known. A corner includes
+// the straight after it, because a good exit pays off there: the border is just before the lift at the end of the straight.
+// A straight across the line is cut there. What is left of it after the line is a part of its own, because its time comes
+// from the last corner of the lap before.
 std::vector<int> cornerBorders( const Lap& best );
 
 // Takes over each corner in which `lap` is faster. An empty optimum becomes the whole lap. Returns whether it changed.
