@@ -144,11 +144,11 @@ static const float NUMBER_SHARE = 0.25f;            // of the height, at the top
 
 **Implementation steps**:
 
-1. `CornerPlan` gets `Gear`: 6 on the straights and for the first fifth of a corner, then a short neutral, then the lowest until 0.7 of it, then one higher. Lowest gears 4, 3 and 2 in corners 1, 2 and 3, so none equals its corner's number. `FakeSim` publishes it with the plan. Adapt the assertion on the gear panel that expects 3.
+1. `CornerPlan` gets `Gear`: 5 on the straights (the helper that reads gear strips knows no color for 6) and for the first fifth of a corner, then a short neutral, then the lowest until 0.7 of it, then one higher. Lowest gears 4, 3 and 2 in corners 1, 2 and 3, so none equals its corner's number. `FakeSim` publishes it with the plan. Adapt the assertion on the gear panel that expects 3.
 2. A C# helper beside `[Win]::Heights()` captures one side and returns the color of the number (`green`, `gray`, `none`) and the height of the white gear below it. `Heights()` counts only pixels with much blue, so it misses green.
 3. Replace `Get-FlashHeights`, the check for `0 0` between flashes and the 0.5 size ratio, here and in Move & resize. Fit `Assert-Flashes` to the new log line.
 4. Assertions, whose texts start as the contract's check expects: `marker colors:`, `marker change:`, `marker gear:`, `marker side:`, `marker hidden:`, `marker sample:`.
-5. Places in the lap of 11 s at 40 m/s: with 30 m the numbers change at 95.5, 27.3 and 59.1%; with 20 m at 0, 31.8 and 63.6%. With 10 m the first flash is earlier: 3.0, 34.9 and 66.7%.
+5. Places in the lap of 11 s at 40 m/s: with 30 m the numbers change at 95.5, 27.3 and 59.1%; with 20 m at 0, 31.8 and 63.6%. With 10 m the first flash would be earlier: 3.0, 34.9 and 66.7%; the unit tests cover that rule, to save time here.
 6. Use the laps that the case already drives: a full run takes about 267 of 300 s.
 
 ## Testing Requirements

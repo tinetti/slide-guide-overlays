@@ -32,10 +32,21 @@ struct Corner
     int lift;       // bin: the end of the full throttle
     int brake;      // bin where the braking begins, which can be before the lift; -1 = the lap doesn't brake in it
     int turn;       // 1 = left, -1 = right, 0 = neither
+    int straight;   // bins of full throttle before the lift, further back than which `start` never is
 };
 
 // In the order of their lifts after the line. Empty if there is none.
 std::vector<Corner> findCorners( const Lap& lap, const CornerRules& rules );
+
+// What the marker (OverlayCornerMarker.h) shows for a corner
+struct CornerMark
+{
+    int place;      // bin where its number appears: twice CornerRules::borderM before the lift, but not before its straight
+    int gear;       // the lowest forward one from the lift to where the next corner starts, GEAR_UNKNOWN = none is known
+};
+
+// One for each corner. The lap can be a better one than the corners are from.
+std::vector<CornerMark> cornerMarks( const Lap& lap, const std::vector<Corner>& corners, const CornerRules& rules );
 
 struct Pass
 {
@@ -100,6 +111,7 @@ public:
     void    add( const LapPos& pos, double t );     // each frame; an invalid `pos` = not driving
 
     const std::vector<Corner>& corners() const { return m_corners; }
+    const std::vector<CornerMark>& marks() const { return m_marks; }    // one for each of corners(), always of the reference as it is now
     CornerTimes times( int corner ) const { return m_times[corner]; }
     bool    hasTimes() const { return m_hasTimes; } // the reference has times by position. Without them there are only corners.
     const std::vector<double>& refTimes() const { return m_refAt; }     // binTimes() of the reference, so estimated if it has none. Empty without a reference.
@@ -133,6 +145,7 @@ private:
     bool        m_hasTimes = false;
     std::vector<double> m_refAt;                    // binTimes()
     std::vector<Corner> m_corners;
+    std::vector<CornerMark> m_marks;
     std::vector<CornerTimes> m_times;               // for each corner
 
     float       m_pct = -1;                         // where the car is, -1 = not known

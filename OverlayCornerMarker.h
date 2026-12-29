@@ -9,13 +9,15 @@
 #include "Config.h"
 #include "CornerDisplay.h"
 #include "Corners.h"
+#include "Gear.h"
 #include "OverlaySlipAngleFrontRear.h"
 #include "TeamTelemetry.h"
 #include "Version.h"
 #include "iracing.h"
 
-// One side of the corner marker: the number of the next corner, which flashes three times, the last time where the reference
-// lifts or brakes. Each side has a place of its own, and both have one switch. When it flashes is in CornerDisplay.h.
+// One side of the corner marker: a small number that says which corner it is, and below it the lowest gear that the reference
+// uses there. The gear flashes three times, the last time where the reference lifts or brakes, only on the side the corner
+// turns to. Each side has a place of its own, and both have one switch. What shows when is in CornerDisplay.h.
 class OverlayCornerMarker : public Overlay
 {
 public:
@@ -90,6 +92,7 @@ protected:
     {
         m_timer = MarkerTimer();
         m_number = 0;
+        m_gear.clear();
     }
 
     virtual void onSample()
@@ -97,26 +100,35 @@ protected:
         RowData d;
         const bool driving = localRowData( d );
         const LapPos pos = driving ? team_myLapPos() : LapPos();
+        const float pct = pos.valid && !pos.onPit ? pos.pct : -1;
         const std::vector<Corner>& corners = corners_board().corners();
-        const int corner = m_timer.update( cornerFlashes( corners, corners_board().refTimes(), m_interval, m_atBrake ), m_interval,
-                                           pos.valid && !pos.onPit ? pos.pct : -1, ir_SessionTime.getDouble(), clock_sec() );
+        const std::vector<CornerMark>& marks = corners_board().marks();
+        const std::vector<Flash> flashes = cornerFlashes( corners, corners_board().refTimes(), m_interval, m_atBrake );
+        int flashing = m_timer.update( flashes, m_interval, pct, ir_SessionTime.getDouble(), clock_sec() );
+        if( flashing >= (int)corners.size() )   // they can change during a flash
+            flashing = -1;
+        // The third flash can last until after the place of the next number, which waits: number and gear are always of one corner
+        const int corner = flashing >= 0 ? flashing : pct >= 0 ? numberAt( numberPlaces( marks, flashes ), pct ) : -1;
+        const int before = m_number;
         m_number = 0;
-        if( corner >= 0 && corner < (int)corners.size() )   // they can change during a flash
-        {
-            m_number = corner + 1;
-            m_share = markerShare( corners[corner].turn, m_left );
-        }
+        m_gear.clear();
+        if( corner >= 0 )
+            show( corner, corners[corner].turn, marks[corner].gear, flashing >= 0 );
         else if( m_uiEditEnabled && !driving )
-        {
-            m_number = 1;
-            m_share = markerShare( 1, m_left );
-        }
+            show( 0, 1, 3, true );
 
-        // Both sides flash at once, so one of them rings. The log is for the smoke tests, which skip time.
+        // One side logs and rings for both, also for a gear that shows on the other. The log is for the smoke tests, which skip time.
         static const bool dev = std::string( appVersion() ) == "dev";
         const Flash* const f = m_left ? m_timer.started() : NULL;
         if( f && dev )
-            printf( "marker: corner %d, flash %d at %.1f%%\n", f->corner + 1, f->count, 100.0 * f->bin / LAP_BINS );
+            printf( "marker: corner %d, flash %d at %.1f%%, gear %s\n", f->corner + 1, f->count, 100.0 * f->bin / LAP_BINS, gearText( marks[f->corner].gear ).c_str() );
+        if( m_left && dev && m_number != before )
+        {
+            if( corner >= 0 )
+                printf( "marker: number %d at %.1f%%\n", m_number, 100.0 * pct );
+            else if( m_number == 0 )
+                printf( "marker: no number\n" );
+        }
         if( f && m_bell )
             bell_ring( f->count == 3, m_bellVolume );
     }
@@ -126,28 +138,40 @@ protected:
         m_renderTarget->BeginDraw();
         m_renderTarget->Clear( float4( 0, 0, 0, 0 ) );
         if( m_number > 0 )
-            drawNumber();
+        {
+            if( m_opacity < 1 )
+                m_renderTarget->PushLayer( D2D1::LayerParameters( D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::Matrix3x2F::Identity(), m_opacity ), nullptr );
+            const float h = (float)m_drawHeight, top = h * NUMBER_SHARE;
+            drawText( std::to_string( m_number ), 0, top, m_color );
+            if( !m_gear.empty() )
+                drawText( m_gear, top, h - top, 0xffffff );
+            if( m_opacity < 1 )
+                m_renderTarget->PopLayer();
+        }
         m_renderTarget->EndDraw();
     }
 
-    // As large as fits with its outline, times m_share, in the middle
-    void drawNumber()
+    // corner: from 0
+    void show( int corner, int turn, int gear, bool flashes )
     {
-        if( m_opacity < 1 )
-            m_renderTarget->PushLayer( D2D1::LayerParameters( D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::Matrix3x2F::Identity(), m_opacity ), nullptr );
-        const std::wstring text = std::to_wstring( m_number );
-        const float w = (float)m_drawWidth, h = (float)m_drawHeight;
+        m_number = corner + 1;
+        m_color = numberColor( turn, m_left );
+        if( flashes && gearFlashesOn( turn, m_left ) )
+            m_gear = gearText( gear );
+    }
+
+    // In the middle of the area from y on, as large as as many eights fit with their outline. A "-" of its own would be huge.
+    void drawText( const std::string& text, float y, float h, unsigned color )
+    {
+        const float w = (float)m_drawWidth;
         Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-        D2D1_RECT_F ink = digits( text, 100, layout );
-        const float px = markerTextPx( w, h, ink.right - ink.left, ink.bottom - ink.top, MAX_OUTLINE, m_share );
-        ink = digits( text, px, layout );
-        const float2 pos( ( w - ink.left - ink.right ) / 2, ( h - ink.top - ink.bottom ) / 2 );
+        D2D1_RECT_F ink = digits( std::wstring( text.size(), L'8' ), 100, layout );
+        const float px = markerTextPx( w, h, ink.right - ink.left, ink.bottom - ink.top, MAX_OUTLINE );
+        ink = digits( std::wstring( text.begin(), text.end() ), px, layout );     // only ASCII
+        const float2 pos( ( w - ink.left - ink.right ) / 2, y + ( h - ink.top - ink.bottom ) / 2 );
         drawOutline( layout.Get(), pos, px );
-        const float white = markerBrightness( m_share );
-        m_brush->SetColor( float4( white, white, white, 1 ) );
+        m_brush->SetColor( D2D1::ColorF( color ) );
         m_renderTarget->DrawTextLayout( pos, layout.Get(), m_brush.Get() );
-        if( m_opacity < 1 )
-            m_renderTarget->PopLayer();
     }
 
     // Returns where the digits themselves are in the layout: a line has room above and below them
@@ -165,7 +189,8 @@ protected:
     const bool  m_left;
     MarkerTimer m_timer;
     int         m_number = 0;       // that shows, 0 = none
-    float       m_share = 1;        // markerShare()
+    unsigned    m_color = 0;        // numberColor()
+    std::string m_gear;             // that shows, empty = none
     float       m_opacity = 1;
     double      m_interval = DEFAULT_FLASH_MS / 1000.0;
     bool        m_atBrake = false;
