@@ -583,6 +583,7 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.gearTint = OverlaySlipAngleFrontRear::readGearTint();
     s.slipFill = OverlaySlipAngleFrontRear::readSlipFill();
     s.border = OverlaySlipAngleFrontRear::readBorder();
+    s.cornerSize = OverlaySlipAngleFrontRear::readCornerSize();
     s.showText = g_cfg.getBool( "OverlaySlipAngleFrontRear", "show_text", true );
     s.cornerRules = corners_readRules();
     s.corners = (int)corners_board().corners().size();
@@ -1064,6 +1065,9 @@ int main()
                     break;
                 case PanelCommand::Opacity:
                     OverlaySlipAngleFrontRear::writeOpacity( cmd.opacityOf, cmd.opacity );
+                    break;
+                case PanelCommand::CornerSize:
+                    OverlaySlipAngleFrontRear::writeCornerSize( cmd.cornerSize );
                     break;
                 case PanelCommand::ShowText:
                     g_cfg.getBool( "OverlaySlipAngleFrontRear", "show_text", true );

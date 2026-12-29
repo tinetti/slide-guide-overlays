@@ -464,6 +464,7 @@ static void test_panel_state()
     s.gearTint = 0;
     s.slipFill = 40;
     s.border = 25;
+    s.cornerSize = 250;
     s.showText = false;
     s.cornerRules.offMs = 450;
     s.corners = 17;
@@ -506,6 +507,7 @@ static void test_panel_state()
     CHECK( v.get( "zoomScreen" ).get<double>() == 75 && v.get( "zoomVr" ).get<double>() == 130 );
     CHECK( v.get( "textScreen" ).get<double>() == 150 && v.get( "textVr" ).get<double>() == 50 );
     CHECK( v.get( "opacity" ).get<double>() == 60 && v.get( "gearTint" ).get<double>() == 0 && v.get( "slipFill" ).get<double>() == 40 && v.get( "border" ).get<double>() == 25 );
+    CHECK( v.contains( "cornerSize" ) && v.get( "cornerSize" ).get<double>() == 250 );
     CHECK( v.contains( "showText" ) && !v.get( "showText" ).get<bool>() );
     CHECK( v.contains( "cornerRules" ) && v.get( "cornerRules" ).serialize() == R"({"border":30,"full":1000,"off":450})" );
     CHECK( v.contains( "corners" ) && v.get( "corners" ).serialize() == "17" );
@@ -556,7 +558,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 46 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 47 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -1084,6 +1086,37 @@ static void test_opacity()
     CHECK( parsePanelCommand( R"({"cmd":"showText","on":true})", c ) && c.type == PanelCommand::ShowText && c.on );
     CHECK( parsePanelCommand( R"({"cmd":"showText","on":false})", c ) && c.type == PanelCommand::ShowText && !c.on );
     CHECK( !parsePanelCommand( R"({"cmd":"showText"})", c ) && !parsePanelCommand( R"({"cmd":"showText","on":1})", c ) );
+}
+
+// The strip for corners at the top of a panel: its height and text at 100 to 300%
+static void test_corner_size()
+{
+    CHECK( limitCornerSize( 100 ) == 100 && limitCornerSize( 149.6 ) == 150 && limitCornerSize( 300 ) == 300 );
+    CHECK( limitCornerSize( 99.4 ) == 100 && limitCornerSize( -1e300 ) == 100 && limitCornerSize( 1e300 ) == 300 );
+    CHECK( PanelState().cornerSize == DEFAULT_CORNER_SIZE && DEFAULT_CORNER_SIZE == 100 );
+
+    // At 100% as high as the strips for gears, as always
+    for( int h = 1; h <= 600; ++h )
+        CHECK( cornerStripHeight( (float)h, 100 ) == gearStripHeight( (float)h, false ) );
+    CHECK( cornerStripHeight( 8, 300 ) == 4 && cornerStripHeight( 26, 200 ) == 7 && cornerStripHeight( 26, 300 ) == 11 );
+    CHECK( cornerStripHeight( 116, 100 ) == 16 && cornerStripHeight( 116, 200 ) == 32 && cornerStripHeight( 116, 300 ) == 49 );
+    CHECK( cornerStripHeight( 400, 200 ) == 40 && cornerStripHeight( 400, 300 ) == 60 );
+    for( int h = 26; h <= 600; ++h )     // inside the border of the lowest row that can be saved
+        CHECK( cornerStripHeight( (float)h, 300 ) <= h / 2.0f );
+
+    // It fits, it has to shrink to whole pixels, and it doesn't fit at the least size either
+    CHECK( cornerTextPx( 40, 13.6f, 150, 151 ) == 40 );
+    CHECK( cornerTextPx( 40, 13.6f, 150, 149 ) == 39 && cornerTextPx( 40, 13.6f, 160, 80 ) == 20 );
+    CHECK( cornerTextPx( 40, 13.6f, 160, 55 ) == 13.6f );   // 13.75 px, which isn't rounded down below the least
+    CHECK( cornerTextPx( 40, 13.6f, 160, 54 ) == 0 && cornerTextPx( 40, 13.6f, 160, 0 ) == 0 && cornerTextPx( 40, 13.6f, 160, -3 ) == 0 );
+    // With one size it is shown or not
+    CHECK( cornerTextPx( 13.6f, 13.6f, 52, 53 ) == 13.6f && cornerTextPx( 13.6f, 13.6f, 52, 52 ) == 0 );
+
+    PanelCommand c;
+    CHECK( parsePanelCommand( R"({"cmd":"cornerSize","value":100})", c ) && c.type == PanelCommand::CornerSize && c.cornerSize == 100 );
+    CHECK( parsePanelCommand( R"({"cmd":"cornerSize","value":300})", c ) && c.type == PanelCommand::CornerSize && c.cornerSize == 300 );
+    for( const char* bad : { R"("value":99)", R"("value":301)", R"("value":150.5)", R"("value":"150")", R"("where":"screen")" } )
+        CHECK( !parsePanelCommand( std::string( R"({"cmd":"cornerSize",)" ) + bad + "}", c ) );
 }
 
 // Updates let through in 10 s when asked every `step` ms
@@ -8827,6 +8860,11 @@ int wmain( int argc, wchar_t** argv )
     test_marker_room();
     if( g_failures == beforeMarkerGear )
         printf( "suite marker-gear: ok\n" );  // and here
+
+    const int beforeCornerSize = g_failures;
+    test_corner_size();
+    if( g_failures == beforeCornerSize )
+        printf( "suite corner-size: ok\n" );  // and here
 
     const int beforeCleanLaps = g_failures;
     test_lap_times();
