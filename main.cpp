@@ -37,7 +37,6 @@ SOFTWARE.
 #include "iracing.h"
 #include "Clock.h"
 #include "Config.h"
-#include "OverlayDebug.h"
 #include "OverlaySlipAngleFrontRear.h"
 #include "ReferenceLap.h"
 #include "TeamTelemetry.h"
@@ -353,7 +352,7 @@ static std::vector<Overlay*> syncStacks( std::vector<Overlay*>& overlays )
     uint32_t usedSlots = 0;
     for( size_t i = 0; i < overlays.size(); )
     {
-        const OverlaySlipAngleFrontRear* o = dynamic_cast<OverlaySlipAngleFrontRear*>( overlays[i] );  // not OverlayDebug
+        const OverlaySlipAngleFrontRear* o = dynamic_cast<OverlaySlipAngleFrontRear*>( overlays[i] );  // null for other kinds
         if( o && !findStack( layout, o->stackId() ) )
         {
             delete o;
@@ -417,7 +416,6 @@ static void handleConfigChange( std::vector<Overlay*>& overlays, ConnectionStatu
 
     registerHotkeys();
 
-    ir_handleConfigChange();
     laps_handleConfigChange();
     team_init();
 
@@ -429,8 +427,7 @@ static void handleConfigChange( std::vector<Overlay*>& overlays, ConnectionStatu
             uiEdit ||
             shows && (
                 status == ConnectionStatus::DRIVING ||
-                status == ConnectionStatus::CONNECTED && o->canEnableWhileNotDriving() ||
-                status == ConnectionStatus::DISCONNECTED && o->canEnableWhileDisconnected()
+                status == ConnectionStatus::CONNECTED && o->canEnableWhileNotDriving()
             )));
         o->configChanged();
     }
@@ -642,9 +639,6 @@ int main()
 
     // handleConfigChange() adds one for each stack in the layout
     std::vector<Overlay*> overlays;
-#ifdef _DEBUG
-    overlays.push_back( new OverlayDebug() );
-#endif
 
     ConnectionStatus  status   = ConnectionStatus::UNKNOWN;
     bool              uiEdit   = false;
@@ -718,7 +712,7 @@ int main()
     {
         for( size_t i = 0; i < overlays.size(); )
         {
-            if( !dynamic_cast<OverlaySlipAngleFrontRear*>( overlays[i] ) )  // OverlayDebug
+            if( !dynamic_cast<OverlaySlipAngleFrontRear*>( overlays[i] ) )  // another kind
             {
                 ++i;
                 continue;
@@ -747,7 +741,6 @@ int main()
     while( !quit )
     {
         ConnectionStatus prevStatus       = status;
-        SessionType      prevSessionType  = ir_session.sessionType;
 
         // Refresh connection and session info
         status = ir_tick();
@@ -792,14 +785,6 @@ int main()
             }
             myName = newName;
         }
-
-        if( ir_session.sessionType != prevSessionType )
-        {
-            for( Overlay* o : overlays )
-                o->sessionChanged();
-        }
-
-        dbg( "connection status: %s, session type: %s, session state: %d, pace mode: %d, on track: %d, flags: 0x%X", ConnectionStatusStr[(int)status], SessionTypeStr[(int)ir_session.sessionType], ir_SessionState.getInt(), ir_PaceMode.getInt(), (int)ir_IsOnTrackCar.getBool(), ir_SessionFlags.getInt() );
 
         // Update/render overlays
         {

@@ -13,7 +13,6 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
-#include <limits>
 #include <map>
 #include <sstream>
 #include <string>
@@ -113,40 +112,21 @@ static void test_hmac_vector()
     CHECK( p.name == "Jane Doe" && p.driving && !p.echo && p.seq == 42 && p.ts == 123456789 );
     CHECK( p.data.slip.vx == 41.2f && p.data.slip.vy == -0.8f && p.data.slip.yawRate == 0.12f && p.data.slip.steer == 0.31f );
     CHECK( p.geom.cgToFront == 1.3f && p.geom.cgToRear == 1.4f && p.geom.steeringRatio == 14.0f );
-    CHECK( p.vars.size() == 2 );
 }
 
 static void test_roundtrip()
 {
-    for( int nvars : { 0, 3 } )
-    {
-        Packet in = sample();
-        for( int i = 0; i < nvars; ++i )
-            in.vars.push_back( std::make_pair( "Var" + std::to_string(i), i * 0.5 ) );
-
-        std::vector<std::string> dropped;
-        const std::string d = encodePacket( in, KEY, &dropped );
-        CHECK( dropped.empty() );
-        CHECK( d.size() > 32 && d.size() <= TEAM_MAX_DATAGRAM );
-
-        Packet out;
-        CHECK( decodeStr( d, KEY, out ) );
-        CHECK( out.name == in.name && out.driving == in.driving && !out.echo && out.seq == in.seq && out.ts == in.ts );
-        CHECK( out.data.slip.vx == in.data.slip.vx && out.data.slip.vy == in.data.slip.vy && out.data.slip.yawRate == in.data.slip.yawRate && out.data.slip.steer == in.data.slip.steer );
-        CHECK( out.geom.cgToFront == in.geom.cgToFront && out.geom.cgToRear == in.geom.cgToRear && out.geom.steeringRatio == in.geom.steeringRatio );
-        CHECK( (int)out.vars.size() == nvars );
-        for( const auto& v : out.vars )  // vars come back in key order, so match by name
-        {
-            const int i = atoi( v.first.c_str() + 3 );
-            CHECK( v.first == "Var" + std::to_string(i) && v.second == i * 0.5 );
-        }
-    }
+    Packet in = sample(), out;
+    const std::string d = encodePacket( in, KEY );
+    CHECK( d.size() > 32 && d.size() <= TEAM_MAX_DATAGRAM );
+    CHECK( decodeStr( d, KEY, out ) );
+    CHECK( out.name == in.name && out.driving == in.driving && !out.echo && out.seq == in.seq && out.ts == in.ts );
+    CHECK( out.data.slip.vx == in.data.slip.vx && out.data.slip.vy == in.data.slip.vy && out.data.slip.yawRate == in.data.slip.yawRate && out.data.slip.steer == in.data.slip.steer );
+    CHECK( out.geom.cgToFront == in.geom.cgToFront && out.geom.cgToRear == in.geom.cgToRear && out.geom.steeringRatio == in.geom.steeringRatio );
 
     // Not driving
-    Packet in = sample();
     in.driving = false;
-    Packet out;
-    CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && !out.driving );
+    CHECK( decodeStr( encodePacket( in, KEY ), KEY, out ) && !out.driving );
 
     // Echo (as the relay sends it)
     Packet echo;
@@ -155,38 +135,13 @@ static void test_roundtrip()
 
     // Non-finite values must not break encoding
     in = sample();
-    in.vars.push_back( std::make_pair( std::string("Nan"), std::numeric_limits<double>::quiet_NaN() ) );
-    CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && out.vars.size() == 1 && out.vars[0].second == 0 );
-}
-
-static void test_cap_1200()
-{
-    Packet in = sample();
-    for( int i = 0; i < 200; ++i )
-        in.vars.push_back( std::make_pair( "SomeLongTelemetryVarName" + std::to_string(i), -1234.5 ) );
-
-    std::vector<std::string> dropped;
-    const std::string d = encodePacket( in, KEY, &dropped );
-    CHECK( d.size() <= TEAM_MAX_DATAGRAM );
-    CHECK( !dropped.empty() );
-    CHECK( !dropped.empty() && dropped.back() == "SomeLongTelemetryVarName199" );  // trailing ones go first
-
-    Packet out;
-    CHECK( decodeStr( d, KEY, out ) );
-    CHECK( out.vars.size() + dropped.size() == 200 );
-    CHECK( !out.vars.empty() );
-
-    // One more var would not have fit
-    Packet more = in;
-    more.vars.resize( out.vars.size() + 1 );
-    std::vector<std::string> dropped2;
-    encodePacket( more, KEY, &dropped2 );
-    CHECK( dropped2.size() == 1 );
+    in.data.slip.vx = NAN;
+    CHECK( decodeStr( encodePacket( in, KEY ), KEY, out ) && out.data.slip.vx == 0 );
 }
 
 static void test_reject()
 {
-    const std::string good = encodePacket( sample(), KEY, NULL );
+    const std::string good = encodePacket( sample(), KEY );
     Packet out;
     CHECK( decodeStr( good, KEY, out ) );
 
@@ -299,13 +254,11 @@ static void test_precision_and_big_seq()
     in.seq = 9007199254740991ULL;  // 2^53 - 1, the largest seq a JSON double carries exactly
     in.data.slip.vx = 12.345678f; in.data.slip.yawRate = -0.0123456f; in.data.slip.steer = 1.2345678f;
     in.geom.cgToFront = 1.23456f; in.geom.steeringRatio = 13.579f;
-    in.vars.push_back( std::make_pair( std::string("V"), 0.123456789 ) );
     Packet out;
-    CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) );
+    CHECK( decodeStr( encodePacket( in, KEY ), KEY, out ) );
     CHECK( out.seq == in.seq );
     CHECK( out.data.slip.vx == in.data.slip.vx && out.data.slip.yawRate == in.data.slip.yawRate && out.data.slip.steer == in.data.slip.steer );
     CHECK( out.geom.cgToFront == in.geom.cgToFront && out.geom.steeringRatio == in.geom.steeringRatio );
-    CHECK( out.vars.size() == 1 && fabs( out.vars[0].second - 0.123456789 ) < 1e-8 );
     CHECK( picojson::value( 0.123 ).serialize() == "0.12" );  // config.json formatting unchanged
 }
 
@@ -701,23 +654,38 @@ static Packet fullSample()
     return p;
 }
 
+// Versions with the setting General.team_vars always sent "vars", mostly empty
+static void test_packet_of_older_version()
+{
+    const Packet in = fullSample();
+    const std::string now = encodePacket( in, KEY );
+    CHECK( now.find( "vars" ) == std::string::npos );
+    for( const char* vars : { "{}", "{\"Throttle\":0.98,\"CarIdxLap[3]\":4}", "{\"VelocityX\":\"x\"}", "[1]", "7" } )
+    {
+        const std::string old = signedBody( std::string( "{\"vars\":" ) + vars + "," + now.substr( 33 ) );
+        Packet out;
+        CHECK( decodeStr( old, KEY, out ) && out.driving && out.data.extra && out.lap.valid );
+        CHECK( encodePacket( out, KEY ) == now );   // everything else was read as before
+    }
+}
+
 static void test_packet_rows()
 {
     Packet in = fullSample(), out;
-    CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) );
+    CHECK( decodeStr( encodePacket( in, KEY ), KEY, out ) );
     CHECK( out.data.extra && out.data.throttle == in.data.throttle && out.data.brake == in.data.brake && out.data.lat == in.data.lat && out.data.lon == in.data.lon && out.data.delta == in.data.delta );
     CHECK( out.lap.valid && out.lap.pct == in.lap.pct && out.lap.track == in.lap.track && out.lap.lastLap == in.lap.lastLap && out.lap.onPit );
 
     // No valid delta: left out, not sent as 0
     in.data.delta = NAN;
-    const std::string noDelta = encodePacket( in, KEY, NULL );
+    const std::string noDelta = encodePacket( in, KEY );
     CHECK( noDelta.find( "delta" ) == std::string::npos );
     CHECK( decodeStr( noDelta, KEY, out ) && out.data.extra && isnan( out.data.delta ) );
 
     // An older version, and someone who isn't driving
-    CHECK( decodeStr( encodePacket( sample(), KEY, NULL ), KEY, out ) && !out.data.extra && !out.lap.valid && isnan( out.data.delta ) );
+    CHECK( decodeStr( encodePacket( sample(), KEY ), KEY, out ) && !out.data.extra && !out.lap.valid && isnan( out.data.delta ) );
     in.driving = false;
-    CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && !out.data.extra && !out.lap.valid );
+    CHECK( decodeStr( encodePacket( in, KEY ), KEY, out ) && !out.data.extra && !out.lap.valid );
 
     // Whatever the new objects look like, the packet stays valid
     const auto with = [&]( const std::string& more )
@@ -819,18 +787,10 @@ static void test_largest_packet()
     in.lap.incidents = MAX_INCIDENTS;
     in.app = "2026.12.27.999";
 
-    std::vector<std::string> dropped;
     Packet out;
-    std::string d = encodePacket( in, KEY, &dropped );
-    CHECK( d.size() <= TEAM_MAX_DATAGRAM && dropped.empty() );
+    const std::string d = encodePacket( in, KEY );
+    CHECK( d.size() <= TEAM_MAX_DATAGRAM );
     CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.data.gear == -1 && out.shares && out.lap.valid && out.lap.car == in.lap.car && out.lap.incidents == MAX_INCIDENTS && out.name == in.name && out.lap.track == in.lap.track && out.app == in.app );
-
-    // Only the extra vars are dropped to make it fit
-    for( int i = 0; i < 100; ++i )
-        in.vars.push_back( std::make_pair( "SomeLongTelemetryVarName" + std::to_string(i), -1234.5 ) );
-    d = encodePacket( in, KEY, &dropped );
-    CHECK( d.size() <= TEAM_MAX_DATAGRAM && !dropped.empty() );
-    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.lap.valid && out.app == in.app && out.vars.size() + dropped.size() == 100 );
 }
 
 static void test_sample_slip()
@@ -1466,24 +1426,14 @@ static void test_peer_by_name()
 }
 
 // In memory only: nothing here may save or load, the tests run in the user's home folder
-static void test_config_lists()
+static void test_config_remove()
 {
-    const std::vector<std::string> two = { "Throttle", "Brake" };
-    CHECK( g_cfg.getStringVec( "Test", "list", two ) == two );
-    CHECK( g_cfg.getStringVec( "Test", "list", {} ) == two );
-    CHECK( g_cfg.getStringVec( "Test", "none", {} ).empty() );
-
-    CHECK( g_cfg.getStringMap( "Stack" ).empty() );
-    g_cfg.remove( "Stack", "Pauly" );
-    CHECK( g_cfg.getStringMap( "Stack" ).empty() );
+    g_cfg.remove( "Stack", "Pauly" );                       // without the section
     g_cfg.setString( "Stack", "Pauly", "below" );
     g_cfg.setString( "Stack", "Austin", "above" );
-    g_cfg.setInt( "Stack", "Number", 7 );
-    const std::map<std::string,std::string> both = { { "Austin", "above" }, { "Pauly", "below" } };
-    CHECK( g_cfg.getStringMap( "Stack" ) == both );
     g_cfg.remove( "Stack", "Austin" );
     g_cfg.remove( "Stack", "Austin" );
-    CHECK( g_cfg.getStringMap( "Stack" ).size() == 1 && g_cfg.getStringMap( "Stack" ).count( "Pauly" ) == 1 );
+    CHECK( g_cfg.getValue( "Stack", "Austin" ).is<picojson::null>() && g_cfg.getValue( "Stack", "Pauly" ).to_str() == "below" );
 }
 
 // ---- Lined up ----
@@ -2759,13 +2709,13 @@ static void test_gear_packets()
     for( const int gear : { -1, 0, 1, 8, 15 } )
     {
         in.data.gear = gear;
-        CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && out.data.gear == gear && out.data.extra && out.data.delta == in.data.delta );
+        CHECK( decodeStr( encodePacket( in, KEY ), KEY, out ) && out.data.gear == gear && out.data.extra && out.data.delta == in.data.delta );
     }
     in.driving = false;
-    CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && out.data.gear == GEAR_UNKNOWN );
+    CHECK( decodeStr( encodePacket( in, KEY ), KEY, out ) && out.data.gear == GEAR_UNKNOWN );
     in.driving = true;
     in.data.gear = GEAR_UNKNOWN;
-    const std::string without = encodePacket( in, KEY, NULL );
+    const std::string without = encodePacket( in, KEY );
     CHECK( without.find( "gear" ) == std::string::npos );
     CHECK( decodeStr( without, KEY, out ) && out.data.extra && out.data.gear == GEAR_UNKNOWN );
 
@@ -3827,10 +3777,10 @@ static void test_team_lap_packets()
     Packet in = fullSample(), out;
     const auto arrives = [&]()
     {
-        return decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && out.lap.valid && out.lap.pct == in.lap.pct && out.lap.track == in.lap.track && out.lap.onPit;
+        return decodeStr( encodePacket( in, KEY ), KEY, out ) && out.lap.valid && out.lap.pct == in.lap.pct && out.lap.track == in.lap.track && out.lap.onPit;
     };
     CHECK( arrives() && out.lap.car.empty() && out.lap.incidents == -1 );   // neither: like an older version
-    CHECK( encodePacket( in, KEY, NULL ).find( "\"car\"" ) == std::string::npos && encodePacket( in, KEY, NULL ).find( "\"inc\"" ) == std::string::npos );
+    CHECK( encodePacket( in, KEY ).find( "\"car\"" ) == std::string::npos && encodePacket( in, KEY ).find( "\"inc\"" ) == std::string::npos );
     in.lap.incidents = 0;
     CHECK( arrives() && out.lap.car.empty() && out.lap.incidents == 0 );
     in.lap.car = "porsche992rgt3";
@@ -3909,7 +3859,7 @@ struct TestMate
             p.lap = makeLapPos( pct, track, lastLap, false );
             p.lap.car = car;
             p.lap.incidents = incidents;
-            CHECK( decodeStr( encodePacket( p, KEY, NULL ), KEY, out ) && peerAccept( peers, out, t ) );
+            CHECK( decodeStr( encodePacket( p, KEY ), KEY, out ) && peerAccept( peers, out, t ) );
             each();
         }
     }
@@ -5370,7 +5320,7 @@ static void test_config_locked_at_start()
 static void test_config_wrong_types()
 {
     const std::string text = "{\"A\":{\"bool\":1,\"int\":\"7\",\"float\":null,\"text\":true,"
-        "\"color\":[1,2,3],\"color2\":[1,2,3,\"4\"],\"color3\":{},\"list\":[\"a\",2],\"list2\":\"a\"},\"B\":3}";
+        "\"color\":[1,2,3],\"color2\":[1,2,3,\"4\"],\"color3\":{}},\"B\":3}";
     const auto fresh = [&]() { CHECK( saveFile( L"config.json", text ) ); Config c; CHECK( c.load() ); return c; };
     const auto isDefault = []( const float4& f ) { return f.x == 5 && f.y == 6 && f.z == 7 && f.w == 8; };
     try
@@ -5382,8 +5332,6 @@ static void test_config_wrong_types()
         CHECK( c.getString( "A", "text", "abc" ) == "abc" );
         for( const char* key : { "color", "color2", "color3" } )
             CHECK( isDefault( c.getFloat4( "A", key, float4( 5, 6, 7, 8 ) ) ) );
-        for( const char* key : { "list", "list2" } )
-            CHECK( c.getStringVec( "A", key, { "x", "y" } ) == std::vector<std::string>( { "x", "y" } ) );
         CHECK( c.getValue( "A", "int" ) == picojson::value( 3.0 ) );    // the default takes its place
 
         // Setting works whatever was there, also in a section that is missing or isn't one
@@ -5959,20 +5907,20 @@ static void test_sharing_packets()
 
     // Telemetry says who can receive them. An echo is an echo, and nothing else with a layout is telemetry.
     Packet in = sample(), out;
-    CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && !out.shares );
+    CHECK( decodeStr( encodePacket( in, KEY ), KEY, out ) && !out.shares );
     for( const bool driving : { true, false } )
     {
         in.shares = true;
         in.driving = driving;
-        CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && out.shares && out.driving == driving );
+        CHECK( decodeStr( encodePacket( in, KEY ), KEY, out ) && out.shares && out.driving == driving );
     }
-    const std::string telemetry = encodePacket( in, KEY, NULL ).substr( 32 );
+    const std::string telemetry = encodePacket( in, KEY ).substr( 32 );
     const auto with = [&]( const std::string& more ) { return signedBody( telemetry.substr( 0, telemetry.size() - 1 ) + more + "}" ); };
     CHECK( isTelemetry( with( "" ) ) && isTelemetry( with( ",\"later\":{}" ) ) );
     CHECK( !isTelemetry( with( ",\"share\":5" ) ) && !isTelemetry( with( ",\"got\":{}" ) ) );
     CHECK( isTelemetry( signedBody( "{\"v\":1,\"echo\":true,\"name\":\"A\",\"seq\":5,\"share\":{},\"got\":{}}" ) ) );
     in.shares = false;
-    const std::string without = encodePacket( in, KEY, NULL ).substr( 32 );
+    const std::string without = encodePacket( in, KEY ).substr( 32 );
     for( const char* bad : { "1", "\"true\"", "null", "{}" } )
         CHECK( decodeStr( signedBody( without.substr( 0, without.size() - 1 ) + ",\"shares\":" + bad + "}" ), KEY, out ) && !out.shares );
 }
@@ -6056,7 +6004,7 @@ static void test_sharing()
         run.first = sender.line( 100 );
         for( double now = 100; now < 112; now += 0.25 )
         {
-            CHECK( relay.passes( encodePacket( [&]() { Packet p = sample(); p.name = "John"; p.seq = ++seq; return p; }(), KEY, NULL ) ) );
+            CHECK( relay.passes( encodePacket( [&]() { Packet p = sample(); p.name = "John"; p.seq = ++seq; return p; }(), KEY ) ) );
             if( !sender.due( now ) )
                 continue;
             ++seq;
@@ -6541,7 +6489,7 @@ static void test_packet_version()
             Packet in = sample(), out;
             in.app = version;
             in.driving = driving;
-            const std::string d = encodePacket( in, KEY, NULL );
+            const std::string d = encodePacket( in, KEY );
             CHECK( decodeStr( d, KEY, out ) && out.app == version && out.driving == driving );
             CHECK( ( d.find( "\"app\"" ) != std::string::npos ) == !in.app.empty() );
         }
@@ -6549,7 +6497,7 @@ static void test_packet_version()
     Packet echo = sample(), out;
     echo.echo = true;
     echo.app = "2026.12.27";
-    CHECK( encodePacket( echo, KEY, NULL ).find( "\"app\"" ) == std::string::npos );
+    CHECK( encodePacket( echo, KEY ).find( "\"app\"" ) == std::string::npos );
     CHECK( decodeStr( signedBody( "{\"v\":1,\"echo\":true,\"name\":\"A\",\"seq\":5,\"app\":\"2026.12.27\"}" ), KEY, out ) && out.app.empty() );
 
     // Anything malformed counts as not sent, and the packet stays valid
@@ -6868,7 +6816,6 @@ int wmain( int argc, wchar_t** argv )
         return listCsv( argc, argv );
     test_hmac_vector();
     test_roundtrip();
-    test_cap_1200();
     test_reject();
     test_replay();
     test_echo_accept();
@@ -6887,7 +6834,7 @@ int wmain( int argc, wchar_t** argv )
     test_duration();
     test_stack_vr();
     test_peer_by_name();
-    test_config_lists();
+    test_config_remove();
     test_vr_layer_entry();
     test_vr_layer_setup();
     test_vr_layer_write();
@@ -6895,6 +6842,7 @@ int wmain( int argc, wchar_t** argv )
     test_panel_state_limits();
     test_people_entries();
     test_graph_values();
+    test_packet_of_older_version();
     test_packet_rows();
     test_largest_packet();
 
