@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 2</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 2</h1>
+      <p class="doc-meta">panel-layouts · 2026-12-28 · Layout files</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>File — a missing or impossible name counts as damaged</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec tests a file without a name and one with 33 characters, but doesn't say what happens.</dd>
+          <dt>Decision</dt>
+          <dd>Both are refused as "This layout file is damaged". The app never writes such a file, and saved layouts with such a name are left out too.</dd>
+          <dt>Alternative</dt>
+          <dd>A made-up name, or cutting it.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Exit — the question whether to replace a file</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec says that a dialog closes with the app. The question is a task dialog without Cancel, which ignored what closed the other dialogs: the app hung at exit until it was answered. The smoke case found this.</dd>
+          <dt>Decision</dt>
+          <dd>The app answers No to a question of the file dialog (<code>TDM_CLICK_BUTTON</code>), then cancels the dialog. The file stays as it was, and the smoke case covers it.</dd>
+          <dt>Alternative</dt>
+          <dd>Leaving out <code>FOS_OVERWRITEPROMPT</code> and asking on the page.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Dialogs — where they start</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Not in the spec.</dd>
+          <dt>Decision</dt>
+          <dd>Import starts in Downloads every time, like the Garage 61 picker, because files arrive there. Export starts where Windows was last.</dd>
+          <dt>Alternative</dt>
+          <dd>The same folder for both.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Note — which commands clear it</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec says the next layout command.</dd>
+          <dt>Decision</dt>
+          <dd>Those of the layout bar and its menu, also Export and Import themselves. Changing a panel doesn't clear it.</dd>
+          <dt>Alternative</dt>
+          <dd>Panel changes too, or a time limit.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Not handled — a drive that hangs</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The window's thread reads and writes the file, as the spec wants.</dd>
+          <dt>Decision</dt>
+          <dd>A network drive that stops answering blocks the window, and exit, until Windows gives up. The overlays go on.</dd>
+          <dt>Alternative</dt>
+          <dd>A thread of its own, as for importing laps. The files are tiny, so it didn't seem worth it.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Reading — nested objects and the byte order mark (review)</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The depth limit of <code>picojson.h</code> counted only arrays, so 64 KB of nested objects overflowed the stack and ended the app. A file saved again with a byte order mark was refused as damaged.</dd>
+          <dt>Decision</dt>
+          <dd>The parser counts objects too, which also covers config.json and everything else that is parsed. A byte order mark at the start of a layout file is skipped.</dd>
+          <dt>Alternative</dt>
+          <dd>Counting brackets in <code>LayoutFile.cpp</code> before parsing: leaves the parser's gap for other callers.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>
