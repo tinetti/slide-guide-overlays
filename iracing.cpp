@@ -24,7 +24,6 @@ SOFTWARE.
 
 #include "iracing.h"
 #include "TeamTelemetry.h"
-#include "Config.h"
 
 irsdkCVar ir_SessionTime("SessionTime");    // double[1] Seconds since session start (s)
 irsdkCVar ir_SessionTick("SessionTick");    // int[1] Current update number ()
@@ -333,20 +332,6 @@ static bool parseYamlInt(const char *yamlStr, const char *path, int *dest)
     return false;
 }
 
-static bool parseYamlFloat(const char *yamlStr, const char *path, float *dest)
-{
-    int count = 0;
-    const char *s = nullptr;
-
-    if( parseYaml(yamlStr, path, &s, &count) )
-    {
-        (*dest) = (float)atof( s );
-        return true;
-    }
-
-    return false;
-}
-
 static bool parseYamlStr(const char *yamlStr, const char *path, std::string& dest)
 {
     int count = 0;
@@ -416,9 +401,6 @@ ConnectionStatus ir_tick()
         ir_session.trackDisplayName = displayName( sessionYaml, "WeekendInfo:TrackDisplayName:" );
         ir_session.trackConfigName = displayName( sessionYaml, "WeekendInfo:TrackConfigName:" );
 
-        sprintf( path, "WeekendInfo:WeekendOptions:IsFixedSetup:" );
-        parseYamlInt( sessionYaml, path, &ir_session.isFixedSetup );
-
         // Current session type
         std::string sessionNameStr;
         sprintf( path, "SessionInfo:Sessions:SessionNum:{%d}SessionName:", ir_SessionNum.getInt() );
@@ -442,269 +424,30 @@ ConnectionStatus ir_tick()
         sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}CarScreenName:", ir_session.driverCarIdx );
         ir_session.carScreenName = displayName( sessionYaml, path );
         ir_session.localUserName.clear();
-        parseYamlFloat( sessionYaml, "DriverInfo:DriverCarFuelMaxLtr:", &ir_session.fuelMaxLtr );
-        parseYamlFloat( sessionYaml, "DriverInfo:DriverCarIdleRPM:", &ir_session.rpmIdle );
-        parseYamlFloat( sessionYaml, "DriverInfo:DriverCarRedLine:", &ir_session.rpmRedline );
-        parseYamlFloat( sessionYaml, "DriverInfo:DriverCarSLFirstRPM:", &ir_session.rpmSLFirst );
-        parseYamlFloat( sessionYaml, "DriverInfo:DriverCarSLShiftRPM:", &ir_session.rpmSLShift );
-        parseYamlFloat( sessionYaml, "DriverInfo:DriverCarSLLastRPM:", &ir_session.rpmSLLast );
-        parseYamlFloat( sessionYaml, "DriverInfo:DriverCarSLBlinkRPM:", &ir_session.rpmSLBlink );
 
-        // Per-Driver info
+        // The user's own entry, wherever it is
         for( int carIdx=0; carIdx<IR_MAX_CARS; ++carIdx )
         {
-            Car& car = ir_session.cars[carIdx];
-
-            car.isSelf = int( carIdx==ir_session.driverCarIdx );
-
+            std::string userName;
             sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}UserName:", carIdx );
-            if( !parseYamlStr( sessionYaml, path, car.userName ) )
-            {
-                car = Car();
+            if( !parseYamlStr( sessionYaml, path, userName ) )
                 continue;
-            }
-
-            // Remove line breaks in user names if we find any (saw this happen once)
-            for( char& c : car.userName )
-                c = (c=='\n'||c=='\r') ? ' ' : c;
 
             int userId = 0;
             sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}UserID:", carIdx );
-            if( parseYamlInt( sessionYaml, path, &userId ) && userId == ir_session.localUserId )
-                ir_session.localUserName = car.userName;
-
-            sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}CarNumber:", carIdx );
-            parseYamlStr( sessionYaml, path, car.carNumberStr );
-
-            sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}CarNumberRaw:", carIdx );
-            parseYamlInt( sessionYaml, path, &car.carNumber );
-
-            sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}LicString:", carIdx );
-            parseYamlStr( sessionYaml, path, car.licenseStr );
-            car.licenseChar = car.licenseStr.empty() ? 'R' : car.licenseStr[0];
-            const std::string SRstr = car.licenseStr.empty() ? "0" : std::string( car.licenseStr.begin()+1, car.licenseStr.end() );
-            car.licenseSR = (float)atof( SRstr.c_str() );
-
-            sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}LicColor:", carIdx );
-            parseYamlStr( sessionYaml, path, car.licenseColStr );
-            unsigned licColHex = 0;
-            sscanf( car.licenseColStr.c_str(), "0x%x", &licColHex );
-            car.licenseCol.r = float((licColHex >> 16) & 0xff) / 255.f;
-            car.licenseCol.g = float((licColHex >>  8) & 0xff) / 255.f;
-            car.licenseCol.b = float((licColHex >>  0) & 0xff) / 255.f;
-            car.licenseCol.a = 1;
-
-            sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}IRating:", carIdx );
-            parseYamlInt( sessionYaml, path, &car.irating );
-
-            sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}CarIsPaceCar:", carIdx );
-            parseYamlInt( sessionYaml, path, &car.isPaceCar );
-
-            sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}IsSpectator:", carIdx );
-            parseYamlInt( sessionYaml, path, &car.isSpectator );
-
-            sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}CurDriverIncidentCount:", carIdx );
-            parseYamlInt( sessionYaml, path, &car.incidentCount );
-
-            sprintf( path, "DriverInfo:Drivers:CarIdx:{%d}CarClassEstLapTime:", carIdx );
-            parseYamlFloat( sessionYaml, path, &car.carClassEstLapTime );
-
-            car.practicePosition = 0;
-            car.qualPosition = 0;
-            car.racePosition = 0;
-        }
-
-        // Qualifying results info
-        for( int pos=0; pos<IR_MAX_CARS; ++pos )
-        {
-            sprintf( path, "QualifyResultsInfo:Results:Position:{%d}CarIdx:", pos );
-            int carIdx = -1;
-            if( parseYamlInt( sessionYaml, path, &carIdx ) ) {
-                ir_session.cars[carIdx].qualPosition = pos + 1;
-
-                sprintf( path, "QualifyResultsInfo:Results:Position:{%d}FastestTime:", pos );
-                parseYamlFloat( sessionYaml, path, &ir_session.cars[carIdx].qualTime );
-            }
-        }
-
-        // Session info (may override qual results from above, but that's ok since hopefully they're the same!)
-        for( int session=0; ; ++session )
-        {
-            std::string sessionNameStr;
-            sprintf( path, "SessionInfo:Sessions:SessionNum:{%d}SessionName:", session );
-            if( !parseYamlStr( sessionYaml, path, sessionNameStr ) )
-                break;
-
-            std::string str;
-            sprintf( path, "SessionInfo:Sessions:SessionNum:{%d}SessionTime:", session );
-            parseYamlStr( sessionYaml, path, str );
-            ir_session.isUnlimitedTime = int( str=="unlimited" );
-
-            sprintf( path, "SessionInfo:Sessions:SessionNum:{%d}SessionLaps:", session );
-            parseYamlStr( sessionYaml, path, str );
-            ir_session.isUnlimitedLaps = int( str=="unlimited" );
-
-            for( int pos=1; pos<IR_MAX_CARS+1; ++pos )
-            {
-                int carIdx = -1;
-                sprintf( path, "SessionInfo:Sessions:SessionNum:{%d}ResultsPositions:Position:{%d}CarIdx:", session, pos );
-                if( parseYamlInt( sessionYaml, path, &carIdx ) )
-                {
-                    if( sessionNameStr == "PRACTICE" )
-                        ir_session.cars[carIdx].practicePosition = pos;
-                    else if( sessionNameStr == "QUALIFY" )
-                        ir_session.cars[carIdx].qualPosition = pos;
-                    else if( sessionNameStr == "RACE" )
-                        ir_session.cars[carIdx].racePosition = pos;
-                }
-            }
-        }
-
-        // SoF
-        double sof = 0;
-        int cnt = 0;
-        for( int i=0; i<IR_MAX_CARS; ++i )
-        {
-            const Car& car = ir_session.cars[i];
-
-            if( car.isPaceCar || car.isSpectator || car.userName.empty() )
+            if( !parseYamlInt( sessionYaml, path, &userId ) || userId != ir_session.localUserId )
                 continue;
 
-            sof += car.irating;
-            cnt++;
+            // Remove line breaks if we find any (saw this happen once)
+            for( char& c : userName )
+                c = (c=='\n'||c=='\r') ? ' ' : c;
+            ir_session.localUserName = userName;
         }
-        ir_session.sof = int(sof / cnt);
-
-        ir_handleConfigChange();
 
     } // if session string updated
-
-    // Track cars in pits. Reset every time we're in the 'warmup' phase (just before starting pace laps).
-    const bool resetPitAge = ir_SessionState.getInt() == irsdk_StateWarmup;
-    for( int carIdx=0; carIdx<IR_MAX_CARS; ++carIdx )
-    {
-        Car& car = ir_session.cars[carIdx];
-        if( resetPitAge )
-            car.lastLapInPits = 0;
-        if( ir_SessionState.getInt() >= 0 /* work around getting garbage sometimes (?) */ && ir_CarIdxOnPitRoad.getBool(carIdx) )
-            car.lastLapInPits = ir_CarIdxLap.getInt(carIdx);
-    }
 
     // Check for both ir_IsOnTrack and ir_IsOnTrackCar, because I've seen iRacing report true for ir_IsOnTrack 
     // (for just a short time) even when we're not in the car in a practice session. Checking both does seem
     // to address that.
     return (ir_IsOnTrack.getBool() && ir_IsOnTrackCar.getBool()) ? ConnectionStatus::DRIVING : ConnectionStatus::CONNECTED;
-}
-
-void ir_handleConfigChange()
-{
-    std::vector<std::string> buddies = g_cfg.getStringVec( "General", "buddies", {} );
-    std::vector<std::string> flagged = g_cfg.getStringVec( "General", "flagged", {} );
-
-    for( int carIdx=0; carIdx<IR_MAX_CARS; ++carIdx )
-    {
-        Car& car = ir_session.cars[carIdx];
-
-        car.isBuddy = 0;
-        for( const std::string& name : buddies ) {
-            if( name == car.userName )
-                car.isBuddy = 1;
-        }
-
-        car.isFlagged = 0;
-        for( const std::string& name : flagged ) {
-            if( name == car.userName )
-                car.isFlagged = 1;
-        }
-    }
-}
-
-bool ir_isPreStart()
-{
-    // To find out whether we're pacing, it isn't enough to check ir_PaceMode, because
-    // iRacing doesn't set it to irsdk_PaceModeNotPacing as one would expect. So in addition we check
-    // the session state, since initial pacing apparently counts as "parade laps".
-    return (ir_PaceMode.getInt() == irsdk_PaceModeSingleFileStart || ir_PaceMode.getInt() == irsdk_PaceModeDoubleFileStart) &&
-           (ir_SessionState.getInt() == irsdk_StateParadeLaps || ir_SessionState.getInt() == irsdk_StateWarmup || ir_SessionState.getInt() == irsdk_StateGetInCar);
-}
-
-float ir_estimateLaptime()
-{
-    float best = ir_LapBestLapTime.getFloat();
-    if( best > 0 )
-        return best;
-    return ir_session.cars[ir_session.driverCarIdx].carClassEstLapTime;
-}
-
-int ir_getPosition( int carIdx )
-{
-    // Try the different sources we have for position data, in descending order of importance
-    int pos = ir_CarIdxPosition.getInt(carIdx);
-    if( pos > 0 )
-        return pos;
-
-    pos = ir_session.cars[carIdx].racePosition;
-    if( pos > 0 )
-        return pos;
-
-    pos = ir_session.cars[carIdx].qualPosition;
-    if( pos > 0 )
-        return pos;
-
-    pos = ir_session.cars[carIdx].practicePosition;
-    if( pos > 0 )
-        return pos;
-
-    return 0;
-}
-
-int ir_getLapDeltaToLeader( int carIdx, int ldrIdx )
-{
-    if( ir_session.sessionType!=SessionType::RACE || ir_isPreStart() || carIdx < 0 || ldrIdx < 0 )
-        return 0;
-
-    const int carLapCount = std::max( ir_CarIdxLap.getInt(carIdx), ir_CarIdxLapCompleted.getInt(carIdx) );
-    const int ldrLapCount = std::max( ir_CarIdxLap.getInt(ldrIdx), ir_CarIdxLapCompleted.getInt(ldrIdx) );
-
-   // if( carLapCount < 0 )
-     //   return ir_CarIdxLapCompleted.getInt(carIdx) - ir_CarIdxLapCompleted.getInt(ldrIdx);
-
-    const float carPctAroundLap = ir_CarIdxLapDistPct.getFloat( carIdx );
-    const float ldrPctAroundLap = ir_CarIdxLapDistPct.getFloat( ldrIdx );
-
-    if( carPctAroundLap < 0 || ldrPctAroundLap < 0 )
-        return 0;
-
-    int lapDelta = carLapCount - ldrLapCount;
-
-    if( carPctAroundLap > ldrPctAroundLap )
-        lapDelta += 1;
-
-    return lapDelta;
-}
-
-void ir_printVariables()
-{
-    if( !irsdk_isConnected() )
-        return;
-
-    const irsdk_header* header = irsdk_getHeader();
-
-    printf("IRSDK Variables:\n");
-    for( int i=0; i<header->numVars; ++i )
-    {
-        const irsdk_varHeader* var = irsdk_getVarHeaderEntry(i);
-        std::string type;
-        switch( var->type )
-        {
-        case irsdk_char: type="char"; break;
-        case irsdk_bool: type="bool"; break;
-        case irsdk_int: type="int"; break;
-        case irsdk_bitField: type="bitfield"; break;
-        case irsdk_float: type="float"; break;
-        case irsdk_double: type="double"; break;
-        }
-        printf( "irsdkCVar ir_%s(\"%s\");    // %s[%d] %s (%s)\n",
-            var->name, var->name, type.c_str(), var->count, var->desc, var->unit );
-    }
 }

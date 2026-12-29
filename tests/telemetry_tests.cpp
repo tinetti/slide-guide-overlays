@@ -1473,17 +1473,12 @@ static void test_config_lists()
     CHECK( g_cfg.getStringVec( "Test", "list", {} ) == two );
     CHECK( g_cfg.getStringVec( "Test", "none", {} ).empty() );
 
-    CHECK( g_cfg.getStringMap( "Stack" ).empty() );
-    g_cfg.remove( "Stack", "Pauly" );
-    CHECK( g_cfg.getStringMap( "Stack" ).empty() );
+    g_cfg.remove( "Stack", "Pauly" );                       // without the section
     g_cfg.setString( "Stack", "Pauly", "below" );
     g_cfg.setString( "Stack", "Austin", "above" );
-    g_cfg.setInt( "Stack", "Number", 7 );
-    const std::map<std::string,std::string> both = { { "Austin", "above" }, { "Pauly", "below" } };
-    CHECK( g_cfg.getStringMap( "Stack" ) == both );
     g_cfg.remove( "Stack", "Austin" );
     g_cfg.remove( "Stack", "Austin" );
-    CHECK( g_cfg.getStringMap( "Stack" ).size() == 1 && g_cfg.getStringMap( "Stack" ).count( "Pauly" ) == 1 );
+    CHECK( g_cfg.getValue( "Stack", "Austin" ).is<picojson::null>() && g_cfg.getValue( "Stack", "Pauly" ).to_str() == "below" );
 }
 
 // ---- Lined up ----

@@ -168,17 +168,6 @@ std::vector<std::string> Config::getStringVec( const std::string& component, con
     return ret;
 }
 
-std::map<std::string,std::string> Config::getStringMap( const std::string& component )
-{
-    std::map<std::string,std::string> ret;
-    const auto it = m_pj.find( component );
-    if( it != m_pj.end() && it->second.is<picojson::object>() )
-        for( const auto& kv : it->second.get<picojson::object>() )
-            if( kv.second.is<std::string>() )
-                ret[kv.first] = kv.second.get<std::string>();
-    return ret;
-}
-
 picojson::value Config::getValue( const std::string& component, const std::string& key )
 {
     const auto section = m_pj.find( component );

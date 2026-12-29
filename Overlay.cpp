@@ -341,11 +341,6 @@ void Overlay::updateOnMonitors()
     }
 }
 
-void Overlay::sessionChanged()
-{
-    onSessionChanged();
-}
-
 void Overlay::update()
 {
     if( !m_enabled )
@@ -658,7 +653,6 @@ void Overlay::onDisable() {}
 void Overlay::onSample() {}
 void Overlay::onUpdate() {}
 void Overlay::onConfigChanged() {}
-void Overlay::onSessionChanged() {}
 float2 Overlay::getDefaultSize() { return float2(400,300); }
 bool Overlay::hasCustomBackground() { return false; }
 void Overlay::getStack( int& above, int& below ) const { above = below = 0; }

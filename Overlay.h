@@ -59,7 +59,6 @@ class Overlay
         bool            isUiEditEnabled() const;
 
         void            configChanged();
-        void            sessionChanged();
 
         // Whether anything can show overlays in VR on this PC. Without it nothing is drawn for that. Takes effect with configChanged().
         static void     setVrAvailable( bool on ) { vrAvailable() = on; }
@@ -94,7 +93,6 @@ class Overlay
         virtual void    onSample();           // once in each update, before anything is drawn
         virtual void    onUpdate();           // draws into m_renderTarget: in one update for the window, for VR or for both
         virtual void    onConfigChanged();
-        virtual void    onSessionChanged();
         virtual float2  getDefaultSize();
         virtual bool    hasCustomBackground();
         virtual void    getStack( int& above, int& below ) const;  // rows on each side of the anchor row, from g_cfg

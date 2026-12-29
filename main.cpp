@@ -417,7 +417,6 @@ static void handleConfigChange( std::vector<Overlay*>& overlays, ConnectionStatu
 
     registerHotkeys();
 
-    ir_handleConfigChange();
     laps_handleConfigChange();
     team_init();
 
@@ -747,7 +746,6 @@ int main()
     while( !quit )
     {
         ConnectionStatus prevStatus       = status;
-        SessionType      prevSessionType  = ir_session.sessionType;
 
         // Refresh connection and session info
         status = ir_tick();
@@ -791,12 +789,6 @@ int main()
                 handleConfigChange( overlays, status, uiEdit );
             }
             myName = newName;
-        }
-
-        if( ir_session.sessionType != prevSessionType )
-        {
-            for( Overlay* o : overlays )
-                o->sessionChanged();
         }
 
         dbg( "connection status: %s, session type: %s, session state: %d, pace mode: %d, on track: %d, flags: 0x%X", ConnectionStatusStr[(int)status], SessionTypeStr[(int)ir_session.sessionType], ir_SessionState.getInt(), ir_PaceMode.getInt(), (int)ir_IsOnTrackCar.getBool(), ir_SessionFlags.getInt() );

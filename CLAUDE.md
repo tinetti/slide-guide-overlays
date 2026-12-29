@@ -99,8 +99,8 @@ magick $t/{16,20,24,32,40,48,64,128,256}.png icon/app.ico
 - Provides `ir_tick()` function called every frame (~16ms) to refresh telemetry data
 - Manages connection status: UNKNOWN → DISCONNECTED → CONNECTED → DRIVING
 - Exposes all telemetry variables as `irsdkCVar` objects (e.g., `ir_Speed`, `ir_FuelLevel`)
-- Parses YAML session data to build `Session` structure with car/driver information
-- Session types: PRACTICE, QUALIFY, RACE
+- Parses YAML session data to build the `Session` structure: the track, the user's car and name, and the session's number. Nothing about other cars
+- The list of `irsdkCVar`s has every variable, also those that nothing uses, as a reference
 
 **Management window (`ControlPanel.cpp/h`, `PanelMessages.cpp/h`, `ui/panel.html`)**
 - The "Slide Guide" window: a WebView2 page (embedded as `RCDATA` by `app.rc`) with a button to hide or show all panels, the layouts (switch, Save, Reset, New, Duplicate, Rename, Delete, Share, Export, Import) and the ones that teammates shared, a palette of metrics to drag onto the panels of each stack (add, move, remove), the two teammates, Move & resize, monitors on/off, VR on/off, installing or removing the VR layer, seconds shown, the two zooms, the two text sizes, the four opacities, the text on/off, team name, iRacing/teammate status and Exit, plus a tray icon. Closing it hides it and shuts the web view down (no `msedgewebview2` processes left); opening it recreates the web view
@@ -166,7 +166,7 @@ Each overlay is a class inheriting from `Overlay`:
 
 Overlays use Direct2D for rendering.
 
-Besides `onUpdate()`, overlays can override `onSample`, `onEnable`/`onDisable`, `onConfigChanged` (re-read `g_cfg` values here, not every frame), `onSessionChanged`, `getDefaultSize`, `hasCustomBackground`, and the `canEnableWhile*` predicates.
+Besides `onUpdate()`, overlays can override `onSample`, `onEnable`/`onDisable`, `onConfigChanged` (re-read `g_cfg` values here, not every frame), `getDefaultSize`, `hasCustomBackground`, and the `canEnableWhile*` predicates.
 
 The math behind the slip angle overlay is documented in `SLIP_ANGLE_FRONT_REAR.md`.
 
@@ -302,8 +302,8 @@ int carPosition = ir_CarIdxPosition.getInt(carIdx);
 
 Session-level data is in the `ir_session` global struct:
 ```cpp
-int driverCarIdx = ir_session.driverCarIdx;
-const Car& myCar = ir_session.cars[driverCarIdx];
+std::string track = ir_session.trackName;   // empty while unknown
+std::string car = ir_session.carPath;       // the user's
 ```
 
 ### Configuration
