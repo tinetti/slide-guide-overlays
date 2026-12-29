@@ -3229,6 +3229,48 @@ static void test_lap_across_line()
     CHECK( rec.last() && rec.last()->trace.filled() == LAP_BINS );
 }
 
+// A lap that is dropped says why, once
+static void test_lap_dropped()
+{
+    // Starts a lap and drives to 0.5025. Then the clock runs on by `pause` while the car moves by `step`.
+    const auto after = []( double pause, double step )
+    {
+        LapRecorder rec;
+        double t = 1000, pct = 0.9;
+        const auto feed = [&]( double dt, double by )
+        {
+            t += dt;
+            pct = fmod( pct + by, 1 );
+            rec.add( makeLapPos( pct, "spa", 25, false ), lapSample( pct ), { 1, 2, 3 }, t );
+            return rec.dropped();
+        };
+        for( int i = 0; i < 241; ++i )
+            CHECK( feed( 0.05, 0.0025 ).empty() );
+        const std::string why = feed( pause, step );
+        CHECK( feed( 0.05, 0.0025 ).empty() );
+        return why;
+    };
+    CHECK( after( 0.05, 0.0025 ).empty() );
+    CHECK( after( 0.3, 0.015 ) == "the car went from 50.25% to 51.75% in 0.300 s" );
+    CHECK( after( 0.05, 0.2 ) == "the car went from 50.25% to 70.25% in 0.050 s" );
+
+    // iRacing never gives its time
+    LapRecorder rec;
+    std::string why;
+    int times = 0;
+    for( int i = 0; i < 520; ++i )
+    {
+        const double pct = fmod( 0.9 + 0.0025 * i, 1 );
+        CHECK( !rec.add( makeLapPos( pct, "spa", 25, false ), lapSample( pct ), { 1, 2, 3 }, 1000 + 0.05 * i ) );
+        if( !rec.dropped().empty() )
+        {
+            why = rec.dropped();
+            ++times;
+        }
+    }
+    CHECK( times == 1 && why == "it took 20.000 s, but iRacing's last lap time is 25.000" );
+}
+
 static void test_lap_marks()
 {
     for( const int hz : { 20, 60 } )
@@ -6657,6 +6699,7 @@ int wmain( int argc, wchar_t** argv )
     const int beforeCleanLaps = g_failures;
     test_lap_times();
     test_lap_across_line();
+    test_lap_dropped();
     test_lap_marks();
     test_clean_best();
     test_clean_files();
