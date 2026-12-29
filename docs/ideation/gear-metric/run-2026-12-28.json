@@ -45,7 +45,10 @@
       }
     ]
   },
-  "verify": null,
+  "verify": {
+    "line": "VERIFY gear-metric: commits=2/2 pass=5 fail=1 judgment=1",
+    "exitCode": 1
+  },
   "notesFiles": [
     "implementation-notes-phase-1.html",
     "implementation-notes-phase-2.html"
