@@ -530,6 +530,8 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.duration = OverlaySlipAngleFrontRear::readDuration();
     s.zoomScreen = OverlaySlipAngleFrontRear::readZoom( false );
     s.zoomVr = OverlaySlipAngleFrontRear::readZoom( true );
+    s.textScreen = OverlaySlipAngleFrontRear::readTextSize( false );
+    s.textVr = OverlaySlipAngleFrontRear::readTextSize( true );
     s.teamName = g_cfg.getString( "General", "team_name", "" );
     s.layout = OverlaySlipAngleFrontRear::readLayout();
     s.layouts = g_layouts;
@@ -979,6 +981,9 @@ int main()
                     break;
                 case PanelCommand::Zoom:
                     OverlaySlipAngleFrontRear::writeZoom( cmd.zoomVr, cmd.zoom );
+                    break;
+                case PanelCommand::TextSize:
+                    OverlaySlipAngleFrontRear::writeTextSize( cmd.textVr, cmd.textSize );
                     break;
                 case PanelCommand::TeamName:
                     g_cfg.setString( "General", "team_name", cmd.text );

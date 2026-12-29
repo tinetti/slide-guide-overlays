@@ -113,6 +113,19 @@ public:
         g_cfg.setValue( "General", vr ? "zoom_vr" : "zoom_screen", picojson::value( (double)percent ) );
     }
 
+    // The size of the text on this PC, percent
+    static int readTextSize( bool vr )
+    {
+        const picojson::value v = g_cfg.getValue( "General", vr ? "text_vr" : "text_screen" );
+        return v.is<double>() ? limitTextSize( v.get<double>() ) : 100;
+    }
+
+    // In memory only: callers save
+    static void writeTextSize( bool vr, int percent )
+    {
+        g_cfg.setValue( "General", vr ? "text_vr" : "text_screen", picojson::value( (double)percent ) );
+    }
+
     // To watch teammates. Reads the config, because this is asked before onConfigChanged() and while the overlay is disabled.
     virtual bool canEnableWhileNotDriving() const
     {
@@ -144,11 +157,14 @@ public:
 
 protected:
 
-    // Lower left corner of a panel, from the same rows as onUpdate(). Never over the panel above.
-    RECT buttonRect( int row ) const
+    // Of the rows in the window, or in what is drawn now
+    int windowRowHeight() const { return stackRow( { 0, 0, m_width, m_height }, 0, (int)m_panels.size() - 1, minRowHeight() ).h; }
+    int drawnRowHeight() const { return m_drawVr ? m_drawHeight / (int)m_panels.size() : windowRowHeight(); }
+
+    // Lower left corner of a panel. Never over the panel above.
+    static RECT buttonRect( int row, int rowH )
     {
-        const RowRect r = stackRow( { 0, 0, m_width, m_height }, 0, (int)m_panels.size() - 1, minRowHeight() );
-        const LONG top = row * r.h, bottom = top + r.h - 5;
+        const LONG top = row * rowH, bottom = top + rowH - 5;
         return { 5, std::max( top, bottom - 28 ), 33, bottom };
     }
 
@@ -158,7 +174,7 @@ protected:
         const POINT p = { x, y };
         for( size_t i = 0; i < m_panels.size(); ++i )
         {
-            const RECT r = buttonRect( (int)i );
+            const RECT r = buttonRect( (int)i, windowRowHeight() );
             if( PtInRect( &r, p ) )
                 return m_panels[i].id;
         }
@@ -306,6 +322,8 @@ protected:
 
     virtual int getZoom( bool vr ) const { return readZoom( vr ); }
 
+    virtual int getTextSize( bool vr ) const { return readTextSize( vr ); }
+
     virtual void getStack( int& above, int& below ) const
     {
         const Layout layout = readLayout();
@@ -343,7 +361,7 @@ protected:
     float4 COLOR_REAR_SLIP = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
     float4 COLOR_CENTERLINE = float4(0.5f, 0.5f, 0.5f, 0.4f);    // Gray
     float4 COLOR_TARGET_ZONE = float4(0.0f, 1.0f, 0.0f, 0.25f);  // Green. VR blends in linear light, where 0.1 can't be seen
-    float4 COLOR_TEXT_BACKGROUND = float4(0.0f, 0.0f, 0.0f, 0.75f); // Semi-transparent black
+    float4 COLOR_TEXT_OUTLINE = float4(0.0f, 0.0f, 0.0f, 0.6f);  // Overlaps itself, so it ends up darker
     float4 COLOR_NEUTRAL = float4(0.3f, 0.3f, 1.0f, 0.9f);       // Blue
     float4 COLOR_UNDERSTEER = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
     float4 COLOR_OVERSTEER = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
@@ -429,6 +447,7 @@ protected:
 
     // For a panel's title
     struct MetricView { std::string label; bool live; };
+    struct PanelView { std::vector<MetricView> front, back; };
 
     // Resize the sample history, keeping the newest samples (right side) and padding older ones with neutral values
     void resizeHistory(Trace& t, int n)
@@ -454,34 +473,42 @@ protected:
         t.values.swap(values);
     }
 
+    virtual void onSample()
+    {
+        m_views.clear();
+        m_newSamples = m_sampleClock.due(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count());
+
+        Own own;
+        own.onTrack = localRowData(own.data);
+        own.spot = own.onTrack ? team_myLapPos() : LapPos();
+        own.geom = readSlipGeom(m_name);  // can be tuned per car for accuracy
+        for (const Panel& p : m_panels)
+        {
+            const bool alone = p.front.size() + p.back.size() == 1;
+            PanelView& view = m_views[p.id];
+            for (const Metric& m : p.front)
+                view.front.push_back(sampleMetric(m, m_traces[traceKey(p, m)], own, alone));
+            for (const Metric& m : p.back)
+                view.back.push_back(sampleMetric(m, m_traces[traceKey(p, m)], own, alone));
+        }
+    }
+
     virtual void onUpdate()
     {
         // From the panels read in onConfigChanged(), which also places the window for them
         if (m_panels.empty())
             return;
         const int rows = (int)m_panels.size();
-        const int rowH = stackRow({ 0, 0, m_width, m_height }, 0, rows - 1, minRowHeight()).h;
-        m_newSamples = m_sampleClock.due(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count());
-
-        if (!m_textFormat)
-        {
-            HRCHECK(m_dwriteFactory->CreateTextFormat(L"Consolas", NULL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL, 16.0f, L"en-us", &m_textFormat));
-            HRCHECK(m_dwriteFactory->CreateEllipsisTrimmingSign(m_textFormat.Get(), &m_ellipsis));
-        }
+        const int rowH = drawnRowHeight();
 
         m_renderTarget->BeginDraw();
 
-        Own own;
-        own.onTrack = localRowData(own.data);
-        own.spot = own.onTrack ? team_myLapPos() : LapPos();
-        own.geom = readSlipGeom(m_name);  // can be tuned per car for accuracy
         for (int i = 0; i < rows; ++i)
-            drawPanel(m_panels[i], own, i * rowH, rowH);
+            drawPanel(m_panels[i], i * rowH, rowH);
 
         m_brush->SetColor(g_cfg.getFloat4(m_name, "centerline_col", COLOR_CENTERLINE));
         for (int i = 1; i < rows; ++i)
-            m_renderTarget->DrawLine(float2(0, i * rowH + 0.5f), float2((float)m_width, i * rowH + 0.5f), m_brush.Get(), 1.0f);
+            m_renderTarget->DrawLine(float2(0, i * rowH + 0.5f), float2((float)m_drawWidth, i * rowH + 0.5f), m_brush.Get(), 1.0f);
 
         drawButtons();
 
@@ -496,7 +523,7 @@ protected:
         for (size_t row = 0; row < m_panels.size(); ++row)
         {
             m_brush->SetColor(float4(1, 1, 1, m_panels[row].id == hovered ? 0.9f : 0.35f));
-            const RECT r = buttonRect((int)row);
+            const RECT r = buttonRect((int)row, drawnRowHeight());
             for (int i = 0; i < 3; ++i)
             {
                 const float y = r.top + 8.0f + i * 6.0f;
@@ -515,21 +542,13 @@ protected:
              : "";
     }
 
-    void drawPanel(const Panel& p, const Own& own, int top, int height)
+    void drawPanel(const Panel& p, int top, int height)
     {
         const float h = (float)height;
 
-        // First the new samples: the title needs to know about all of them
-        const bool alone = p.front.size() + p.back.size() == 1;
-        std::vector<MetricView> front, back;
-        for (const Metric& m : p.front)
-            front.push_back(sampleMetric(m, m_traces[traceKey(p, m)], own, alone));
-        for (const Metric& m : p.back)
-            back.push_back(sampleMetric(m, m_traces[traceKey(p, m)], own, alone));
-
         // Everything below draws in row coordinates and can't leave the row
         m_renderTarget->SetTransform(D2D1::Matrix3x2F::Translation(0, (float)top));
-        m_renderTarget->PushAxisAlignedClip(D2D1::RectF(0, 0, (float)m_width, h), D2D1_ANTIALIAS_MODE_ALIASED);
+        m_renderTarget->PushAxisAlignedClip(D2D1::RectF(0, 0, (float)m_drawWidth, h), D2D1_ANTIALIAS_MODE_ALIASED);
 
         // The first of each row ends up on top
         drawGuides(p, h);
@@ -537,12 +556,13 @@ protected:
             drawMetric(p.back[i], m_traces[traceKey(p, p.back[i])], true, h);
         for (size_t i = p.front.size(); i-- > 0; )
             drawMetric(p.front[i], m_traces[traceKey(p, p.front[i])], false, h);
-        drawTitle(front, back);
+        const PanelView& view = m_views[p.id];
+        drawTitle(view.front, view.back, h);
 
         // Not the old "show_current_values" key: existing config.json files have its former default (true) saved.
         const auto slip = std::find_if(p.front.begin(), p.front.end(), [](const Metric& m) { return m.graph == "slip"; });
         if (slip != p.front.end() && g_cfg.getBool(m_name, "show_readout", false))
-            drawReadout(m_traces[traceKey(p, *slip)]);
+            drawReadout(m_traces[traceKey(p, *slip)], h);
 
         m_renderTarget->PopAxisAlignedClip();
         m_renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -658,7 +678,7 @@ protected:
     // The lines that the metrics are read against, behind all of them
     void drawGuides(const Panel& p, float h)
     {
-        const float w = (float)m_width;
+        const float w = (float)m_drawWidth;
         const bool slip = std::any_of(p.front.begin(), p.front.end(), [](const Metric& m) { return m.graph == "slip"; });
         const auto centered = [](const Metric& m) { return graphHasCenter(m.graph); };
 
@@ -739,11 +759,42 @@ protected:
         m_renderTarget->DrawGeometry(createValuePath(rear, h, thickness, false).Get(), m_brush.Get(), thickness);
     }
 
-    static constexpr float TITLE_HEIGHT = 28.0f;
+    struct TextStyle
+    {
+        float px = 0;
+        Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
+        Microsoft::WRL::ComPtr<IDWriteInlineObject> ellipsis;
+    };
 
-    // The names of all metrics on one line, "Speed, Brake / Speed (Reference)", with the background as wide as they
-    // need. The ones behind are fainter, and so are the ones without data. Cut with an ellipsis at the panel's edge.
-    void drawTitle(const std::vector<MetricView>& front, const std::vector<MetricView>& back)
+    // Kept from frame to frame: the window and VR can have different sizes, and so can the readout
+    const TextStyle& textStyle(bool readout, float px)
+    {
+        TextStyle& s = m_textStyles[m_drawVr ? 1 : 0][readout ? 1 : 0];
+        if (s.px != px)
+        {
+            s = TextStyle();
+            HRCHECK(m_dwriteFactory->CreateTextFormat(L"Consolas", NULL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL, px, L"en-us", &s.format));
+            HRCHECK(s.format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
+            HRCHECK(m_dwriteFactory->CreateEllipsisTrimmingSign(s.format.Get(), &s.ellipsis));
+            s.px = px;
+        }
+        return s;
+    }
+
+    // Keeps the text legible on top of the curves. Before the layout gets colors of its own.
+    void drawOutline(IDWriteTextLayout* layout, float2 pos, float px)
+    {
+        const float by = std::max(1.0f, px / 16.0f);
+        m_brush->SetColor(COLOR_TEXT_OUTLINE);
+        for (int y = -1; y <= 1; ++y)
+            for (int x = -1; x <= 1; ++x)
+                if (x != 0 || y != 0)
+                    m_renderTarget->DrawTextLayout(float2(pos.x + x * by, pos.y + y * by), layout, m_brush.Get());
+    }
+
+    // The names of all metrics on one line, "Speed, Brake / Speed (Reference)". The ones behind are fainter, and so are the ones without data. Cut with an ellipsis at the panel's edge.
+    void drawTitle(const std::vector<MetricView>& front, const std::vector<MetricView>& back, float h)
     {
         std::wstring text;
         std::vector<std::pair<DWRITE_TEXT_RANGE, float>> parts;  // with their opacity
@@ -759,19 +810,15 @@ protected:
         for (size_t i = 0; i < back.size(); ++i)
             add((i == 0 ? " / " : "") + back[i].label + (i + 1 < back.size() ? ", " : ""), 0.55f * (back[i].live ? 0.9f : 0.4f));
 
-        const float textX = 15.0f;
-        const float right = (float)m_width - 5.0f;
+        const float px = fitTextPx(m_textPx, h);
+        const TextStyle& style = textStyle(false, px);
+        const float2 pos(15.0f * px / TEXT_PX, 9.0f * px / TEXT_PX);
         Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-        if (FAILED(m_dwriteFactory->CreateTextLayout(text.data(), (UINT32)text.size(), m_textFormat.Get(), std::max(1.0f, right - 5.0f - textX), 20, &layout)))
+        if (FAILED(m_dwriteFactory->CreateTextLayout(text.data(), (UINT32)text.size(), style.format.Get(), std::max(1.0f, m_drawWidth - 10.0f - pos.x), 1.25f * px, &layout)))
             return;
         const DWRITE_TRIMMING trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
-        layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-        layout->SetTrimming(&trimming, m_ellipsis.Get());
-        DWRITE_TEXT_METRICS metrics = {};
-        layout->GetMetrics(&metrics);
-
-        m_brush->SetColor(COLOR_TEXT_BACKGROUND);
-        m_renderTarget->FillRectangle(D2D1::RectF(5, 5, std::min(right, std::max(255.0f, textX + 5 + metrics.width)), 5 + TITLE_HEIGHT), m_brush.Get());
+        layout->SetTrimming(&trimming, style.ellipsis.Get());
+        drawOutline(layout.Get(), pos, px);
 
         m_brush->SetColor(float4(1, 1, 1, parts[0].second));
         for (const auto& part : parts)
@@ -782,13 +829,13 @@ protected:
             if (SUCCEEDED(m_renderTarget->CreateSolidColorBrush(float4(1, 1, 1, part.second), &brush)))
                 layout->SetDrawingEffect(brush.Get(), part.first);
         }
-        m_renderTarget->DrawTextLayout(float2(textX, 9), layout.Get(), m_brush.Get());
+        m_renderTarget->DrawTextLayout(pos, layout.Get(), m_brush.Get());
     }
 
     // Where a sample is, counted from the oldest of `count`, which is at the left edge. The newest is at the right one.
     float sampleX(float i, size_t count) const
     {
-        return 0.5f + i * (m_width - 1) / (count - 1);
+        return 0.5f + i * (m_drawWidth - 1) / (count - 1);
     }
 
     // The line through the values, newest at the right edge and with a gap where there are none, or the area under it
@@ -892,7 +939,7 @@ protected:
     }
 
     // Labels and values of the latest slip angles (compact, below the title)
-    void drawReadout(const Trace& t)
+    void drawReadout(const Trace& t, float h)
     {
         // Calculate balance for display
         float balance = fabs(t.lastFrontSlip) - fabs(t.lastRearSlip);
@@ -911,38 +958,30 @@ protected:
             balanceCol = COLOR_OVERSTEER;
         }
 
-        float bgWidth = 250.0f;
-        float lineHeight = 22.0f;
-        m_brush->SetColor(COLOR_TEXT_BACKGROUND);
-        m_renderTarget->FillRectangle(D2D1::RectF(5, 5 + TITLE_HEIGHT, 5 + bgWidth, 55 + TITLE_HEIGHT), m_brush.Get());
+        // Smaller than the title if its lines wouldn't fit below that, but not less than half: then the last ones are cut off
+        const float titlePx = fitTextPx(m_textPx, h);
+        const float below = TITLE_PX * titlePx / TEXT_PX;
+        const float px = std::min(titlePx, std::max(0.5f * titlePx, (h - below) * TEXT_PX / 101.0f));
+        const float scale = px / TEXT_PX;
+        const float lineHeight = 22.0f * scale;
+        float2 pos(15.0f * scale, below + 10.0f * scale);
 
-        float textX = 15.0f;
-        float textY = 10.0f + TITLE_HEIGHT;
-
-        // Front slip (red) - show with sign and absolute value
+        // With sign and absolute value
         char buf[64];
         sprintf(buf, "F: %+.1f° |%.1f°|", t.lastFrontSlip, fabs(t.lastFrontSlip));
-        m_brush->SetColor(g_cfg.getFloat4(m_name, "front_slip_col", COLOR_FRONT_SLIP));
-        drawText(buf, m_textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
-        textY += lineHeight;
-
-        // Rear slip (green) - show with sign and absolute value
+        drawReadoutLine(buf, pos, px, g_cfg.getFloat4(m_name, "front_slip_col", COLOR_FRONT_SLIP));
+        pos.y += lineHeight;
         sprintf(buf, "R: %+.1f° |%.1f°|", t.lastRearSlip, fabs(t.lastRearSlip));
-        m_brush->SetColor(g_cfg.getFloat4(m_name, "rear_slip_col", COLOR_REAR_SLIP));
-        drawText(buf, m_textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
-        textY += lineHeight;
+        drawReadoutLine(buf, pos, px, g_cfg.getFloat4(m_name, "rear_slip_col", COLOR_REAR_SLIP));
+        pos.y += lineHeight;
 
-        // Balance indicator
         if (showBalance)
         {
-            textY += 5; // Small gap
-            m_brush->SetColor(balanceCol);
-            drawText(balanceStr, m_textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
-
-            // Show balance value
-            textY += lineHeight;
+            pos.y += 5.0f * scale;
+            drawReadoutLine(balanceStr, pos, px, balanceCol);
+            pos.y += lineHeight;
             sprintf(buf, "Δ: %.1f°", balance);
-            drawText(buf, m_textFormat.Get(), float2(textX, textY), float2(bgWidth - 15, 20));
+            drawReadoutLine(buf, pos, px, balanceCol);
         }
     }
 
@@ -957,8 +996,8 @@ protected:
     std::string m_mates[2]; // The same
     std::map<std::string, Trace> m_traces; // By traceKey()
     int m_pressedPanel = 0; // Panel::id whose button the mouse was pressed on, 0 = none
-    Microsoft::WRL::ComPtr<IDWriteTextFormat> m_textFormat;
-    Microsoft::WRL::ComPtr<IDWriteInlineObject> m_ellipsis;
+    TextStyle m_textStyles[2][2]; // [for VR][for the readout]
+    std::map<int, PanelView> m_views; // By Panel::id, as of onSample()
     SampleClock m_sampleClock;
     int m_newSamples = 1; // To add to each history in this update
     bool m_onlyChangingPedals = true; // Throttle and brake graphs have a gap where the pedal is released or fully pressed
@@ -985,16 +1024,15 @@ protected:
         return path;
     }
 
-    void drawText(const char* str, IDWriteTextFormat* fmt, float2 pos, float2 size)
+    void drawReadoutLine(const char* str, float2 pos, float px, const float4& color)
     {
         wchar_t wbuf[256];
         const int len = MultiByteToWideChar(CP_UTF8, 0, str, -1, wbuf, 256);  // with the terminator; 0 if it doesn't fit
-        if (len <= 1)
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        if (len <= 1 || FAILED(m_dwriteFactory->CreateTextLayout(wbuf, (UINT32)(len - 1), textStyle(true, px).format.Get(), (float)m_drawWidth, 1.25f * px, &layout)))
             return;
-        m_renderTarget->DrawText(
-            wbuf, (UINT32)(len - 1), fmt,
-            D2D1::RectF(pos.x, pos.y, pos.x + size.x, pos.y + size.y),
-            m_brush.Get()
-        );
+        drawOutline(layout.Get(), pos, px);
+        m_brush->SetColor(color);
+        m_renderTarget->DrawTextLayout(pos, layout.Get(), m_brush.Get());
     }
 };
