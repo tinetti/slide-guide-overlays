@@ -1,0 +1,222 @@
+{
+ "projectName": "Grid lines and panel borders",
+ "slug": "grid-lines",
+ "date": "2026-12-28",
+ "status": "Approved",
+ "gates": {
+  "dimensions": [
+   {
+    "key": "problem",
+    "label": "Problem Clarity",
+    "status": "ready",
+    "evidence": "John asked to replace the green band, which only serves slip angle (OverlaySlipAngleFrontRear.h, drawGuides()), and found the panels of a stack too hard to tell apart in the mockup."
+   },
+   {
+    "key": "goals",
+    "label": "Goal Definition",
+    "status": "ready",
+    "evidence": "The look is fixed by mockups: border B1 (border-options-2.html) and lines 11 at 65% (grid-options-4.html), with exact positions, colors and sizes."
+   },
+   {
+    "key": "criteria",
+    "label": "Success Criteria",
+    "status": "ready",
+    "evidence": "Positions are unit tested, pixels are checked by the graphs smoke case that checks the green stripe today, and VR is a named look with a headset."
+   },
+   {
+    "key": "scope",
+    "label": "Scope Boundaries",
+    "status": "ready",
+    "evidence": "No green band, no new settings and building after gear were stated to John twice, and he went on without objecting."
+   },
+   {
+    "key": "consistency",
+    "label": "Consistency",
+    "status": "ready",
+    "evidence": "The one conflict, subtle lines that are also visible in VR, was settled by John's choice of 65%; the faint 10 and 90% lines in VR were pointed out before he chose."
+   }
+  ]
+ },
+ "problem": [
+  "John and his teammates read the panels while driving. The green band marks 3 to 8 degrees of slip angle and means nothing for other graphs, which have at most a line in the middle. There is no common way to judge how high a curve is.",
+  "The panels of a stack touch, with one thin gray line between them, so it is hard to see where one ends and the next begins."
+ ],
+ "goals": [
+  "The green band is gone. Every panel, whatever its graphs and drivers, and its preview in the Slide Guide window have the same five gray lines at 10, 25, 50, 75 and 90% of the graph's height, brightest in the middle and fainter outwards.",
+  "Every panel has its own border, almost white, 2 pixels wide with round corners of 8 pixels. Panels in a stack touch, and at their corners the track shows through.",
+  "Curves, gear strips and lines are drawn inside the border and never go under it, and a stack keeps its saved size and place."
+ ],
+ "successCriteria": [
+  {
+   "criterion": "The five lines have the agreed positions and strengths, symmetric around the middle, and the unit tests pass",
+   "check": {
+    "cmd": "tests/sim-pc.sh unit",
+    "expect": "exits 0"
+   }
+  },
+  {
+   "criterion": "In the real window, a slip angle panel and a speed panel have lines at the five heights with the agreed brightness (about 111, 66 and 33 of 255 on black) and no green, also with the old green band settings in the file; the border is almost white; curves at 0 and 100% are visible inside it; and where two panels meet, the corners show no background",
+   "check": {
+    "cmd": "tests/sim-pc.sh smoke graphs",
+    "expect": "exits 0"
+   }
+  },
+  {
+   "criterion": "Everything else still works, with the checks that measure gray or edge pixels adapted without making them weaker",
+   "check": {
+    "cmd": "tests/sim-pc.sh smoke all",
+    "expect": "exits 0"
+   }
+  },
+  {
+   "criterion": "The code for the green band and its settings is gone, and so is its description",
+   "check": {
+    "cmd": "! grep -nE 'green_zone|show_target_zones|TARGET_ZONE|centerline_col|COLOR_CENTERLINE' OverlaySlipAngleFrontRear.h && ! grep -niE 'green (band|zone|stripe)' OverlaySlipAngleFrontRear.h SLIP_ANGLE_FRONT_REAR.md README.md CLAUDE.md",
+    "expect": "exits 0"
+   }
+  },
+  {
+   "criterion": "The page's rules for dropping metrics are unaffected",
+   "check": {
+    "cmd": "bun test tests/panel-rules.test.js",
+    "expect": "exits 0"
+   }
+  },
+  {
+   "criterion": "The previews of a slip angle panel and a speed panel each have the five lines at the agreed heights",
+   "check": {
+    "cmd": "tests/sim-pc.sh smoke palette",
+    "expect": "exits 0"
+   }
+  },
+  {
+   "criterion": "The panels and the previews look like the mockup",
+   "check": {
+    "judgment": "John compares the running app with mockup/grid-options-4.html, option 11"
+   }
+  },
+  {
+   "criterion": "Borders and the 25, 50 and 75% lines can be seen in VR",
+   "check": {
+    "judgment": "John looks at a stack in the headset"
+   }
+  }
+ ],
+ "scope": {
+  "mvp": [
+   {
+    "item": "Remove the green band and the lines at zero and the middle that exist now",
+    "reason": "The request; the new lines replace them"
+   },
+   {
+    "item": "Five lines in every panel",
+    "reason": "The request; the same for all metrics"
+   },
+   {
+    "item": "A border with round corners and its own background for each panel, with everything drawn inside it",
+    "reason": "John found the panels too hard to tell apart. The base class now fills one background for the whole stack"
+   },
+   {
+    "item": "The same lines in the previews of the Slide Guide window",
+    "reason": "The editor draws each panel as it looks; its panels already have round borders"
+   },
+   {
+    "item": "Adapt the smoke checks that measure gray or edge pixels",
+    "reason": "The border and the lines would break some of them (title, wrapped text, gear) and let others pass for nothing (steering in the background)"
+   },
+   {
+    "item": "README, CLAUDE.md and SLIP_ANGLE_FRONT_REAR.md",
+    "reason": "They describe the green band and its settings"
+   }
+  ],
+  "outOfScope": [
+   {
+    "item": "Settings for the lines or the border",
+    "reason": "The look is fixed. The old keys green_zone_*, show_target_zones, centerline_col and corner_radius are ignored and stay in a settings file without harm. background_col keeps working"
+   },
+   {
+    "item": "Values beside the lines",
+    "reason": "John didn't choose that option; they would cover the newest data"
+   },
+   {
+    "item": "A mark for the best slip angle",
+    "reason": "John wants lines that serve all metrics"
+   },
+   {
+    "item": "A gap between panels, or other lines in VR than on monitors",
+    "reason": "John chose B1, where the panels touch, and one look for both"
+   },
+   {
+    "item": "The gear box beside a panel",
+    "reason": "It stays outside the border, as the gear plan describes it"
+   }
+  ],
+  "full": [],
+  "stretch": [],
+  "future": []
+ },
+ "decisions": [
+  {
+   "decision": "Lines at 10, 25, 50, 75 and 90%, fading outwards (option 11)",
+   "rejected": "Quarters only, middle only, dotted, eighths, values at the edge, lines at 5/10/25% mirrored, equal brightness, 5 and 95%",
+   "reason": "John's choice from mockups"
+  },
+  {
+   "decision": "The brightest line has 65% opacity",
+   "rejected": "20, 35 and 50%",
+   "reason": "John's choice; fainter lines vanish in VR against a bright sky"
+  },
+  {
+   "decision": "Border B1: 2 pixels, almost white, corners of 8 pixels, panels touch",
+   "rejected": "Thin or gray outline, square corners, gaps of 4 or 6 pixels, corners of 14 pixels, the graph's color",
+   "reason": "John's choice from mockups"
+  },
+  {
+   "decision": "The middle line shows in every panel, also where it isn't zero",
+   "rejected": "Only in panels with a graph that is zero there",
+   "reason": "Part of option 11; every panel looks the same"
+  },
+  {
+   "decision": "Build after both the gear metric (PR #43) and the panel text size are merged",
+   "rejected": "Wait for gear only, or build on main now",
+   "reason": "All three change drawPanel() and drawGuides(), and the other two are already being built. The plan critics found that the text size was missing"
+  },
+  {
+   "decision": "In VR the border and lines keep a fixed size, like the text: 2 pixels of the VR image, 0.8 mm",
+   "rejected": "Let them scale with the panel",
+   "reason": "The text size work gives VR its own image with a fixed number of pixels per meter"
+  },
+  {
+   "decision": "Curves, gear strip, tint and lines share one area inside the border; the percentages are of the graph's height above the gear strip",
+   "rejected": "Inset only the curves",
+   "reason": "Otherwise the strip goes under the border and no longer lines up with the curves"
+  },
+  {
+   "decision": "The frame of Move & resize gets the same corners of 8 pixels",
+   "rejected": "Keep its corner_radius setting of 6",
+   "reason": "It would not match the panels' corners"
+  }
+ ],
+ "execution": {
+  "strategy": "Sequential",
+  "phases": [
+   {
+    "title": "Gear metric and text size merged",
+    "risk": "low",
+    "blocking": true,
+    "kind": "gate",
+    "notes": "Both change the same drawing code. Start when PR #43 and the panel text size are on main with their smoke cases passing, then update this branch."
+   },
+   {
+    "title": "Lines and borders",
+    "risk": "low",
+    "blocking": true,
+    "specPath": "docs/ideation/grid-lines/spec.md",
+    "prereqs": [
+     "Gear metric and text size merged"
+    ],
+    "notes": "Lines, borders, previews, tests and documentation in one pull request."
+   }
+  ]
+ }
+}

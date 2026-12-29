@@ -55,10 +55,10 @@ The graph shows absolute slip angles from 0 (bottom) to 8 degrees (top). Larger 
 - **Blue line**: Rear axle slip angle
 - **Orange area**: The gap while the front slips more (understeer), at 75% opacity
 - **Blue area**: The gap while the rear slips more (oversteer), at 75% opacity
-- **Green band**: Target zone, 3 to 8 degrees
-- **Gray line at the bottom**: Zero slip angle
+- **Gray lines**: 10, 25, 50, 75 and 90% of the height, so 0.8, 2, 4, 6 and 7.2 degrees. The middle one is the brightest. Every panel has the same five, whatever its graphs
+- **Border**: Two pixels, almost white, with round corners. Everything else is drawn inside it
 
-In the background of a panel, for example the reference lap behind your own, slip angle is drawn as the areas only, at 25% opacity and in slightly washed-out colors (orange `#f09a45`, blue `#6398ee`). There are no lines and no green band for it, and the color settings below don't change it. Everything in the background is drawn before the foreground.
+In the background of a panel, for example the reference lap behind your own, slip angle is drawn as the areas only, at 25% opacity and in slightly washed-out colors (orange `#f09a45`, blue `#6398ee`). The front and rear lines aren't drawn for it, and the color settings below don't change it. Everything in the background is drawn before the foreground.
 
 The lines are averaged over 0.1 s (at 60 Hz), evenly before and after each point, so they aren't delayed. The newest 0.05 s can still change slightly.
 
@@ -120,21 +120,16 @@ Edit `config.json`:
     "line_thickness": 2.0,
     "front_slip_col": [1.0, 0.5, 0.0, 0.9],    // Orange, also the understeer area
     "rear_slip_col": [0.2, 0.5, 1.0, 0.9],     // Blue, also the oversteer area
-    "centerline_col": [0.5, 0.5, 0.5, 0.4],
-    "green_zone_col": [0.0, 1.0, 0.0, 0.25],   // Green band; a low last number can't be seen in VR
 
     // Behavior
     "slip_scale_deg": 8.0,          // Top of the graph
-    "show_target_zones": true,      // Green band
-    "green_zone_min_deg": 3.0,
-    "green_zone_max_deg": 8.0,
     "show_balance_fill": true,      // The areas between the lines, in the foreground
     "show_readout": false,          // Current numeric values, top left
     "show_balance_indicator": true  // Shows "Understeer/Oversteer/Neutral"
 }
 ```
 
-Earlier versions used `max_angle_deg`, `target_zone_min_deg`, `target_zone_max_deg`, `target_zone_col`, `balance_fill_threshold_deg`, `understeer_fill_col`, `oversteer_fill_col` and the `warning_*` settings. They are ignored and can be deleted.
+Earlier versions used `max_angle_deg`, `target_zone_min_deg`, `target_zone_max_deg`, `target_zone_col`, `balance_fill_threshold_deg`, `understeer_fill_col`, `oversteer_fill_col`, `green_zone_min_deg`, `green_zone_max_deg`, `green_zone_col`, `show_target_zones`, `centerline_col`, `corner_radius` and the `warning_*` settings. They are ignored and can be deleted.
 
 ## Tuning for Your Car
 

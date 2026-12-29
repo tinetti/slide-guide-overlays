@@ -12,6 +12,17 @@ struct RowRect { int x, y, w, h; };
 
 static const int MIN_ROW_HEIGHT = 30;
 
+// Every panel has a border, and rounded corners outside of it. In pixels of what is drawn, whatever the zoom.
+static const int PANEL_BORDER = 2;
+static const int PANEL_RADIUS = 8;
+
+// What a panel of this size has for its graphs, titles and gears. Never empty, and never outside the panel.
+inline RowRect insidePanel( int width, int height )
+{
+    const int x = std::min( PANEL_BORDER, (width - 1) / 2 ), y = std::min( PANEL_BORDER, (height - 1) / 2 );
+    return { x, y, std::max( 1, width - 2 * PANEL_BORDER ), std::max( 1, height - 2 * PANEL_BORDER ) };
+}
+
 // Lets 60 updates a second through, however often it is asked. For a stack that only shows in VR: nothing
 // there waits for a monitor.
 struct FramePace

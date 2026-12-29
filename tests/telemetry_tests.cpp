@@ -842,6 +842,33 @@ static void test_stack_window()
     CHECK( sameRect( stackRow( low, 1, 1 ), { 5, 100, 200, 30 } ) );
 }
 
+static void test_panel_look()
+{
+    const float at[] = { 0.1f, 0.25f, 0.5f, 0.75f, 0.9f }, opacity[] = { 0.195f, 0.39f, 0.65f, 0.39f, 0.195f };
+    const int n = (int)( sizeof(GUIDE_LINES) / sizeof(GUIDE_LINES[0]) );
+    CHECK( n == 5 );
+    for( int i = 0; i < n; ++i )
+    {
+        CHECK( GUIDE_LINES[i].at == at[i] && GUIDE_LINES[i].opacity == opacity[i] );
+        CHECK( fabsf( GUIDE_LINES[i].at + GUIDE_LINES[n-1-i].at - 1 ) < 1e-6f && GUIDE_LINES[i].opacity == GUIDE_LINES[n-1-i].opacity );
+        CHECK( i == 0 || i > n / 2 || GUIDE_LINES[i].opacity > GUIDE_LINES[i-1].opacity );
+    }
+
+    // In a panel of 120, without its border, and above two gear strips
+    const int whole[] = { 103, 86, 58, 29, 12 }, aboveGears[] = { 83, 70, 47, 24, 10 };
+    for( int i = 0; i < n; ++i )
+        CHECK( guideTop( GUIDE_LINES[i].at, 116, 2 ) == whole[i] && guideTop( GUIDE_LINES[i].at, 94, 2 ) == aboveGears[i] );
+
+    CHECK( sameRect( insidePanel( 800, 120 ), { 2, 2, 796, 116 } ) );
+    CHECK( sameRect( insidePanel( 60, 7 ), { 2, 2, 56, 3 } ) );     // the lowest row at 25% zoom
+    CHECK( sameRect( insidePanel( 1, 1 ), { 0, 0, 1, 1 } ) );
+    for( int size = 1; size <= 12; ++size )
+    {
+        const RowRect r = insidePanel( size, size );
+        CHECK( r.x >= 0 && r.w >= 1 && r.x + r.w <= size && r.y == r.x && r.h == r.w );
+    }
+}
+
 static void test_zoom_setting()
 {
     CHECK( limitZoom( 100 ) == 100 && limitZoom( 62.4 ) == 62 && limitZoom( 10 ) == 25 && limitZoom( 1e300 ) == 200 && limitZoom( -1e300 ) == 25 );
@@ -1258,7 +1285,7 @@ static void test_gear_looks()
     CHECK( gearStripHeight( 8, false ) == 4 && gearStripHeight( 8, true ) == 2 );
     CHECK( gearStripHeight( 400, false ) == 20 && gearStripHeight( 400, true ) == 8 );
 
-    CHECK( std::string( graphLabel( "gear" ) ) == "Gear" && !graphHasCenter( "gear" ) && !graphNeedsExtra( "gear" ) );
+    CHECK( std::string( graphLabel( "gear" ) ) == "Gear" && !graphNeedsExtra( "gear" ) );
     CHECK( metricsClash( { "gear", "me" }, { "gear", "reference" } ) && !metricsClash( { "gear", "me" }, { "inputs", "me" } ) );
 }
 
@@ -4382,7 +4409,6 @@ static void test_metric_names()
     CHECK( metricName( { "slip", "mate1" }, nobody ) == "Slip Angle (Teammate 1)" );
     CHECK( metricName( { "slip", "mate1" }, mates, "not here yet" ) == "Slip Angle (J\xc3\xb6rg, not here yet)" && metricName( { "delta", "me" }, mates, "no best lap yet" ) == "Lap Delta (no best lap yet)" );
     CHECK( metricName( { "speed", "mate1" }, mates, "", "0-200 mph" ) == "Speed 0-200 mph (J\xc3\xb6rg)" && metricName( { "speed", "me" }, mates, "", "0-200 mph" ) == "Speed 0-200 mph" );
-    CHECK( !graphHasCenter( "slip" ) && graphHasCenter( "inputs" ) && graphHasCenter( "yaw" ) && !graphHasCenter( "speed" ) );
 }
 
 static void test_config_values()
@@ -5825,6 +5851,7 @@ int wmain( int argc, wchar_t** argv )
     test_smoothed();
     test_gap_areas();
     test_stack_window();
+    test_panel_look();
     test_frame_pace();
     test_sample_clock();
     test_add_samples();
