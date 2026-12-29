@@ -5792,7 +5792,8 @@ static void test_sharing_damaged()
     CHECK( panels( "/J" ) == "J" && panels( "A/J/K" ) == "A/J" && panels( "A/" ) == "A" );
     CHECK( panels( "xA?/*J" ) == "A/J" && panels( "x,A,/,B" ) == "A,B" );           // unknown characters
     CHECK( panels( "" ) == "-" && panels( "x/y,," ) == "-" && panels( "\\u0000" ) == "-" );
-    CHECK( panels( "AAB/AJ" ) == "AB/J" && panels( "BC/CDJ" ) == "B/CD" );          // there twice, a clash, too many
+    CHECK( panels( "AAB/AJ" ) == "AB/J" && panels( "BC/CDJ" ) == "B/CDJ" );         // there twice, a clash
+    CHECK( panels( "ACDFGH/JLMOPQ" ) == "ACDFG/JLMOP" );                            // too many
     CHECK( panels( "A,A,A,A,A,A,A" ) == "A,A,A,A,A" );
 
     const std::string good = numbers + "\"A\"]";
