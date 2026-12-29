@@ -503,7 +503,6 @@ const LINES = {
     gear: [["gear", "#769ecb"], ["gear", "#3f6fa6"], ["gear", "#264364"]]  // only for its chip: 1, 3 and 5
 };
 const GEARS = { 2: "#5586be", 3: "#3f6fa6", 4: "#325985", 5: "#264364", 6: "#192d43" };  // as gearColor() in Gear.h
-const NO_CENTER = ["slip", "throttle", "brake", "speed", "gear"];
 const CENTERED = ["turn", "forward", "delta", "yaw"];  // values
 // The others drive a bit differently, or their lines would cover mine: position, strength
 const DRIVES = { me: [0, 1], reference: [-7, 0.88], mate1: [6, 1.06], mate2: [-3, 0.94] };
@@ -524,6 +523,9 @@ function sampleGear(who) {
     const [shift, strength] = DRIVES[who];
     return x => 2 + Math.min(4, Math.floor(clamp((SAMPLE.speed(x + shift) * strength - 0.3) / 0.6) * 5));
 }
+
+// The gray lines behind every graph: position from 0 (bottom) to 1 (top) and opacity, like GUIDE_LINES in Rows.h
+const GUIDES = [[0.1, 0.195], [0.25, 0.39], [0.5, 0.65], [0.75, 0.39], [0.9, 0.195]];
 
 function drawPlot(svg, panel, onlyChanging) {
     // Gears are strips at the bottom, the foreground's above the others, and the curves get the rest: as drawPanel() in the overlay
@@ -573,8 +575,8 @@ function drawPlot(svg, panel, onlyChanging) {
         for (const { values, ys, color } of lines)
             add(line(ys), { stroke: color, "stroke-width": back ? 1.5 : 2, opacity: back ? 0.45 : values === "turn" && graph !== "g" ? 0.6 : 1, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" });
     };
-    if ([...panel.front, ...panel.back].some(({ graph }) => !NO_CENTER.includes(graph)))
-        add("M0 " + HEIGHT / 2 + "H512", { stroke: "#7b8697", opacity: 0.5, "vector-effect": "non-scaling-stroke" });
+    for (const [at, opacity] of GUIDES)
+        add("M0 " + (HEIGHT - 2 - (HEIGHT - 5) * at).toFixed(2) + "H512", { class: "guide", stroke: "#aaaaaa", opacity, "vector-effect": "non-scaling-stroke" });
     const rect = (from, to, top, bottom, attributes) => add(`M${from} ${top}H${to}V${bottom}H${from}Z`, attributes);
     if (frontGear && backGears.length) {
         const mine = sampleGear(frontGear.who), other = sampleGear(backGears[0].who);

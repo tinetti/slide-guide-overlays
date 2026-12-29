@@ -410,7 +410,7 @@ void Overlay::draw()
 {
     const float w = (float)m_drawWidth;
     const float h = (float)m_drawHeight;
-    const float cornerRadius = g_cfg.getFloat( m_name, "corner_radius", 6.0f );
+    const float cornerRadius = (float)PANEL_RADIUS;
 
     // Clear/draw background
     if( !hasCustomBackground() )

@@ -142,6 +142,9 @@ public:
         } );
     }
 
+    // Each panel has its own
+    virtual bool hasCustomBackground() { return true; }
+
     virtual bool isButton( int x, int y ) const { return buttonAt( x, y ) != 0; }
 
     // The menu of a panel: everything the window can change about it, and the reference lap
@@ -165,12 +168,14 @@ protected:
     int windowRowHeight() const { return stackRow( { 0, 0, m_width, m_height }, 0, (int)m_panels.size() - 1, minRowHeight() ).h; }
     int drawnRowHeight() const { return m_drawVr ? m_drawHeight / (int)m_panels.size() : windowRowHeight(); }
 
-    // Lower left corner of a panel. Never over the panel above. left: where the rows start.
+    // Lower left corner of a panel, inside its border. Never over the panel above. left: where the rows start.
     RECT buttonRect( int row, int rowH, int left ) const
     {
-        const LONG top = row * rowH;
-        LONG bottom = top + rowH - 5;
-        bottom -= std::min( (LONG)stripsHeight( m_panels[row], (float)rowH ), std::max( 0L, bottom - 28 - top ) );   // above the gears, as far as there is room
+        const RowRect in = insidePanel( m_width, rowH );
+        const LONG top = row * rowH + in.y;
+        LONG bottom = top + in.h - 5;
+        bottom -= std::min( (LONG)stripsHeight( m_panels[row], (float)in.h ), std::max( 0L, bottom - 28 - top ) );   // above the gears, as far as there is room
+        left += in.x;
         return { left + 5, std::max( top, bottom - 28 ), left + 33, bottom };
     }
 
@@ -389,8 +394,8 @@ protected:
     // Color constants
     float4 COLOR_FRONT_SLIP = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
     float4 COLOR_REAR_SLIP = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
-    float4 COLOR_CENTERLINE = float4(0.5f, 0.5f, 0.5f, 0.4f);    // Gray
-    float4 COLOR_TARGET_ZONE = float4(0.0f, 1.0f, 0.0f, 0.25f);  // Green. VR blends in linear light, where 0.1 can't be seen
+    float4 COLOR_GUIDE = D2D1::ColorF(0xaaaaaa);                 // Gray, with the opacity of GUIDE_LINES
+    float4 COLOR_BORDER = D2D1::ColorF(0xebf0f5, 0.9f);          // Almost white
     float4 COLOR_TEXT_OUTLINE = float4(0.0f, 0.0f, 0.0f, 0.6f);  // Overlaps itself, so it ends up darker
     float4 COLOR_NEUTRAL = float4(0.3f, 0.3f, 1.0f, 0.9f);       // Blue
     float4 COLOR_UNDERSTEER = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
@@ -451,7 +456,13 @@ protected:
         std::copy(layout.mates, layout.mates + 2, m_mates);
     }
 
-    virtual void onDisable() { m_fade.Reset(); }  // it belongs to the device, which goes now
+    // They belong to the device and the factory, which go now
+    virtual void onDisable()
+    {
+        m_fade.Reset();
+        for (InsideShape& s : m_insideShapes)
+            s.geometry.Reset();
+    }
 
     // The history of one metric in one panel, and its latest values
     struct Trace
@@ -536,23 +547,17 @@ protected:
 
     virtual void onUpdate()
     {
-        // From the panels read in onConfigChanged(), which also places the window for them
-        if (m_panels.empty())
-            return;
-        const int rows = (int)m_panels.size();
-        const float left = (float)rowLeft();
-        const int rowH = drawnRowHeight();
-
         m_renderTarget->BeginDraw();
+        m_renderTarget->Clear(float4(0, 0, 0, 0));
 
-        for (int i = 0; i < rows; ++i)
-            drawPanel(m_panels[i], i * rowH, rowH);
-
-        m_brush->SetColor(g_cfg.getFloat4(m_name, "centerline_col", COLOR_CENTERLINE));
-        for (int i = 1; i < rows; ++i)
-            m_renderTarget->DrawLine(float2(left, i * rowH + 0.5f), float2(left + rowWidth(), i * rowH + 0.5f), m_brush.Get(), 1.0f);
-
-        drawButtons();
+        // From the panels read in onConfigChanged(), which also places the window for them
+        if (!m_panels.empty())
+        {
+            const int rowH = drawnRowHeight();
+            for (int i = 0; i < (int)m_panels.size(); ++i)
+                drawPanel(m_panels[i], i * rowH, rowH);
+            drawButtons();
+        }
 
         m_renderTarget->EndDraw();
     }
@@ -586,11 +591,18 @@ protected:
 
     void drawPanel(const Panel& p, int top, int height)
     {
-        const float h = (float)height;
+        const RowRect in = insidePanel(rowWidth(), height);
+        const float h = (float)in.h;
+        const auto wholePanel = D2D1::Matrix3x2F::Translation((float)rowLeft(), (float)top);
 
-        // Everything below draws in row coordinates and can't leave the row
-        m_renderTarget->SetTransform(D2D1::Matrix3x2F::Translation((float)rowLeft(), (float)top));
-        m_renderTarget->PushAxisAlignedClip(D2D1::RectF(0, 0, (float)rowWidth(), h), D2D1_ANTIALIAS_MODE_ALIASED);
+        m_renderTarget->SetTransform(wholePanel);
+        m_brush->SetColor(g_cfg.getFloat4(m_name, "background_col", float4(0, 0, 0, 0.7f)));
+        m_renderTarget->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0, 0, (float)rowWidth(), (float)height), (float)PANEL_RADIUS, (float)PANEL_RADIUS), m_brush.Get());
+
+        // Everything up to PopLayer() draws in coordinates of the area inside the border and can't leave it
+        m_innerWidth = in.w;
+        m_renderTarget->SetTransform(D2D1::Matrix3x2F::Translation((float)(rowLeft() + in.x), (float)(top + in.y)));
+        m_renderTarget->PushLayer(D2D1::LayerParameters(D2D1::RectF(0, 0, (float)in.w, h), insideShape(in)), nullptr);
 
         // The gears are at the bottom, and everything else gets the height above them. In a very low row there is none left.
         const std::vector<GearStrip> strips = gearStrips(p, h);
@@ -598,7 +610,7 @@ protected:
         const float graphH = std::max(h - stripsHeight(p, h), lineThickness() + 1.0f);
 
         // The first of each row ends up on top
-        drawGuides(p, graphH);
+        drawGuides(graphH);
         if (!differences.empty())
             drawGearTint(differences, strips[0].gears->size(), graphH);
         for (size_t i = p.back.size(); i-- > 0; )
@@ -615,10 +627,29 @@ protected:
         if (slip != p.front.end() && g_cfg.getBool(m_name, "show_readout", false))
             drawReadout(m_traces[traceKey(p, *slip)], h);
 
-        m_renderTarget->PopAxisAlignedClip();
+        m_renderTarget->PopLayer();
+
+        m_renderTarget->SetTransform(wholePanel);
+        const float edge = PANEL_BORDER / 2.0f;
+        m_brush->SetColor(COLOR_BORDER);
+        m_renderTarget->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(edge, edge, rowWidth() - edge, height - edge), PANEL_RADIUS - edge, PANEL_RADIUS - edge), m_brush.Get(), (float)PANEL_BORDER);
         if (!strips.empty())
-            drawGearBox(strips, differences, h);
+            drawGearBox(strips, differences, (float)height);
         m_renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
+    }
+
+    // The rounded area inside a panel's border, for the window or for VR. All panels of a stack have the same one.
+    ID2D1Geometry* insideShape(const RowRect& in)
+    {
+        InsideShape& s = m_insideShapes[m_drawVr ? 1 : 0];
+        if (!s.geometry || s.w != in.w || s.h != in.h)
+        {
+            const float radius = (float)(PANEL_RADIUS - PANEL_BORDER);
+            HRCHECK(m_d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(D2D1::RectF(0, 0, (float)in.w, (float)in.h), radius, radius), s.geometry.ReleaseAndGetAddressOf()));
+            s.w = in.w;
+            s.h = in.h;
+        }
+        return s.geometry.Get();
     }
 
     // Adds this frame's sample to the trace. Without live data that is a resting car, or made-up driving while the
@@ -733,28 +764,15 @@ protected:
         t.showingSample = showSample;
     }
 
-    // The lines that the metrics are read against, behind all of them
-    void drawGuides(const Panel& p, float h)
+    // The lines that the metrics are read against, behind all of them. In whole pixels, so they are never blurred over two.
+    void drawGuides(float h)
     {
-        const float w = (float)rowWidth();
-        const bool slip = std::any_of(p.front.begin(), p.front.end(), [](const Metric& m) { return m.graph == "slip"; });
-        const auto centered = [](const Metric& m) { return graphHasCenter(m.graph); };
-
-        // The target zone (optimal slip angles) as a horizontal band. Not the old "target_zone_*" keys,
-        // for the same reason as the scale.
-        if (slip && g_cfg.getBool(m_name, "show_target_zones", true))
+        for (const GuideLine& line : GUIDE_LINES)
         {
-            const float bottom = slipToY(g_cfg.getFloat(m_name, "green_zone_min_deg", 3.0f), h);
-            const float topEdge = slipToY(g_cfg.getFloat(m_name, "green_zone_max_deg", 8.0f), h);
-            m_brush->SetColor(g_cfg.getFloat4(m_name, "green_zone_col", COLOR_TARGET_ZONE));
-            m_renderTarget->FillRectangle(D2D1::RectF(0, topEdge, w, bottom), m_brush.Get());
+            const float top = guideTop(line.at, h, lineThickness());
+            m_brush->SetColor(float4(COLOR_GUIDE.r, COLOR_GUIDE.g, COLOR_GUIDE.b, line.opacity));
+            m_renderTarget->FillRectangle(D2D1::RectF(0, top, (float)m_innerWidth, top + 1), m_brush.Get());
         }
-
-        m_brush->SetColor(g_cfg.getFloat4(m_name, "centerline_col", COLOR_CENTERLINE));
-        if (slip)  // 0 degrees, at the bottom
-            m_renderTarget->DrawLine(float2(0, slipToY(0, h)), float2(w, slipToY(0, h)), m_brush.Get(), 1.5f);
-        if (std::any_of(p.front.begin(), p.front.end(), centered) || std::any_of(p.back.begin(), p.back.end(), centered))
-            m_renderTarget->DrawLine(float2(0, 0.5f * h), float2(w, 0.5f * h), m_brush.Get(), 1.5f);
     }
 
     // One gear metric of a panel
@@ -794,7 +812,7 @@ protected:
     // The left edge of a sample's gear, in whole pixels: sections touch without a seam, and the newest one always shows
     float gearX(int i, size_t count) const
     {
-        return i <= 0 ? 0.0f : i >= (int)count ? (float)rowWidth() : floorf(sampleX((float)i, count));
+        return i <= 0 ? 0.0f : i >= (int)count ? (float)m_innerWidth : floorf(sampleX((float)i, count));
     }
 
     // Behind the curves, where the gears differ
@@ -808,7 +826,7 @@ protected:
         }
     }
 
-    // h: of the row
+    // h: of the area inside the border
     void drawGearStrip(const GearStrip& s, bool first, float h)
     {
         const size_t count = s.gears->size();
@@ -849,7 +867,7 @@ protected:
         if (!first)
         {
             m_brush->SetColor(D2D1::ColorF(0x14171c));
-            m_renderTarget->FillRectangle(D2D1::RectF(0, s.top, (float)rowWidth(), s.top + 1), m_brush.Get());
+            m_renderTarget->FillRectangle(D2D1::RectF(0, s.top, (float)m_innerWidth, s.top + 1), m_brush.Get());
         }
     }
 
@@ -866,7 +884,7 @@ protected:
         return m_fade.Get();
     }
 
-    // Beside the panel: the newest gear of each strip, in the same order
+    // Beside the panel, as high as all of it: the newest gear of each strip, in the same order
     void drawGearBox(const std::vector<GearStrip>& strips, const std::vector<GearDifference>& differences, float h)
     {
         const float w = (float)m_drawBox.width;
@@ -1039,7 +1057,7 @@ protected:
         const TextStyle& style = textStyle(false, px);
         const float2 pos(15.0f * px / TEXT_PX, 9.0f * px / TEXT_PX);
         Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-        if (FAILED(m_dwriteFactory->CreateTextLayout(text.data(), (UINT32)text.size(), style.format.Get(), std::max(1.0f, rowWidth() - 10.0f - pos.x), 1.25f * px, &layout)))
+        if (FAILED(m_dwriteFactory->CreateTextLayout(text.data(), (UINT32)text.size(), style.format.Get(), std::max(1.0f, m_innerWidth - 10.0f - pos.x), 1.25f * px, &layout)))
             return;
         const DWRITE_TRIMMING trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
         layout->SetTrimming(&trimming, style.ellipsis.Get());
@@ -1060,7 +1078,7 @@ protected:
     // Where a sample is, counted from the oldest of `count`, which is at the left edge. The newest is at the right one.
     float sampleX(float i, size_t count) const
     {
-        return 0.5f + i * (rowWidth() - 1) / (count - 1);
+        return 0.5f + i * (m_innerWidth - 1) / (count - 1);
     }
 
     // The line through the values, newest at the right edge and with a gap where there are none, or the area under it
@@ -1105,12 +1123,6 @@ protected:
         // The top of the graph. Not the old "max_angle_deg" key: existing config.json files have its former default (15) saved.
         const float maxAngle = std::max(1.0f, g_cfg.getFloat(m_name, "slip_scale_deg", 8.0f));
         return std::min(1.0f, std::max(0.0f, 1.0f - fabsf(deg) / maxAngle));
-    }
-
-    float slipToY(float deg, float h) const
-    {
-        const float thickness = lineThickness();
-        return 0.5f * thickness + normalizedSlip(deg) * (h - thickness);
     }
 
     void addSlip(Trace& t, const SlipInputs& in, const SlipGeom& geom)
@@ -1224,6 +1236,9 @@ protected:
     Microsoft::WRL::ComPtr<IDWriteTextFormat> m_gearFormat;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> m_fade; // See fadeBrush()
     TextStyle m_textStyles[2][2]; // [for VR][for the readout]
+    struct InsideShape { int w = 0, h = 0; Microsoft::WRL::ComPtr<ID2D1RoundedRectangleGeometry> geometry; };
+    InsideShape m_insideShapes[2]; // [for VR], see insideShape()
+    int m_innerWidth = 1; // Inside the border of the panel that is drawn now
     std::map<int, PanelView> m_views; // By Panel::id, as of onSample()
     SampleClock m_sampleClock;
     int m_newSamples = 1; // To add to each history in this update
@@ -1256,7 +1271,7 @@ protected:
         wchar_t wbuf[256];
         const int len = MultiByteToWideChar(CP_UTF8, 0, str, -1, wbuf, 256);  // with the terminator; 0 if it doesn't fit
         Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-        if (len <= 1 || FAILED(m_dwriteFactory->CreateTextLayout(wbuf, (UINT32)(len - 1), textStyle(true, px).format.Get(), (float)rowWidth(), 1.25f * px, &layout)))
+        if (len <= 1 || FAILED(m_dwriteFactory->CreateTextLayout(wbuf, (UINT32)(len - 1), textStyle(true, px).format.Get(), (float)m_innerWidth, 1.25f * px, &layout)))
             return;
         drawOutline(layout.Get(), pos, px);
         m_brush->SetColor(color);
