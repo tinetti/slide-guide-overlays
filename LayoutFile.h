@@ -22,9 +22,6 @@ std::string layoutFileText( const PortableLayout& p );
 // False, without a change to `out`, if it can't be used. error: why, for the user. Never throws.
 bool parseLayoutFile( const std::string& text, PortableLayout& out, std::string& error );
 
-// A side of [width, height], 0 if it isn't there or impossible
-int screenSide( const picojson::value& screen, size_t i );
-
 // Keeps the distance to the middle of the screen. Moves, never resizes, and leaves VR alone. Does nothing if a size isn't known.
 void centerStacks( std::vector<Stack>& stacks, int fromW, int fromH, int toW, int toH );
 
