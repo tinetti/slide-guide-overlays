@@ -35,17 +35,18 @@ function Wait-Until([scriptblock]$test, [double]$seconds, [string]$what) {
         $ok = [bool](& $test)
         if (-not $ok) {
             if ((Get-Date) -ge $deadline) { break }
-            Start-Sleep -Milliseconds 100
+            Start-Sleep -Milliseconds 25
         }
     }
     Assert $ok $what
 }
 
-Add-Type -ReferencedAssemblies System.Drawing, System.Core, System.Web.Extensions -TypeDefinition @'
+$source = @'
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.IO.MemoryMappedFiles;
@@ -123,7 +124,9 @@ public static class Win
     static int[] Pixels(Bitmap b)
     {
         var px = new int[b.Width * b.Height];
-        for (int y = 0; y < b.Height; y++) for (int x = 0; x < b.Width; x++) px[y * b.Width + x] = b.GetPixel(x, y).ToArgb();
+        BitmapData data = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try { for (int y = 0; y < b.Height; y++) Marshal.Copy(data.Scan0 + y * data.Stride, px, y * b.Width, b.Width); }
+        finally { b.UnlockBits(data); }
         return px;
     }
     public static int[] Capture(IntPtr h) { return CaptureBoth(h, h, false)[0]; }
@@ -390,9 +393,9 @@ public static class Win
     static void Click(int x, int y)
     {
         SetCursorPos(x, y);
-        Thread.Sleep(100);
+        Thread.Sleep(20);
         mouse_event(2, 0, 0, 0, UIntPtr.Zero);
-        Thread.Sleep(50);
+        Thread.Sleep(20);
         mouse_event(4, 0, 0, 0, UIntPtr.Zero);
     }
     // A point in the window, in the coordinates of a process that isn't DPI aware
@@ -410,7 +413,9 @@ public static class Win
         finally { SetThreadDpiAwarenessContext(old); }
     }
     // Moves the mouse to a point in the window. button: 0 = nothing more, 2 = then press it, 4 = release it
-    public static void Mouse(IntPtr h, int x, int y, uint button)
+    public static void Mouse(IntPtr h, int x, int y, uint button) { Mouse(h, x, y, button, 30, 30); }
+    // Milliseconds to wait after the move, and at the end
+    public static void Mouse(IntPtr h, int x, int y, uint button, int moved, int end)
     {
         int width = Rect(h)[2];
         IntPtr old = SetThreadDpiAwarenessContext((IntPtr)(-4));
@@ -420,9 +425,9 @@ public static class Win
             GetWindowRect(h, out r);
             double scale = (r.r - r.l) / (double)width;
             SetCursorPos(r.l + (int)(x * scale), r.t + (int)(y * scale));
-            Thread.Sleep(100);
+            Thread.Sleep(moved);
             if (button != 0) mouse_event(button, 0, 0, 0, UIntPtr.Zero);
-            Thread.Sleep(50);
+            Thread.Sleep(end);
         }
         finally { SetThreadDpiAwarenessContext(old); }
     }
@@ -433,6 +438,7 @@ public static class Win
         int[] at = Rect(h);
         Mouse(h, x2, y2, 0);
         int[] now = Rect(h);  // the window moves along if this drags or resizes it
+        for (var wait = Stopwatch.StartNew(); now.SequenceEqual(at) && wait.ElapsedMilliseconds < 100; now = Rect(h)) Thread.Sleep(5);
         Mouse(h, x2 + at[0] - now[0], y2 + at[1] - now[1], 4);
     }
     public static void Escape()
@@ -1246,12 +1252,53 @@ public static class TestMsi
 }
 '@
 
+# Compiled once, not for each case. The hash in the name is of this source.
+$sha = [Security.Cryptography.SHA256]::Create()
+$hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($source))).Replace('-', '').Substring(0, 16).ToLower()
+$sha.Dispose()
+try {
+    $helpers = Join-Path (Split-Path (Split-Path $Exe)) "smoke-$hash.dll"
+    if (-not (Test-Path $helpers)) {
+        Remove-Item (Join-Path (Split-Path $helpers) 'smoke-*.dll') -Force
+        $new = Join-Path (Split-Path $helpers) 'smoke-new.dll'  # renamed when it is complete
+        Add-Type -ReferencedAssemblies System.Drawing, System.Core, System.Web.Extensions -TypeDefinition $source -OutputAssembly $new -OutputType Library
+        Move-Item $new $helpers
+    }
+    Add-Type -AssemblyName System.Drawing, System.Web.Extensions
+    Add-Type -Path $helpers
+}
+catch {  # without a result the runner would wait for its whole time limit
+    Log "FAIL: the test helpers: $_"
+    Set-Content -Path (Join-Path $RunDir 'result.tmp') -Value 'FAIL' -Encoding Ascii
+    Rename-Item -Path (Join-Path $RunDir 'result.tmp') -NewName 'result.txt'
+    exit 1
+}
+
 # ---- The app -----------------------------------------------------------------------------------
 
 function Write-Config([string]$json) { [IO.File]::WriteAllText($Config, $json, (New-Object Text.UTF8Encoding($false))) }
 
+# Shared in every way: the app rewrites the file in place, and a reader must not stop it
+function Read-Config {
+    $file = New-Object IO.FileStream($Config, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete')
+    try { return (New-Object IO.StreamReader($file, [Text.Encoding]::UTF8)).ReadToEnd() }
+    finally { $file.Dispose() }
+}
+
+# Tries again while the app is writing the file
+function Get-ConfigJson {
+    foreach ($try in 1..10) {
+        $why = ''
+        try { $c = Read-Config | ConvertFrom-Json } catch { $c = $null; $why = ": $_" }
+        if ($c) { return $c }
+        Start-Sleep -Milliseconds 10
+    }
+    throw "config.json can't be read or is empty$why"
+}
+
 # vars: environment variables for the app only
 function Start-App([hashtable]$vars = @{}) {
+    Disconnect-Page
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo.FileName = $Exe
     $p.StartInfo.WorkingDirectory = $Work
@@ -1271,35 +1318,73 @@ function Test-PanelVisible($p) { $h = Get-Panel $p; return $h -and [Win]::IsWind
 # Every browser process that uses our data folder, not only direct children
 function Get-Browsers { return @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*SlideGuideOverlays\WebView2*' }) }
 
-# Null while the file is being written
+# Null if the file is empty or damaged
 function Get-Enabled([string]$overlay) {
-    try { return (Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json).$overlay.enabled } catch { return $null }
+    try { return (Get-ConfigJson).$overlay.enabled } catch { return $null }
 }
 
 # ---- The page, over the DevTools protocol ------------------------------------------------------
 
-function Invoke-Page([string]$js) {
+$script:page = $null   # the open connection, and the address it is for
+$script:pageCall = 0
+
+function Get-PageUrl {
     $target = @(Invoke-RestMethod "http://127.0.0.1:$Port/json/list" -TimeoutSec 5) | ForEach-Object { $_ } |
         Where-Object { $_.type -eq 'page' -and $_.title -eq 'Slide Guide' } | Select-Object -First 1
     if (-not $target) { throw 'the page is not there' }
+    return $target.webSocketDebuggerUrl
+}
+
+function Connect-Page([string]$url, $cancel) {
     $ws = New-Object System.Net.WebSockets.ClientWebSocket
+    $script:page = @{ Socket = $ws; Url = $url }
+    [void]$ws.ConnectAsync([Uri]$url, $cancel).GetAwaiter().GetResult()
+}
+
+function Disconnect-Page {
+    if ($script:page) { $script:page.Socket.Dispose() }
+    $script:page = $null
+}
+
+# One call and its reply, on the open connection or on a new one to $url
+function Send-Page([string]$js, [string]$url) {
     $cts = New-Object System.Threading.CancellationTokenSource 5000
     try {
-        [void]$ws.ConnectAsync([Uri]$target.webSocketDebuggerUrl, $cts.Token).GetAwaiter().GetResult()
-        $msg = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $js; returnByValue = $true } } | ConvertTo-Json -Depth 5 -Compress
+        if (-not $script:page) { Connect-Page $url $cts.Token }
+        $ws = $script:page.Socket
+        $id = ++$script:pageCall
+        $msg = @{ id = $id; method = 'Runtime.evaluate'; params = @{ expression = $js; returnByValue = $true } } | ConvertTo-Json -Depth 5 -Compress
         $bytes = [Text.Encoding]::UTF8.GetBytes($msg)
         [void]$ws.SendAsync((New-Object ArraySegment[byte] (, $bytes)), 'Text', $true, $cts.Token).GetAwaiter().GetResult()
         $buf = New-Object byte[] 65536
-        $all = New-Object IO.MemoryStream
-        do {
-            $r = $ws.ReceiveAsync((New-Object ArraySegment[byte] (, $buf)), $cts.Token).GetAwaiter().GetResult()
-            $all.Write($buf, 0, $r.Count)
-        } until ($r.EndOfMessage)
-        $reply = [Text.Encoding]::UTF8.GetString($all.ToArray()) | ConvertFrom-Json
-        if ($reply.result.exceptionDetails) { throw "page error: $($reply.result.exceptionDetails.text)" }
-        return $reply.result.result.value
+        do {  # until the reply to this call: the browser also sends events
+            $all = New-Object IO.MemoryStream
+            do {
+                $r = $ws.ReceiveAsync((New-Object ArraySegment[byte] (, $buf)), $cts.Token).GetAwaiter().GetResult()
+                if ($r.MessageType -eq 'Close') { throw 'the page closed the connection' }
+                $all.Write($buf, 0, $r.Count)
+            } until ($r.EndOfMessage)
+            $reply = [Text.Encoding]::UTF8.GetString($all.ToArray()) | ConvertFrom-Json
+        } until ($reply.id -eq $id)
+        return $reply
     }
-    finally { $ws.Dispose(); $cts.Dispose() }
+    catch { Disconnect-Page; throw }  # a late reply would be left in it
+    finally { $cts.Dispose() }
+}
+
+function Invoke-Page([string]$js) {
+    $kept = $script:page
+    try { $reply = Send-Page $js $(if (-not $kept) { Get-PageUrl }) }
+    catch {
+        $failure = $_
+        if (-not $kept) { throw }
+        # The window may have been closed and opened again. Never sent twice to the same page: a click would count twice.
+        $url = Get-PageUrl
+        if ($url -ceq $kept.Url) { throw $failure }
+        $reply = Send-Page $js $url
+    }
+    if ($reply.result.exceptionDetails) { throw "page error: $($reply.result.exceptionDetails.text)" }
+    return $reply.result.result.value
 }
 
 function Get-Text([string]$id) { return Invoke-Page "document.getElementById('$id').textContent" }
@@ -1313,7 +1398,10 @@ function Wait-Page { Wait-Text 'status' "iRacing isn't running" 20 }
 function Get-Switch([string]$overlay) { return (Invoke-Page "document.querySelector('[data-overlay=$overlay]').textContent") -ceq 'Hide panels' }
 
 function Exit-App($p) {
-    [void](Invoke-Page "document.getElementById('exit').click()")
+    if ($p.HasExited) { throw 'the app had already ended' }
+    # The page can close before it answers. It counts as a failure only if the app stays open.
+    try { [void](Invoke-Page "document.getElementById('exit').click()") } catch { if (-not $p.WaitForExit(8000)) { throw } }
+    Disconnect-Page
     Assert ($p.WaitForExit(8000)) 'Exit ends the process'
     Assert ($p.ExitCode -eq 0) 'the exit code is 0'
 }
@@ -1333,9 +1421,9 @@ function Enter-TeamKey([string]$text) {
 
 function Get-Value([string]$id) { return Invoke-Page "document.getElementById('$id').value" }
 
-# Null while the file is being written
+# Null if the file is empty or damaged
 function Get-Setting([string]$section, [string]$key) {
-    try { return (Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json).$section.$key } catch { return $null }
+    try { return (Get-ConfigJson).$section.$key } catch { return $null }
 }
 
 function Get-VisibleOverlays($p) { return @([Win]::Find($p.Id, 'overlay') | Where-Object { [Win]::IsWindowVisible($_) }) }
@@ -1385,19 +1473,18 @@ function Load-Settings { [void](Invoke-Page "send({ cmd: 'loadSettings' })") }
 
 # Replaces the layout in the settings, also in the app if it is running
 function Set-Layout([object[]]$stacks, [string[]]$mates = @()) {
-    $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+    $c = Get-ConfigJson
     $c.PSObject.Properties.Remove('Layout')
     $c | Add-Member Layout (Get-LayoutJson $stacks $mates | ConvertFrom-Json)
     Write-Config ($c | ConvertTo-Json -Depth 32)
     if ($script:started | Where-Object { -not $_.HasExited }) { Load-Settings }
 }
 
-# The saved panels as in New-Stack, "|" between them and "/" between stacks. Null while the file is being written.
+# The saved panels as in New-Stack, "|" between them and "/" between stacks. Null if the file is empty or damaged.
 function Get-Layout {
     function Get-Metrics($list) { return @($list | ForEach-Object { "$($_.graph) $($_.who)" }) -join ' + ' }
     try {
-        $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
-        if (-not $c) { return $null }
+        $c = Get-ConfigJson
         $stacks = foreach ($s in $c.Layout.stacks) {
             @($s.panels | ForEach-Object { (Get-Metrics $_.front) + $(if ($_.back) { " / $(Get-Metrics $_.back)" }) }) -join '|'
         }
@@ -1443,10 +1530,10 @@ function Click-Control([string]$id) { [void](Invoke-Page "document.getElementByI
 # A command that the page has no control for now
 function Send-Ignored([string]$js, [string]$text) {
     $logged = @(Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command').Count
-    $saved = Get-Content -Raw -Encoding UTF8 $Config
+    $saved = Read-Config
     [void](Invoke-Page "chrome.webview.postMessage($js)")
     Wait-Until { @(Select-String -Path $AppLog -SimpleMatch 'Ignored an invalid window command').Count -eq $logged + 1 } 3 "$text is ignored and logged"
-    Assert ((Get-Content -Raw -Encoding UTF8 $Config) -ceq $saved) 'and changes nothing'
+    Assert ((Read-Config) -ceq $saved) 'and changes nothing'
 }
 
 function Test-Disabled([string]$id) { return Invoke-Page "document.getElementById('$id').disabled" }
@@ -1486,14 +1573,15 @@ function Set-Metric([int]$panel, [string]$graph, [string]$who) {
 
 # Moves the real mouse to an element of the page, by default to its middle. button: as for [Win]::Mouse
 # x and y: from its left and top, or from its right and bottom if negative
-function Move-To($p, [string]$selector, [int]$button = 0, [int]$x = 0, [int]$y = 0) {
+# moved and end: milliseconds to wait after the move, and at the end
+function Move-To($p, [string]$selector, [int]$button = 0, [int]$x = 0, [int]$y = 0, [int]$moved = 30, [int]$end = 30) {
     $at = "(() => { const b = document.querySelector('$selector').getBoundingClientRect(), at = (d, from, to) => d > 0 ? from + d : d < 0 ? to + d : (from + to) / 2; return [at($x, b.left, b.right), at($y, b.top, b.bottom), innerWidth, innerHeight].map(Math.round).join(' '); })()"
     $spot = (Invoke-Page $at) -split ' ' | ForEach-Object { [int]$_ }
     $hwnd = Get-Panel $p
     $r = [Win]::Rect($hwnd)
     $border = [int](($r[2] - $spot[2]) / 2)
     $top = $r[3] - $spot[3] - $border  # the title bar
-    [Win]::Mouse($hwnd, $spot[0] + $border, $spot[1] + $top, $button)
+    [Win]::Mouse($hwnd, $spot[0] + $border, $spot[1] + $top, $button, $moved, $end)
 }
 
 # Scrolls the list until it shows these elements, as far as they fit
@@ -1506,7 +1594,7 @@ function Move-PanelTo($p, [int]$panel, [string]$id, [bool]$lower) {
     Show-Elements "#panel-$panel"
     Move-To $p "#panel-$panel .plot" 2
     $toEdge = "(() => { const b = document.getElementById('$id').getBoundingClientRect(), e = document.getElementById('editor').getBoundingClientRect(), y = $(if ($lower) { 'b.bottom' } else { 'b.top' }); return '$id' === 'addStack' ? 0 : y > e.bottom - 40 ? -10 : y < e.top + 40 && document.getElementById('editor').scrollTop ? 10 : 0; })()"
-    for ($i = 0; $i -lt 20 -and ($edge = Invoke-Page $toEdge); $i++) { Move-To $p '#editor' 0 0 $edge }  # scrolls while it is there
+    for ($i = 0; $i -lt 20 -and ($edge = Invoke-Page $toEdge); $i++) { Move-To $p '#editor' 0 0 $edge 100 50 }  # scrolls while it is there, by time
     Move-To $p "#$id" 0 0 $(if ($lower) { -4 } else { 4 })
     Move-To $p "#$id" 4 0 $(if ($lower) { -4 } else { 4 })
 }
@@ -1579,7 +1667,7 @@ function Test-Toggles {
     }
 
     # The app doesn't watch its settings: it overwrites a change made to the file meanwhile
-    $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+    $c = Get-ConfigJson
     $duration = Get-Value 'duration'
     $c.$Mine | Add-Member duration_s 5 -Force
     Write-Config ($c | ConvertTo-Json -Depth 32)
@@ -1762,11 +1850,12 @@ function Test-Window {
     Wait-Until { Test-Size (Get-PageSize) $want } 3 "the mouse resizes it ($want)"
     Wait-Until { Test-Size (Get-SavedSize) $want } 3 'and that is saved'
     $size = Get-PageSize
-    $saved = Get-Content -Raw -Encoding UTF8 $Config
+    $saved = Read-Config
     $before = [Win]::Rect($hwnd)
     [Win]::DragIn($hwnd, 200, 15, 240, 45)
     Wait-Until { $now = [Win]::Rect($hwnd); [Math]::Abs($now[0] - $before[0] - 40) -le 2 -and [Math]::Abs($now[1] - $before[1] - 30) -le 2 } 3 'it can be moved'
-    Assert ((Test-Size (Get-PageSize) $size) -and (Get-Content -Raw -Encoding UTF8 $Config) -ceq $saved) 'which changes no size and saves nothing'
+    Start-Sleep -Milliseconds 300  # a wrong save would have been made by now
+    Assert ((Test-Size (Get-PageSize) $size) -and (Read-Config) -ceq $saved) 'which changes no size and saves nothing'
 
     # Placing overlays doesn't need the window
     Switch-Move 'Done moving'
@@ -1828,7 +1917,7 @@ function Test-Window {
     Wait-Until { Test-Size (Get-SavedSize) 560, 600 } 3 'which is saved'
     Exit-App $p
     # From a larger screen
-    $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
+    $c = Get-ConfigJson
     $c.General.window_w = 9000; $c.General.window_h = 9000
     Write-Config ($c | ConvertTo-Json -Depth 32)
     $p = Start-App
@@ -1950,7 +2039,7 @@ function Test-Settings {
     Assert ((Get-Value 'name') -ceq $name) 'the name is still there'
 
     $was = $original | ConvertFrom-Json
-    $now = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+    $now = Get-ConfigJson
     foreach ($section in $was.PSObject.Properties) {
         foreach ($kv in $section.Value.PSObject.Properties) {
             if ("$($section.Name).$($kv.Name)" -like "$Mine.scroll_speed*") { continue }
@@ -2038,17 +2127,17 @@ function Test-Palette {
 
     # want: the layout afterwards, or empty if nothing may change
     function Drag-Metric([string]$from, [string]$to, [string]$want, [string]$note, [string]$text) {
-        $saved = Get-Content -Raw -Encoding UTF8 $Config
+        $saved = Read-Config
         Show-Elements $from, $to
         Move-To $p $from 2 30
         Move-To $p $to
         Move-To $p $to 4
-        Assert ((Get-Text 'note') -ceq $note) "$text`: '$note'"
+        Wait-Until { (Get-Text 'note') -ceq $note } 1 "$text`: '$note'"
         if ($want) {
             Wait-Until { (Get-Layout) -ceq $want } 3 "which is saved ($want)"
         } else {
             Start-Sleep -Milliseconds 400
-            Assert ((Get-Content -Raw -Encoding UTF8 $Config) -ceq $saved) 'which changes nothing'
+            Assert ((Read-Config) -ceq $saved) 'which changes nothing'
         }
         Assert ((Invoke-Page $leftovers) -ceq 'false||0') 'and nothing is left of the drag'
     }
@@ -2085,7 +2174,7 @@ function Test-Palette {
     Assert ((Get-Choices) -ceq 'Inputs|Slip Angle (Reference) / Brake (Bert)|Brake + Slip Angle/Speed + Yaw Rate|Lap Delta') "the page shows the same ($(Get-Choices))"
 
     # During a drag
-    $saved = Get-Content -Raw -Encoding UTF8 $Config
+    $saved = Read-Config
     Show-Elements '#panel-12', '#panel-11'
     Move-To $p '#chip-11-brake-mate1' 2 30
     Move-To $p '#front-12'
@@ -2099,7 +2188,7 @@ function Test-Palette {
     Move-To $p '#chip-11-brake-mate1' 2 30
     Move-To $p '#chip-11-brake-mate1' 4 30
     Start-Sleep -Milliseconds 400
-    Assert ((Get-Content -Raw -Encoding UTF8 $Config) -ceq $saved) 'neither that nor a click changes anything'
+    Assert ((Read-Config) -ceq $saved) 'neither that nor a click changes anything'
     Move-To $p '#x-chip-11-brake-mate1' 2
     Move-To $p '#x-chip-11-brake-mate1' 4
     $layout = $layout.Replace(' / brake mate1', '')
@@ -2410,7 +2499,7 @@ function Test-Graphs {
         foreach ($y in 116, 117) { Assert (Test-Near $px[(120 + $y) * 200 + 150] 0xD5 0x07 0x1E) "and so is a brake of 0% (line $y)" }
 
         # Round corners, also where two panels meet: the background is not in them
-        $settings = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
+        $settings = Get-ConfigJson
         $settings.$script:Mine.background_col = 0, 0, 1, 0.7  # solid anyway
         Write-Config ($settings | ConvertTo-Json -Depth 32)
         Load-Settings
@@ -2526,7 +2615,7 @@ function Test-Gear {
         Switch-Move 'Move & resize'
 
         # Laps with shifts
-        $settings = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
+        $settings = Get-ConfigJson
         $settings.$Mine.background_col = 0, 0, 0, 1
         Write-Config ($settings | ConvertTo-Json -Depth 32)
         Load-Settings
@@ -2698,15 +2787,17 @@ function Test-Metrics {
         Assert ($bright -lt 80) "and there are no lines ($bright)"
         Set-Control 'slipFill' '0'
         Wait-Until { (Get-Setting 'General' 'slip_fill') -eq 0 -and (Measure-Color $hwnds[0] 1 0 $front.slip[0] 10) -lt 500 } 3 'at 0% the area is gone in front'
+        Start-Sleep -Milliseconds 200  # that stack may be drawn later
         $n = Measure-Color $hwnds[2] 1 0 $back.slip[0] 6
         Assert ($n -gt 1500) "but not behind ($n pixels)"
         Set-Control 'slipFill' '75'
         Wait-Until { (Get-Setting 'General' 'slip_fill') -eq 75 -and (Measure-Color $hwnds[0] 1 0 $front.slip[0] 10) -gt 1500 } 3 'and it comes back'
-        $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
+        $c = Get-ConfigJson
         $c.$Mine | Add-Member show_balance_fill $false -Force
         Write-Config ($c | ConvertTo-Json -Depth 32)
         Load-Settings
         Wait-Until { (Measure-Color $hwnds[0] 1 0 $front.slip[0] 10) -lt 500 } 3 'switched off, the area is gone in front'
+        Start-Sleep -Milliseconds 200  # that stack may be drawn later
         $n = Measure-Color $hwnds[2] 1 0 $back.slip[0] 6
         Assert ($n -gt 1500) "but not behind ($n pixels)"
         $c.$Mine.show_balance_fill = $true
@@ -2767,7 +2858,7 @@ function Test-Metrics {
 
         # Histories, over a time in which nothing scrolls out
         function Set-Duration([int]$seconds) {
-            $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
+            $c = Get-ConfigJson
             $c.$Mine.duration_s = $seconds
             Write-Config ($c | ConvertTo-Json -Depth 32)
         }
@@ -2805,7 +2896,7 @@ function Test-Metrics {
         # Settings from before, with three teammates and my own relayed data
         $old = '[{"id":1,"x":600,"y":280,"w":200,"h":120,"top":0,"panels":[{"id":11,"graph":"brake","who":"mate","name":"Smoke Driver"},{"id":12,"graph":"slip","who":"mate","name":"Bert","lined_up":"off"},{"id":13,"graph":"speed","who":"me"}]},' +
                '{"id":2,"x":900,"y":280,"w":200,"h":120,"top":0,"panels":[{"id":21,"graph":"g","who":"mate","name":"' + $e + '"},{"id":22,"graph":"yaw","who":"mate","name":"Cleo"},{"id":23,"graph":"slip","who":"reference"}]}]'
-        $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
+        $c = Get-ConfigJson
         $c.PSObject.Properties.Remove('Layout')
         $c | Add-Member Layout ("{`"stacks`":$old}" | ConvertFrom-Json)
         $json = $c | ConvertTo-Json -Depth 32
@@ -3049,7 +3140,7 @@ function Test-Menu {
         Wait-Rects $p $three, $two 'the stack is back where it began'
 
         # What closes a menu, and what doesn't open one
-        $saved = Get-Content -Raw -Encoding UTF8 $Config
+        $saved = Read-Config
         [Win]::DragIn((Get-Overlay $p $three), 19, 101, 19, 221)
         Start-Sleep -Milliseconds 500
         Assert ((Get-Menus $p).Count -eq 0) 'pressing one button and releasing on another opens nothing'
@@ -3068,7 +3159,7 @@ function Test-Menu {
         Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'a click on another program closes the menu'
         Start-Sleep -Milliseconds 500
         Assert ([Win]::GetForegroundWindow() -eq $other.Hwnd) 'and that program keeps the focus'
-        Assert ((Get-Content -Raw -Encoding UTF8 $Config) -ceq $saved) 'none of it changes the settings'
+        Assert ((Read-Config) -ceq $saved) 'none of it changes the settings'
         Assert (-not (Select-String -Path $AppLog -SimpleMatch 'window: could not' -Quiet)) 'closing a menu is not logged as a failure'
 
         # Any change to the settings places the overlays again, which must not put them over an open menu
@@ -3122,7 +3213,7 @@ function Test-Menu {
         Assert ($p.ExitCode -eq 0) 'the exit code is 0'
 
         $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = Join-Path $RunDir 'no-runtime'
-        $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
+        $c = Get-ConfigJson
         $c.General.team_key = ''
         Write-Config ($c | ConvertTo-Json -Depth 32)
         Set-Layout (New-Stack 1 '600 200 200 120' 'slip me') 'Bert'
@@ -3177,7 +3268,7 @@ function Test-Choices {
         Set-Layout @()
         Wait-Until { (Get-Choices) -ceq 'Slip Angle' } 5 'without panels in the file my slip angle is back'
         Assert ((Get-People) -ceq 'Nobody yet') 'nobody can be a teammate yet'
-        $c = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
+        $c = Get-ConfigJson
         $c.General | Add-Member team_name 'Smoke Driver' -Force  # saved as empty by now
         Write-Config ($c | ConvertTo-Json -Depth 32)
         Load-Settings
@@ -3841,7 +3932,7 @@ function Test-VrStacks {
     Wait-Rects $p $rects 'on screen too'
 
     # The arrow keys move the first stack until another one is selected
-    $saved = Get-Content -Raw -Encoding UTF8 -Path $Config
+    $saved = Read-Config
     Wait-Until { (Get-Marked) -ceq $rects[0] } 2 'the first stack is marked'
     Send-Key $right
     Wait-VrPlaces '0:-0.39 -0.10 -0.50; 1:0.00 -0.20 -0.60; 2:0.40 -0.30 -0.70' 'an arrow key moves the first stack only'
@@ -3859,7 +3950,7 @@ function Test-VrStacks {
     Wait-Until { (Get-Marked) -ceq $rects[2] } 2 'a click marks the third'
     Send-Key $up
     Wait-VrPlaces '0:-0.39 -0.09 -0.50; 1:0.01 -0.20 -0.60; 2:0.41 -0.29 -0.70' 'and the arrow keys move it'
-    Assert ((Get-Content -Raw -Encoding UTF8 -Path $Config) -ceq $saved) 'nothing is saved yet'
+    Assert ((Read-Config) -ceq $saved) 'nothing is saved yet'
     # As the latency log is, every 30 s on track. The nudges aren't in config.json yet.
     Add-Content -Path (Join-Path $Work 'telemetry-latency.log') -Value 'team: smoke'
     Start-Sleep -Milliseconds 1000
@@ -3903,6 +3994,7 @@ function Test-VrStacks {
     $id = (Get-Setting 'Layout' 'stacks' | ForEach-Object { $_ } | Select-Object -Last 1).panels[0].id
     Click-Control 'remove-11'
     Wait-Until { "$([VrSlot]::Showing() | ForEach-Object { $_.Index })" -ceq '1 2' } 5 'removing the first stack leaves slots 1 and 2'
+    Wait-Until { (Invoke-Page "!!document.getElementById('remove-$id') && !document.getElementById('remove-11')") -eq $true } 3 'and the page shows that'
     Click-Control "remove-$id"
     Wait-VrPlaces '2:0.41 -0.29 -0.70' 'then the new one'
     Wait-Until { (Get-Rects $p) -ceq $rects[2] } 3 'one stack is left'
@@ -3997,14 +4089,14 @@ function Test-Zoom {
 
     # On screen, with the keys, out to the smallest and back
     $texts = Get-Texts
-    $file = Get-Content -Raw -Encoding UTF8 -Path $Config
+    $file = Read-Config
     $vr = Get-VrSizes
     Assert ($vr -clike '*1:0.400 -0.050 -0.700 0.240 0.121*') "a VR height of 0 is the shape of the saved row ($vr)"
     foreach ($i in 1..10) { [Win]::PressCtrl($minus) }
     Wait-Zooms '50 100' 'ctrl and - zooms out'
     Wait-Rects $p (Get-All $first 50) 'all stacks, around the middle of the screen'
     Assert ((Get-VrSizes) -ceq $vr) 'but not in VR'
-    Assert ((Get-Content -Raw -Encoding UTF8 -Path $Config) -ceq $file) 'nothing is saved yet'
+    Assert ((Read-Config) -ceq $file) 'nothing is saved yet'
     foreach ($i in 1..7) { [Win]::PressCtrl($subtract) }
     Wait-Zooms '25 100' 'the number pad too, down to the smallest'
     Wait-Rects $p (Get-All $first 25) 'where they show smaller than they can be saved'
@@ -4029,12 +4121,12 @@ function Test-Zoom {
     Switch-Move 'Move & resize'
     Wait-Until { (Get-Setting 'General' 'zoom_vr') -eq 60 -and (Get-Setting 'General' 'zoom_screen') -eq 100 } 3 'leaving the mode saves both'
     Assert ((Get-Texts) -ceq $texts) 'and the stacks are saved as before'
-    $file = Get-Content -Raw -Encoding UTF8 -Path $Config
+    $file = Read-Config
     [Win]::PressCtrl($subtract)
     [Win]::PressCtrl($add)
     [Win]::PressCtrlShift($subtract)
     Start-Sleep -Milliseconds 800
-    Assert ((Get-Zooms) -ceq '100 60' -and (Get-Content -Raw -Encoding UTF8 -Path $Config) -ceq $file) 'the keys do nothing outside of this mode'
+    Assert ((Get-Zooms) -ceq '100 60' -and (Read-Config) -ceq $file) 'the keys do nothing outside of this mode'
 
     # In Settings
     Set-Control 'zoomScreen' '50'
@@ -4177,6 +4269,7 @@ function Test-Layouts {
         # On track
         Click-Control 'layout-2'
         Wait-Until { (Get-Rects $p) -join '; ' -ceq '300 500 240 120' -and (Get-VrPlaces) -ceq $raceVr } 1 'within a second only the other panels show, on screen and in VR'
+        Wait-Bar 'Practice|Race*' 'the page shows it too'  # until then a click on the first layout does nothing
         Click-Control 'layout-1'
         Wait-Until { (Get-Rects $p) -join '; ' -ceq ($places -join '; ') -and (Get-VrPlaces) -ceq $practiceVr } 1 'and back'
         Wait-Bar 'Practice*|Race' 'without a change'
@@ -4274,7 +4367,7 @@ function Test-Layouts {
         Assert ((Get-Setting 'Layout' 'saved' | ConvertTo-Json -Depth 12 -Compress) -ceq $saved) 'which is the same in the file'
 
         # A damaged one between the others
-        $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+        $c = Get-ConfigJson
         $c.Layout.saved = @($c.Layout.saved[0], @{ id = 9; name = 'Broken'; stacks = 'none' }, $c.Layout.saved[1])
         Write-Config ($c | ConvertTo-Json -Depth 32)
         Load-Settings
@@ -4362,7 +4455,7 @@ function Test-LayoutFile {
     foreach ($bad in @(
         @('{"slide_guide_layout":1,"name":"Ra', 'This layout file is damaged'),
         @('{"slide_guide_layout":2}', 'This layout was made by a newer version of Slide Guide'),
-        @((Get-Content -Raw -Encoding UTF8 $Config), "This isn't a Slide Guide layout"),
+        @((Read-Config), "This isn't a Slide Guide layout"),
         @((' ' * 70000), 'This file is too large to be a layout'))) {
         Write-Text $sent $bad[0]
         Select-File $p $sent 'importLayout'
@@ -4381,7 +4474,7 @@ function Test-LayoutFile {
     Wait-Until { (Get-Enabled $Mine) -eq $false } 3 'settings are still saved in the same folder'
 
     # As many as there can be
-    $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+    $c = Get-ConfigJson
     $c.Layout.saved = @(1..20 | ForEach-Object { @{ id = $_; name = "L$_"; stacks = $c.Layout.stacks } })
     Write-Config ($c | ConvertTo-Json -Depth 32)
     Load-Settings
@@ -4516,7 +4609,7 @@ function Test-Share {
         Wait-Rects $p '300 300 300 240' 'on screen too'
 
         # As many as there can be
-        $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+        $c = Get-ConfigJson
         $c.Layout.saved = @(1..20 | ForEach-Object { @{ id = $_; name = "L$_"; stacks = $c.Layout.stacks } })
         Write-Config ($c | ConvertTo-Json -Depth 32)
         Load-Settings
@@ -4589,6 +4682,7 @@ function Test-Update {
         Assert-TrayMenu $p $menu
         [void][Win]::PostMessage((Get-Panel $p), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)  # WM_CLOSE
         Wait-Until { -not (Test-PanelVisible $p) } 3 'the window is closed'
+        Wait-Until { (Get-Browsers).Count -eq 0 } 5 'and its web view'  # a menu that is open when the browser ends can close by itself
         Assert-TrayMenu $p $menu
         [Win]::ClickMenuItem((Open-TrayMenu $p), 1)
         Wait-Until { Test-PanelVisible $p } 5 'choosing the update opens the window'
@@ -4678,6 +4772,7 @@ function Wait-Restarted {
     $script:started += $p
     Add-Content -Path (Join-Path $RunDir 'pids.txt') -Value $p.Id
     Assert ($p.Path -eq $Exe) "from where it was ($($p.Path))"
+    Disconnect-Page
     Wait-Page
     return $p
 }

@@ -1,0 +1,144 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 1 (phase number, twice), Faster Smoke Tests, 2026-12-28, Faster test script —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 1</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 1</h1>
+      <p class="doc-meta">Faster Smoke Tests · 2026-12-28 · Faster test script</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Results — what each part saved</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec asks for the time each part saved, next to the 413 s from before.</dd>
+          <dt>Decision</dt>
+          <dd>All cases: <code>414 s</code> before, <code>363 s</code> after (one run each, all passed). Shorter waits saved most: <code>menu</code> 42 to 19 s, <code>palette</code> 19 to 14 s, <code>choices</code> 16 to 14 s, <code>zoom</code> 10 to 8 s. Faster pixels: <code>graphs</code>, <code>gear</code> and <code>metrics</code> together 75 to 67 s. Shared reads of config.json: no time, they are for safety. The page connection and the compiled C# saved little, see below. The pixel values were compared with <code>GetPixel</code> on the 228 captures of a <code>graphs</code> run: no difference.</dd>
+          <dt>Alternative</dt>
+          <dd>None. The rest of the time is mostly in waits that the cases need, which later phases are about.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Page connection and compiled C# — kept although they save little</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>A part that saves almost nothing is to be taken out again.</dd>
+          <dt>Decision</dt>
+          <dd>Kept both. Measured by leaving out one part at a time, on <code>choices menu palette share vrlayer window</code>: with everything 83.4 and 82.6 s, without the lasting connection 84.4 and 84.8 s, without the compiled C# 84.2 s (one run). That is about 0.3 s and 0.2 s for each case, so very roughly 6 s and 4 s of a full run. The second number is close to the variation between runs.</dd>
+          <dt>Alternative</dt>
+          <dd>Taking them out. The connection is about 40 more lines, so this is a judgment call: if simplicity matters more than those seconds, it is the first part to remove.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>layouts, vrstacks — two waits for the page added</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>With the shorter waits both cases clicked before the page knew about the last change (it gets the state at most 4 times a second). In <code>layouts</code> a click on the layout that the page still thinks is open does nothing. In <code>vrstacks</code> the new panel had no button yet.</dd>
+          <dt>Decision</dt>
+          <dd>Each waits first until the page shows the change. No check was removed or changed.</dd>
+          <dt>Alternative</dt>
+          <dd>A longer sleep, or trying the click again.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>update — waits until the web view has ended</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>After the window was closed, a click on Update in the tray menu failed in most runs (8 of 14, one of them with a longer wait before the click). The menu had closed without a choice. It only happened while the web view was still ending; with a wait for that, 8 of 8 runs passed.</dd>
+          <dt>Decision</dt>
+          <dd>The case waits until no web view process is left before it opens the menu.</dd>
+          <dt>Alternative</dt>
+          <dd>This may be a small bug in the app: a tray menu that is opened within about a second of closing the window can close by itself. The cause is inferred from the timing, not proven, and the app was not changed.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Exit can close the page before it answers</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>With the lasting connection, a page that closes during a call is an error. Before, the call probably returned nothing. Found by reading the code, not seen in a run.</dd>
+          <dt>Decision</dt>
+          <dd><code>Exit-App</code> accepts an error from that one click if the app then ends. The exit code is still checked. All other calls still fail.</dd>
+          <dt>Alternative</dt>
+          <dd>Ignoring closed connections in <code>Invoke-Page</code>: it would hide real failures. Not run yet: the Sim PC was reserved when this was added.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Fixes from the review</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The review passed with seven smaller findings. Two were about checks that had got weaker: <code>Exit-App</code> accepted an app that had already ended, and moving the window was checked for a wrong save too soon.</dd>
+          <dt>Decision</dt>
+          <dd>All fixed but one: <code>Exit-App</code> first checks that the app runs; the window check waits 300 ms; an error while compiling the helpers is reported at once instead of after 120 s; drags are named in the log again; a config that can't be read says why; the slip fill behind is measured 200 ms later.</dd>
+          <dt>Alternative</dt>
+          <dd>Not changed: the wait in <code>update</code> for the web view to end. It can hide a bug in the app, whose cause is being looked for separately. The wait goes when that is fixed.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Results after merging main (75fcdf0)</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Main got a longer <code>reference</code> case (96 s) and a new case, <code>drivers</code> (49 s), so 414 s isn't the number to compare with any more.</dd>
+          <dt>Decision</dt>
+          <dd><code>smoke all</code> with the reviewed changes: 24 of 24 passed in 477 s. On main it took 476 s, but <code>reference</code> had failed after 38 s; with a complete one that is about 534 s.</dd>
+          <dt>Alternative</dt>
+          <dd>None.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

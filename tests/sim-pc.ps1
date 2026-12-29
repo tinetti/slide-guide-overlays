@@ -210,7 +210,7 @@ function Invoke-Smoke([string]$Case) {
             -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries) | Out-Null
         Start-ScheduledTask -TaskName $task
         $deadline = (Get-Date).AddSeconds(120)
-        while (-not (Test-Path $result) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
+        while (-not (Test-Path $result) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 50 }
         if (Test-Path $log) { Get-Content $log | ForEach-Object { Write-Host $_ } }
         if (-not (Test-Path $result)) { throw "smoke $Case wrote no result within 120 s." }
         $r = (Get-Content -Raw $result).Trim()
@@ -244,12 +244,14 @@ switch ($Command) {
     'package'   { Invoke-Package }
     'smoke' {
         $failed = @()
+        $total = [Diagnostics.Stopwatch]::StartNew()
         foreach ($c in $Case.Split('+')) {
             $clock = [Diagnostics.Stopwatch]::StartNew()
             $how = 'PASS'
             try { Invoke-Smoke $c } catch { Write-Host "FAIL: $_"; $how = 'FAIL'; $failed += $c }
             Write-Host "== $how $c ($([Math]::Round($clock.Elapsed.TotalSeconds)) s)"
         }
+        Write-Host "== TOTAL $([int][Math]::Ceiling($total.Elapsed.TotalSeconds)) s"
         if ($failed) { throw "smoke $failed" }
     }
 }
