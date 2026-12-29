@@ -114,7 +114,7 @@ std::vector<Corner> findCorners( const Lap& lap, const CornerRules& rules );
 
 - A lift counts after at least `fullMs` at full throttle (95%) and if it lasts at least `offMs`. Shorter lifts belong to the straight. The search goes around the line, so a straight across it is one straight, and a lift exactly at the line is found.
 - `start` is `borderM` before the lift, but not before the start of that straight. The distance comes from the lap's speed and times (`hypot(vx,vy)` times the bin's duration); the app doesn't know the track's length. If the lap has no times, use `binTimes()`, which estimates them.
-- `brake` is the first bin from the lift on, within the corner, with the brake at 5% or more for at least 0.1 s.
+- `brake` is the first bin from the lift on, within the corner, with the brake at 5% or more for at least 0.1 s. If the lap already brakes at the lift, it is where that braking began, before the lift, but not before the start of the straight. Drivers overlap the pedals: on a real lap of Suzuka 5 of 10 corners brake 4 to 12 m before the throttle is under 95%.
 - `turn`: add up yaw rate times time from the lift on. The direction in which the sum first passes 10 degrees counts, so a chicane has the direction of its first part. If it never does, the sign of the whole corner's sum if that is over 2 degrees, else 0. Positive yaw rate is to the left (`SLIP_ANGLE_FRONT_REAR.md:292`).
 - One lift gives one corner that is the whole lap.
 
@@ -123,7 +123,7 @@ std::vector<Corner> findCorners( const Lap& lap, const CornerRules& rules );
 **Feedback loop**:
 
 - **Playground**: made-up laps, with the helpers of the tests at `telemetry_tests.cpp:2902`
-- **Experiment**: 0, 1, 3 and 40 corners; each rule just below and above its limit; a straight across the line; a lift at the line; a chicane left-right; a corner without braking; a lap with unknown bins and one without times
+- **Experiment**: 0, 1, 3 and 40 corners; each rule just below and above its limit; a straight across the line; a lift at the line; a chicane left-right; a corner without braking; braking that starts before the lift; a lap with unknown bins and one without times
 - **Check command**: `tests/sim-pc.sh unit`
 
 ### 2. What the user drove

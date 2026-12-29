@@ -490,6 +490,7 @@ void LapStore::load( const std::wstring& folder, const std::string& track, const
     m_track = track;
     m_car = car;
     m_session = session;
+    m_lastTime = 0;
     m_borders.clear();
     for( int i = 0; i < PRESET_COUNT; ++i )
     {
@@ -512,6 +513,7 @@ void LapStore::setSession( int session )
     if( session == m_session )
         return;
     m_session = session;
+    m_lastTime = 0;
     for( const int i : { PRESET_SESSION_BEST, PRESET_SESSION_OPTIMUM } )
     {
         empty( i );
@@ -525,6 +527,7 @@ void LapStore::endSession()
 {
     if( m_session )
         return;     // it goes on if iRacing comes back with the same number
+    m_lastTime = 0;
     empty( PRESET_SESSION_BEST );
     empty( PRESET_SESSION_OPTIMUM );
     restartTeam();
@@ -543,7 +546,10 @@ void LapStore::improve( int preset, const Lap& lap, const std::vector<int>& bord
 
 bool LapStore::offer( Lap lap )
 {
-    if( lap.mark != LapMark::Clean || lap.time <= 0 || lap.track != m_track || m_car.empty() )
+    if( lap.time <= 0 || lap.track != m_track || m_car.empty() )
+        return false;
+    m_lastTime = lap.time;
+    if( lap.mark != LapMark::Clean )
         return false;
     lap.car = m_car;
     lap.session = m_session;
@@ -775,7 +781,8 @@ void laps_tick( ConnectionStatus status )
     static ConnectionStatus last = ConnectionStatus::UNKNOWN;
     if( status == ConnectionStatus::DISCONNECTED && status != last )
     {
-        g_recorder.interrupt();
+        if( g_recorder.interrupt() )
+            g_store.offer( *g_recorder.last() );
         g_store.endSession();
     }
     else if( status != ConnectionStatus::DISCONNECTED && ir_session.subsessionId != g_store.session() )
@@ -794,7 +801,8 @@ void laps_tick( ConnectionStatus status )
     RowData d;
     if( status != ConnectionStatus::DRIVING || car.empty() || !localRowData( d ) )
     {
-        g_recorder.interrupt();
+        if( g_recorder.interrupt() )
+            g_store.offer( *g_recorder.last() );    // not clean, so it is only the last lap
         return;
     }
     const LapPos pos = team_myLapPos();
@@ -817,6 +825,16 @@ const Lap* laps_reference()
 const Lap* laps_last()
 {
     return g_recorder.last();
+}
+
+const Lap* laps_sessionBest()
+{
+    return g_store.preset( PRESETS[PRESET_SESSION_BEST] );
+}
+
+float laps_lastTime()
+{
+    return g_store.lastTime();
 }
 
 void laps_handleConfigChange()

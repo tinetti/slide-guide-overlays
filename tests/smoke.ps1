@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'gear', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'drivers', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'share', 'import', 'update', 'updateinstall')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'gear', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'drivers', 'corners', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'share', 'import', 'update', 'updateinstall')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -712,6 +712,75 @@ public sealed class LapPlan
     }
 }
 
+// Laps with three corners for the corner times: left, right, and left without braking. The line is in the middle of a straight.
+// In lap 1 a corner takes 2 s and the lap 11 s. Lap 2 is 0.5 s faster in the first and 0.6 s slower in the second.
+public sealed class CornerPlan
+{
+    static readonly double[] Usual = { 1, 2, 1.5, 2, 1.5, 2, 1 };    // seconds: straight, corner, straight...
+    // At the time of At()
+    public double Pct;
+    public int Finished;            // whole laps so far
+    public float Throttle, Brake, YawRate, Last;
+    readonly string laps;
+    double lapStart;                // when the lap `lap` began, or would have after a reset
+    int lap = 0;
+    float before = 0;               // iRacing's last lap time in that lap
+
+    // Laps: like "12". The last one is repeated.
+    public CornerPlan(string laps, double start) { this.laps = laps; lapStart = start + 0.5; }
+
+    double[] Parts(int i)
+    {
+        var parts = (double[])Usual.Clone();
+        if (laps[Math.Min(i, laps.Length - 1)] == '2') { parts[1] -= 0.5; parts[3] += 0.6; }
+        return parts;
+    }
+
+    public CornerPlan At(double seconds)
+    {
+        double t = seconds - lapStart, all = Usual.Sum();
+        float last = before;
+        Finished = lap;
+        double[] parts = Parts(lap);
+        int part = 0;
+        double inPart = 0;
+        if (t < 0) Pct = 1 + t / all;
+        else
+        {
+            for (double time = parts.Sum(); t >= time; time = parts.Sum())
+            {
+                t -= time;
+                // iRacing's last lap time comes 0.25 s after the line
+                if (t >= 0.25) last = (float)time;
+                parts = Parts(++Finished);
+            }
+            double from = 0;
+            while (t >= parts[part]) { t -= parts[part]; from += Usual[part++]; }
+            inPart = t / parts[part];
+            Pct = (from + inPart * Usual[part]) / all;
+        }
+        bool corner = part % 2 == 1;
+        Throttle = corner ? 0 : 1;
+        Brake = corner && part != 5 && inPart >= 0.2 && inPart < 0.5 ? 1 : 0;
+        YawRate = !corner ? 0 : part == 3 ? -0.3f : 0.3f;
+        Last = last;
+        return this;
+    }
+
+    // Active Reset, as in John's recordings: the car is somewhere else from one row to the next and drives on there at once.
+    // The time and the incident count go on, and the lap isn't another one.
+    public void Reset(double seconds, double pct)
+    {
+        At(seconds);
+        before = Last;
+        lap = Finished;
+        double[] parts = Parts(lap);
+        double rest = pct * Usual.Sum();
+        lapStart = seconds;
+        for (int i = 0; rest > 0; rest -= Usual[i++]) lapStart -= Math.Min(1, rest / Usual[i]) * parts[i];
+    }
+}
+
 // A telemetry file with two laps of 20 and 19 s. The layout is in irsdk/irsdk_defines.h.
 public static class Ibt
 {
@@ -799,6 +868,7 @@ public sealed class FakeSim : IDisposable
     bool ended = false, lapping = false, shifting = false;
     double lappingSince;
     LapPlan plan;
+    CornerPlan cornerPlan;
     string swinging;  // this variable moves up and down around a value
     float middle, swing;
 
@@ -917,6 +987,13 @@ public sealed class FakeSim : IDisposable
     // Drives the laps of a LapPlan, from just before the line
     public void SetPlan(string laps) { lock (mem) plan = new LapPlan(laps, Lap.Now); }
 
+    // The same with the laps of a CornerPlan
+    public void SetCornerPlan(string laps) { lock (mem) cornerPlan = new CornerPlan(laps, Lap.Now); }
+    public CornerPlan Corners() { lock (mem) return cornerPlan.At(Lap.Now); }
+
+    // Active Reset to a position, only with a CornerPlan
+    public void Reset(double pct) { lock (mem) cornerPlan.Reset(Lap.Now, pct); }
+
     // Where it is now
     public LapPlan Plan() { lock (mem) return plan.At(Lap.Now); }
 
@@ -967,6 +1044,15 @@ public sealed class FakeSim : IDisposable
                 Set("Throttle", plan.Throttle);
                 Set("Brake", plan.Brake);
                 SetInt("PlayerCarMyIncidentCount", plan.Incidents);
+            }
+            if (cornerPlan != null)
+            {
+                cornerPlan.At(seconds);
+                Set("LapLastLapTime", cornerPlan.Last);
+                Set("LapDistPct", Math.Min((float)cornerPlan.Pct, 0.99999f));
+                Set("Throttle", cornerPlan.Throttle);
+                Set("Brake", cornerPlan.Brake);
+                Set("YawRate", cornerPlan.YawRate);
             }
             Publish();
             ready.Set();
@@ -3833,6 +3919,60 @@ function Test-Drivers {
 }
 
 # The open file dialogs, and the question whether to replace a file
+# The corners of the reference lap and the rules for them
+function Test-Corners {
+    $sim = $null
+    function Get-CornerLines { return @(Select-String -Path $AppLog -Pattern '^corners: ' | ForEach-Object { $_.Line }) }
+    # Starts: in % of the lap
+    function Wait-Corners([string]$text, [double[]]$starts) {
+        Wait-Text 'cornerCount' $text 3
+        $line = Get-CornerLines | Select-Object -Last 1
+        $got = @([regex]::Matches($line, '([\d.]+)%') | ForEach-Object { [double]$_.Groups[1].Value })
+        $near = $got.Count -eq $starts.Count
+        for ($i = 0; $near -and $i -lt $got.Count; $i++) { $near = [Math]::Abs($got[$i] - $starts[$i]) -lt 0.4 }
+        Assert $near "and they start at $starts % ($line)"
+    }
+    try {
+        Write-Config "{`"General`":{$LapsSetting},`"$Mine`":{`"enabled`":true}}"
+        $sim = New-Object FakeSim
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        Assert ((Get-Text 'cornerCount') -ceq 'No reference lap') 'without a lap there are no corners'
+        foreach ($rule in @('cornerFull', '1000'), @('cornerOff', '300'), @('cornerBorder', '30')) { Assert ((Get-Value $rule[0]) -eq $rule[1]) "$($rule[0]) is $($rule[1]) to begin with" }
+        $sim.SetCornerPlan('12')
+        $script:flip = [bool]$ForceFail
+        Wait-Skipping { $sim.Corners().Finished -eq 1 } 14 'a lap was driven' 2
+        Skip-Time 3
+        # 30 m at 40 m/s are 0.75 s, of a lap of 11 s
+        Wait-Corners '3 corners in the reference lap' 2.3, 34.1, 65.9
+
+        # Only the straight across the line takes 2 s
+        Set-Control 'cornerFull' '1700'
+        Wait-Until { (Get-Setting 'General' 'corner_full_ms') -eq 1700 } 3 'a longer full throttle is saved'
+        Wait-Corners '1 corner in the reference lap' 2.3
+        Set-Control 'cornerFull' '2500'
+        Wait-Corners 'No corners found' @()
+        Set-Control 'cornerFull' '1000'
+        Set-Control 'cornerBorder' '999'
+        Wait-Until { (Get-Setting 'General' 'corner_border_m') -eq 200 } 3 'a distance that is too long becomes the longest'
+        Wait-Corners '3 corners in the reference lap' 90.9, 27.3, 59.1    # where their straights begin
+        Set-Control 'cornerBorder' '0'
+        Wait-Until { (Get-Setting 'General' 'corner_border_m') -eq 0 } 3 'and none is possible'
+        Set-Control 'cornerOff' '2100'
+        Wait-Until { (Get-Setting 'General' 'corner_off_ms') -eq 2000 } 3 'the time off throttle is saved'
+        Set-Control 'cornerOff' ''
+        Wait-Until { (Get-Value 'cornerOff') -eq '2000' } 3 'an empty one goes back to it'
+        Send-Ignored "{ cmd: 'cornerRule', rule: 'off', value: 49 }" 'a rule outside its limits'
+
+        # The car is somewhere else at once, and the app notices it
+        $sim.Reset(0.3)
+        Wait-Until { Get-DroppedLaps } 3 'a lap with an Active Reset does not count'
+        Assert ([Math]::Abs($sim.Corners().Pct - 0.3) -lt 0.2) 'and the car drives on from there'
+        Exit-App $p
+    }
+    finally { if ($sim) { $sim.Dispose() } }
+}
+
 function Get-Pickers($p) { return @([Win]::Find($p.Id, '#32770') | Where-Object { [Win]::IsWindowVisible($_) }) }
 
 # Opens a file dialog with a button of the page
@@ -5079,6 +5219,7 @@ try {
         'choices' { Test-Choices }
         'reference' { Test-Reference }
         'drivers' { Test-Drivers }
+        'corners' { Test-Corners }
         'vrlayer' { Test-VrLayer }
         'vrstacks' { Test-VrStacks }
         'zoom' { Test-Zoom }

@@ -1,5 +1,5 @@
 // Assert-based tests for the team telemetry codec, the management window messages, the rows and their
-// layout, the stacks of panels, the saved layouts, their files and sharing them, the zoom, the clock, reference laps, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
+// layout, the stacks of panels, the saved layouts, their files and sharing them, the zoom, the clock, reference laps, corners, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -20,6 +20,7 @@
 #include <vector>
 #include "../Clock.h"
 #include "../Config.h"
+#include "../Corners.h"
 #include "../DriverStrip.h"
 #include "../Garage61File.h"
 #include "../Gear.h"
@@ -506,6 +507,8 @@ static void test_panel_state()
     s.slipFill = 40;
     s.border = 25;
     s.showText = false;
+    s.cornerRules.offMs = 450;
+    s.corners = 17;
     s.teamName = "Zo\xc3\xab \"Z\"";
     s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
     s.layout = panelLayout( { { { "brake", "mate2" }, { "speed", "me" } } } );
@@ -540,6 +543,8 @@ static void test_panel_state()
     CHECK( v.get( "textScreen" ).get<double>() == 150 && v.get( "textVr" ).get<double>() == 50 );
     CHECK( v.get( "opacity" ).get<double>() == 60 && v.get( "gearTint" ).get<double>() == 0 && v.get( "slipFill" ).get<double>() == 40 && v.get( "border" ).get<double>() == 25 );
     CHECK( v.contains( "showText" ) && !v.get( "showText" ).get<bool>() );
+    CHECK( v.contains( "cornerRules" ) && v.get( "cornerRules" ).serialize() == R"({"border":30,"full":1000,"off":450})" );
+    CHECK( v.contains( "corners" ) && v.get( "corners" ).serialize() == "17" );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
     CHECK( v.contains( "preset" ) && v.get( "preset" ).get<std::string>() == "sessionOptimum" );
@@ -581,7 +586,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 39 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 41 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -6719,6 +6724,710 @@ static void test_clock()
     CloseHandle( map );
 }
 
+// ---- Corners of the reference and the user's times in them ----
+
+// Part of a made-up lap at 40 m/s
+struct Section { double seconds; float throttle, brake = 0, yawRate = 0; };
+
+static Lap sectionLap( const std::vector<Section>& sections )
+{
+    double total = 0;
+    for( const Section& s : sections )
+        total += s.seconds;
+    std::vector<Piece> pieces;
+    for( const Section& s : sections )
+        pieces.push_back( { s.seconds / total, s.seconds, s.throttle } );
+    Lap lap = pieceLap( pieces );
+    size_t k = 0;
+    double from = 0;
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        while( k + 1 < sections.size() && (double)i / LAP_BINS >= from + pieces[k].length - 1e-9 )
+            from += pieces[k++].length;
+        RowData d;
+        lap.trace.getBin( i, d );
+        d.slip.vx = 40;
+        d.slip.yawRate = sections[k].yawRate;
+        d.brake = sections[k].brake;
+        lap.trace.setBin( i, d );
+    }
+    return lap;
+}
+
+static CornerRules cornerRules( int full, int off, int border )
+{
+    CornerRules r;
+    r.fullMs = full;
+    r.offMs = off;
+    r.borderM = border;
+    return r;
+}
+
+static bool near2( int a, double b ) { return fabs( a - b ) <= 2; }
+
+// Three corners of 3 s with 2 s of straight between them and 3 s across the line: 16 s, so 500 bins a second.
+// The lifts are at 1, 6 and 11 s.
+static std::vector<Section> threeSections()
+{
+    return { { 1, 1 }, { 0.4, 0, 0, 0.4f }, { 0.6, 0, 1, 0.4f }, { 2, 0.5f, 0, 0.4f }, { 2, 1 }, { 1, 0, 0.5f, -0.4f }, { 2, 0.5f, 0, -0.4f }, { 2, 1 },
+             { 3, 0.8f, 0, 0.4f }, { 2, 1 } };
+}
+
+static void test_full_throttle_stretches()
+{
+    std::vector<double> at;
+    for( int i = 0; i <= LAP_BINS; ++i )
+        at.push_back( i / 400.0 );      // 20 s
+    const auto find = [&]( const std::vector<std::pair<double, double>>& lifts, bool around )
+    {
+        std::vector<bool> full( LAP_BINS, true );
+        for( const auto& l : lifts )
+            std::fill( full.begin() + (int)( l.first * 400 ), full.begin() + (int)( l.second * 400 ), false );
+        std::string out;
+        for( const Stretch& s : fullThrottleStretches( full, at, 0.3, 1, around ) )
+            out += std::to_string( s.first ) + "-" + std::to_string( s.end ) + " ";
+        return out;
+    };
+    CHECK( find( { { 4, 8 }, { 12, 16 } }, false ) == "0-1600 3200-4800 6400-8000 " );
+    CHECK( find( { { 4, 8 }, { 12, 16 } }, true ) == "3200-4800 6400-9600 " );
+    // A lift across the line is one lift, but two for the optimum laps, which are too short here
+    CHECK( find( { { 0, 0.2 }, { 8, 12 }, { 19.8, 20 } }, false ) == "0-3200 4800-8000 " );
+    CHECK( find( { { 0, 0.2 }, { 8, 12 }, { 19.8, 20 } }, true ) == "4800-7920 8080-11200 " );
+    // A short lift at the line belongs to the straight
+    CHECK( find( { { 0, 0.1 }, { 8, 12 }, { 19.9, 20 } }, true ) == "4800-11200 " );
+    CHECK( find( {}, true ).empty() && find( { { 0, 20 } }, true ).empty() && find( { { 5, 5.2 } }, true ).empty() );
+}
+
+static void test_find_corners()
+{
+    const CornerRules normal;
+    CHECK( normal.fullMs == 1000 && normal.offMs == 300 && normal.borderM == 30 );
+    const Lap lap = sectionLap( threeSections() );
+    std::vector<Corner> c = findCorners( lap, normal );
+    CHECK( c.size() == 3 );
+    if( c.size() == 3 )
+        for( int i = 0; i < 3; ++i )    // 30 m are 0.75 s
+            CHECK( near2( c[i].lift, 500 + 2500 * i ) && near2( c[i].start, 500 + 2500 * i - 375 ) );
+
+    // Without times, they come from the speed, which is the same everywhere here
+    const std::vector<Corner> estimated = findCorners( withoutTimes( lap ), normal );
+    CHECK( estimated.size() == 3 );
+    for( size_t i = 0; i < estimated.size() && i < c.size(); ++i )
+        CHECK( near2( estimated[i].start, c[i].start ) && estimated[i].lift == c[i].lift && estimated[i].turn == c[i].turn );
+
+    // Each rule just below and above its limit
+    CHECK( findCorners( lap, cornerRules( 1990, 300, 30 ) ).size() == 3 && findCorners( lap, cornerRules( 2010, 300, 30 ) ).size() == 1 );
+    CHECK( findCorners( lap, cornerRules( 2990, 300, 30 ) ).size() == 1 );      // the straight across the line is one
+    CHECK( findCorners( lap, cornerRules( 3010, 300, 30 ) ).empty() );
+    CHECK( findCorners( lap, cornerRules( 1000, 2000, 30 ) ).size() == 3 );
+    const std::vector<Section> kink = { { 5, 1 }, { 0.5, 0 }, { 5, 1 }, { 5, 0 }, { 0.5, 1 } };
+    CHECK( findCorners( sectionLap( kink ), cornerRules( 1000, 490, 30 ) ).size() == 2 );
+    c = findCorners( sectionLap( kink ), cornerRules( 1000, 510, 30 ) );
+    CHECK( c.size() == 1 && near2( c[0].lift, 10.5 / 16 * LAP_BINS ) );
+    c = findCorners( lap, cornerRules( 1000, 300, 0 ) );
+    CHECK( c.size() == 3 && c[0].start == c[0].lift && c[2].start == c[2].lift );
+    c = findCorners( lap, cornerRules( 1000, 300, 60 ) );       // 1.5 s, over the line
+    CHECK( c.size() == 3 && near2( c[0].start, LAP_BINS - 250 ) && near2( c[1].start, 3000 - 750 ) );
+    c = findCorners( lap, cornerRules( 1000, 300, 200 ) );      // not before the straight, which begins 2 s before the line
+    CHECK( c.size() == 3 && near2( c[0].start, LAP_BINS - 1000 ) && near2( c[1].start, 2000 ) && near2( c[2].start, 4500 ) );
+
+    // A lift exactly at the line
+    c = findCorners( sectionLap( { { 3, 0 }, { 5, 1 }, { 4, 0 }, { 4, 1 } } ), normal );
+    CHECK( c.size() == 2 && c[0].lift == 0 && near2( c[0].start, LAP_BINS - 375 ) && near2( c[1].lift, 4000 ) );
+    // One lift, also across the line
+    c = findCorners( sectionLap( { { 1, 0 }, { 14, 1 }, { 1, 0 } } ), normal );
+    CHECK( c.size() == 1 && near2( c[0].lift, 7500 ) && near2( c[0].start, 7500 - 375 ) );
+    c = findCorners( sectionLap( { { 0.2, 0 }, { 15.6, 1 }, { 0.2, 0 } } ), normal );
+    CHECK( c.size() == 1 && near2( c[0].lift, 7900 ) );
+    c = findCorners( sectionLap( { { 0.1, 0 }, { 7, 1 }, { 1.8, 0 }, { 7, 1 }, { 0.1, 0 } } ), normal );
+    CHECK( c.size() == 1 && near2( c[0].lift, 3550 ) );
+
+    // None, and many
+    CHECK( findCorners( sectionLap( { { 16, 1 } } ), normal ).empty() && findCorners( sectionLap( { { 16, 0.94f } } ), normal ).empty() && findCorners( Lap(), normal ).empty() );
+    std::vector<Section> many;
+    for( int i = 0; i < 40; ++i )
+        many.insert( many.end(), { { 2, 1 }, { 2, 0, 1, i % 2 ? 1.0f : -1.0f } } );
+    c = findCorners( sectionLap( many ), normal );
+    CHECK( c.size() == 40 );
+    for( size_t i = 0; i < c.size(); ++i )
+        CHECK( near2( c[i].lift, 100 + 200.0 * i ) && c[i].turn == ( i % 2 ? 1 : -1 ) && c[i].brake == c[i].lift );
+
+    // Positions that aren't known: in a straight no lift, and in a corner no blip
+    Lap gaps = lap;
+    gaps.trace.clear();
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        RowData d;
+        lap.trace.getBin( i, d );
+        if( !( i >= 2100 && i < 2300 ) && !( i >= 3500 && i < 3600 ) && i >= 60 && i < 7950 )
+            gaps.trace.setBin( i, d );
+    }
+    CHECK( findCorners( gaps, normal ).size() == 3 );
+}
+
+static void test_corner_details()
+{
+    const CornerRules normal;
+    std::vector<Corner> c = findCorners( sectionLap( threeSections() ), normal );
+    CHECK( c.size() == 3 );
+    if( c.size() == 3 )
+    {
+        CHECK( near2( c[0].brake, 700 ) && near2( c[1].brake, 3000 ) && c[2].brake == -1 );     // 0.4 s after the lift, at it, never
+        CHECK( c[0].turn == 1 && c[1].turn == -1 && c[2].turn == 1 );
+    }
+    // One corner in 16 s, with this after 5 s
+    const auto corner = [&]( std::vector<Section> parts )
+    {
+        double rest = 11;
+        for( const Section& s : parts )
+            rest -= s.seconds;
+        parts.insert( parts.begin(), { 5, 1 } );
+        parts.push_back( { rest, 1 } );
+        const std::vector<Corner> found = findCorners( sectionLap( parts ), normal );
+        CHECK( found.size() == 1 );
+        return found.size() == 1 ? found[0] : Corner{ -9, -9, -9, -9 };
+    };
+    // Too short or too weak to be braking, then long enough
+    CHECK( near2( corner( { { 1, 0 }, { 0.08, 0, 1 }, { 1, 0, 0.04f }, { 0.12, 0, 0.06f }, { 1, 0 } } ).brake, 2500 + 1040 ) );
+    CHECK( corner( { { 1, 0 }, { 0.08, 0, 1 }, { 1, 0, 0.04f } } ).brake == -1 );
+    // Braking that begins before the lift, with the time before it counting too
+    std::vector<Section> early = { { 4.5, 1 }, { 0.5, 1, 0.3f }, { 0.05, 0, 0.3f }, { 2, 0 }, { 8.95, 1 } };
+    c = findCorners( sectionLap( early ), normal );
+    CHECK( c.size() == 1 && near2( c[0].brake, 2250 ) && near2( c[0].lift, 2500 ) );
+    // But not if it had ended by then
+    early = { { 4.5, 1 }, { 0.4, 1, 0.3f }, { 0.1, 1 }, { 1, 0 }, { 1, 0, 0.3f }, { 9, 1 } };
+    c = findCorners( sectionLap( early ), normal );
+    CHECK( c.size() == 1 && near2( c[0].brake, 3000 ) );
+    // Not before the straight, and over the line
+    early = { { 0.2, 1, 0.3f }, { 2, 0, 0.3f }, { 4, 1 }, { 2, 0, 0.3f }, { 7.8, 1, 0.3f } };
+    c = findCorners( sectionLap( early ), normal );
+    CHECK( c.size() == 2 && near2( c[0].lift, 100 ) && near2( c[0].brake, 4100 ) );
+    early = { { 0.2, 1, 0.3f }, { 2, 0, 0.3f }, { 13.4, 1 }, { 0.4, 1, 0.3f } };
+    c = findCorners( sectionLap( early ), normal );
+    CHECK( c.size() == 1 && near2( c[0].lift, 100 ) && near2( c[0].brake, LAP_BINS - 200 ) );
+
+    // A chicane goes the way of its first part. 0.2 rad/s are 11.5 degrees in a second.
+    CHECK( corner( { { 1, 0, 0, 0.2f }, { 3, 0, 0, -0.5f } } ).turn == 1 && corner( { { 1, 0, 0, -0.2f }, { 3, 0, 0, 0.5f } } ).turn == -1 );
+    CHECK( corner( { { 0.5, 0, 0, 0.2f }, { 3, 0, 0, -0.5f } } ).turn == -1 );  // 5.7 degrees are only a wiggle
+    // A slight one: 2.3 degrees, and 1.7
+    CHECK( corner( { { 1, 0, 0, -0.04f } } ).turn == -1 && corner( { { 1, 0, 0, 0.03f } } ).turn == 0 );
+}
+
+static void test_drove_on()
+{
+    CHECK( droveOn( 0.5f, 0.501f, 0.02 ) && droveOn( 0.5f, 0.5f, 0.02 ) && droveOn( 0.9995f, 0.0005f, 0.02 ) && droveOn( 0.5f, 0.53f, 0.24 ) );
+    CHECK( !droveOn( 0.5f, 0.499f, 0.02 ) && !droveOn( 0.5f, 0.501f, 0 ) && !droveOn( 0.5f, 0.501f, -1 ) && !droveOn( 0.5f, 0.501f, 0.26 ) && !droveOn( 0.5f, 0.51f, 0.02 ) );
+}
+
+// Drives at a constant speed, a lap in `lap` seconds, and gives each sample to `add`
+struct TestDriver
+{
+    std::function<void( const LapPos&, double )> add;
+    double t = 100, place = 0.5, lap = 20, hz = 60;
+    int    incidents = 0;
+
+    void sample()
+    {
+        LapPos p;
+        p.valid = true;
+        p.track = "spa";
+        p.pct = std::min( (float)( place - floor( place ) ), 0.99999f );
+        p.incidents = incidents;
+        add( p, t );
+    }
+    void drive( double seconds )
+    {
+        for( const double end = t + seconds; t < end - 1e-6; )
+        {
+            t += 1 / hz;
+            place += 1 / hz / lap;
+            sample();
+        }
+    }
+    void driveTo( double to ) { drive( ( to - place ) * lap ); }
+    // As in John's recordings: from one sample to the next, while the time goes on
+    void reset( double to )
+    {
+        t += 1 / hz;
+        place = to;
+        sample();
+    }
+};
+
+static bool isTime( float a, double b ) { return fabs( a - b ) < 0.003; }
+
+static void test_drive_history()
+{
+    for( const double hz : { 60, 30 } )
+    {
+        DriveHistory h;
+        TestDriver car;
+        car.hz = hz;
+        car.add = [&]( const LapPos& p, double t ) { h.add( p, t ); h.add( p, t ); };   // the main loop can be faster than iRacing's data
+        CHECK( h.passes( 1000, 2000 ).empty() && isnan( h.since( 1000 ) ) );
+        car.sample();
+        car.driveTo( 1.5 );
+        CHECK( h.passes( 4100, 5000 ).size() == 1 && isTime( h.passes( 4100, 5000 )[0].time, 900 / 400.0 ) );
+        CHECK( h.passes( 5000, 1000 ).size() == 1 && isTime( h.passes( 5000, 1000 )[0].time, 10 ) );    // over the line
+        CHECK( h.passes( 5000, 0 ).size() == 1 && isTime( h.passes( 5000, 0 )[0].time, 7.5 ) );
+        CHECK( h.passes( 0, 1000 ).size() == 1 && isTime( h.passes( 0, 1000 )[0].time, 2.5 ) );
+        CHECK( h.passes( 3000, 5000 ).empty() && h.passes( 3000, 3000 ).empty() );
+        CHECK( isTime( h.since( 1000 ), 7.5 ) && isTime( h.since( 5000 ), 17.5 ) );
+        car.lap = 25;
+        car.driveTo( 2.6 );
+        CHECK( h.passes( 4100, 4100 ).size() == 2 && h.passes( 1000, 1000 ).size() == 1 );      // whole laps
+        const std::vector<Pass> two = h.passes( 1000, 2000 );
+        CHECK( two.size() == 2 && isTime( two[0].time, 3.125 ) && isTime( two[1].time, 2.5 ) && two[0].end > two[1].end );
+        CHECK( h.passes( 1000, 1000 )[0].time > 22 );
+
+        // A corner from 2000 to 3000 three times, without finishing a lap
+        h.clear();
+        car.lap = 20;
+        car.place = 0.2;
+        car.sample();
+        for( int i = 0; i < 3; ++i )
+        {
+            car.lap = 20 + 4 * i;
+            car.driveTo( 0.4 );
+            car.reset( 0.2 );
+        }
+        std::vector<Pass> three = h.passes( 2000, 3000 );
+        CHECK( three.size() == 3 );
+        for( size_t i = 0; i < three.size(); ++i )
+            CHECK( isTime( three[i].time, ( 28 - 4.0 * i ) / 8 ) && three[i].clean );
+        // Reset in the corner: neither the part before nor the one after counts
+        car.driveTo( 0.3 );
+        car.reset( 0.28 );
+        CHECK( isnan( h.since( 2000 ) ) );
+        car.driveTo( 0.4 );
+        CHECK( h.passes( 2000, 3000 ).size() == 3 && isnan( h.since( 2000 ) ) && !isnan( h.since( 3000 ) ) );
+        // Forward past the corner
+        car.reset( 0.2 );
+        car.driveTo( 0.3 );
+        car.reset( 0.7 );
+        car.driveTo( 0.8 );
+        CHECK( h.passes( 2000, 3000 ).size() == 3 );
+        // Back over the line, and forward over it
+        car.reset( 1.95 );
+        car.driveTo( 2.3 );
+        CHECK( h.passes( 7800, 1000 ).size() == 1 );
+        car.reset( 2.95 );
+        car.driveTo( 3.01 );
+        car.reset( 2.95 );
+        car.driveTo( 3.02 );
+        CHECK( h.passes( 7800, 1000 ).size() == 1 && h.passes( 7800, 100 ).size() == 2 );
+
+        // Time that goes back, a gap, not driving, pit road
+        const size_t before = h.passes( 2000, 3000 ).size();
+        const std::function<void()> breaks[] = { [&]() { car.t -= 50; }, [&]() { car.t += 1; }, [&]() { h.interrupt(); }, [&]()
+        {
+            LapPos p;
+            p.valid = true;
+            p.pct = 0.31f;
+            p.onPit = true;
+            h.add( p, car.t + 0.01 );
+        }, [&]() { h.add( LapPos(), car.t + 0.01 ); } };
+        for( const auto& stop : breaks )
+        {
+            car.reset( 0.2 );
+            car.driveTo( 0.31 );
+            stop();
+            car.driveTo( 0.4 );
+            CHECK( h.passes( 2000, 3000 ).size() == before && isnan( h.since( 2000 ) ) );
+        }
+        h.interrupt();
+        CHECK( isnan( h.since( 3000 ) ) );
+    }
+}
+
+static void test_drive_incidents()
+{
+    DriveHistory h;
+    TestDriver car;
+    car.add = [&]( const LapPos& p, double t ) { h.add( p, t ); };
+    // Whether the pass from 2000 to 3000 (2.5 s) is clean, after driving on for `after` seconds
+    const auto clean = [&]( const std::function<void()>& before, const std::function<void()>& in, const std::function<void()>& after )
+    {
+        car.reset( 0.2 );
+        before();
+        car.driveTo( 0.3 );
+        in();
+        car.driveTo( 0.3752 );
+        after();
+        const std::vector<Pass> p = h.passes( 2000, 3000 );
+        CHECK( !p.empty() );
+        return !p.empty() && p[0].clean;
+    };
+    const auto nothing = []() {};
+    const auto hit = [&]() { car.incidents++; };
+    const auto on = [&]( double s ) { return [&car, s]() { car.drive( s ); }; };
+    car.sample();
+    CHECK( !clean( nothing, nothing, on( 2.4 ) ) && clean( nothing, nothing, on( 2.6 ) ) );     // not known yet
+    CHECK( clean( hit, nothing, on( 3 ) ) && !clean( nothing, hit, on( 3 ) ) );
+    CHECK( !clean( nothing, nothing, [&]() { car.drive( 2 ); hit(); car.drive( 2 ); } ) );
+    CHECK( clean( nothing, nothing, [&]() { car.drive( 3 ); hit(); car.drive( 2 ); } ) );
+    CHECK( !clean( nothing, [&]() { car.incidents = 0; }, on( 3 ) ) );     // a count that goes down is another one too
+    // The wait ends at a reset. An incident with it, or 0.03 s after it as iRacing does, is no longer from the pass that counts.
+    CHECK( clean( nothing, nothing, [&]() { car.drive( 0.5 ); car.reset( 0.2 ); } ) );
+    CHECK( clean( nothing, nothing, [&]() { car.drive( 0.5 ); hit(); car.reset( 0.2 ); } ) );
+    CHECK( clean( nothing, nothing, [&]() { car.drive( 0.5 ); car.reset( 0.2 ); car.sample(); hit(); car.drive( 0.5 ); } ) );
+    CHECK( !clean( nothing, nothing, [&]() { car.drive( 0.5 ); hit(); car.drive( 0.1 ); car.reset( 0.2 ); } ) );
+    CHECK( clean( nothing, nothing, [&]() { h.interrupt(); } ) );
+    // A count that isn't known
+    CHECK( !clean( [&]() { car.incidents = -1; }, nothing, on( 3 ) ) );
+    car.incidents = 7;
+    CHECK( clean( nothing, nothing, on( 3 ) ) );
+
+    // Over the line, with the incident in the next lap
+    car.reset( 0.9 );
+    car.drive( 3 );
+    CHECK( h.passes( 7400, 7900 ).size() >= 1 && !h.passes( 7400, 7900 )[0].clean );
+    hit();
+    car.drive( 3 );
+    CHECK( !h.passes( 7400, 7900 )[0].clean && !h.passes( 7900, 200 )[0].clean && !h.passes( 1000, 1200 )[0].clean );
+    car.drive( 3 );
+    CHECK( h.passes( 1200, 1400 )[0].clean );
+}
+
+static void test_drive_pieces()
+{
+    DriveHistory h;
+    TestDriver car;
+    car.add = [&]( const LapPos& p, double t ) { h.add( p, t ); };
+    car.sample();
+    for( int i = 0; i < 501; ++i )
+    {
+        car.lap = i == 0 ? 10 : 20;     // the first is the quickest
+        car.reset( 0.2 );
+        car.drive( 0.2 );
+    }
+    CHECK( h.passes( 1610, 1650 ).size() == 500 && isTime( h.passes( 1610, 1650 )[499].time, 0.1 ) );
+    // Rolling back and forth takes no room
+    for( int i = 0; i < 2000; ++i )
+        car.reset( 0.5 - i * 0.00005 );
+    CHECK( h.passes( 1610, 1650 ).size() == 499 );
+}
+
+static std::string timesText( const CornerBoard& b )
+{
+    std::string out;
+    for( size_t i = 0; i < b.corners().size(); ++i )
+    {
+        const CornerTimes t = b.times( (int)i );
+        for( const float v : { t.ref, t.best, t.last } )
+        {
+            char s[32];
+            snprintf( s, sizeof(s), "%.2f ", v );
+            out += isnan( v ) ? "- " : s;
+        }
+        out += "| ";
+    }
+    return out;
+}
+
+// The reference takes 16 s: corners start at 0.25, 5.25 and 10.25 s, which are bins 125, 2625 and 5125
+static void test_corner_board()
+{
+    const Lap lap = sectionLap( threeSections() );
+    CornerBoard b;
+    CHECK( b.corners().empty() && !b.hasTimes() && b.current() == -1 && b.pass() == -1 && isnan( b.delta( -1 ) ) && isnan( b.delta( 0 ) ) );
+    TestDriver car;
+    car.lap = 16;
+    car.place = 0.9;
+    car.add = [&]( const LapPos& p, double t ) { b.setReference( &lap, 1, CornerRules() ); b.add( p, t ); b.add( p, t ); };
+    car.sample();
+    CHECK( b.corners().size() == 3 && b.hasTimes() && b.current() == 2 && b.pass() >= 0 && isnan( b.delta( b.pass() ) ) );
+    CHECK( timesText( b ) == "5.00 - - | 5.00 - - | 6.00 - - | " );
+    const int first = b.pass();
+    car.driveTo( 1.01 );
+    CHECK( b.current() == 2 && b.pass() == first );     // on over the line
+    car.driveTo( 1.1 );
+    CHECK( b.current() == 0 && b.pass() == first + 1 && isnan( b.delta( first ) ) && fabs( b.delta( first + 1 ) ) < 0.003 );
+
+    // Slower by a quarter: 0.25 s for each second of the reference
+    car.driveTo( 1.0157 );
+    car.lap = 20;
+    car.driveTo( 1.2 );
+    const float live = b.delta( first + 1 );
+    CHECK( live > 0.3f && live < 0.5f );
+    car.driveTo( 1.4 );
+    const float final0 = b.delta( first + 1 );
+    CHECK( b.current() == 1 && final0 > live && fabs( final0 - ( b.times( 0 ).last - 5 ) ) < 0.003 );
+    car.driveTo( 1.64 );
+    CHECK( b.current() == 1 && fabs( b.delta( b.pass() ) - 1.25 ) < 0.02 );
+    // To the end of the lap and on: the last corner goes over the line
+    car.driveTo( 2.1 );
+    CHECK( b.current() == 0 && isTime( b.times( 1 ).last, 6.25 ) && isTime( b.times( 2 ).last, 7.5 ) && b.delta( first + 1 ) == final0 );
+    CHECK( isnan( b.times( 2 ).best ) && isTime( b.times( 1 ).best, 6.25 ) );       // the last one isn't clean yet
+    car.driveTo( 2.15 );
+    CHECK( isTime( b.times( 2 ).best, 7.5 ) );
+
+    // Active Reset in the corner: its difference stays, and what comes after it has none
+    const int broken = b.pass();
+    const float stayed = b.delta( broken );
+    CHECK( stayed > 0 );
+    car.reset( 2.1 );
+    CHECK( b.current() == 0 && b.pass() == broken + 1 && b.delta( broken ) == stayed && isnan( b.delta( broken + 1 ) ) );
+    car.driveTo( 2.4 );
+    CHECK( isnan( b.delta( broken + 1 ) ) && b.delta( broken ) == stayed && b.current() == 1 );
+
+    // The second corner again and again, faster each time; one with an incident is only the last one
+    for( int i = 0; i < 3; ++i )
+    {
+        car.reset( 2.3 );
+        car.lap = 16 - 0.8 * i;
+        if( i == 2 )
+            car.incidents++;
+        car.driveTo( 2.5 );
+        car.incidents += i == 2;
+        car.driveTo( 2.65 );
+        CHECK( isTime( b.times( 1 ).last, 5 - 0.25 * i ) && fabs( b.delta( b.pass() - 1 ) + 0.25 * i ) < 0.004 );
+    }
+    car.reset( 2.3 );
+    CHECK( isTime( b.times( 1 ).best, 4.75 ) && isTime( b.times( 1 ).last, 4.5 ) );
+
+    // Pit road, and not driving
+    LapPos pit;
+    pit.valid = pit.onPit = true;
+    pit.pct = 0.3f;
+    b.add( pit, car.t + 0.01 );
+    CHECK( b.current() == -1 && b.pass() == -1 );
+    car.reset( 2.3 );
+    CHECK( b.current() == 0 );
+    b.add( LapPos(), car.t + 0.01 );
+    CHECK( b.current() == -1 && b.pass() == -1 && isTime( b.times( 1 ).best, 4.75 ) );
+
+    // Another session, car or track starts again
+    for( int i = 0; i < 4; ++i )
+    {
+        b.setSession( i == 3 ? "monza" : "spa", i >= 2 ? "gt3" : "gt4", i >= 1 ? 7 : 6 );
+        CHECK( timesText( b ) == "5.00 - - | 5.00 - - | 6.00 - - | " );
+        car.reset( 2.3 );
+        car.driveTo( 2.7 );
+        b.setSession( i == 3 ? "monza" : "spa", i >= 2 ? "gt3" : "gt4", i >= 1 ? 7 : 6 );
+        CHECK( !isnan( b.times( 1 ).last ) );
+    }
+    b.clear();
+    CHECK( timesText( b ) == "5.00 - - | 5.00 - - | 6.00 - - | " && b.pass() == -1 );
+}
+
+static void test_corner_board_reference()
+{
+    const Lap lap = sectionLap( threeSections() );
+    const Lap* shown = NULL;
+    unsigned version = 0;
+    CornerRules rules;
+    CornerBoard b;
+    TestDriver car;
+    car.lap = 16;
+    car.place = 0.9;
+    car.add = [&]( const LapPos& p, double t ) { b.setReference( shown, version, rules ); b.add( p, t ); };
+    car.sample();
+    car.driveTo( 2.1 );
+    CHECK( b.corners().empty() && b.current() == -1 && b.pass() == -1 );
+    // What was driven before there was a reference counts, also what isn't clean yet by then
+    shown = &lap;
+    version = 1;
+    car.driveTo( 2.12 );
+    CHECK( b.current() == 0 && isTime( b.times( 0 ).best, 5 ) && isTime( b.times( 1 ).best, 5 ) && isTime( b.times( 2 ).last, 6 ) && isnan( b.times( 2 ).best ) );
+    CHECK( fabs( b.delta( b.pass() ) ) < 0.003 );
+    car.driveTo( 2.2 );
+    CHECK( isTime( b.times( 2 ).best, 6 ) );
+
+    // Another reference, with other corners: one from 7.25 s on, for the whole lap
+    const Lap one = sectionLap( { { 8, 1 }, { 4, 0 }, { 4, 1 } } );
+    const int before = b.pass();
+    const float stays = b.delta( before );
+    shown = &one;
+    version = 2;
+    car.driveTo( 2.6 );
+    CHECK( b.corners().size() == 1 && b.pass() > before && b.delta( before ) == stays && isTime( b.times( 0 ).ref, 16 ) && isTime( b.times( 0 ).last, 16 ) );
+    const int whole = b.pass();
+    car.driveTo( 3.6 );
+    CHECK( b.pass() == whole + 1 && fabs( b.delta( whole ) ) < 0.004 && isTime( b.times( 0 ).last, 16 ) );
+
+    // The rules
+    shown = &lap;
+    version = 3;
+    car.drive( 0.1 );
+    CHECK( b.corners().size() == 3 );
+    rules.fullMs = 2500;
+    car.drive( 0.1 );
+    CHECK( b.corners().size() == 1 );
+    rules = CornerRules();
+    rules.borderM = 0;
+    car.drive( 0.1 );
+    CHECK( b.corners().size() == 3 && b.corners()[0].start == b.corners()[0].lift );
+    rules = CornerRules();
+    car.drive( 0.1 );
+
+    // An optimum that gets better while it is shown: its times change, the corners and the pass don't
+    Lap better = lap;
+    for( float& at : better.at )
+        at *= 0.9f;
+    better.time *= 0.9f;
+    const std::vector<Corner> corners = b.corners();
+    const int pass = b.pass();
+    shown = &better;
+    car.drive( 0.1 );
+    CHECK( b.pass() == pass && b.corners().size() == corners.size() && b.corners()[1].start == corners[1].start );
+    CHECK( isTime( b.times( 0 ).ref, 4.5 ) && isTime( b.times( 2 ).ref, 5.4 ) && isTime( b.times( 0 ).best, 5 ) && b.delta( pass ) > 0 );
+
+    // Another track with the same version
+    Lap other = one;
+    other.track = "monza";
+    shown = &other;
+    car.drive( 0.1 );
+    CHECK( b.corners().size() == 1 );
+
+    // Without times there are corners and the user's times, but none of the reference
+    const Lap old = withoutTimes( lap );
+    shown = &old;
+    version = 4;
+    car.drive( 0.1 );
+    CHECK( b.corners().size() == 3 && !b.hasTimes() && isnan( b.times( 1 ).ref ) && isTime( b.times( 1 ).best, 5 ) && isnan( b.delta( b.pass() ) ) );
+    car.drive( 16 );
+    CHECK( isnan( b.delta( b.pass() - 1 ) ) && isTime( b.times( 1 ).last, 5 ) );
+
+    shown = NULL;
+    car.drive( 0.1 );
+    CHECK( b.corners().empty() && b.current() == -1 && b.pass() == -1 && !b.hasTimes() );
+}
+
+// Any driving: the difference that a pass ends with is its time minus the reference's, however it was sampled
+static void test_corner_board_random()
+{
+    const Lap lap = sectionLap( threeSections() );
+    CornerBoard b;
+    b.setReference( &lap, 1, CornerRules() );
+    unsigned seed = 1;
+    const auto any = [&]( double low, double high ) { seed = seed * 1103515245 + 12345; return low + ( high - low ) * ( seed >> 16 & 0x7fff ) / 32767.0; };
+    double t = 0, place = 0.3;
+    LapPos p;
+    p.valid = true;
+    p.incidents = 0;
+    int pass = -1, corner = -1, checked = 0, wrong = 0;
+    bool drove = false;
+    for( int i = 0; i < 60000; ++i )
+    {
+        const double dt = any( 0.01, 0.04 );
+        t += dt;
+        const bool reset = any( 0, 1 ) < 0.001;
+        place = reset ? any( 0, 1 ) : place + dt * any( 0.03, 0.14 );
+        place -= floor( place );
+        p.pct = std::min( (float)place, 0.99999f );
+        b.add( p, t );
+        if( pass >= 0 && b.pass() != pass && !reset && drove && !isnan( b.delta( pass ) ) )
+        {
+            const CornerTimes times = b.times( corner );
+            wrong += fabs( b.delta( pass ) - ( times.last - times.ref ) ) > 0.002 || b.current() != ( corner + 1 ) % 3;
+            checked++;
+        }
+        drove = !reset;
+        pass = b.pass();
+        corner = b.current();
+    }
+    CHECK( wrong == 0 && checked > 100 );
+}
+
+static void test_last_lap_time()
+{
+    Lap lap = pieceLap( threeCorners( 4, 4, 8 ) );
+    LapStore s;
+    s.load( L"", "spa", "gt3", 6 );
+    CHECK( s.lastTime() == 0 );
+    CHECK( s.offer( lap ) && s.lastTime() == lap.time );
+    lap.mark = LapMark::Incident;       // one with an incident counts too
+    lap.time += 1;
+    CHECK( !s.offer( lap ) && s.lastTime() == lap.time && s.preset( "sessionBest" )->time == lap.time - 1 );
+    s.endSession();
+    CHECK( s.lastTime() == lap.time );  // it can go on
+    s.setSession( 6 );
+    CHECK( s.lastTime() == lap.time );
+    s.setSession( 0 );
+    CHECK( s.lastTime() == 0 );
+    s.offer( lap );
+    CHECK( s.lastTime() == lap.time );
+    s.endSession();
+    CHECK( s.lastTime() == 0 );
+    s.offer( lap );
+    s.load( L"", "monza", "gt3", 0 );
+    CHECK( s.lastTime() == 0 );
+    CHECK( !s.offer( lap ) && s.lastTime() == 0 );      // from another track
+}
+
+static void test_garage61_times()
+{
+    const std::wstring folder = testFolder();
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    const std::wstring path = folder + L"\\" + CSV_NAME + L".csv", other = folder + L"\\lap.csv";
+    const auto check = [&]( const TestCsv& c, const std::wstring& file, double perBin )
+    {
+        writeBytes( file, c.bytes() );
+        const IbtLaps r = garage61ReadLap( file, SlipGeom(), always );
+        CHECK( DeleteFileW( file.c_str() ) && r.laps.size() == 1 );
+        if( r.laps.size() != 1 )
+            return;
+        const Lap& lap = r.laps[0];
+        CHECK( lap.at.size() == LAP_BINS && lap.at[0] == 0 && lap.mark == LapMark::Unknown );
+        bool ok = lap.at.size() == LAP_BINS;
+        for( int i = 1; ok && i < LAP_BINS; ++i )
+            ok = lap.at[i] >= lap.at[i - 1] && lap.at[i] <= lap.time && fabs( lap.at[i] - i * perBin ) < 0.002;
+        CHECK( ok );
+    };
+    TestCsv c;
+    for( const int rows : { 1201, 1200, 1199, 1205 } )      // past the line, up to it, and just before it
+        for( const double start : { 0.0002, 0.0, 0.0008, 0.005 } )
+        {
+            c.rows = rows;
+            c.start = start;
+            check( c, path, 20.0 / LAP_BINS );
+        }
+    c = TestCsv();
+    check( c, other, 1201 / 60.0 / LAP_BINS );  // without a time in the name
+    c.badRow = 1199;
+    c.badColumn = "LapDistPct";
+    for( const char* line : { "1", "0.99999999" } )
+    {
+        c.badText = line;
+        writeBytes( path, c.bytes() );
+        const IbtLaps r = garage61ReadLap( path, SlipGeom(), always );
+        CHECK( r.laps.size() == 1 && r.laps[0].at.back() <= r.laps[0].time && fabs( r.laps[0].at[4000] - 10 ) < 0.01 );
+    }
+    CHECK( DeleteFileW( path.c_str() ) && RemoveDirectoryW( folder.c_str() ) );
+}
+
+static void test_corner_rules()
+{
+    PanelCommand c;
+    for( int i = 0; i < 3; ++i )
+    {
+        const CornerRule& r = CORNER_RULES[i];
+        const auto parse = [&]( const std::string& value ) { return parsePanelCommand( std::string( R"({"cmd":"cornerRule","rule":")" ) + r.id + R"(","value":)" + value + "}", c ); };
+        for( const int value : { r.least, r.most } )
+            CHECK( parse( std::to_string( value ) ) && c.type == PanelCommand::CornerRule && c.rule == i && c.ruleValue == value );
+        for( const std::string& bad : { std::to_string( r.least - 1 ), std::to_string( r.most + 1 ), std::string( "150.5" ), std::string( "\"150\"" ), std::string( "true" ), std::string( "null" ) } )
+            CHECK( !parse( bad ) );
+        const CornerRules d;
+        CHECK( d.*r.value >= r.least && d.*r.value <= r.most );
+    }
+    for( const char* bad : { R"("rule":"full")", R"("value":500)", R"("rule":"both","value":500)", R"("rule":1,"value":500)", R"("rule":"","value":500)" } )
+        CHECK( !parsePanelCommand( std::string( R"({"cmd":"cornerRule",)" ) + bad + "}", c ) );
+
+    // From the settings, which can hold anything
+    const auto read = []( const char* key, const picojson::value& v ) { g_cfg.setValue( "General", key, v ); return corners_readRules(); };
+    CHECK( read( "corner_full_ms", picojson::value( 1500.0 ) ).fullMs == 1500 && read( "corner_full_ms", picojson::value( 1e300 ) ).fullMs == 5000 );
+    CHECK( read( "corner_full_ms", picojson::value( -1e300 ) ).fullMs == 100 && read( "corner_full_ms", picojson::value( "700" ) ).fullMs == 1000 );
+    CHECK( read( "corner_off_ms", picojson::value( 0.0 ) ).offMs == 50 && read( "corner_border_m", picojson::value( -3.0 ) ).borderM == 0 );
+    for( int i = 0; i < 3; ++i )
+        corners_writeRule( i, CORNER_RULES[i].most );
+    const CornerRules most = corners_readRules();
+    CHECK( most.fullMs == 5000 && most.offMs == 2000 && most.borderM == 200 );
+    for( const CornerRule& r : CORNER_RULES )
+        g_cfg.setValue( "General", r.key, picojson::value() );
+    CHECK( corners_readRules().fullMs == 1000 );
+}
+
 int wmain( int argc, wchar_t** argv )
 {
     setvbuf( stdout, NULL, _IONBF, 0 );  // a crash must not hide the failures before it
@@ -6796,6 +7505,23 @@ int wmain( int argc, wchar_t** argv )
     test_optimum_files();
     if( g_failures == beforeOptimum )
         printf( "suite optimum: ok\n" );  // and here
+
+    const int beforeCorners = g_failures;
+    test_full_throttle_stretches();
+    test_find_corners();
+    test_corner_details();
+    test_drove_on();
+    test_drive_history();
+    test_drive_incidents();
+    test_drive_pieces();
+    test_corner_board();
+    test_corner_board_reference();
+    test_corner_board_random();
+    test_last_lap_time();
+    test_garage61_times();
+    test_corner_rules();
+    if( g_failures == beforeCorners )
+        printf( "suite corners: ok\n" );  // and here
 
     const int beforeCleanLaps = g_failures;
     test_lap_times();

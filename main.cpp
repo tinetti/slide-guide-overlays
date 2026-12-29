@@ -539,6 +539,8 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.slipFill = OverlaySlipAngleFrontRear::readSlipFill();
     s.border = OverlaySlipAngleFrontRear::readBorder();
     s.showText = g_cfg.getBool( "OverlaySlipAngleFrontRear", "show_text", true );
+    s.cornerRules = corners_readRules();
+    s.corners = (int)corners_board().corners().size();
     s.teamName = g_cfg.getString( "General", "team_name", "" );
     s.layout = OverlaySlipAngleFrontRear::readLayout();
     s.layouts = g_layouts;
@@ -754,6 +756,7 @@ int main()
         clock_latch();
         team_tick( status, updates.version );
         laps_tick( status );
+        corners_tick( status );
         const bool simRunning = status != ConnectionStatus::DISCONNECTED;
         const bool hadVrLayer = vrLayer.installed();
         vrLayer.tick( simRunning );
@@ -1029,6 +1032,9 @@ int main()
                 case PanelCommand::ShowText:
                     g_cfg.getBool( "OverlaySlipAngleFrontRear", "show_text", true );
                     g_cfg.setBool( "OverlaySlipAngleFrontRear", "show_text", cmd.on );
+                    break;
+                case PanelCommand::CornerRule:
+                    corners_writeRule( cmd.rule, cmd.ruleValue );
                     break;
                 case PanelCommand::Reference:
                     g_cfg.setValue( "General", "reference", picojson::value( cmd.preset ) );
