@@ -793,16 +793,34 @@ static void test_largest_packet()
     CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.data.gear == -1 && out.shares && out.lap.valid && out.lap.car == in.lap.car && out.lap.incidents == MAX_INCIDENTS && out.name == in.name && out.lap.track == in.lap.track && out.app == in.app );
 }
 
+// Expected values are worked out by hand, not with the app's formula. Left is positive, like in iRacing.
+static void test_slip_angles()
+{
+    const auto near = []( const SlipAngles& a, float front, float rear ) { return fabsf( a.front - front ) < 0.001f && fabsf( a.rear - rear ) < 0.001f; };
+    const SlipGeom g;   // 1.3 m, 1.4 m, 14
+    const float deg = 3.14159265f / 180;
+
+    CHECK( near( slipAngles( { 40, 0, 0, 0 }, g ), 0, 0 ) );
+    CHECK( near( slipAngles( { 20, 2, 0, 0 }, g ), 5.7106f, 5.7106f ) );        // sliding: both axles, atan(2/20)
+    CHECK( near( slipAngles( { 40, 0, 1, 0 }, g ), 1.8615f, -2.0045f ) );       // turning: atan(1.3/40), atan(-1.4/40)
+    CHECK( near( slipAngles( { 40, 0, 0, 70 * deg }, g ), -5, 0 ) );            // steering: only the front, by the ratio
+    CHECK( near( slipAngles( { 30, -1.5f, 0.5f, 0.6f }, { 1.1f, 1.6f, 12 } ), -4.6785f, -4.3841f ) );   // all of it, another car
+
+    // Nothing up to 1 m/s in any direction, whatever the rest says
+    CHECK( near( slipAngles( { 0, 0, 1, 1 }, g ), 0, 0 ) );
+    CHECK( near( slipAngles( { 1, 0, 1, 1 }, g ), 0, 0 ) );
+    CHECK( near( slipAngles( { 0, 1.01f, 0, 0 }, g ), 90, 90 ) );
+    CHECK( near( slipAngles( { -2, 0, 0, 0 }, g ), 180, 180 ) );                // backwards
+}
+
 static void test_sample_slip()
 {
-    // Same math and default geometry as the overlay
-    const SlipGeom g;
     std::vector<float> fronts;
     for( double t : { 0.0, 1.0, 2.0, 5.0, 1e7 } )
     {
         const SlipInputs in = sampleSlipInputs( t );
-        const float front = ( atan2f( in.vy + in.yawRate * g.cgToFront, in.vx ) - in.steer / g.steeringRatio ) * 57.29578f;
-        const float rear = atan2f( in.vy - in.yawRate * g.cgToRear, in.vx ) * 57.29578f;
+        const SlipAngles slip = slipAngles( in, SlipGeom() );
+        const float front = slip.front, rear = slip.rear;
         CHECK( in.vx == 40.0f );
         CHECK( isfinite( front ) && isfinite( rear ) );
         CHECK( fabsf( front ) <= 10.0f && fabsf( rear ) <= 10.0f );
@@ -6823,6 +6841,7 @@ int wmain( int argc, wchar_t** argv )
     test_precision_and_big_seq();
     test_my_name();
     test_wire_name();
+    test_slip_angles();
     test_sample_slip();
     test_smoothed();
     test_gap_areas();
