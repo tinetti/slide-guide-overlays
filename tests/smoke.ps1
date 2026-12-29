@@ -2390,7 +2390,7 @@ function Test-Stacks {
         Switch-Move 'Move & resize'
 
         $rect = '600 280 200 360'
-        Start-Sleep -Milliseconds 1500  # let the histories fill
+        Skip-Time 1.5  # let the histories fill
         $px = [Win]::Capture((Get-Overlay $p $rect))
         foreach ($i in 0..2) {
             $row = [Win]::Row($px, 3, $i)
@@ -2399,11 +2399,11 @@ function Test-Stacks {
         }
         Assert ((Get-MovingRows (Get-Overlay $p $rect) 3) -eq '') 'with steady data nothing moves'
         $relay.Drive($a, 2)
-        Start-Sleep -Milliseconds 1500
+        Skip-Time 1.5
         Assert ((Get-MovingRows (Get-Overlay $p $rect) 3) -eq '0') "only the top row follows the first teammate's data"
         $relay.Drive($a, 0)
         $relay.Drive($b, 2)
-        Start-Sleep -Milliseconds 1500
+        Skip-Time 1.5
         Assert ((Get-MovingRows (Get-Overlay $p $rect) 3) -eq '2') "only the bottom row follows the second teammate's data"
 
         # A second stack
@@ -2425,7 +2425,7 @@ function Test-Stacks {
         $second = Get-StackText 2
         Click-Control 'up-3'
         Wait-Until { (Get-Layout) -ceq 'slip mate1|slip mate2|slip me/slip me' } 3 'a panel moves up'
-        Start-Sleep -Milliseconds 1500
+        Skip-Time 1.5
         Assert ((Get-MovingRows (Get-Overlay $p $rect) 3) -eq '1') 'also on screen'
         Click-Control 'remove-1'
         Wait-Rects $p '600 280 200 240', '900 300 220 100' 'removing the last panel leaves the others in place'
@@ -2438,10 +2438,10 @@ function Test-Stacks {
         $sim.SetOnTrack($false)
         Wait-Text 'statusDetail' 'Your overlay is showing so you can watch your teammates' 4
         Wait-Rects $p '600 400 200 120' 'off track the stack with a teammate stays, the other one hides'
-        Start-Sleep -Milliseconds 1000
+        Skip-Time 1
         Assert ((Get-MovingRows (Get-Overlay $p '600 400 200 120') 1) -eq '0') 'and it still follows the teammate'
         $relay.Stop($b)
-        Start-Sleep -Milliseconds 2200
+        Skip-Time 2.2
         Assert ((Get-MovingRows (Get-Overlay $p '600 400 200 120') 1) -eq '') 'a teammate who stops sending goes flat'
         Switch-Move 'Done moving'
         Wait-Rects $p '600 400 200 120', '900 300 220 100' 'Move & resize shows both'
@@ -2462,7 +2462,7 @@ function Test-Stacks {
         $four = '600 400 240 120', '900 400 240 120', '600 50 240 120', '900 50 240 120'
         Set-Layout (New-Stack 1 $four[0] 'slip mate1'), (New-Stack 2 $four[1] 'slip me'), (New-Stack 3 $four[2] 'speed me'), (New-Stack 4 $four[3] 'inputs me') $long
         Wait-Rects $p $four 'four stacks show'
-        Start-Sleep -Milliseconds 1000
+        Skip-Time 1
         $px = [Win]::Capture((Get-Overlay $p $four[0]))
         Assert ([Win]::CountText($px, 240, 8, 32) -gt 50) 'a long name is shown'
         Assert ([Win]::CountText($px, 240, 34, 110) -eq 0) 'and does not wrap over the graph'
@@ -2531,6 +2531,11 @@ function Test-Near([int]$pixel, [int]$r, [int]$g, [int]$b) {
 function Test-Graphs {
     $relay = New-Object FakeRelay
     $sim = $null
+    # The page must know too before the next click, or that click changes nothing
+    function Switch-Pedals([bool]$only, [string]$text) {
+        Click-Control 'changingPedals'
+        Wait-Until { (Get-Setting $script:Mine 'only_changing_pedals') -eq $only -and (Invoke-Page 'state.changingPedals') -eq $only } 3 $text
+    }
     function Get-SpeedLabel { return [Win]::CountText([Win]::Capture((Get-Overlay $p '600 280 200 120')), 200, 8, 32) }
     try {
         Write-Config @"
@@ -2557,7 +2562,7 @@ function Test-Graphs {
         # The lines, right of the titles, and the border. Without slip, whose curves are then at the bottom. Older versions
         # had a green band, and its settings are still in the file.
         foreach ($name in 'VelocityY', 'YawRate', 'SteeringWheelAngle') { $sim.Set($name, 0) }
-        Start-Sleep -Milliseconds 1500
+        Skip-Time 1.5
         foreach ($i in 0, 1) {
             $graph = $halves[$i][0]
             $row = [Win]::Crop([Win]::Capture($hwnds[$i]), 200, 0, 0, 200, 120)
@@ -2579,8 +2584,8 @@ function Test-Graphs {
         foreach ($c in $GraphChannels) {
             $mine, $theirs, $by, $follow, $may, $null = $c
             $sim.Swing($mine, $by); $relay.DriveData('Bert', $theirs, $by)
+            Skip-Time 1.2  # the curves of the channel before must have scrolled out as well
             $want = @($halves[0] + $halves[1] | Where-Object { $follow -split ' ' -ccontains $_ } | ForEach-Object { "$_ me"; "$_ mate" } | Sort-Object) -join '|'
-            # The curves of the channel before must have scrolled out as well
             Wait-Until {
                 $script:moving = @(Get-MovingGraphs $hwnds 'me', 'mate' | Sort-Object)
                 (@($moving | Where-Object { -not $may -or $_ -cnotlike "$may *" }) -join '|') -ceq $want
@@ -2593,14 +2598,12 @@ function Test-Graphs {
         $hwnd = Get-Overlay $p '600 280 200 480'
         # Which rows look different with the setting on and off
         function Get-ChangedRows {
-            Start-Sleep -Milliseconds 1500  # the values before have scrolled out
+            Skip-Time 1.5  # the values before have scrolled out
             $on = [Win]::Capture($hwnd)
-            Click-Control 'changingPedals'
-            Wait-Until { (Get-Setting $script:Mine 'only_changing_pedals') -eq $false } 3 'pedals are shown all the time'
+            Switch-Pedals $false 'pedals are shown all the time'
             Start-Sleep -Milliseconds 300
             $off = [Win]::Capture($hwnd)
-            Click-Control 'changingPedals'
-            Wait-Until { (Get-Setting $script:Mine 'only_changing_pedals') -eq $true } 3 'and only while they change'
+            Switch-Pedals $true 'and only while they change'
             return "$(0..3 | Where-Object { [Win]::CountDifferent([Win]::Row($on, 4, $_), [Win]::Row($off, 4, $_)) -gt 0 })"
         }
         foreach ($case in @(1, 0, '0 1 3'), @(0.99, 0.01, '0 1 3'), @(0.97, 0.03, ''), @(0.5, 1, '1 3')) {
@@ -2610,10 +2613,9 @@ function Test-Graphs {
         }
 
         # Shown all the time, a curve at 0 or 100% is inside the border
-        Click-Control 'changingPedals'
-        Wait-Until { (Get-Setting $script:Mine 'only_changing_pedals') -eq $false } 3 'pedals are shown all the time'
+        Switch-Pedals $false 'pedals are shown all the time'
         $sim.Set('Throttle', 1); $sim.Set('Brake', 0)
-        Start-Sleep -Milliseconds 1500
+        Skip-Time 1.5
         $px = [Win]::Capture($hwnd)
         foreach ($y in 2, 3) { Assert (Test-Near $px[$y * 200 + 150] 0x57 0xD1 0x47) "a throttle of 100% is all visible (line $y)" }
         foreach ($y in 116, 117) { Assert (Test-Near $px[(120 + $y) * 200 + 150] 0xD5 0x07 0x1E) "and so is a brake of 0% (line $y)" }
@@ -2649,7 +2651,7 @@ function Test-Graphs {
         $new = [Win]::Capture($hwnd)
         $relay.Drive('Bert', 2)
         $sim.Set('LapDeltaToBestLap_OK', 0)
-        Start-Sleep -Milliseconds 1500
+        Skip-Time 1.5
         Assert ((Get-MovingRows $hwnd 3) -eq '2') "an older version's brake row is flat, and the slip row isn't"
         $old = [Win]::Capture($hwnd)
         foreach ($i in 0, 1) {
@@ -2696,7 +2698,7 @@ function Test-Gear {
         $script:flip = [bool]$ForceFail
 
         # The box: with flat curves, so that all captures are the same. The background isn't black, as what is transparent is.
-        Start-Sleep -Milliseconds 1500
+        Skip-Time 1.5
         $saved = Get-SavedRect 1
         $vr = Get-VrPanel
         $row = [Win]::Row([Win]::Capture((Get-Overlay $p '600 300 400 240')), 2, 1)
@@ -2707,7 +2709,7 @@ function Test-Gear {
         Wait-Until { (Get-Layout) -clike 'slip me + gear me|slip me/*' } 3 'gear is dragged from the palette onto a panel'
         Wait-Rects $p $own, $others 'the window gets wider by the box, and its left edge stays'
         Assert ((Get-SavedRect 1) -ceq $saved) "the saved place doesn't change"
-        Start-Sleep -Milliseconds 1200
+        Skip-Time 1.2
         Assert ([Win]::CountDifferent((Get-GearRow $own 1), $row) -eq 0) "the other panel's curves are the same"
         $box = [Win]::Crop([Win]::Capture((Get-Overlay $p $own)), 448, 400, 0, 48, 240)
         Assert ([Win]::BrightestColor([Win]::Row($box, 2, 0)) -ceq 'ffffff') 'the box has a white number'
@@ -2755,15 +2757,15 @@ function Test-Gear {
         Wait-Title 1 'Gear (C, needs the new version)' 'so does a teammate'
         [void](Invoke-Page "send({ cmd: 'reference', preset: 'best' })")
         Wait-Title 0 'Gear (Reference)' 'the best lap has gears'
-        Start-Sleep -Seconds 9  # for a whole panel
+        Skip-Time 9  # for a whole panel
 
         # Only the oldest gear can be a neutral: the one before it is out of the panel, so nothing says that it was a shift
         function Get-Shifts([string]$gears) { return $gears -creplace '^N ', '' }
 
-        # Everything in one picture, for as long as it takes to see each gear and each color of the teammate's number
+        # Everything in one picture, for as long as I must drive to see each gear and each color of the teammate's number
         $numbers = @{}; $colors = @{}; $lines = 0; $white = 0; $pink = 0
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        while ($clock.Elapsed.TotalSeconds -lt 16 -and ($numbers.Count -lt 4 -or $colors.Count -lt 3 -or $clock.Elapsed.TotalSeconds -lt 3)) {
+        $driven = 0
+        while ($driven -lt 16 -and ($numbers.Count -lt 4 -or $colors.Count -lt 3 -or $driven -lt 3)) {
             $all = [Win]::Capture((Get-Overlay $p $others))
             $row = [Win]::Crop($all, 448, 3, 240, 394, 120)  # inside the border, without what the round corners hide of the lower strip
             $gears = Get-Shifts ([Win]::Gears($row, 394, $front))
@@ -2793,6 +2795,8 @@ function Test-Gear {
             $is = if ($color -cmatch '^([89a].)\1\1$') { 'gray' } else { $color }
             if ($want -and $is -cne $want) { throw "the teammate's number is $color where the tint is $newest" }
             if ($want) { $colors[$want] = $true }
+            Skip-Time 0.3
+            $driven += 0.3
         }
         Assert ($numbers.Count -eq 4) "the box has had my four gears ($($numbers.Keys))"
         $pictures = @($numbers.Values)
@@ -2818,7 +2822,7 @@ function Test-Gear {
         Wait-Until { (Get-Tinted) -gt 50 } 5 'and at 20% it is back'
 
         # Both panels of the first stack at the same time
-        Wait-Until {
+        Wait-Skipping {
             $all = [Win]::Capture((Get-Overlay $p $own))
             $script:c = @(0, 1 | ForEach-Object { [Win]::TopCenter([Win]::Crop($all, 448, 0, 120 * $_, 400, 120), 400, 'rear') })
             ($c | Measure-Object -Minimum).Minimum -ge 0
@@ -2878,6 +2882,7 @@ function Test-Metrics {
         foreach ($c in $GraphChannels) {
             $name, $null, $by, $follow, $may, $line = $c
             $sim.Swing($name, $by)
+            Skip-Time 1.2  # the values before have scrolled out
             $want = @($GraphHalves[0] + $GraphHalves[1] | Where-Object { $follow -split ' ' -ccontains $_ } | ForEach-Object { "$_ back"; "$_ front" } | Sort-Object) -join '|'
             Wait-Until {
                 $script:moving = @(Get-MovingGraphs $hwnds 'front', 'back' | Sort-Object)
@@ -2899,7 +2904,7 @@ function Test-Metrics {
         Set-Layout $slips 'Bert'
         Wait-Rects $p $solo 'three panels with slip'
         $hwnds = @($solo | ForEach-Object { Get-Overlay $p $_ })
-        Start-Sleep -Milliseconds 1500
+        Skip-Time 1.5
         foreach ($i in 0, 1) { $n = Measure-Color $hwnds[$i] 1 0 $front.slip[0] 10; Assert ($n -gt 1500) "in front the area is at 75% (panel $i, $n pixels)" }
         $n = Measure-Color $hwnds[2] 1 0 $back.slip[0] 6
         Assert ($n -gt 1500) "behind at 25% ($n pixels)"
@@ -2972,6 +2977,7 @@ function Test-Metrics {
         Wait-Color $hwnds[0] 1 0 $back.brake "the teammate's brake is there"
         $sim.Swing('Throttle', 0.3)
         $relay.Stop('Bert')
+        Skip-Time 2.2  # until they count as gone, and their curve has scrolled out
         Wait-Until { (Measure-Color $hwnds[0] 1 0 $back.brake) -eq 0 } 5 'it goes flat when the teammate leaves'
         Wait-Color $hwnds[0] 1 0 $front.throttle 'my throttle stays'
         Assert ((Get-MovingRows $hwnds[0] 1) -eq '0') 'and keeps moving'
@@ -3546,22 +3552,27 @@ function Test-Reference {
     }
     # The presets as the window lists them, the chosen one with a *
     function Get-Presets { return Invoke-Page "[...document.getElementById('preset').options].map(o => o.textContent + (o.selected ? '*' : '')).join('|')" }
-    function Wait-Presets([string]$want, [string]$text, [double]$seconds = 3) { Wait-Until { $script:presets = Get-Presets; $presets -ceq $want } $seconds "$text ($want)" }
+    function Wait-Presets([string]$want, [string]$text) { Wait-Until { (Get-Presets) -ceq $want } 3 "$text ($want)" }
     # Laps: which one each corner of the reference is from, like "123"; 0 = the older B's and C's, 5 = the newer B's. Without a corner this waits
     # for the first or second: the optimum has the third from my best lap.
     function Wait-Row([string]$laps, [string]$text, [int]$corner = 0) {
-        Wait-Until {
+        Wait-Skipping {
             $at = $sim.Plan().Corner
             ($at -eq $corner -or (-not $corner -and $at -ne 3)) -and "$([Win]::BrakeLevel((Get-Row 1), 400))" -ceq $laps[$at - 1]
         } 9 $text
     }
-    function Wait-Reference([string]$label, [string]$laps, [double]$seconds = 3) {
-        Wait-Text 'reference' "Reference lap: $label" $seconds
+    function Wait-Reference([string]$label, [string]$laps) {
+        Wait-Text 'reference' "Reference lap: $label" 3
         Wait-Row $laps "and the row has its corners ($laps)"
     }
-    # A lap counts 2.5 s after the line, when an incident would be known
-    function Wait-NextLap([string]$label, [double]$seconds) {
-        Wait-Text 'reference' "Reference lap: $label" $seconds
+    # A lap counts 2.5 s after the line, when an incident would be known. The page shows it up to 0.25 s of real time later, so
+    # this skips to just before that and then in short steps.
+    function Wait-NextLap([string]$label) {
+        $at = $sim.Plan()
+        $lap = [Math]::Max(1, $at.Finished + [int]($at.SinceLine -ge 2.3))
+        while ($at.Finished -lt $lap) { Skip-Time 1.9; $at = $sim.Plan() }
+        if ($at.SinceLine -lt 2.2) { Skip-Time (2.2 - $at.SinceLine) }
+        Wait-TextSkipping 'reference' "Reference lap: $label" 2 0.1
         $since = $sim.Plan().SinceLine
         Assert ($since -gt 2.4 -and $since -lt 4.5) "right after the line, not before ($([Math]::Round($since, 1)) s)"
     }
@@ -3592,7 +3603,7 @@ function Test-Reference {
         # The pixels of a reference row's line that aren't at the bottom
         function Get-High([int]$i) { return [Win]::CountTrace((Get-Row $i)[0..(400 * 110 - 1)], $i -eq 1) }
         Switch-Move 'Done moving'
-        Start-Sleep -Milliseconds 1500
+        Skip-Time 1.5
         foreach ($i in 0, 1) { $n = Get-High $i; Assert ($n -gt 50) "without a lap, reference row $i shows sample data in Move & resize ($n pixels)" }
         Switch-Move 'Move & resize'
         Start-Sleep -Milliseconds 300
@@ -3602,7 +3613,7 @@ function Test-Reference {
         Assert ((Get-Laps) -eq '') 'there is no lap yet'
 
         # The first lap
-        Wait-NextLap 'My best lap 10.2' 15
+        Wait-NextLap 'My best lap 10.2'
         Wait-Until { (Get-Laps) -ceq 'best optimum session-best session-optimum' } 2 'it is kept in every preset but the saved lap'
         Wait-Row '111' 'and is in the row'
         Set-Choice 'preset' 'Saved lap (none yet)'
@@ -3614,8 +3625,8 @@ function Test-Reference {
         Assert ((Get-Setting 'General' 'reference') -ceq 'sessionOptimum') 'the choice is saved'
 
         # The next two laps, and then only faster ones with an incident
-        Wait-NextLap 'Session optimum 9.4' 13
-        Wait-NextLap 'Session optimum 8.5' 13
+        Wait-NextLap 'Session optimum 9.4'
+        Wait-NextLap 'Session optimum 8.5'
         Wait-Presets 'My best lap (10.0)|Saved lap (none yet)|Session best lap (10.0)|Session optimum (8.5)*|All-time optimum (8.5)|Team best lap: mine (10.0)|Team session optimum (8.5)|B''s optimum (none yet)' 'the optimum is faster than every lap'
         foreach ($i in 2, 3, 1) { Wait-Row '123' "corner $i is from lap $i" $i }
 
@@ -3628,7 +3639,7 @@ function Test-Reference {
         Wait-Reference 'Session best lap 10.0' '333'
 
         # From a panel's menu
-        Wait-Until { $at = $sim.Plan(); $at.Finished -ge 4 -and $at.SinceLine -gt 3 } 9 'the faster lap with an incident is over'
+        Wait-Skipping { $at = $sim.Plan(); $at.Finished -ge 4 -and $at.SinceLine -gt 3 } 9 'the faster lap with an incident is over'
         Select-Reference 'Session optimum (8.5)'
         $last = "Use my last lap (8.2)|Use B's last lap (8.0)"
         Assert (($script:items -join '|') -ceq "My best lap (10.0)|Saved lap (none yet)|Session best lap (10.0)*|Session optimum (8.5)|All-time optimum (8.5)|Team best lap: mine (10.0)|Team session optimum (8.5)|B's optimum (none yet)|-|$last") "it changed nothing, and the menu has all presets ($($script:items -join '|'))"
@@ -3663,7 +3674,8 @@ function Test-Reference {
 
         # The team's laps
         $own = 'My best lap (10.0)|Saved lap: B (8.0)|Session best lap (10.0)|Session optimum (8.5)|All-time optimum (8.5)'
-        Wait-Presets "$($own.Replace('B (8.0)', 'B (8.0)*'))|Team best lap: C (7.8)|Team session optimum (8.3)|B's optimum (9.9)|C's optimum (7.8)" "the team's laps are in, and none of them is mine" 15
+        $want = "$($own.Replace('B (8.0)', 'B (8.0)*'))|Team best lap: C (7.8)|Team session optimum (8.3)|B's optimum (9.9)|C's optimum (7.8)"
+        Wait-Skipping { (Get-Presets) -ceq $want } 15 "the team's laps are in, and none of them is mine ($want)" 1
         Set-Choice 'preset' 'Team session optimum (8.3)'
         Wait-Reference 'Team session optimum 8.3' '153'
         Wait-Row '153' "the second corner is B's, and nothing is C's" 2
@@ -3684,7 +3696,8 @@ function Test-Reference {
         Wait-Presets "$own|Team best lap: mine (10.0)|Team session optimum (8.5)|B's optimum (none yet)*" "after a restart all of mine is there, also the session's laps"
         Wait-Row '123' 'and in the row'
         $relay.DrivePlan('B', 'b', 'smokecar gt3')
-        Wait-Reference "B's optimum 9.9" '555' 16
+        Wait-TextSkipping 'reference' "Reference lap: B's optimum 9.9" 16 1
+        Wait-Row '555' 'and the row has its corners (555)'
         Log 'suite reference-team: ok'
         Set-Choice 'preset' 'Session optimum (8.5)'
         Wait-Until { (Get-Setting 'General' 'reference') -ceq 'sessionOptimum' } 3 'the choice is saved'
@@ -3698,7 +3711,7 @@ function Test-Reference {
         Wait-Title 'Brake (Reference, My best lap)' "the panel's title says so too"
         Wait-Presets "My best lap (10.0)|Saved lap: B (8.0)|Session best lap (none yet)|Session optimum (none yet)*|All-time optimum (8.5)|Team best lap (none yet)|Team session optimum (none yet)|B's optimum (none yet)" "a new session starts without laps of its own"
         $sim.SetPlan('4')
-        Wait-NextLap 'Session optimum 8.2' 15
+        Wait-NextLap 'Session optimum 8.2'
         $files = @(Get-ChildItem $Work -Recurse -Force | ForEach-Object { $_.Name })
         Assert ("$files" -eq 'config.json') "only config.json is in the settings folder ($files)"
         Assert-Relay $relay
@@ -3737,7 +3750,7 @@ function Test-Drivers {
         # Before anybody's lap
         Wait-Text 'reference' 'Reference lap: My best lap 12.0 (no Team session optimum yet)' 3
         Wait-Rects $p $narrow, $gear, $none 'with a substitute, only the panel with a gear has a box'
-        Start-Sleep -Milliseconds 6500  # until the curves are flat all the way
+        Skip-Time 6.5  # until the curves are flat all the way
         $saved = Get-SavedRect 1
         $before = Get-First $narrow 400
         Assert ([Win]::Drivers([Win]::Row((Get-Pixels $narrow), 2, 1), 400, $line) -ceq '') 'and there is no strip'
@@ -3745,7 +3758,7 @@ function Test-Drivers {
 
         # B's first lap counts. Nobody clicks anything.
         $want = @($wide, $gear, $none | Sort-Object) -join '; '
-        Wait-Until { (@(Get-Rects $p) -join '; ') -ceq $want } 12 'the first team lap brings the box'
+        Wait-Skipping { (@(Get-Rects $p) -join '; ') -ceq $want } 12 'the first team lap brings the box'
         Wait-Text 'reference' 'Reference lap: Team session optimum 9.9' 2
         Assert ((Get-SavedRect 1) -ceq $saved) "the saved place doesn't change"
         Assert ([Win]::CountDifferent((Get-First $wide 448), $before) -eq 0) 'and the panel without the reference looks the same, column by column'
@@ -3754,7 +3767,7 @@ function Test-Drivers {
 
         # Until I have a lap, all is B's
         $sim.SetPlan('13x')
-        Start-Sleep -Seconds 2
+        Skip-Time 2
         $all = Get-Pixels $wide
         Assert ([Win]::Drivers([Win]::Crop($all, 448, 0, 120, 400, 120), 400, $line) -ceq 'B') 'the strip has the color of B'
         Assert ([Win]::BrightestColor([Win]::Crop($all, 448, 400, 120, 48, 120)) -ceq 'ffb02e') 'and so has the name'
@@ -3765,11 +3778,11 @@ function Test-Drivers {
         [Win]::Mouse((Get-Overlay $p $wide), 200, 60, 0)  # off the button: it is brighter under the mouse, also in the next case
 
         # My first lap takes over the first corner, and the second one the third
-        Wait-Text 'reference' 'Reference lap: Team session optimum 8.3' 28
-        Start-Sleep -Milliseconds (1000 * $seconds + 500)  # until all of the strip is from this optimum
+        Wait-TextSkipping 'reference' 'Reference lap: Team session optimum 8.3' 28 1
+        Skip-Time ($seconds + 0.5)  # until all of the strip is from this optimum
         $colors = @{}; $mine = 0; $theirs = 0
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        while ($clock.Elapsed.TotalSeconds -lt 12 -and ($colors.Count -lt 2 -or $clock.Elapsed.TotalSeconds -lt 3)) {
+        $driven = 0
+        while ($driven -lt 12 -and ($colors.Count -lt 2 -or $driven -lt 3)) {
             $hwnd = Get-Overlay $p $wide  # first, because it takes a while
             $when = [Lap]::Now
             $all = [Win]::Capture($hwnd)
@@ -3781,6 +3794,8 @@ function Test-Drivers {
             # A column is 15 ms, so the last ones can be from just before a border
             if ($name -cne $newest -and '{0:x6}' -f ($all[(120 + $line) * 448 + 397] -band 0xFFFFFF) -cne $name) { throw "the name is $name where the strip is $newest" }
             $colors[$name] = $true
+            Skip-Time 0.3
+            $driven += 0.3
         }
         Assert ($mine -gt 100 -and $theirs -gt 100) "the strip is mine in the first and third corner and B's in the second ($mine and $theirs columns)"
         Assert ("$($colors.Keys | Sort-Object)" -ceq '4aa3ff ffb02e') "and the name has the color of the corner where I am ($($colors.Keys))"
@@ -4657,7 +4672,8 @@ function Test-Share {
         Click-Control 'shareLayout'
         Wait-Text 'layoutNote' "Sharing `"Race / <b>`"... $old needs a newer version of Slide Guide." 1
         Wait-Text 'layoutNote' "Received by Austin. Waiting for Pauly. $old needs a newer version of Slide Guide." 5
-        Wait-Text 'layoutNote' "Received by Austin. Not received by Pauly. $old needs a newer version of Slide Guide." 10
+        Skip-Time 10
+        Wait-Text 'layoutNote' "Received by Austin. Not received by Pauly. $old needs a newer version of Slide Guide." 3
         $sent = $relay.Shared
         Assert ($sent.Count -eq 9 -and @($sent | Select-Object -Unique).Count -eq 1) "every attempt was the same, and only the first got lost ($($sent.Count))"
         $id, $rest = $sent[0] -split ' ', 2
@@ -4674,7 +4690,7 @@ function Test-Share {
         Click-Control 'shareLayout'
         Wait-Until { (Get-Note) -clike 'Received by *' -and (Get-Note) -notlike '*.*.*' } 3 'all three have the next one'
         Log (Get-Note)
-        Start-Sleep -Milliseconds 1500
+        Skip-Time 1.5
         $sent = $relay.Shared
         Assert ($sent.Count -eq 10 -and ($sent[9] -split ' ')[0] -cne $id) 'which is sent once, with another id'
         Click-Control 'saveLayout'
