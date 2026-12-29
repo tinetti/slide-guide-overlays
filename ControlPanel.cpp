@@ -358,6 +358,9 @@ static void showWindow()
     if( hidden && !iconic )
         fitWindow( p->hwnd );
     ShowWindow( p->hwnd, iconic ? SW_RESTORE : SW_SHOW );
+    // Right after hideWindow(), while the browser is still ending, Windows can leave the window hidden. The second call works.
+    if( !IsWindowVisible( p->hwnd ) )
+        ShowWindow( p->hwnd, SW_SHOW );
     if( hidden && iconic )  // a minimized window has no size to change
         fitWindow( p->hwnd );
     SetForegroundWindow( p->hwnd );
