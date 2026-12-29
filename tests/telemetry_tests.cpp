@@ -3232,11 +3232,11 @@ static void test_lap_across_line()
 // A lap that is dropped says why, once
 static void test_lap_dropped()
 {
-    // Starts a lap and drives to 0.5025. Then the clock runs on by `pause` while the car moves by `step`.
+    // Starts a lap and drives to 0.5035, without a sample exactly on the line, which has no valid position. Then the clock runs on by `pause` while the car moves by `step`.
     const auto after = []( double pause, double step )
     {
         LapRecorder rec;
-        double t = 1000, pct = 0.9;
+        double t = 1000, pct = 0.901;
         const auto feed = [&]( double dt, double by )
         {
             t += dt;
@@ -3248,11 +3248,12 @@ static void test_lap_dropped()
             CHECK( feed( 0.05, 0.0025 ).empty() );
         const std::string why = feed( pause, step );
         CHECK( feed( 0.05, 0.0025 ).empty() );
+        printf( "dropped: '%s'\n", why.c_str() );
         return why;
     };
     CHECK( after( 0.05, 0.0025 ).empty() );
-    CHECK( after( 0.3, 0.015 ) == "the car went from 50.25% to 51.75% in 0.300 s" );
-    CHECK( after( 0.05, 0.2 ) == "the car went from 50.25% to 70.25% in 0.050 s" );
+    CHECK( after( 0.3, 0.015 ) == "the car went from 50.35% to 51.85% in 0.300 s" );
+    CHECK( after( 0.05, 0.2 ) == "the car went from 50.35% to 70.35% in 0.050 s" );
 
     // iRacing never gives its time
     LapRecorder rec;
