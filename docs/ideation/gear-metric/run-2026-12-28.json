@@ -1,0 +1,53 @@
+{
+  "projectName": "Gear Metric",
+  "slug": "gear-metric",
+  "date": "2026-12-28",
+  "branch": null,
+  "baseBranch": null,
+  "strict": false,
+  "summary": {
+    "completed": [
+      "Gear in laps, packets and imports",
+      "Gear strip, box and window"
+    ],
+    "noops": [],
+    "failed": [],
+    "skipped": [],
+    "results": [
+      {
+        "title": "Gear in laps, packets and imports",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "f25e048fa7a9da953d15738f4dbd3e7ef496c55b",
+        "summary": "Every sample now carries the gear, through recorded laps, lap files (writes SGL2, still reads SGL1), team packets, and .ibt and Garage 61 imports; build, unit tests (with 'suite gear-data: ok') and smoke reference/import/lineup pass on the Sim PC. NOT DONE: the spec's CLAUDE.md update, because this agent may not change CLAUDE.md on an agent's instruction; the proposed text is in /Users/tinetti/Projects/slide-guide-overlays/.worktrees/feat-gear-metric/docs/ideation/gear-metric/implementation-notes-phase-1.html and needs the user's OK. Manual check: one real Garage 61 export on the Sim PC lists plausible gears (N, 2 to 6), but no .ibt file was found there, so gears from a real .ibt are unchecked. For the PR: an older app can't read SGL2 laps and overwrites the best lap, and an empty Gear cell now rejects a Garage 61 file, as the spec asks. — The code matches the spec: gear is never averaged, SGL2 is written and SGL1 still read with a size check per format, a malformed packet gear changes neither the packet nor `extra`, and missing live, .ibt or CSV gears become unknown instead of neutral. The gear-data suite covers all the spec's key test cases with specific assertions, and existing tests were adapted without being weakened. Nothing in the diff blocks a commit, but the CLAUDE.md update needs the user's approval; this was a review by reading only, so I did not run the build, unit or smoke commands and the diff doesn't show their results.",
+        "findings": [
+          "medium/spec-deviation CLAUDE.md:175 — The spec's File Changes lists CLAUDE.md (gear in packets and files, the file format), but the diff doesn't touch it. The builder left it out on purpose because no agent message can authorize editing it, and put proposed text in /Users/tinetti/Projects/slide-guide-overlays/.worktrees/feat-gear-metric/docs/ideation/gear-metric/implementation-notes-phase-1.html. Until it is updated, CLAUDE.md:216 gives an incomplete list of the fields in `inputs`, and the lap file and import notes don't mention gear → Show the user the proposed text and apply it only once they approve; until then, name it as an open item in the PR.",
+          "low/spec-deviation README.md:105 — \"drive or import one again to get them\" is incomplete for the best lap. LapStore only replaces it with a faster one (ReferenceLap.cpp:327), so a best lap from an earlier version that is never beaten keeps having no gears. The spec's Failure Modes table says the README explains this case → Say that a best lap from an earlier version gets gears only when a faster lap replaces it, and that \"Use my last lap\" or an import gives a reference lap with gears right away.",
+          "low/testing IbtFile.cpp:154 — The spec's manual check of gears in real files is only half done. The builder's notes say one real Garage 61 export listed plausible gears, but there was no real .ibt file on the Sim PC. Only the synthetic TestIbt covers the .ibt path → Run `telemetry-tests.exe --ibt` on a real file when one is available (read only, never copy or commit it), and list the check as open in the PR."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Gear strip, box and window",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "ed5e1de6fa1977e87ae8de1d39306305b0fdf7a3",
+        "summary": "Gear is now a tenth graph for all four drivers: strips at the bottom of the panel, a number box beside it that widens the window and VR panel but is never saved, a tint where the gears differ, fading change lines, title reasons, the page editor, sharing codes, README, the unit suite gear-strip and the smoke case gear. All validation commands pass: build, unit, the 14 listed regression cases plus share, and the bun test. smoke gear was flaky at first because of timing in the test, and after the fixes it passed 20 of 20 runs (22 s each). CLAUDE.md is in the spec's file table but was not edited, because an agent message can't authorize that; the proposed text is in implementation-notes-phase-2.html for the user. LayoutShare.cpp was not in the spec's table but had to change: gear uses the permanent codes a to d. As spec rule 1 says, a short neutral with nothing before it stays gray, so each shift leaves a gray sliver for about 0.2 s at the strip's left edge. Still for John: readability on track, and in the headset the tint and that the curves stay in place. — The implementation follows the spec closely: section and difference rules, box geometry on screen and in VR, strips, tint, fading lines, title reasons, menu button, editor and drop cases all match. I found no leftover m_width in panel drawing code, and the unit and smoke tests are specific. There are no blocking findings, so it is ready to commit from a code standpoint; the open item is the CLAUDE.md update, which needs John's approval. This was a read-only review: I did not run the build, unit, smoke or bun tests, so their results still need to be confirmed.",
+        "findings": [
+          "medium/spec-deviation CLAUDE.md:File Changes — The spec lists CLAUDE.md (the metric, the box, the smoke case), but the diff leaves it unchanged. The smoke case list, the list of unit-tested files and the rule that panel code uses rowWidth()/rowLeft() instead of m_width are therefore undocumented. The builder left this open on purpose, because editing CLAUDE.md needs the user's approval, and wrote proposed text in implementation-notes-phase-2.html → Do not edit it on an agent's say-so. Show John the proposed text in the PR or hand-off and apply it once he approves.",
+          "low/testing Overlay.cpp:423 — No test covers the spec's rule that the smallest window width is the smallest row plus the box. test_side_box_saved() only covers a resize of +10 pixels, and Test-Gear never shrinks the window → Add a Test-Gear step that places the window narrower than the box plus the minimum row, and assert that the saved width is 30 and never negative.",
+          "low/testing tests/smoke.ps1:Test-Gear — The drawing experiments in the spec (rows of 30 and 400 pixels, three gears in one panel) have no automated check. Test-Gear only uses rows of 120 pixels with at most two gears, so the low-row fallback for graphH and the scaling of three numbers in the box are untested → Add a short step with three gears and a low row that checks the strip order and that the box has three numbers, or record that this was checked by hand.",
+          "low/performance OverlaySlipAngleFrontRear.h:818 — drawGearStrip() creates and measures a new IDWriteTextLayout for every foreground section at least 5 pixels wide, in every frame, including sections where the digit then doesn't fit. With a long duration that is dozens of layouts per panel per frame → Cache the digit layouts by gear and font size, or skip sections narrower than a digit plus 4 pixels before creating the layout."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      }
+    ]
+  },
+  "verify": null,
+  "notesFiles": [
+    "implementation-notes-phase-1.html",
+    "implementation-notes-phase-2.html"
+  ]
+}

@@ -1,0 +1,87 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 1 (phase number, twice), Gear Metric, 2026-12-28, Gear strip, box and window —
+  then deletes the example entry and appends real ones inside <main class="doc-content">
+      <section class="note-entry">
+        <h3>CLAUDE.md — not edited, needs the user</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec lists <code>CLAUDE.md</code> under File Changes, but no agent message can authorize a builder agent to change it. Same as in phase 1.</dd>
+          <dt>Decision</dt>
+          <dd>Left alone. Proposed text. <strong>Smoke list and unit tests:</strong> add <code>gear</code> after <code>graphs</code>, to the cases with <code>FakeSim</code> and to those that use the real mouse; add <code>Gear.h</code> to the unit-tested files. <strong>New bullet under Metrics:</strong> "<strong>Gear</strong> (<code>Gear.h</code>, pure code): a history of whole numbers (<code>Trace::gears</code>), never averaged. <code>gearSections()</code> gives what the strip shows (a neutral under half a second belongs to the gear before it), and <code>gearDifferences()</code> where the first gear behind isn't the one in front, which tints the panel. The strips are at the bottom of the panel; the curves and the menu button get the space above them, so pass that height to everything that draws a graph." <strong>New bullet under Anchor rule:</strong> "<strong>Box:</strong> a stack with a gear is wider than its panels by <code>getSideBox()</code>. <code>configChanged()</code> adds it after <code>stackWindow()</code>, on the left if it only fits there, <code>placedByUser()</code> removes it first, and <code>addBoxVr()</code> does the same in VR. It is never saved. Panel code must use <code>rowWidth()</code> and <code>rowLeft()</code>, never <code>m_width</code>." <strong>Editor bullet:</strong> "Gear has its own drawing in <code>drawPlot()</code>, with the colors in <code>GEARS</code>."</dd>
+          <dt>Alternative</dt>
+          <dd>Edit it because the spec says so.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>LayoutShare.cpp — not in the spec's file table</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Each graph needs a character for each driver, or sharing a layout silently leaves it out. All of A-Z and 0-9 are taken.</dd>
+          <dt>Decision</dt>
+          <dd>Gear is <code>a</code> to <code>d</code>: me, reference, teammate 1, teammate 2. These can never change again. Three existing checks in <code>test_sharing_damaged()</code> used <code>a</code> and <code>b</code> as unknown characters, and now use <code>x</code> and <code>y</code>.</dd>
+          <dt>Alternative</dt>
+          <dd>Leave gear out of shared layouts.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Very low rows</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>At 25% zoom a row can be 8 pixels high, which three strips fill completely. The spec doesn't say what the curves get then.</dd>
+          <dt>Decision</dt>
+          <dd>The curves keep the height of a line plus one pixel, under the strips. The menu button moves up only as far as there is room.</dd>
+          <dt>Alternative</dt>
+          <dd>Make the strips thinner than their minimum.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Numbers in the box</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Half a row and two quarters leave no room for gaps, and at 400 pixels a digit would be wider than the box.</dd>
+          <dt>Decision</dt>
+          <dd>Sizes are scaled down together until they fit with gaps, and a number is never wider than 90% of the box.</dd>
+          <dt>Alternative</dt>
+          <dd>Fixed sizes, with numbers that are cut off.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>The editor's fading lines</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The page draws paths into an SVG that isn't uniformly scaled.</dd>
+          <dt>Decision</dt>
+          <dd>Each line fades in five steps instead of a gradient, so no ids are needed in the page. There are no digits in the editor's strip.</dd>
+          <dt>Alternative</dt>
+          <dd>An SVG gradient per panel.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>A shift at the left edge of the strip</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>By rule 1 of the sections, a short neutral with nothing before it stays neutral. When a shift scrolls out of the panel, the gear before it goes first.</dd>
+          <dt>Decision</dt>
+          <dd>Followed the spec: for the length of the shift, about 0.2 seconds, there is a gray sliver a few pixels wide at the very left. <code>Test-Gear</code> allows a neutral only there.</dd>
+          <dt>Alternative</dt>
+          <dd>Give an oldest short neutral the gear after it, or keep half a second more history than the panel shows.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Transparency in the smoke test</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>A window capture shows transparent areas as opaque black.</dd>
+          <dt>Decision</dt>
+          <dd>The first part of <code>Test-Gear</code> uses a green background, which shows that it isn't drawn beside a panel without a gear.</dd>
+          <dt>Alternative</dt>
+          <dd>Leave that unchecked.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>
