@@ -15,8 +15,6 @@
 #include "Rows.h"
 
 enum class ConnectionStatus;
-struct Offer;           // LayoutShare.h, which would bring windows.h into everything that includes this
-struct PortableLayout;  // LayoutFile.h
 
 static const size_t TEAM_MAX_DATAGRAM = 1200;
 static const size_t TEAM_TAG_LEN = 32;
@@ -32,7 +30,6 @@ struct Packet
     SlipGeom    geom;
     LapPos      lap;
     std::string app;        // the sender's version or "dev"; empty = not sent (versions before this field) or malformed
-    bool        shares = false; // the sender can receive layouts (LayoutShare.h). Older versions don't send it.
     std::vector<std::pair<std::string,double>> vars;
 };
 
@@ -58,21 +55,8 @@ std::string encodePacket( const Packet& p, const std::string& key, std::vector<s
 // telemetry (non-echo) packets also need numeric seq and slip/geom fields. "inputs", "lap" and "app" are optional:
 // malformed ones are left out (RowData::extra and LapPos::valid false, `app` empty), and so is a malformed gear, car or
 // incident count alone. Unknown keys are ignored.
-bool        decodePacket( const uint8_t* buf, size_t len, const std::string& key, Packet& out );
-
-// What teammates send: telemetry (or an echo of my own), a layout, or that they got one.
-//   {"v":1,"name":"John","seq":9,"ts":0,"share":{...}}      shareToJson(). Repeated with a new seq and the same id.
-//   {"v":1,"name":"Austin","seq":7,"ts":0,"got":{"from":"John","id":9}}
-// Older versions drop the last two, because they have no "slip" and "geom".
-enum class Datagram { Invalid, Telemetry, Layout, Answer };
-struct ShareAnswer { std::string by, from; uint64_t id = 0; };     // `by` has the layout `id` that `from` shared
-
-// Like decodePacket(), which takes only telemetry. Changes only the one that it was.
-Datagram    decodeDatagram( const uint8_t* buf, size_t len, const std::string& key, Packet& packet, Offer& offer, ShareAnswer& answer );
-
-// Signed, like encodePacket(). Empty if it doesn't fit in a packet.
-std::string encodeShare( const std::string& name, uint64_t seq, const PortableLayout& layout, uint64_t id, const std::string& key );
-std::string encodeAnswer( const ShareAnswer& answer, uint64_t seq, const std::string& key );
+// `out` changes only if the packet is valid.
+bool        decodeDatagram( const uint8_t* buf, size_t len, const std::string& key, Packet& out );
 
 // Nearest-rank 95th percentile; -1 if there are no samples.
 float       p95( std::vector<float> samples );
@@ -108,9 +92,6 @@ const Peer* peerByName( const PeerTable& peers, const Peer& self, const std::str
 // Teammates, by name, whose latest packet has a lower version than `myVersion`, or none. Not `myName`, and not "dev".
 // Nobody if `myVersion` is "dev".
 std::vector<std::string> outdatedPeers( const PeerTable& peers, const std::string& myName, const std::string& myVersion );
-
-// Who was heard from in the last 10 seconds, by name, without `myName`: those who can receive a layout, or those who can't
-std::vector<std::string> onlinePeers( const PeerTable& peers, const std::string& myName, bool shares, double now );
 
 // Which data a teammate's row shows, and why
 enum class RowSource
@@ -149,9 +130,4 @@ std::vector<std::string> team_names();                  // heard from this sessi
 std::vector<std::string> team_outdated( const std::string& version );   // outdatedPeers() for this app's version
 std::string team_myName();                              // name sent to teammates, or empty while unknown
 bool        team_isSetUp();                             // General.team_key is set
-std::string team_cantShare();                           // why no layout can be shared now, for the user, or empty
-bool        team_share( const PortableLayout& layout ); // sends it to everyone online, in place of the one before. False if team_cantShare().
-std::string team_shareLine();                           // who has it, for the user, or empty
-const std::vector<Offer>& team_offers();                // what teammates shared, one each; good until the next team_tick()
-bool        team_takeOffer( const std::string& from, uint64_t id, Offer& out );     // removes it. False, without a change, if it is gone.
 std::string team_teammateName();                        // teammate driving right now (never this PC's own echo), or empty
