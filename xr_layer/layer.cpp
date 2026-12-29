@@ -107,7 +107,7 @@ static PFN_xrAcquireSwapchainImage          next_xrAcquireSwapchainImage = nullp
 static PFN_xrWaitSwapchainImage             next_xrWaitSwapchainImage = nullptr;
 static PFN_xrReleaseSwapchainImage          next_xrReleaseSwapchainImage = nullptr;
 
-// One stack's picture: its slot in the shared memory and what we show of it
+// One overlay's picture: its slot in the shared memory and what we show of it
 struct SlotState
 {
     XrSwapchain                     swapchain = XR_NULL_HANDLE;
@@ -144,6 +144,7 @@ struct SessionState
 
     HANDLE                          mapping = NULL;
     const void*                     base = nullptr;     // start of the mapping, read only
+    int                             mappedSlots = 0;    // in it: fewer than VR_SHARED_SLOTS if an older exe made it
     ULONGLONG                       nextMapAttemptMs = 0;
 
     SlotState                       slots[VR_SHARED_SLOTS];
@@ -267,14 +268,14 @@ static bool openMapping()
     g_s.mapping = OpenFileMappingW( FILE_MAP_READ, FALSE, VR_SHARED_MAPPING_NAME );
     if( !g_s.mapping )
         return false;
-    g_s.base = MapViewOfFile( g_s.mapping, FILE_MAP_READ, 0, 0, VR_SHARED_MAPPING_SIZE );
+    g_s.base = vrMap( []( size_t bytes ) { return MapViewOfFile( g_s.mapping, FILE_MAP_READ, 0, 0, bytes ); }, g_s.mappedSlots );
     if( !g_s.base )
     {
         CloseHandle( g_s.mapping );
         g_s.mapping = NULL;
         return false;
     }
-    logf( "connected to slide-guide-overlays shared memory (multi-stack layer: up to %d stacks)", VR_SHARED_SLOTS );
+    logf( "connected to slide-guide-overlays shared memory (multi-stack layer: %d slots)", g_s.mappedSlots );
     return true;
 }
 
@@ -537,11 +538,11 @@ static int prepareQuads( uint32_t appLayers, XrCompositionLayerQuad (&quads)[VR_
     if( g_s.failed || !g_s.device || g_s.space == XR_NULL_HANDLE || !openMapping() )
         return 0;
 
-    const int room = vrQuadRoom( appLayers, g_s.maxLayers, VR_SHARED_SLOTS );
+    const int room = vrQuadRoom( appLayers, g_s.maxLayers, g_s.mappedSlots );
     const ULONGLONG nowMs = GetTickCount64();
     XrDuration waitNs = 1000000;  // 1ms for all slots together
     int count = 0;
-    for( int i = 0; i < VR_SHARED_SLOTS && count < room; ++i )
+    for( int i = 0; i < g_s.mappedSlots && count < room; ++i )
     {
         const VrSharedHeader* h = vrSlot( g_s.base, i );
         if( prepareSlot( g_s.slots[i], h, nowMs, waitNs ) )

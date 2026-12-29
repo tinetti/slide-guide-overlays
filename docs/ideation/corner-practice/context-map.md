@@ -1,76 +1,152 @@
 # Context Map: corner-practice
 
-**Phase**: 2
+**Phase**: 3
 **Gates**: 5/5 ready
 **Verdict**: GO
 
-All paths are relative to `/Users/tinetti/Projects/slide-guide-overlays/.worktrees/feat-corner-practice`. Phase 1 is committed as `661cee2`. This map comes from reading, plus one local run of `bun test tests/panel-rules.test.js` (73 pass, before any change). Nothing was built, and the Sim PC was not contacted. The phase 1 sections are kept at the end; their line numbers are from before `661cee2`.
+All paths are relative to `/Users/tinetti/Projects/slide-guide-overlays/.worktrees/feat-corner-practice`. Phases 1 and 2 are committed as `661cee2` and `dd0410e`. This map comes from reading only: nothing was built or run, and the Sim PC was not contacted. The sections of phases 1 and 2 are kept at the end; their line numbers are from before their own commits.
 
 ## Gates
 
-| Gate | Status (phase 2) | Evidence | Phase 1 |
-| --- | --- | --- | --- |
-| Scope clarity | ready | The spec names files and changes. Three additions: `Corners.h/.cpp` (corner number of a pass, see Risks 1), `README.md` (table of metrics, `:72-73`), and one more test loop (`tests/telemetry_tests.cpp:5181`) | ready |
-| Pattern familiarity | ready | Read: the gear and driver strips, histories and `drawPanel()` in `OverlaySlipAngleFrontRear.h`, `Gear.h`, `DriverStrip.h`, `Rows.h`, `LayoutShare.cpp`, the page's metric rules, palette and `drawPlot()`, `CornerPlan` and `Test-Corners` | ready |
-| Dependency awareness | ready | All uses of `GRAPHS`, `validMetric()`, `graphValues()`, `graphNeedsExtra()`, `isGear()` and `metricCode()` found with `rg`, listed below | ready |
-| Edge case coverage | ready | The spec's experiments and failure modes, plus the ones under Risks | ready |
-| Test strategy | ready | `bun test tests/panel-rules.test.js` (runs on the Mac), `tests/sim-pc.sh unit` with a new line `suite corner-display: ok`, `tests/sim-pc.sh smoke corners palette choices graphs gear metrics menu drivers layoutfile share`. The last two need the Sim PC, whose availability wasn't checked | ready |
+| Gate | Status (phase 3) | Evidence | Phase 2 | Phase 1 |
+| --- | --- | --- | --- | --- |
+| Scope clarity | ready | The spec names files and changes. Additions: `Corners.h/.cpp` (live time of the pass, Risk 1), `README.md` (`:142`, `:152`), and the smoke helper `VrSlot` (`tests/smoke.ps1:508-540`) | ready | ready |
+| Pattern familiarity | ready | Read: `Overlay.h/.cpp`, `VrShared.h`, `VrPublisher.h`, the mapping code in `VrPublisher.cpp` and `xr_layer/layer.cpp`, `main.cpp`, `CornerDisplay.h`, `Corners.h` and the board in `Corners.cpp`, the drawing and text helpers in `OverlaySlipAngleFrontRear.h`, the page's Settings, `Test-Corners`, `Test-VrStacks`, `Test-Toggles` | ready | ready |
+| Dependency awareness | ready | All uses of `VR_SHARED_*`, `vrFreeSlot()`, `getVrSlot()`, `isVrOn()`, `monitor_enabled`, `vr_enabled`, `takePressedStack()` and `dynamic_cast` in `main.cpp` were found, listed below | ready | ready |
+| Edge case coverage | ready | The spec's experiments and failure modes, plus the ones under Risks | ready | ready |
+| Test strategy | ready | `tests/sim-pc.sh build`; `tests/sim-pc.sh unit` with a new line `suite vrslots-eight: ok`; `tests/sim-pc.sh smoke corners toggles window settings move stacks vrlayer vrstacks zoom layouts`. All need the Sim PC, whose availability wasn't checked | ready | ready |
 
 ## Key Patterns
 
-- `OverlaySlipAngleFrontRear.h:908-940` `drawGearStrip()` - sections from `gearX( from )` to `gearX( to + 1 )` in whole pixels, text with `drawStripText()`, dark line `0x14171c` with `drawStripEdge()`
-- `OverlaySlipAngleFrontRear.h:943-956` `drawStripText()` - draws nothing if the strip is lower than 9 px or the text doesn't fit. It returns void, so "number and difference, else only the number" needs a return value or a check of its own
-- `OverlaySlipAngleFrontRear.h:1000-1014` `drawDriverStrip()` and `DriverStrip.h:103` `driverSections()` - joins equal ids and drops ids < 0. That is exactly the rule for pass numbers. Don't use `gearSections()`: it drops everything that isn't -1 to 15 and joins short neutrals
-- `Gear.h:20` `addGears()` - adds whole numbers without values between. `Gear.h:100` `gearStripHeight( h, false )` - 4 to 20 px
-- `OverlaySlipAngleFrontRear.h:508-526` `Trace`, `:549-580` `resizeHistory()`, `:832` `restartHistory()`, `:840` `separateSamples()` - `drivers` shows every place a new history needs. `restartHistory()` builds a new `Trace` and calls `resizeHistory()`, so it needs no edit of its own
-- `OverlaySlipAngleFrontRear.h:645-707` `drawPanel()` - strips are at the bottom, `graphH = max( h - stripsHeight( p, h ), lineThickness() + 1 )`. Transform is a translation to the area inside the border, with a clip layer pushed under it
-- `OverlaySlipAngleFrontRear.h:726-826` `sampleMetric()` - notes with `addNote()`, sample data only if `!live && m_uiEditEnabled`; the branch per graph is at `:808-818`
-- `Rows.h:67` `GRAPHS`, `:91` `graphNeedsExtra()`, `:112` comment at `graphValues()`, `:284` `validMetric()`
-- `LayoutShare.cpp:9-24` `CODES` - used: `A-Z`, `0-9`, `a-d`. Free: `e` onward. `/` and `,` are separators
-- `ui/panel.html:433-521` - the block between the two `Metric rules` comments is all that `tests/panel-rules.test.js` runs, so the "me only" rule must be inside it. The refusal is at `:473`
-- `ui/panel.html:556` (`gear` in `LINES`, only for its chip), `:580-660` `drawPlot()` with `HEIGHT`, `:775` `createChip()`, `:923-941` `renderPalette()`, `:950` creates the palette's chips once
-- `Corners.h:80-111` `CornerBoard` - `pass()`, `delta( pass )`, `corners()`, `hasTimes()`, `current()`. `corners_board()` is the runtime one
-- `tests/smoke.ps1:717-783` `CornerPlan`, `:991-995` `SetCornerPlan()`, `Corners()`, `Reset()`, `:3923-3972` `Test-Corners`
-- `tests/telemetry_tests.cpp:7558-7566` - how a suite is counted and printed
+**Overlay base class**
+- `Overlay.cpp:124-251` `enable()` - makes or destroys window and device; disabling deletes `m_vr`, which hides the quad
+- `Overlay.cpp:275-323` `configChanged()` - returns at once while disabled. Places the window, then makes or deletes the `VrPublisher` (`:301-320`). An invalid publisher is deleted and tried again at every call
+- `Overlay.cpp:325-342` `isVrOn( m_name )` and `updateOnMonitors()` - read the overlay's own section. These two, `:305` and `main.cpp:424-434` are what must use the shared section
+- `Overlay.cpp:349-404` `update()` - `onSample()` once, then `onUpdate()` for the window and for VR, with `m_drawWidth`, `m_drawHeight`, `m_textPx`, `m_drawVr`
+- `Overlay.cpp:406-424` `draw()` - the default background uses `<m_name>.background_col` (alpha 0.7) and is drawn before `onUpdate()`, so a layer for the opacity in `onUpdate()` doesn't cover it
+- `Overlay.cpp:560-603` `readPlacement()` / `writePlacement()` - section `m_name`; default position from a hash of the name. `readPlacement()` is virtual: override it for the list's default place
+- `Overlay.cpp:605-644` `nudgeVr()` - logs "VR stack in slot"; no test looks for that text. Smoke tests do look for `VR slot 0: image ...` (`:491`), so keep that form
+- `Overlay.cpp:662-672` defaults: no zoom, text at 100%, no side box. The list needs no change for "zoom and text size don't apply"
+
+**Drawing**
+- `OverlaySlipAngleFrontRear.h:619-639` - opacity as one layer around everything; `:668-736` background with round corners and border, `insidePanel()`
+- `OverlaySlipAngleFrontRear.h:1141-1160` `stripLayout()` and `:1234-1247` `textStyle()` - Consolas bold, a format kept separately for window and VR because their sizes differ
+- `CornerDisplay.h` - `cornerColor()`, `cornerTextColor()`, `cornerDeltaText()` (empty for NAN, where the list wants `-`), `SAMPLE_CORNER_DELTAS`
+- `ReferenceLap.h:170` `lapTimeText( t, 2 )`; `:176-179` `laps_reference()`, `laps_sessionBest()` (may be NULL), `laps_lastTime()` (0 = none)
+- `Corners.h:87-111` - `times( corner )`, `corners()`, `hasTimes()`, `current()`, `pass()`, `delta( pass )`. Corners are counted from 0 and shown from 1
+
+**Shared memory**
+- `VrShared.h:63-112` - sizes, `vrSlot()`, `vrFreeSlot()`, `vrSlotShowing()`, `vrQuadRoom()`
+- `VrPublisher.cpp:7-36` - each publisher creates and maps on its own, and keeps counting `textureGen` in its slot
+- `xr_layer/layer.cpp:257-279` `openMapping()`, `:236-251` `resetSessionState()` (resets everything through `SessionState()`), `:535-551` `prepareQuads()`
+
+**main.cpp**
+- `:349-384` `syncStacks()`, `:386-410` selection, `:413-442` `handleConfigChange()`, `:517-571` `buildPanelState()`, `:646-649` where overlays are created, `:719-733` `openPanels()` (already leaves other overlays alone), `:1004-1007` Toggle, `:1085-1101` select and nudge keys, `:1138` click selects
+
+**Page and commands**
+- `PanelMessages.cpp:110-117` toggle, `:471-473` and `:580` `overlays` (any names already work); comment list in `PanelMessages.h:124`
+- `ui/panel.html:191-195` styles and `:397-405` the group "Corners"; `:1509-1517` render; `:1556-1565` `sendOnChange()`; `:705-709` `vrLayerLine()`; `:1677` sample state
+
+**Tests**
+- `tests/telemetry_tests.cpp:6071-6146` slot tests; `:7746-7752` how the suite `vrslots` is printed; `:7617-7623` `corner-display`; `:7137`, `:7223`, `:7310` tests that fill a `CornerBoard`; `:352-435` accepted and refused toggles
+- `tests/smoke.ps1:725-790` `CornerPlan` (laps "12": lap 1 takes 11.0 s, lap 2 11.1 s, its first corner is 0.5 s faster and its second 0.6 s slower), `:3936-4012` `Test-Corners`, `:4197-4320` `Test-VrStacks`, `:1535` `Get-Enabled`, `:1690` `Load-Settings`
 
 ## Dependencies
 
-- `Rows.h` `validMetric()` - consumed by `Layout.cpp:66` (reading layouts, files and shared ones), `:345`, `:378`, `:491` (`dropMetric()`), `PanelMessages.cpp:246`. The rule there covers all of them, so `Layout.cpp` needs no change. The exception is `Layout.cpp:184` in `convertOldLayout()`, which checks only `graphLabel()`; old settings can't have the new id, and `readLayout()` drops an invalid one afterwards
-- `Rows.h` `GRAPHS` - consumed by `graphLabel()`, `addMenu()` (`OverlaySlipAngleFrontRear.h:278`), tests `:686`, `:4416`, `:5181`, `:5716`. Append at the end: `oneStack()` (`:4416`) uses the first five for `mate1`
-- Tests that must change because of the new graph: `:686-698` (skip it like slip and gear), `:5181-5183` (parses a command for every driver: expect `validMetric()`), `:5706-5722` (table of codes and "one for each driver": ask `validMetric()`, add the new code). The spec names only the first and the last
-- `metricCode()` - consumed by `codesOf()`, which silently leaves out a metric without a code
-- `testdata/metric_drops.json` - consumed by `tests/panel-rules.test.js` and `test_metric_drops()` (`tests/telemetry_tests.cpp:4942`). A case with `who` = `mate1` must have the result `Invalid`; the unit test accepts a refused command only with that. The contract's check needs at least one `cornerDelta` case that isn't `Invalid`
-- `stripsHeight()` - consumed by `buttonRect()` (`:210`), `gearStrips()` (`:871`) and `drawPanel()` (`:671`), always for the bottom. Don't add the top strip to it, or the menu button and gear strips move up
-- `OverlaySlipAngleFrontRear.h` - included only by `main.cpp:41`. It doesn't include `Corners.h` yet
-- `main.cpp:756-759` - `laps_tick()`, then `corners_tick()`, before the overlays update, so `onSample()` sees this frame's pass
-- Smoke lists: `tests/smoke.ps1:3237` (`$graphs`, used at `:3277-3286` for the menus of several drivers), `:3529-3530` (`$ids`, `$labels`) with the loop `foreach ($i in 9..0)` at `:3532`, which must become `10..0`. `$GraphHalves` (`:2580`) is a list of curves and can stay
-- Projects: add `CornerDisplay.h` next to `DriverStrip.h` in `iron.vcxproj:212`, `iron.vcxproj.filters:77`, `tests/telemetry-tests.vcxproj:119`
-- Phases 3 and 4 extend `CornerDisplay.h` and use `cornerColor()` for the list
+- `VR_SHARED_SLOTS`, `VR_SHARED_MAPPING_SIZE` - consumed by `VrPublisher.cpp:10,17`, `xr_layer/layer.cpp:149,270,277,535-544,568`, `main.cpp:372`, `tests/telemetry_tests.cpp:6074-6096,6123`
+- `vrFreeSlot()` - consumed by `main.cpp:378` and `test_vr_free_slot()` (`tests/telemetry_tests.cpp:6087`), which expects all slots to be handed out in order. With slots 0 to 3 for stacks both change. Its suite `vrslots` must still print ok
+- `test_vr_slot_places()` - `:6083` is the check with the old numbers
+- `VrSlot.Showing()` (`tests/smoke.ps1:522-524`) - maps 4096 bytes and looks at 4 slots: needs 8 slots, and the fallback for a smaller mapping. Used by `toggles`, `gear`, `vrlayer`, `vrstacks`, `zoom`, `layouts`
+- `Overlay::isVrOn( name )` - consumed by `Overlay.cpp:305`, `main.cpp:424`
+- `getVrSlot()` / `canShowInVr()` - consumed by `Overlay.cpp:301,308,335,484,491,574,593,607,640,642,672`, `main.cpp:366`. -1 means never in VR, and then also `monitor_enabled` is ignored (`:335`). `OverlayDebug` relies on that and on its own `enabled`, default true
+- `onSelect()` / `takePressedStack()` (`OverlaySlipAngleFrontRear.h:66-74`) - consumed by `Overlay.cpp:99` and `main.cpp:1138`; knows only stacks
+- `g_selectedStack` - set at `main.cpp:387-409,731,879`, read at `:416,1098`
+- `CornerDisplay.h` - included by `OverlaySlipAngleFrontRear.h:31` and the tests. It would now need `Corners.h`; there is no cycle, and the test project already compiles `Corners.cpp` and `ReferenceLap.cpp`. Its top comment needs an update
+- Projects: add `OverlayCornerList.h` next to `OverlaySlipAngleFrontRear.h` in `iron.vcxproj:197` and `iron.vcxproj.filters:59`. `VrPublisher.cpp` isn't in the test project
+- `CLAUDE.md` places that name four slots or only stacks: VR section (`:177-182`), the hotkeys, "Corners of the reference" (`:201`), "Adding a New Overlay"
+- Phase 4 adds two overlays the same way, with two of slots 4 to 7
 
 ## Conventions
 
-- **Naming**: files `PascalCase.h/.cpp`; functions and methods `camelCase`; runtime functions `module_verb()`; members `m_`, globals `g_`, constants `UPPER_CASE`; config keys `snake_case` under `General`; graph ids are short, this one is `cornerDelta`
-- **Imports**: C headers first, then STL, then own headers with quotes. `#pragma once`. Pure headers say in their top comment that they have no iRacing, config or overlay dependency, so `CornerDisplay.h` shouldn't need the runtime half of `Corners.h`
-- **Error handling**: return `false`, empty or NULL and change nothing; `printf( "module: ..." )` for the log. No exceptions
-- **Types**: plain structs with defaults, comments that give units and special values. Spaces inside parentheses in most files, but not in the drawing half of `OverlaySlipAngleFrontRear.h`: match what is around. Only `Garage61File.cpp` is C++17
-- **Testing**: one file `tests/telemetry_tests.cpp`, `CHECK()`, `static void test_x()`, called from `wmain`, a suite line per group. Smoke: `Assert`, `Wait-Until`, `Skip-Time`, `Wait-Skipping`, `[Win]::Capture/Crop/Row`, `Set-Layout`, `Get-Overlay`
+- **Naming**: files `PascalCase.h/.cpp`; functions and methods `camelCase`; runtime functions `module_verb()`; members `m_`, globals `g_`, constants `UPPER_CASE`; config keys `snake_case`. The new section is `CornerList`, which is also the overlay's name
+- **Imports**: C headers first, then STL, then own headers with quotes. `#pragma once`. `VrShared.h` has no project headers and no `windows.h`
+- **Error handling**: return `false`, empty or NULL and change nothing; `printf( "module: ..." )` in the app, `logf()` in the layer. No exceptions
+- **Types**: plain structs with defaults, comments that give units and special values. Spaces inside parentheses, except in the drawing half of `OverlaySlipAngleFrontRear.h`
+- **Testing**: one file `tests/telemetry_tests.cpp`, `CHECK()`, `static void test_x()`, a suite line per group. Smoke: `Assert`, `Wait-Until`, `Skip-Time`, `Wait-Skipping`, `[Win]::Capture/Crop/Place`, `Get-Overlay`, `Wait-Rects`
 
 ## Risks
 
-1. **A section can't know its corner's number yet.** The history holds pass numbers, and the spec wants the corner's number in the section (`2 +0.09`). `CornerBoard` has `delta( pass )` but no corner for a pass, and `current()` is only for now. Smallest change: keep the corner beside `m_deltas` in `startPass()` (`Corners.cpp:328-336`) and add a getter. It should stay what it was when another reference is loaded. Corners are counted from 0 there and shown from 1. `Corners.h/.cpp` aren't in the spec's table
-2. **Made-up sections in Move & resize.** `delta()` knows no made-up passes, and -1 means none. `Trace::showingSample` says which history it is, so drawing can look up a sample difference and number instead. Samples are added as time passes, like the sample gears, so the strip fills from the right
-3. **Hiding the chip.** `.chip` has `display: inline-flex` (`ui/panel.html:88`), which beats the `hidden` attribute. It needs a rule like `.pick[hidden]` (`:80`). `state` can also be drawn with another driver while the chip exists, so set it in `renderPalette()`
-4. **The panel menu.** `addMenu()` makes an entry for every graph and driver, disabled if impossible. The spec wants it offered only under "Me", so skip it by `validMetric()`. Then the lists in the `menu` smoke case differ between "Me" and the others
-5. **Drawing order and coordinates.** Only guides, tint, curves, title and readout get the translation and the lower height. The gear strips, driver strip and fade lines take `h` of the whole inside. Set the transform back before `PopLayer()`. `drawTitle()` and `drawReadout()` use `h` for the text size (`fitTextPx()`), so give them the height below the top strip. Without the metric nothing may change
-6. **Low rows.** In a row of 30 px, 26 are inside the border and a strip is 4 px, too low for text (9). The area for curves keeps its minimum of `lineThickness() + 1`, but with several strips it can overlap the bottom ones
-7. **`graphValues()` and `lineColors()`** have fallbacks (NAN, yaw's color). Return early in `drawMetric()` and don't add samples of values, as for gears
-8. **Title notes.** Order: no reference lap (`laps_reference()` is NULL), then no corners, then `!hasTimes()`. They belong only to live data. In the last case passes still count, so the strip shows sections in the darker gray
-9. **Values at the limits.** `cornerColor()` is gray up to and including 0.05 s, and 0.051 must already differ clearly. A small negative number must not become "-0.00" if that isn't wanted; decide and test it
-10. **A new reference while driving** starts a new pass (`Corners.cpp:264`), so one corner can have two sections. Old ones keep their color, as the spec says
-11. **Smoke case.** With laps "12" lap 1 (11.0 s) stays the best lap, since lap 2 takes 11.1 s; its first corner is 0.5 s faster and its second 0.6 s slower. So full green and full red are expected, and gray in the third. `Test-Corners` now changes the rules and ends with a reset: put the check of the strip before that, or set the rules back. The strip is at the top of the panel, where helpers like `TopCenter()` and `CountText()` look for curves and text, so crop to the strip
-12. **Smoke time.** A full run took about 267 s of 300 s before this feature, and phases 3 and 4 add to the same case. The seconds that phase 1 added weren't measured here
-13. **Texts elsewhere.** `CLAUDE.md` (Layout, Metrics, Gear entries) says that metrics have any of four drivers; the page and the overlay comments too. `README.md` has a table of metrics that the spec doesn't list
-14. **Decision log.** Nothing in the code contradicts a logged decision
+1. **The live LAST can't be read from the board.** `times().last` is the last finished pass, and `delta( pass )` is only the difference. "LAST runs live" needs the seconds since the corner's start, which `CornerBoard` keeps private (`m_history.since()`). Smallest change: a getter in `Corners.h`, NAN without a start. In a pass without a start, as after a reset into the middle of a corner, show the last finished pass. `Corners.h/.cpp` aren't in the spec's table
+2. **`enabled` defaults to true today.** `main.cpp:428` reads it with `getBool( name, "enabled", true )`, which also adds the key to the settings. For the list use `getValue()` with `is<bool>()`, so that it is off and written only when switched. `buildPanelState()` must not add it either. `setBool()` throws without the section (`Config.cpp:187`); Toggle calls `getBool()` first, which makes it
+3. **Whose switches.** The list shows if its own `enabled`, and `enabled` of `OverlaySlipAngleFrontRear`, and monitors or VR are on. Move & resize ignores the last two but not the first two. `OverlayDebug` must keep its own rules
+4. **Fallback tests need code they can reach.** The spec wants unit tests with real mappings of 4096 and 8192 bytes, but `VrPublisher.cpp` isn't in the test project and `openMapping()` is static in the layer. Put the "try the full size, then the old one" step where exe, layer and tests can all include it, beside `vrMappedSlots()`, without a new dependency for the layer
+5. **How long the old mapping lives.** It lives as long as anyone holds it, also the app's own publishers. When iRacing disconnects, stacks are disabled and their publishers deleted, so after a restart of iRacing a new mapping has the full size. In Move & resize overlays stay on and hold the small one. So never remember "not mapped" for the app's whole run: decide it for each new publisher
+6. **Log once.** `configChanged()` tries an invalid publisher again at each settings change, so a message in the constructor would repeat
+7. **The layer's log** says "up to %d stacks" (`layer.cpp:277`). `CLAUDE.md` names the text `multi-stack layer`: keep it, and log the number of mapped slots
+8. **Never beyond the mapping.** `prepareQuads()` loops to `VR_SHARED_SLOTS`: limit it by the mapped slots. The array of quads and `SessionState::slots` grow with the constant by themselves
+9. **Order of the selection.** The list is made before the stacks if it is created at startup, and `syncStacks()` appends stacks. "Stacks first, then the list" must not follow the order in `overlays`. Only overlays that are on count for "more than one", or a single stack would get a mark, which `vrstacks` refuses. Switching the list off while it is selected must select something else
+10. **Opacity.** With the base class's background the opacity wouldn't apply to it. Use `hasCustomBackground()` and one layer around everything, as the stacks do
+11. **Room in Settings.** The tab must not scroll at 960 x 1000 (`tests/smoke.ps1:2181`), with about 26 px left after phase 1. The line of the legend "Corners" and `cornerCount` has room for the switch, and phase 4 needs three more controls there
+12. **The VR message.** `vrlayer` compares the exact texts of `vrLayerLine()` (`tests/smoke.ps1:4145-4158`), so show "Restart iRacing to see the corner list in VR" elsewhere, or only when the new state says so
+13. **Sample state and first state.** `state.overlays.CornerList` must be in the page's sample state (`:1677`) too. `$("mine")` spreads `state.overlays`, so the new entry survives there
+14. **LAP and corners have different memories.** The session's best lap is read from a file after a restart of the app in the same session; `DriveHistory` isn't. So LAP can have a best time while the corners have none. `laps_lastTime()` 0 and a missing `laps_sessionBest()` show `-`
+15. **Pointers.** `laps_reference()` and `laps_sessionBest()` are good only until the next `laps_tick()` or `team_tick()`. Read them and the board once in `onSample()`
+16. **Without times.** If `hasTimes()` is false, `times().ref` and all differences are NAN, but best and last exist. The reason `Import or save the reference again` has to show with them or instead of them; decide and test it
+17. **Saved place.** Moving is saved in the section `CornerList` by the base class. The smallest window is 30 px each way, far lower than header and LAP at 12 px: rows, room and text size must stay valid there. In VR `vr_height` 0 follows the window's shape
+18. **Smoke case.** `Test-Corners` changes the rules and ends with a reset, and `Get-Rects` lists every visible overlay, so the list appears in `Wait-Rects` once it is on. Check "a config without the settings shows no list" first. All cases run with `SLIDE_GUIDE_TEST_VR_LAYER` = 1, so the list also takes a VR slot there: expect index 4 or higher
+19. **Smoke time.** `corners` may take 15 s in all after this phase, and a full run took about 267 s of 300 s before this feature. The present time of the case wasn't measured here
+20. **Texts elsewhere.** `README.md:142` and `:152` describe Move & resize and the settings only for stacks; the spec doesn't list the file
+21. **Not testable here.** Nothing tests the layer in a headset. Only the shared code, the build and the shared memory are covered; the two manual checks in the spec stay with John
+22. **Decision log.** Nothing in the code contradicts a logged decision
+
+---
+
+# Phase 2 (done, commit `dd0410e`)
+
+**Gates**: 5/5 ready, **Verdict**: GO. Line numbers here are from before that commit.
+
+## What phase 2 left behind (from its implementation notes)
+
+- `CornerBoard::cornerOf( pass )` is kept beside the difference and stays as it was numbered then, also with another reference
+- `driverSections()` is used for passes; there are no sections of its own
+- A difference that rounds to zero is "0.00", without a sign
+- Colors: full green 22e04a and red ff3030, weak 4c9a5a and b85c5c, equal 7d8591, no time 3c424b. Text is 14171c or white, by WCAG contrast
+- Corner Delta isn't in the menus of other drivers at all, and its chip is hidden for them
+- The page's preview has colors but no text in the strip
+- A drivers' strip in the same panel, and Move & resize without driving, were looked at once but aren't in the smoke case
+
+## Key Patterns (phase 2)
+
+- `OverlaySlipAngleFrontRear.h:908-940` `drawGearStrip()` - sections in whole pixels, text with `drawStripText()`, dark line `0x14171c` with `drawStripEdge()`
+- `OverlaySlipAngleFrontRear.h:943-956` `drawStripText()` - draws nothing if the strip is lower than 9 px or the text doesn't fit
+- `DriverStrip.h:103` `driverSections()` - joins equal ids and drops ids < 0. `gearSections()` doesn't fit passes
+- `Gear.h:20` `addGears()`, `Gear.h:100` `gearStripHeight( h, false )` - 4 to 20 px
+- `OverlaySlipAngleFrontRear.h:508-526` `Trace`, `:549-580` `resizeHistory()`, `:832` `restartHistory()`, `:840` `separateSamples()`
+- `OverlaySlipAngleFrontRear.h:645-707` `drawPanel()` - translation to the area inside the border, with a clip layer under it
+- `Rows.h:67` `GRAPHS`, `:91` `graphNeedsExtra()`, `:112` `graphValues()`, `:284` `validMetric()`
+- `LayoutShare.cpp:9-24` `CODES` - one character per graph and driver, never changed
+- `ui/panel.html:433-521` - the block between the `Metric rules` comments is all that `tests/panel-rules.test.js` runs
+- `tests/smoke.ps1:717-783` `CornerPlan`, `:991-995` `SetCornerPlan()`, `Corners()`, `Reset()`, `:3923-3972` `Test-Corners`
+
+## Dependencies (phase 2)
+
+- `validMetric()` - consumed by `Layout.cpp:66,345,378,491`, `PanelMessages.cpp:246`. `convertOldLayout()` (`Layout.cpp:184`) checks only `graphLabel()`
+- `GRAPHS` - consumed by `graphLabel()`, `addMenu()` and tests. Append at the end only
+- `metricCode()` - consumed by `codesOf()`, which silently leaves out a metric without a code
+- `testdata/metric_drops.json` - consumed by `tests/panel-rules.test.js` and `test_metric_drops()`
+- `stripsHeight()` - consumed by `buttonRect()`, `gearStrips()` and `drawPanel()`, always for the bottom
+- `main.cpp:756-759` - `laps_tick()`, then `corners_tick()`, before the overlays update, so `onSample()` sees this frame's pass
+
+## Risks (phase 2, still useful)
+
+- **Made-up data.** Sample data only if there is no live data and Move & resize is on; samples are added as time passes
+- **Hiding elements on the page.** `display` in a style beats the `hidden` attribute; it needs a rule like `.pick[hidden]`
+- **Coordinates.** Set the transform back before `PopLayer()`
+- **Low rows.** In a row of 30 px, 26 are inside the border
+- **Notes.** Order: no reference lap, then no corners, then `!hasTimes()`
+- **Values at the limits.** `cornerColor()` is gray up to and including 0.05 s
+- **A new reference while driving** starts a new pass, so one corner can have two sections
+- **Smoke case.** With laps "12" lap 1 stays the best lap. Check the drawing before the case changes the rules
 
 ---
 
@@ -104,20 +180,19 @@ All paths are relative to `/Users/tinetti/Projects/slide-guide-overlays/.worktre
 ## Dependencies (phase 1)
 
 - `cornerBorders()` - consumed by `ReferenceLap.cpp:557, 588` and tests. Results must not change
-- `binTimes()` - consumed by `cornerBorders()`, `improveOptimum()` and now `CornerBoard::setReference()`
+- `binTimes()` - consumed by `cornerBorders()`, `improveOptimum()` and `CornerBoard::setReference()`
 - `LapTrace::add()` - consumed by `LapRecorder::add()`, `peerAccept()`, `Garage61File.cpp` and tests
 - `laps_*` - consumed by `main.cpp` and `OverlaySlipAngleFrontRear.h`
 - `garage61ReadLap()` - consumed by `LapImport.cpp` and tests. `improveOptimum()` still refuses such a lap, because its mark is Unknown
 - `PanelCommand`, `PanelState` - consumed by `PanelMessages.cpp`, `main.cpp`, tests
 - Case names: `tests/sim-pc.sh:11` (`smoke_cases`), `tests/smoke.ps1:5` (`ValidateSet`) and its switch, and `CLAUDE.md`. `tests/check.sh` gets them from `tests/sim-pc.sh cases`
 - Projects: `iron.vcxproj`, `iron.vcxproj.filters`, `tests/telemetry-tests.vcxproj`
-- Later phases use `corners_board()`, `CornerBoard::pass()`/`delta()` (phase 2) and the board plus the reference, session best and last lap times (phase 3, `cornerListRows()`)
 
 ## Risks (phase 1, still useful)
 
 - **Settings must fit the window.** The `settings` smoke case asserts that the Settings tab doesn't scroll at 960 x 1000. Don't weaken it
 - **Same time twice.** The main loop can run more often than iRacing's data; `CornerBoard::add()` ignores a sample with the same time
-- **`laps_version()` isn't enough.** It doesn't change when the shown optimum improves: compare `Lap::time`. The pointer from `laps_reference()` is only good until the next `laps_tick()` or `team_tick()`
+- **`laps_version()` isn't enough.** It doesn't change when the shown optimum improves: compare `Lap::time`
 - **Session change.** Offline sessions all have `SubSessionID` 0
 - **`laps_last()` isn't per session.** It is the last lap since the app started
 - **Incidents and breaks.** A wait for `INCIDENT_DELAY` ends at the break

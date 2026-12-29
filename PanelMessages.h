@@ -103,6 +103,7 @@ struct PanelState
     bool        showText = true;    // the titles and the readout, on screen and in VR
     CornerRules cornerRules;
     int         corners = 0;        // in the reference lap
+    bool        listNeedsRestart = false;   // the corner list is on, but iRacing's VR layer has no slot for it until iRacing is started again
     std::string teamName;           // as set by the user, UTF-8
     Layout      layout;
     Layouts     layouts;
@@ -122,7 +123,7 @@ struct PanelState
 };
 
 // False on anything but these:
-//   {"cmd":"toggle","overlay":"OverlaySlipAngleFrontRear","on":true}
+//   {"cmd":"toggle","overlay":"OverlaySlipAngleFrontRear","on":true}      all panels, or "CornerList"
 //   {"cmd":"moveResize","on":true}
 //   {"cmd":"monitors","on":true}
 //   {"cmd":"vr","on":true}

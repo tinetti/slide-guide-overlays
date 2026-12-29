@@ -112,7 +112,7 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         c.type = PanelCommand::Toggle;
         if( !getStr( o, "overlay", c.overlay ) || !getBool( o, "on", c.on ) )
             return false;
-        if( c.overlay != "OverlaySlipAngleFrontRear" )
+        if( c.overlay != "OverlaySlipAngleFrontRear" && c.overlay != "CornerList" )
             return false;
     }
     else if( cmd == "moveResize" || cmd == "monitors" || cmd == "vr" )
@@ -595,6 +595,7 @@ std::string panelStateJson( const PanelState& s )
     o["showText"] = picojson::value( s.showText );
     o["cornerRules"] = picojson::value( cornerRules );
     o["corners"] = picojson::value( (double)s.corners );
+    o["listNeedsRestart"] = picojson::value( s.listNeedsRestart );
     o["teamName"] = picojson::value( s.teamName );
     o["stacks"] = picojson::value( stacks );
     o["canAddStack"] = picojson::value( s.layout.stacks.size() < MAX_STACKS );

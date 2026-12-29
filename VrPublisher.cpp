@@ -14,10 +14,21 @@ VrPublisher::VrPublisher( int slot )
         return;
     }
 
-    m_base = MapViewOfFile( m_mapping, FILE_MAP_ALL_ACCESS, 0, 0, VR_SHARED_MAPPING_SIZE );
-    if( !m_base )
+    int slots;
+    m_base = vrMap( [&]( size_t bytes ) { return MapViewOfFile( m_mapping, FILE_MAP_ALL_ACCESS, 0, 0, bytes ); }, slots );
+    if( !m_base || m_slot >= slots )
     {
-        printf( "VR: could not map shared memory (error %lu); VR output disabled\n", GetLastError() );
+        static uint32_t logged = 0;     // each slot once: it is tried again with every change of a setting
+        if( !m_base )
+            printf( "VR: could not map shared memory (error %lu); VR output disabled\n", GetLastError() );
+        else if( !( logged & 1u << m_slot ) )
+        {
+            logged |= 1u << m_slot;
+            printf( "VR slot %d: iRacing still holds the shared memory of an older version, with %d slots. Restart iRacing to see this overlay in VR\n", m_slot, slots );
+        }
+        if( m_base )
+            UnmapViewOfFile( m_base );
+        m_base = nullptr;
         CloseHandle( m_mapping );
         m_mapping = NULL;
         return;
@@ -33,6 +44,18 @@ VrPublisher::VrPublisher( int slot )
     m_header->version = VR_SHARED_VERSION;
     m_header->textureGen = gen;
     m_header->bufferedGen = gen;
+}
+
+bool VrPublisher::hasSlot( int slot )
+{
+    const HANDLE mapping = OpenFileMappingW( FILE_MAP_READ, FALSE, VR_SHARED_MAPPING_NAME );
+    if( !mapping )
+        return true;    // the next publisher makes one with all slots
+    int slots;
+    if( void* base = vrMap( [&]( size_t bytes ) { return MapViewOfFile( mapping, FILE_MAP_READ, 0, 0, bytes ); }, slots ) )
+        UnmapViewOfFile( base );
+    CloseHandle( mapping );
+    return slot < slots;
 }
 
 VrPublisher::~VrPublisher()

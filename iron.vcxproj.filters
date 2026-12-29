@@ -57,6 +57,7 @@
     <ClInclude Include="util.h" />
     <ClInclude Include="OverlayDebug.h" />
     <ClInclude Include="OverlaySlipAngleFrontRear.h" />
+    <ClInclude Include="OverlayCornerList.h" />
     <ClInclude Include="TeamTelemetry.h" />
     <ClInclude Include="Update.h" />
     <ClInclude Include="Version.h" />

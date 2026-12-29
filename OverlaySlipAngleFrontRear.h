@@ -63,16 +63,6 @@ public:
 
     virtual int getVrSlot() const { return m_vrSlot; }
 
-    virtual void onSelect() { pressedStack() = m_stackId; }
-
-    // The stack that the mouse was pressed on in Move & resize, for the main loop. 0 = none since the last call.
-    static int takePressedStack()
-    {
-        const int id = pressedStack();
-        pressedStack() = 0;
-        return id;
-    }
-
     static Layout readLayout()
     {
         return orStartLayout( layoutFromJson( g_cfg.getValue( "Layout", "stacks" ), g_cfg.getValue( "Layout", "mates" ) ) );
@@ -1445,7 +1435,6 @@ protected:
 
 protected:
 
-    static int& pressedStack() { static int id = 0; return id; }
 
     const int m_stackId; // Stack::id
     const int m_vrSlot;

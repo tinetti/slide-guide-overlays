@@ -353,6 +353,7 @@ static void test_panel_command()
     CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleFrontRear" && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":false}", c ) );
     CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleFrontRear" && !c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"CornerList\",\"on\":true}", c ) && c.type == PanelCommand::Toggle && c.overlay == "CornerList" && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"exit\"}", c ) && c.type == PanelCommand::Exit );
     CHECK( parsePanelCommand( "{\"cmd\":\"checkUpdate\"}", c ) && c.type == PanelCommand::CheckUpdate );
     CHECK( parsePanelCommand( "{\"cmd\":\"installUpdate\",\"version\":\"2026.12.28\"}", c ) && c.type == PanelCommand::InstallUpdate && c.text == "2026.12.28" );
@@ -510,6 +511,7 @@ static void test_panel_state()
     s.showText = false;
     s.cornerRules.offMs = 450;
     s.corners = 17;
+    s.listNeedsRestart = true;
     s.teamName = "Zo\xc3\xab \"Z\"";
     s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
     s.layout = panelLayout( { { { "brake", "mate2" }, { "speed", "me" } } } );
@@ -546,6 +548,7 @@ static void test_panel_state()
     CHECK( v.contains( "showText" ) && !v.get( "showText" ).get<bool>() );
     CHECK( v.contains( "cornerRules" ) && v.get( "cornerRules" ).serialize() == R"({"border":30,"full":1000,"off":450})" );
     CHECK( v.contains( "corners" ) && v.get( "corners" ).serialize() == "17" );
+    CHECK( v.contains( "listNeedsRestart" ) && v.get( "listNeedsRestart" ).get<bool>() );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
     CHECK( v.contains( "preset" ) && v.get( "preset" ).get<std::string>() == "sessionOptimum" );
@@ -587,7 +590,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 41 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 42 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -6080,15 +6083,14 @@ static void test_vr_slot_places()
         CHECK( (const char*)vrSlot( readOnly, slot ) == base + 1024 * slot );
         CHECK( (char*)(vrSlot( base, slot ) + 1) <= base + VR_SHARED_MAPPING_SIZE );
     }
-    CHECK( VR_SHARED_SLOTS == 4 && VR_SHARED_MAPPING_SIZE == 4096 );
-    CHECK( MAX_STACKS <= VR_SHARED_SLOTS );
+    CHECK( MAX_STACKS <= VR_SHARED_STACK_SLOTS );
 }
 
 static void test_vr_free_slot()
 {
-    // A new stack gets the lowest free slot, so every stack has its own and the first has slot 0
+    // A new stack gets the lowest free slot of those for stacks, so every stack has its own and the first has slot 0
     uint32_t used = 0;
-    for( int want = 0; want < VR_SHARED_SLOTS; ++want )
+    for( int want = 0; want < VR_SHARED_STACK_SLOTS; ++want )
     {
         CHECK( vrFreeSlot( used ) == want );
         used |= 1u << want;
@@ -6143,6 +6145,66 @@ static void test_vr_quad_room()
     CHECK( vrQuadRoom( 1, 16, 1 ) == 1 );
     CHECK( vrQuadRoom( 1, 16, 0 ) == 0 );
     CHECK( vrQuadRoom( 1, 16, -1 ) == 0 );
+}
+
+static void test_vr_eight_slots()
+{
+    CHECK( VR_SHARED_SLOTS == 8 && VR_SHARED_MAPPING_SIZE == 8192 && VR_SHARED_OLD_MAPPING_SIZE == 4096 );
+    CHECK( VR_SHARED_VERSION == 1 && sizeof(VrSharedHeader) == 456 );      // or older builds would show nothing
+    static uint64_t mapping[VR_SHARED_MAPPING_SIZE / sizeof(uint64_t)];
+    for( int slot = 0; slot < 4; ++slot )
+        CHECK( (char*)vrSlot( mapping, slot ) == (char*)mapping + 1024 * slot );
+    CHECK( (char*)(vrSlot( mapping, 7 ) + 1) <= (char*)mapping + VR_SHARED_MAPPING_SIZE );
+
+    CHECK( vrMappedSlots( 4096 ) == 4 && vrMappedSlots( 8192 ) == 8 );
+    CHECK( vrMappedSlots( 0 ) == 0 && vrMappedSlots( 1023 ) == 0 && vrMappedSlots( 5000 ) == 4 && vrMappedSlots( 1 << 20 ) == 8 );  // a newer build may have more
+
+    // Stacks have the slots that every mapping has, and never one of another overlay. The others never have one of a stack.
+    CHECK( VR_SHARED_STACK_SLOTS == vrMappedSlots( VR_SHARED_OLD_MAPPING_SIZE ) );
+    CHECK( vrFreeSlot( 0x0f ) == -1 && vrFreeSlot( 0xf0 ) == 0 && vrFreeSlot( 0xf7 ) == 3 );
+    CHECK( VR_SLOT_CORNER_LIST >= VR_SHARED_STACK_SLOTS && VR_SLOT_CORNER_LIST < VR_SHARED_SLOTS );
+
+    // With all of them in use the stacks come first when there isn't room for all
+    CHECK( vrQuadRoom( 1, 16, 8 ) == 8 && vrQuadRoom( 12, 16, 8 ) == 4 && vrQuadRoom( 1, 6, 4 ) == 4 );
+}
+
+// The memory of an app and a layer, each of which can be older than the other
+static void test_vr_mapping()
+{
+    const wchar_t* const name = L"Local\\SlideGuideOverlaysTestVR";
+    const auto mapped = []( HANDLE mapping, DWORD access, int& slots ) { return vrMap( [&]( size_t bytes ) { return MapViewOfFile( mapping, access, 0, 0, bytes ); }, slots ); };
+    for( const int size : { VR_SHARED_OLD_MAPPING_SIZE, VR_SHARED_MAPPING_SIZE } )
+    {
+        const int want = size / 1024;
+        const HANDLE first = CreateFileMappingW( INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, size, name );
+        CHECK( first && GetLastError() != ERROR_ALREADY_EXISTS );
+        // The app gets that one, whatever it asks for
+        const HANDLE exe = CreateFileMappingW( INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, VR_SHARED_MAPPING_SIZE, name );
+        CHECK( exe && GetLastError() == ERROR_ALREADY_EXISTS );
+        const HANDLE layer = OpenFileMappingW( FILE_MAP_READ, FALSE, name );
+        int exeSlots = -1, layerSlots = -1;
+        void* const written = mapped( exe, FILE_MAP_ALL_ACCESS, exeSlots );
+        const void* const read = mapped( layer, FILE_MAP_READ, layerSlots );
+        CHECK( written && read && exeSlots == want && layerSlots == want );
+        if( written && read )
+        {
+            // Every mapped slot in use, the last one up to its end
+            for( int slot = 0; slot < exeSlots; ++slot )
+            {
+                *vrSlot( written, slot ) = showingSlot( 5000 + slot );
+                vrSlot( written, slot )->bufferedGen = 7 + slot;
+            }
+            for( int slot = 0; slot < layerSlots; ++slot )
+                CHECK( vrSlotShowing( *vrSlot( read, slot ), 5000 ) && vrSlot( read, slot )->bufferedGen == 7u + slot );
+        }
+        if( written ) UnmapViewOfFile( written );
+        if( read ) UnmapViewOfFile( read );
+        for( const HANDLE h : { first, exe, layer } )
+            CloseHandle( h );
+    }
+
+    int slots = -1;
+    CHECK( !vrMap( []( size_t ) { return (void*)NULL; }, slots ) && slots == 0 );
 }
 
 // ---- Slip graph curves ----
@@ -7497,6 +7559,124 @@ static void test_corner_sections()
     CHECK( sampleCornerPass( 0 ) == 0 && sampleCornerPass( 2.9 ) == 0 && sampleCornerPass( 3.1 ) == 1 && sampleCornerPass( 1e7 ) > 0 );
 }
 
+// "1 5.00 4.75 4.80 -0.20", with a * before the corner the car is in
+static std::string listText( const CornerListRow& r )
+{
+    return ( r.current ? "*" : "" ) + r.number + " " + r.ref + " " + r.best + " " + r.last + " " + r.delta;
+}
+
+static std::string listText( const std::vector<CornerListRow>& rows )
+{
+    std::string text;
+    for( const CornerListRow& r : rows )
+        text += listText( r ) + " | ";
+    return text;
+}
+
+static void test_corner_list_rows()
+{
+    // The reference takes 16 s: three corners of 5, 5 and 6 s
+    const Lap lap = sectionLap( threeSections() );
+    CornerBoard b;
+    CHECK( listText( cornerListRows( b, 0, 0, 0 ) ) == "LAP - - - - | " );
+    CHECK( listText( cornerListRows( b, 0, 107.234f, 119.999f ) ) == "LAP - 1:47.23 2:00.00 - | " );
+    CHECK( isnan( b.running() ) );
+
+    const Lap* shown = &lap;
+    unsigned version = 1;
+    TestDriver car;
+    car.lap = 16;
+    car.place = 0.9;
+    car.add = [&]( const LapPos& p, double t ) { b.setReference( shown, version, CornerRules() ); b.add( p, t ); };
+    car.sample();
+    std::vector<CornerListRow> rows = cornerListRows( b, 16, 0, 0 );
+    CHECK( listText( rows ) == "1 5.00 - - - | 2 5.00 - - - | *3 6.00 - - - | LAP 16.00 - - - | " );
+    CHECK( rows.size() == 4 && rows[0].color == cornerColor( NAN ) && rows[2].color == cornerColor( NAN ) );
+
+    // The first corner live, a quarter slower: 2 s of the reference take 2.5 s
+    car.driveTo( 0.25 / 16 + 1 );
+    car.lap = 20;
+    car.driveTo( 2.25 / 16 + 1 );
+    CHECK( fabs( b.running() - 2.5 ) < 0.02 );
+    rows = cornerListRows( b, 16, 0, 0 );
+    CHECK( rows[0].current && !rows[2].current && fabs( atof( rows[0].last.c_str() ) - 2.5 ) < 0.02 && fabs( atof( rows[0].delta.c_str() ) - 0.5 ) < 0.02 );
+    CHECK( rows[0].ref == "5.00" && rows[0].best == "-" && rows[0].color == 0xff3030 );
+
+    // Its time stays when the next one has begun
+    car.driveTo( 1.4 );
+    rows = cornerListRows( b, 16, 0, 0 );
+    CHECK( !rows[0].current && rows[1].current && rows[0].last == "6.25" && rows[0].delta == "+1.25" && rows[0].color == 0xff3030 );
+    car.driveTo( 2.15 );
+    CHECK( listText( cornerListRows( b, 16, 0, 0 )[1] ) == "2 5.00 6.25 6.25 +1.25" );
+
+    // Reset into the second corner: without its start there is nothing live, so it shows its last whole pass
+    car.reset( 2.4 );
+    CHECK( b.current() == 1 && isnan( b.running() ) );
+    CHECK( listText( cornerListRows( b, 16, 0, 0 )[1] ) == "*2 5.00 6.25 6.25 +1.25" );
+    // Reset to before it, and faster: only its own times change
+    const std::string third = listText( cornerListRows( b, 16, 0, 0 )[2] );
+    car.reset( 2.3 );
+    car.lap = 15.2;
+    car.driveTo( 2.65 );
+    rows = cornerListRows( b, 16, 0, 0 );
+    CHECK( rows[1].last == "4.75" && rows[1].delta == "-0.25" && rows[1].color == cornerColor( -0.25f ) );
+    CHECK( rows[2].current && listText( rows[2] ) != third && atof( rows[2].last.c_str() ) < 1 );
+
+    // The lap has times of its own
+    rows = cornerListRows( b, 107.2f, 106.95f, 107.35f );
+    CHECK( listText( rows.back() ) == "LAP 1:47.20 1:46.95 1:47.35 +0.15" && rows.back().color == cornerColor( 0.15f ) && !rows.back().current );
+    CHECK( listText( cornerListRows( b, 107.2f, 0, 107.2f ).back() ) == "LAP 1:47.20 - 1:47.20 0.00" );
+
+    // Without times by position the reference has only a lap time
+    const Lap old = withoutTimes( lap );
+    shown = &old;
+    version = 2;
+    car.driveTo( 2.7 );
+    rows = cornerListRows( b, 16, 0, 0 );
+    CHECK( rows.size() == 4 && listText( rows[1] ) == "2 - 6.25 4.75 -" && rows[1].color == cornerColor( NAN ) && rows[3].ref == "16.00" );
+
+    CHECK( std::string( cornerListNote( false, 0, false ) ) == "No reference lap" );
+    CHECK( std::string( cornerListNote( true, 0, true ) ) == "No corners found" && std::string( cornerListNote( true, 0, false ) ) == "No corners found" );
+    CHECK( std::string( cornerListNote( true, 3, false ) ) == "Import or save the reference again" );
+    CHECK( std::string( cornerListNote( true, 3, true ) ).empty() );
+
+    // The made-up ones show what the list can show
+    const std::vector<CornerListRow> made = sampleCornerListRows();
+    CHECK( made.size() > 4 && made.back().number == "LAP" && std::count_if( made.begin(), made.end(), []( const CornerListRow& r ) { return r.current; } ) == 1 );
+    for( const unsigned kind : { 0u, 1u, 2u } )
+        CHECK( made[kind].color == cornerColor( SAMPLE_CORNER_DELTAS[kind] ) && made[kind].delta == cornerDeltaText( SAMPLE_CORNER_DELTAS[kind] ) );
+}
+
+static void test_corner_list_room()
+{
+    // All of them, or as many as fit with the current one among them
+    for( const int corners : { 0, 1, 3, 40 } )
+        for( const int room : { 0, 1, 5, corners } )
+            for( int current = -1; current < corners; ++current )
+            {
+                const int first = firstShownCorner( corners, room, current ), shown = std::min( room, corners );
+                CHECK( first >= 0 && first + shown <= corners );
+                CHECK( current < 0 || shown == 0 || current >= first && current < first + shown );
+            }
+    CHECK( firstShownCorner( 40, 5, -1 ) == 0 && firstShownCorner( 40, 5, 0 ) == 0 && firstShownCorner( 40, 5, 1 ) == 0 );
+    CHECK( firstShownCorner( 40, 5, 20 ) == 18 && firstShownCorner( 40, 5, 39 ) == 35 && firstShownCorner( 3, 5, 2 ) == 0 );
+
+    // The default window. 12 pixels are the least that can be read.
+    const CornerListFit few = cornerListFit( 316, 256, 3, 12 ), many = cornerListFit( 316, 256, 40, 12 );
+    CHECK( few.corners == 3 && few.px >= 14 && few.rowH > few.px );
+    CHECK( many.corners >= 10 && many.corners < 40 && many.px >= 12 && many.px < few.px );
+    CHECK( cornerListFit( 632, 512, 3, 12 ).px > 1.9f * few.px );       // it follows the size of the window
+    CHECK( cornerListFit( 316, 1000, 40, 12 ).corners == 40 );
+    // Header and lap show whatever the window's size, down to the smallest, and never leave it
+    for( const float w : { 26.0f, 100.0f, 316.0f, 2000.0f } )
+        for( const float h : { 26.0f, 60.0f, 256.0f, 2000.0f } )
+            for( const int corners : { 0, 1, 17, 60 } )
+            {
+                const CornerListFit f = cornerListFit( w, h, corners, 12 );
+                CHECK( f.corners >= 0 && f.corners <= corners && f.px >= 1 && f.rowH >= f.px && ( f.corners + 2 ) * f.rowH <= h + 0.01f );
+            }
+}
+
 static void test_corner_metric()
 {
     CHECK( validMetric( { "cornerDelta", "me" } ) && std::string( graphLabel( "cornerDelta" ) ) == "Corner Delta" );
@@ -7619,6 +7799,8 @@ int wmain( int argc, wchar_t** argv )
     test_corner_texts();
     test_corner_sections();
     test_corner_metric();
+    test_corner_list_rows();
+    test_corner_list_room();
     if( g_failures == beforeCornerDisplay )
         printf( "suite corner-display: ok\n" );  // and here
 
@@ -7750,6 +7932,12 @@ int wmain( int argc, wchar_t** argv )
     test_vr_quad_room();
     if( g_failures == beforeVrSlots )
         printf( "suite vrslots: ok\n" );
+
+    const int beforeVrEight = g_failures;
+    test_vr_eight_slots();
+    test_vr_mapping();
+    if( g_failures == beforeVrEight )
+        printf( "suite vrslots-eight: ok\n" );  // the acceptance check looks for this one too
 
     const int beforeUpdate = g_failures;
     test_versions();

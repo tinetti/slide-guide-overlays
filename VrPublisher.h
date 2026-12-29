@@ -29,6 +29,10 @@ public:
 
     bool isValid() const { return m_header != nullptr; }
 
+    // False if the layer in iRacing holds shared memory from an older version, which ends before this slot. It does until
+    // iRacing is started again.
+    static bool hasSlot( int slot );
+
     // Copy 'src' (B8G8R8A8_UNORM, w x h, created on 'device') into a shared texture.
     // Call after all drawing for the frame is finished and before Present().
     void publish( ID3D11Device* device, ID3D11Texture2D* src, int w, int h, const VrPlacement& placement );

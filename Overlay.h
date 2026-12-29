@@ -41,6 +41,9 @@ SOFTWARE.
 // What is saved about where an overlay is: its row on screen (StackLayout.h) and in VR
 struct OverlayPlacement { RowRect row; VrPlacement vr; };
 
+// The section with the switches for everything that can show in VR: "enabled" ("Hide panels"), "monitor_enabled" and "vr_enabled"
+static const char* const PANELS_SECTION = "OverlaySlipAngleFrontRear";
+
 class Overlay
 {
     public:
@@ -51,6 +54,9 @@ class Overlay
         std::string     getName() const;
         virtual bool    canEnableWhileNotDriving() const;
         virtual bool    canEnableWhileDisconnected() const;
+
+        virtual bool    isSwitchedOn() const;    // in the settings, wherever it shows
+        bool            canShowInVr() const;     // then the switches for monitors and VR are for it too
 
         void            enable( bool on );
         bool            isEnabled() const;
@@ -63,7 +69,8 @@ class Overlay
 
         // Whether anything can show overlays in VR on this PC. Without it nothing is drawn for that. Takes effect with configChanged().
         static void     setVrAvailable( bool on ) { vrAvailable() = on; }
-        static bool     isVrOn( const std::string& name );   // available, and switched on in the settings
+        static bool     isVrOn();                // available, and switched on in the settings
+        static bool     isMonitorOn();           // switched on there too
 
         void            update();
 
@@ -77,8 +84,9 @@ class Overlay
         bool            isPlacing() const;       // the app places the window itself: nothing to save
         void            applySavedPos();         // after a drag: whole rows, and what depends on the size. Not from the window procedure.
 
-        // The mouse was pressed on it in Move & resize. Called from its window procedure, so only take note of it.
-        virtual void    onSelect() {}
+        // The mouse was pressed on it in Move & resize. Called from its window procedure, so it only takes note of it.
+        void            onSelect() { if( canShowInVr() ) pressed() = this; }
+        static Overlay* takePressed();           // the last one, for the main loop right after the message. NULL = none since the last call.
         void            setSelected( bool on );  // marked in Move & resize as the one that the arrow keys move in VR
 
         // Move the VR panel by (dx,dy,dz) meters, grow it by dw (width) / dh (height) meters, tilt it by
@@ -88,6 +96,7 @@ class Overlay
     protected:
 
         static bool&    vrAvailable() { static bool on = false; return on; }
+        static Overlay*& pressed() { static Overlay* o = nullptr; return o; }
 
         virtual void    onEnable();
         virtual void    onDisable();
@@ -96,6 +105,7 @@ class Overlay
         virtual void    onConfigChanged();
         virtual void    onSessionChanged();
         virtual float2  getDefaultSize();
+        virtual OverlayPlacement getDefaultPlacement();
         virtual bool    hasCustomBackground();
         virtual void    getStack( int& above, int& below ) const;  // rows on each side of the anchor row, from g_cfg
         virtual int     getSideBox() const;   // width of what is beside the rows, in pixels as shown, from g_cfg. 0 = nothing
@@ -107,7 +117,6 @@ class Overlay
         virtual int     getZoom( bool vr ) const;    // percent, on screen or in VR
         virtual int     getTextSize( bool vr ) const;    // the same
         int             minRowHeight() const;        // of the rows in the window
-        bool            canShowInVr() const;
         void            draw();               // everything, into m_renderTarget
         bool            prepareVrImage( const VrPlacement& whole );     // false: there is none to draw into
         void            updateOnMonitors();   // shows or hides the window; in Move & resize it always shows
