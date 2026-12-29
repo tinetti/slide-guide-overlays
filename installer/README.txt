@@ -110,6 +110,11 @@ LAYOUTS
   - It also has "Export to file", which writes the panels as you see them now to
     a file (.sglayout) that you can send to someone, and "Import file", which
     adds the layout in such a file to yours without opening it.
+  - "Share with teammates", also there, sends the panels as you see them now to
+    every teammate who is running the app. A line says who received it.
+  - A layout that a teammate shares is offered on the "Panels" tab, with "Add"
+    and "Dismiss". "Add" puts it with your layouts without opening it. Nothing
+    changes on your screen by itself.
   - The two teammates and everything on the "Settings" tab are the same for all
     layouts.
 

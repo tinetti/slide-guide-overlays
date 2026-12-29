@@ -1,5 +1,5 @@
 // Assert-based tests for the team telemetry codec, the management window messages, the rows and their
-// layout, the stacks of panels, the saved layouts and their files, the zoom, reference laps, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
+// layout, the stacks of panels, the saved layouts, their files and sharing them, the zoom, reference laps, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -23,6 +23,7 @@
 #include "../LapTrace.h"
 #include "../Layout.h"
 #include "../LayoutFile.h"
+#include "../LayoutShare.h"
 #include "../Layouts.h"
 #include "../PanelMessages.h"
 #include "../ReferenceLap.h"
@@ -546,7 +547,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 26 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 28 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -3745,6 +3746,376 @@ static void test_layoutfile_commands()
     CHECK( parsed( panelStateJson( s ) ).get( "layoutNote" ).get<std::string>() == s.layoutNote );
 }
 
+// ---- Sharing layouts ----
+
+// As in the packets: "A/J,CD" for each stack
+static std::string panelCodes( const std::vector<Stack>& stacks )
+{
+    PortableLayout p;
+    p.stacks = stacks;
+    const picojson::value share = shareToJson( p, 1 );
+    std::string text;
+    for( const picojson::value& stack : share.get( "k" ).get<picojson::array>() )
+        text += ( text.empty() ? "" : " " ) + stack.get<picojson::array>()[12].get<std::string>();
+    return text;
+}
+
+static void test_sharing_codes()
+{
+    // Never change one of these: teammates have other versions. New ones get other characters.
+    const std::string table =
+        "A slip me|B inputs me|C throttle me|D brake me|E steering me|F speed me|G g me|H delta me|I yaw me|"
+        "J slip reference|K inputs reference|L throttle reference|M brake reference|N steering reference|O speed reference|P g reference|Q delta reference|R yaw reference|"
+        "S slip mate1|T inputs mate1|U throttle mate1|V brake mate1|W steering mate1|X speed mate1|Y g mate1|Z delta mate1|0 yaw mate1|"
+        "1 slip mate2|2 inputs mate2|3 throttle mate2|4 brake mate2|5 steering mate2|6 speed mate2|7 g mate2|8 delta mate2|9 yaw mate2|";
+    std::string now;
+    for( const char* who : { "me", "reference", "mate1", "mate2" } )
+        for( const Graph& g : GRAPHS )
+        {
+            CHECK( metricCode( { g.id, who } ) != 0 );      // a new graph needs one for each driver
+            now += std::string( 1, metricCode( { g.id, who } ) ) + " " + g.id + " " + who + "|";
+        }
+    CHECK( now == table );
+    CHECK( metricCode( { "fuel", "me" } ) == 0 );
+}
+
+// The largest there can be: also the names, and numbers with as many characters as possible
+static PortableLayout largestShared()
+{
+    PortableLayout p = largestLayout();
+    p.screenW = p.screenH = 100000;
+    for( Stack& s : p.stacks )
+    {
+        s.row.y = -99999;
+        s.top = -1000;
+        s.vr.posX = s.vr.posY = s.vr.posZ = -999.99f;
+        s.vr.yawDeg = s.vr.pitchDeg = -89.99f;
+        s.vr.widthM = s.vr.heightM = 999.99f;
+    }
+    return p;
+}
+
+static Datagram decodeShared( const std::string& d, Offer& offer, ShareAnswer& answer )
+{
+    Packet p;
+    return decodeDatagram( (const uint8_t*)d.data(), d.size(), KEY, p, offer, answer );
+}
+
+static bool isTelemetry( const std::string& d )
+{
+    Packet p;
+    p.name = "unchanged";
+    const bool ok = decodeStr( d, KEY, p );
+    CHECK( ok || p.name == "unchanged" );
+    return ok;
+}
+
+static void test_sharing_packets()
+{
+    const uint64_t most = 9007199254740991;
+    std::string longest;
+    for( int i = 0; i < 32; ++i )
+        longest += "\xf0\x9f\x8f\x81";
+    const std::string largest = encodeShare( longest, most, largestShared(), most, KEY );
+    printf( "largest shared layout: %d of %d bytes\n", (int)largest.size(), (int)TEAM_MAX_DATAGRAM );
+    CHECK( !largest.empty() && largest.size() <= TEAM_MAX_DATAGRAM );
+
+    Layout l = oneStack( 3, -1, 0.12f );
+    l.stacks[0].panels[0].front = { { "slip", "me" } };
+    l.stacks[0].panels[0].back = { { "slip", "reference" } };
+    l.stacks[0].panels[1].front = { { "throttle", "me" }, { "brake", "me" } };
+    l.stacks[0].panels[2].front = { { "yaw", "mate2" } };
+    CHECK( panelCodes( l.stacks ) == "A/J,CD,9" );
+    CHECK( setMate( l, 0, "Austin" ) );
+    for( const PortableLayout& p : { portable( l ), portable( l, "J\xc3\xb6rg \"<b>\\/" ), largestShared() } )
+    {
+        const std::string d = encodeShare( "John", 9, p, 7, KEY );
+        Offer o;
+        ShareAnswer a;
+        CHECK( d.find( "Austin" ) == std::string::npos && !isTelemetry( d ) );
+        CHECK( decodeShared( d, o, a ) == Datagram::Layout && o.from == "John" && o.id == 7 );
+        CHECK( o.layout.name == p.name && o.layout.screenW == p.screenW && o.layout.screenH == p.screenH && o.layout.stacks.size() == p.stacks.size() );
+        // The same as from a file, but for the ids
+        PortableLayout file;
+        std::string error;
+        CHECK( parseLayoutFile( layoutFileText( p ), file, error ) );
+        int panel = 1;
+        for( size_t i = 0; i < file.stacks.size(); ++i )
+        {
+            file.stacks[i].id = (int)i + 1;
+            for( Panel& q : file.stacks[i].panels )
+                q.id = panel++;
+        }
+        CHECK( stacksText( o.layout.stacks ) == stacksText( file.stacks ) );
+
+        for( const size_t at : { (size_t)0, (size_t)31, (size_t)32, d.size() - 1 } )
+        {
+            std::string damaged = d;
+            damaged[at] ^= 1;
+            CHECK( decodeShared( damaged, o, a ) == Datagram::Invalid );
+        }
+    }
+
+    // Numbers that JSON can't hold
+    Layout odd = oneStack( 1 );
+    odd.stacks[0].vr.posX = INFINITY;
+    odd.stacks[0].vr.heightM = NAN;
+    Offer o;
+    ShareAnswer a;
+    CHECK( decodeShared( encodeShare( "John", 9, portable( odd ), 9, KEY ), o, a ) == Datagram::Layout && o.layout.stacks[0].vr.posX == 0 && o.layout.stacks[0].vr.heightM == 0 );
+
+    // The size
+    CHECK( encodeShare( std::string( 900, 'x' ), 9, portable( l ), 9, KEY ).size() > 1000 );
+    CHECK( encodeShare( std::string( 1200, 'x' ), 9, portable( l ), 9, KEY ).empty() );
+    const std::string body = encodeShare( "John", 9, portable( l ), 9, KEY ).substr( 32 );
+    const auto padded = [&]( size_t size ) { return signedBody( body + std::string( size - 32 - body.size(), ' ' ) ); };
+    CHECK( padded( 1200 ).size() == 1200 && decodeShared( padded( 1200 ), o, a ) == Datagram::Layout );
+    CHECK( decodeShared( padded( 1201 ), o, a ) == Datagram::Invalid );
+
+    // Answers
+    a = ShareAnswer();
+    const std::string got = encodeAnswer( { "Austin", "J\xc3\xb6rg \"", most }, 7, KEY );
+    CHECK( decodeShared( got, o, a ) == Datagram::Answer && a.by == "Austin" && a.from == "J\xc3\xb6rg \"" && a.id == most && !isTelemetry( got ) );
+    for( const char* bad : { "null", "{}", "{\"from\":\"John\"}", "{\"from\":5,\"id\":9}", "{\"from\":\"John\",\"id\":0}", "{\"from\":\"John\",\"id\":1.5}", "{\"from\":\"John\",\"id\":\"9\"}", "{\"from\":\"John\",\"id\":1e999}" } )
+        CHECK( decodeShared( signedBody( std::string( "{\"v\":1,\"name\":\"A\",\"seq\":1,\"got\":" ) + bad + "}" ), o, a ) == Datagram::Invalid );
+
+    // Telemetry says who can receive them. An echo is an echo, and nothing else with a layout is telemetry.
+    Packet in = sample(), out;
+    CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && !out.shares );
+    for( const bool driving : { true, false } )
+    {
+        in.shares = true;
+        in.driving = driving;
+        CHECK( decodeStr( encodePacket( in, KEY, NULL ), KEY, out ) && out.shares && out.driving == driving );
+    }
+    const std::string telemetry = encodePacket( in, KEY, NULL ).substr( 32 );
+    const auto with = [&]( const std::string& more ) { return signedBody( telemetry.substr( 0, telemetry.size() - 1 ) + more + "}" ); };
+    CHECK( isTelemetry( with( "" ) ) && isTelemetry( with( ",\"later\":{}" ) ) );
+    CHECK( !isTelemetry( with( ",\"share\":5" ) ) && !isTelemetry( with( ",\"got\":{}" ) ) );
+    CHECK( isTelemetry( signedBody( "{\"v\":1,\"echo\":true,\"name\":\"A\",\"seq\":5,\"share\":{},\"got\":{}}" ) ) );
+    in.shares = false;
+    const std::string without = encodePacket( in, KEY, NULL ).substr( 32 );
+    for( const char* bad : { "1", "\"true\"", "null", "{}" } )
+        CHECK( decodeStr( signedBody( without.substr( 0, without.size() - 1 ) + ",\"shares\":" + bad + "}" ), KEY, out ) && !out.shares );
+}
+
+static void test_sharing_damaged()
+{
+    // What is left of the stacks in `k`, or "-"
+    const auto read = []( const std::string& k, const std::string& rest = ",\"n\":\"Race\",\"id\":9" )
+    {
+        Offer o;
+        ShareAnswer a;
+        o.from = "unchanged";
+        if( decodeShared( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":9,\"share\":{\"k\":" + k + rest + "}}" ), o, a ) == Datagram::Layout )
+            return panelCodes( o.layout.stacks );
+        CHECK( o.from == "unchanged" && o.layout.stacks.empty() );
+        return std::string( "-" );
+    };
+    const std::string numbers = "[1,2,300,100,-1,0,0,0,0,0,0.3,0,";
+    const auto panels = [&]( const std::string& text ) { return read( "[" + numbers + "\"" + text + "\"]]" ); };
+    CHECK( panels( "A/J,CD" ) == "A/J,CD" );
+    CHECK( panels( "/J" ) == "J" && panels( "A/J/K" ) == "A/J" && panels( "A/" ) == "A" );
+    CHECK( panels( "aA?/*J" ) == "A/J" && panels( "a,A,/,B" ) == "A,B" );           // unknown characters
+    CHECK( panels( "" ) == "-" && panels( "a/b,," ) == "-" && panels( "\\u0000" ) == "-" );
+    CHECK( panels( "AAB/AJ" ) == "AB/J" && panels( "BC/CDJ" ) == "B/CD" );          // there twice, a clash, too many
+    CHECK( panels( "A,A,A,A,A,A,A" ) == "A,A,A,A,A" );
+
+    const std::string good = numbers + "\"A\"]";
+    CHECK( read( "[" + good + "," + good + "," + good + "," + good + "," + good + "]" ) == "A A A A" );
+    CHECK( read( "[" + numbers + "\"A\",5,\"later\"]]" ) == "A" );
+    // One that can't be read is left out
+    for( const char* bad : { "5", "[]", "[1,2,3]", "[1,2,300,100,-1,0,0,0,0,0,0.3,\"A\"]", "[1,2,300,100,-1,0,0,0,0,0,0.3,0,5]", "[1,2,\"300\",100,-1,0,0,0,0,0,0.3,0,\"A\"]", "[1,2,null,100,-1,0,0,0,0,0,0.3,0,\"A\"]" } )
+        CHECK( read( std::string( "[" ) + bad + "," + good + "]" ) == "A" && read( std::string( "[" ) + bad + "]" ) == "-" );
+    CHECK( read( "[[1e999,2,300,100,-1,0,0,0,0,0,0.3,0,\"A\"]]" ) == "-" );
+    for( const char* k : { "[]", "5", "null", "{}" } )
+        CHECK( read( k ) == "-" );
+    for( const std::string& rest : { std::string(), std::string( ",\"id\":9" ), std::string( ",\"n\":\"Race\"" ), std::string( ",\"n\":\" \",\"id\":9" ), std::string( ",\"n\":5,\"id\":9" ), ",\"n\":\"" + std::string( 33, 'x' ) + "\",\"id\":9",
+                                     std::string( ",\"n\":\"Race\",\"id\":0" ), std::string( ",\"n\":\"Race\",\"id\":-1" ), std::string( ",\"n\":\"Race\",\"id\":1.5" ), std::string( ",\"n\":\"Race\",\"id\":9007199254740992" ) } )
+        CHECK( read( "[" + good + "]", rest ) == "-" );
+
+    // The limits of a layout, and panels that stay where they are when one above them is left out
+    Offer o;
+    ShareAnswer a;
+    CHECK( decodeShared( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":9,\"share\":{\"id\":9,\"n\":\"Race\",\"s\":[0,\"x\"],\"k\":[[1e300,2,1,100,-1,0,0,0,500,0,0.3,0,\"a,A,b,B\"]]}}" ), o, a ) == Datagram::Layout );
+    const Stack& s = o.layout.stacks[0];
+    CHECK( s.row.x == 100000 && s.row.w == MIN_ROW_HEIGHT && s.vr.yawDeg == 90 && s.top == 0 && s.panels.size() == 2 && o.layout.screenW == 0 && o.layout.screenH == 0 );
+}
+
+// What the relay does with a datagram: drops one whose seq isn't higher than the last of that name
+struct TestRelay
+{
+    std::map<std::string, double> last;
+    int refused = 0;
+
+    bool passes( const std::string& d )
+    {
+        const picojson::value v = parsed( d.substr( 32 ) );
+        double& seq = last[v.get( "name" ).get<std::string>()];
+        const bool ok = d.size() <= 1200 && signedBody( d.substr( 32 ) ) == d && v.get( "seq" ).get<double>() > seq;
+        if( ok )
+            seq = v.get( "seq" ).get<double>();
+        else
+            refused++;
+        return ok;
+    }
+};
+
+static void test_sharing()
+{
+    typedef std::vector<std::string> Names;
+    // John shares with Austin and Pauly for 12 s. lostLayouts, lostAnswers: how many of the first ones don't arrive.
+    struct Run { std::string first, last; int sent = 0, offers = 0; double done = -1; };
+    const auto share = []( const Names& to, const Names& old, const Names& answering, int lostLayouts, int lostAnswers )
+    {
+        Run run;
+        TestRelay relay;
+        ShareSender sender;
+        std::map<std::string, ShareInbox> inbox;
+        uint64_t seq = 1000, answerSeq = 5000;
+        sender.start( portable( oneStack( 2 ) ), to, old, 100 );
+        run.first = sender.line( 100 );
+        for( double now = 100; now < 112; now += 0.25 )
+        {
+            CHECK( relay.passes( encodePacket( [&]() { Packet p = sample(); p.name = "John"; p.seq = ++seq; return p; }(), KEY, NULL ) ) );
+            if( !sender.due( now ) )
+                continue;
+            ++seq;
+            if( !sender.id )
+                sender.id = seq;
+            run.sent++;
+            const std::string d = encodeShare( "John", seq, sender.layout, sender.id, KEY );
+            Offer o;
+            ShareAnswer a;
+            if( !relay.passes( d ) || lostLayouts-- > 0 || decodeShared( d, o, a ) != Datagram::Layout )
+                continue;
+            for( const std::string& name : answering )
+            {
+                run.offers += inbox[name].receive( o );
+                const std::string answer = encodeAnswer( { name, o.from, o.id }, ++answerSeq, KEY );
+                if( relay.passes( answer ) && lostAnswers-- <= 0 && decodeShared( answer, o, a ) == Datagram::Answer )
+                    sender.got( a.by, a.id );
+            }
+            if( run.done < 0 && sender.line( now ).compare( 0, 8, "Received" ) == 0 )
+                run.done = now - 100;
+        }
+        CHECK( relay.refused == 0 );
+        run.last = sender.line( 112 );
+        return run;
+    };
+
+    Run r = share( { "Austin", "Pauly" }, {}, { "Austin", "Pauly" }, 0, 0 );
+    CHECK( r.first == "Sharing \"Race\"..." && r.last == "Received by Austin and Pauly." && r.sent == 1 && r.offers == 2 && r.done == 0 );
+    r = share( { "Austin", "Pauly" }, {}, { "Austin", "Pauly" }, 3, 0 );
+    CHECK( r.last == "Received by Austin and Pauly." && r.sent == 4 && r.offers == 2 && r.done == 3 );
+    r = share( { "Austin", "Pauly" }, {}, { "Austin", "Pauly" }, 1, 3 );   // both answers, then Austin's
+    CHECK( r.last == "Received by Pauly and Austin." && r.sent == 4 && r.offers == 2 );
+    r = share( { "Austin", "Pauly" }, { "Zoe" }, { "Austin" }, 0, 0 );
+    CHECK( r.first == "Sharing \"Race\"... Zoe needs a newer version of Slide Guide." );
+    CHECK( r.last == "Received by Austin. Not received by Pauly. Zoe needs a newer version of Slide Guide." && r.sent == 10 && r.offers == 1 );
+    r = share( { "Austin", "Bea", "Pauly" }, {}, {}, 0, 0 );
+    CHECK( r.last == "Not received by Austin, Bea and Pauly." && r.sent == 10 );
+    r = share( {}, { "Bea", "Zoe" }, {}, 0, 0 );
+    CHECK( r.first == "Bea and Zoe need a newer version of Slide Guide." && r.last == r.first && r.sent == 0 );
+    r = share( { "Austin" }, { "Zoe" }, { "Austin", "Zoe", "New" }, 0, 0 );     // who weren't expected
+    CHECK( r.last == "Received by Austin, Zoe and New." );
+
+    // Answers that don't count, and a second layout in place of the first
+    ShareSender s;
+    CHECK( s.line( 5 ).empty() && !s.due( 5 ) );
+    s.start( portable( oneStack( 1 ) ), { "Austin", "Pauly" }, {}, 5 );
+    s.got( "Austin", 0 );
+    CHECK( s.line( 5 ) == "Sharing \"Race\"..." && s.due( 5 ) && !s.due( 5.9 ) );
+    s.id = 70;
+    s.got( "Austin", 69 );
+    CHECK( s.line( 6 ) == "Sharing \"Race\"..." );
+    s.got( "Austin", 70 );
+    s.got( "Austin", 70 );
+    CHECK( s.line( 6 ) == "Received by Austin. Waiting for Pauly." && s.line( 15 ) == "Received by Austin. Not received by Pauly." && !s.due( 15 ) );
+    s.got( "Pauly", 70 );
+    CHECK( s.line( 16 ) == "Received by Austin and Pauly." );
+    s.start( portable( oneStack( 1 ), "Wet" ), { "Austin" }, {}, 20 );
+    s.got( "Austin", 70 );
+    CHECK( s.id == 0 && s.line( 20 ) == "Sharing \"Wet\"..." && s.due( 20 ) );
+}
+
+static void test_sharing_inbox()
+{
+    ShareInbox inbox;
+    const auto offer = []( const std::string& from, uint64_t id, const std::string& name )
+    {
+        Offer o;
+        o.from = from;
+        o.id = id;
+        o.layout = portable( oneStack( 1 ), name );
+        return o;
+    };
+    const auto text = [&]()
+    {
+        std::string t;
+        for( const Offer& o : inbox.offers )
+            t += o.from + " " + std::to_string( o.id ) + " " + o.layout.name + "|";
+        return t;
+    };
+    CHECK( inbox.receive( offer( "Austin", 7, "Race" ) ) && !inbox.receive( offer( "Austin", 7, "Race" ) ) && !inbox.receive( offer( "Austin", 6, "Old" ) ) );
+    CHECK( inbox.receive( offer( "Pauly", 3, "Wet" ) ) && text() == "Austin 7 Race|Pauly 3 Wet|" );
+    CHECK( inbox.receive( offer( "Austin", 8, "Race 2" ) ) && text() == "Austin 8 Race 2|Pauly 3 Wet|" );     // one for each
+    CHECK( !inbox.find( "Austin", 7 ) && !inbox.remove( "Austin", 7 ) && !inbox.remove( "Bea", 8 ) );
+    CHECK( inbox.find( "Austin", 8 ) && inbox.remove( "Austin", 8 ) && !inbox.remove( "Austin", 8 ) && text() == "Pauly 3 Wet|" );
+    CHECK( !inbox.receive( offer( "Austin", 8, "Race 2" ) ) && text() == "Pauly 3 Wet|" );      // not again after Add or Dismiss
+    CHECK( inbox.receive( offer( "Austin", 9, "Race 3" ) ) && text() == "Pauly 3 Wet|Austin 9 Race 3|" );
+}
+
+static void test_sharing_online()
+{
+    PeerTable peers;
+    const auto hear = [&]( const char* name, bool shares, double now )
+    {
+        Packet p = sample();
+        p.name = name;
+        p.shares = shares;
+        p.driving = false;
+        p.seq = (uint64_t)( now * 10 );
+        CHECK( peerAccept( peers, p, now ) );
+    };
+    const auto online = [&]( bool shares, double now )
+    {
+        std::string t;
+        for( const std::string& name : onlinePeers( peers, "Me", shares, now ) )
+            t += name + " ";
+        return t;
+    };
+    CHECK( online( true, 1 ).empty() && online( false, 1 ).empty() );
+    hear( "Pauly", true, 100 );
+    hear( "Austin", true, 105 );
+    hear( "Old", false, 105 );
+    hear( "Me", true, 105 );
+    CHECK( online( true, 109.9 ) == "Austin Pauly " && online( false, 109.9 ) == "Old " );
+    CHECK( online( true, 110 ) == "Austin " && online( true, 115 ).empty() && online( false, 115 ).empty() );
+    hear( "Old", true, 116 );   // updated
+    CHECK( online( true, 116 ) == "Old " && online( false, 116 ).empty() );
+}
+
+static void test_sharing_commands()
+{
+    PanelCommand c;
+    CHECK( parsePanelCommand( "{\"cmd\":\"shareLayout\"}", c ) && c.type == PanelCommand::ShareLayout );
+    CHECK( parsePanelCommand( "{\"cmd\":\"addShared\",\"from\":\"Austin\",\"id\":1766900000001}", c ) && c.type == PanelCommand::AddShared && c.text == "Austin" && c.share == 1766900000001 );
+    CHECK( parsePanelCommand( "{\"cmd\":\"dismissShared\",\"from\":\"<b>\",\"id\":9007199254740991}", c ) && c.type == PanelCommand::DismissShared && c.text == "<b>" && c.share == 9007199254740991 );
+    for( const char* cmd : { "addShared", "dismissShared" } )
+        for( const char* bad : { "", ",\"id\":5", ",\"from\":\"A\"", ",\"from\":\"\",\"id\":5", ",\"from\":5,\"id\":5", ",\"from\":\"A\",\"id\":0", ",\"from\":\"A\",\"id\":-5", ",\"from\":\"A\",\"id\":1.5", ",\"from\":\"A\",\"id\":\"5\"", ",\"from\":\"A\",\"id\":9007199254740992" } )
+            CHECK( !parsePanelCommand( std::string( "{\"cmd\":\"" ) + cmd + "\"" + bad + "}", c ) );
+
+    PanelState s;
+    s.canShare = "No teammate is online";
+    s.offers = { { "J\xc3\xb6rg", 1766900000001, "<b>" }, { "Austin", 9007199254740991, "Race" } };
+    const picojson::value v = parsed( panelStateJson( s ) );
+    const picojson::array offers = v.get( "offers" ).get<picojson::array>();
+    CHECK( v.get( "canShare" ).get<std::string>() == s.canShare && offers.size() == 2 && offers[0].get<picojson::object>().size() == 3 );
+    CHECK( offers[0].get( "from" ).get<std::string>() == s.offers[0].from && offers[0].get( "id" ).get<double>() == 1766900000001.0 && offers[0].get( "name" ).get<std::string>() == "<b>" );
+    CHECK( panelStateJson( s ).find( "9007199254740991" ) != std::string::npos );
+}
+
 static void test_vr_slot_places()
 {
     // Slot 0 is the header that older builds know. The others never move.
@@ -4424,6 +4795,17 @@ int wmain( int argc, wchar_t** argv )
     test_layoutfile_commands();
     if( g_failures == beforeLayoutFile )
         printf( "suite layoutfile: ok\n" );  // here too
+
+    const int beforeSharing = g_failures;
+    test_sharing_codes();
+    test_sharing_packets();
+    test_sharing_damaged();
+    test_sharing();
+    test_sharing_inbox();
+    test_sharing_online();
+    test_sharing_commands();
+    if( g_failures == beforeSharing )
+        printf( "suite sharing: ok\n" );
 
     const int beforeZoom = g_failures;
     test_zoom_setting();

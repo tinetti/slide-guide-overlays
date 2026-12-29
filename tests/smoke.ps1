@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'import', 'update', 'updateinstall')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'share', 'import', 'update', 'updateinstall')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -41,7 +41,7 @@ function Wait-Until([scriptblock]$test, [double]$seconds, [string]$what) {
     Assert $ok $what
 }
 
-Add-Type -ReferencedAssemblies System.Drawing, System.Core -TypeDefinition @'
+Add-Type -ReferencedAssemblies System.Drawing, System.Core, System.Web.Extensions -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -640,20 +640,24 @@ public sealed class FakeSim : IDisposable
 }
 
 // A team relay with any number of teammates driving at once. It sends in the background, because the
-// app drops a teammate after a second without packets.
+// app drops a teammate after a second without packets. It refuses what the real one refuses (verify() and
+// handle() in relay/src/lib.rs), but sends no echoes.
 public sealed class FakeRelay : IDisposable
 {
     public readonly string Key = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");  // throwaway
     public readonly int Port;
     readonly UdpClient udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
     readonly HMACSHA256 hmac;
-    sealed class Driver { public bool Data; public string Channel, Version; public double Swing; public double? Offset; public double Shift, Since; }
+    sealed class Driver { public bool Data; public string Channel, Version; public double Swing; public double? Offset; public double Shift, Since; public bool Shares, Answers; }
     readonly Dictionary<string, Driver> drivers = new Dictionary<string, Driver>();
     readonly Timer timer;
     long seq = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     IPEndPoint app;  // known from its keepalives
     int received = 0;
     bool closed = false;
+    readonly Dictionary<string, long> lastSeq = new Dictionary<string, long>();
+    readonly List<string> refused = new List<string>(), shared = new List<string>(), answered = new List<string>();
+    int loseShares = 0, loseAnswers = 0;
 
     public FakeRelay()
     {
@@ -673,7 +677,114 @@ public sealed class FakeRelay : IDisposable
     public void DriveData(string name, string channel, double swing) { lock (drivers) drivers[name] = new Driver { Data = true, Channel = channel, Swing = swing }; }
     // The laps of Lap, this far ahead of the simulated session (in laps), with positions. The marked stretch is moved by `shift` laps.
     public void DriveLap(string name, double offset, double shift) { lock (drivers) drivers[name] = new Driver { Data = true, Offset = offset, Shift = shift, Since = Lap.Clock.Elapsed.TotalSeconds }; }
+    // Can receive layouts, as the ones above can't. answers: says so when it gets one.
+    public void DriveSharing(string name, bool answers) { lock (drivers) drivers[name] = new Driver { Channel = "VelocityY", Shares = true, Answers = answers }; }
     public void Stop(string name) { lock (drivers) drivers.Remove(name); }
+
+    // Why packets from the app were refused, or empty
+    public string Refused { get { lock (drivers) return string.Join("; ", refused); } }
+    // The layouts from the app that got through, one line for each attempt: "id name screen stacks"
+    public string[] Shared { get { lock (drivers) return shared.ToArray(); } }
+    // The app's answers: "from id"
+    public string[] Answered { get { lock (drivers) return answered.ToArray(); } }
+    // The next ones get lost on their way: layouts from the app, and answers to it
+    public void Lose(int shares, int answers) { lock (drivers) { loseShares = shares; loseAnswers = answers; } }
+
+    // This teammate shares a layout. rest: the packet's "share" without the id. id: of an earlier one to repeat it, or 0. Returns the id.
+    public long Share(string name, string rest, long id)
+    {
+        lock (drivers)
+        {
+            seq++;
+            if (id == 0) id = seq;
+            Send("{\"v\":1,\"name\":" + Quoted(name) + ",\"seq\":" + seq + ",\"ts\":0,\"share\":{\"id\":" + id + "," + rest + "}}");
+            return id;
+        }
+    }
+
+    static string Quoted(string s) { return "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; }
+
+    void Send(string json)
+    {
+        byte[] body = Encoding.UTF8.GetBytes(json);
+        byte[] tag = hmac.ComputeHash(body);
+        var packet = new byte[tag.Length + body.Length];
+        tag.CopyTo(packet, 0);
+        body.CopyTo(packet, tag.Length);
+        udp.Send(packet, packet.Length, app);
+    }
+
+    // The body, or null with the reason why the real relay would drop this packet
+    Dictionary<string, object> Check(byte[] packet, out string why)
+    {
+        why = "size " + packet.Length;
+        if (packet.Length < 33 || packet.Length > 1200) return null;
+        why = "tag";
+        byte[] tag = hmac.ComputeHash(packet, 32, packet.Length - 32);
+        for (int i = 0; i < 32; i++) if (tag[i] != packet[i]) return null;
+        why = "JSON";
+        Dictionary<string, object> body;
+        try
+        {
+            string json = new UTF8Encoding(false, true).GetString(packet, 32, packet.Length - 32);
+            body = new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
+        }
+        catch (ArgumentException) { return null; }  // also for text that isn't UTF-8
+        if (body == null) return null;
+        long version, number, time;
+        object name;
+        why = "v";
+        if (!Whole(body, "v", out version) || version != 1) return null;
+        why = "name";
+        if (!body.TryGetValue("name", out name) || !(name is string)) return null;
+        int chars = new StringInfo((string)name).String.Length;
+        foreach (char c in (string)name) if (char.IsLowSurrogate(c)) chars--;
+        if (chars < 1 || chars > 32) return null;
+        why = "ts";
+        if (body.ContainsKey("ts") && !Whole(body, "ts", out time)) return null;
+        why = "seq";
+        if (!Whole(body, "seq", out number)) return null;
+        long last;
+        why = "seq " + number + " isn't higher than the last";
+        if (lastSeq.TryGetValue((string)name, out last) && number <= last) return null;
+        lastSeq[(string)name] = number;
+        return body;
+    }
+
+    static bool Whole(Dictionary<string, object> o, string key, out long number)
+    {
+        object v;
+        number = 0;
+        if (!o.TryGetValue(key, out v) || !(v is int || v is long)) return false;
+        number = Convert.ToInt64(v);
+        return number >= 0;
+    }
+
+    void FromApp(byte[] packet)
+    {
+        received++;
+        string why;
+        var body = Check(packet, out why);
+        if (body == null) { refused.Add(why); return; }
+        if (body.ContainsKey("got"))
+        {
+            var got = (Dictionary<string, object>)body["got"];
+            answered.Add(got["from"] + " " + got["id"]);
+        }
+        if (!body.ContainsKey("share")) return;
+        if (loseShares > 0) { loseShares--; return; }
+        var share = (Dictionary<string, object>)body["share"];
+        var stacks = new List<string>();
+        foreach (object[] stack in (object[])share["k"]) stacks.Add(string.Join(",", Array.ConvertAll(stack, n => Convert.ToString(n, CultureInfo.InvariantCulture))));
+        shared.Add(share["id"] + " " + share["n"] + " " + string.Join("x", (object[])share["s"]) + " " + string.Join(" ", stacks));
+        foreach (var d in drivers)
+        {
+            if (!d.Value.Answers) continue;
+            if (loseAnswers > 0) { loseAnswers--; continue; }
+            seq++;
+            Send("{\"v\":1,\"name\":" + Quoted(d.Key) + ",\"seq\":" + seq + ",\"ts\":0,\"got\":{\"from\":" + Quoted((string)body["name"]) + ",\"id\":" + share["id"] + "}}");
+        }
+    }
 
     void OnTick(object state)
     {
@@ -682,7 +793,7 @@ public sealed class FakeRelay : IDisposable
             if (closed) return;
             try
             {
-                while (udp.Available > 0) { udp.Receive(ref app); received++; }
+                while (udp.Available > 0) FromApp(udp.Receive(ref app));
                 if (app == null) return;
                 foreach (var d in drivers)
                 {
@@ -695,15 +806,10 @@ public sealed class FakeRelay : IDisposable
                     string lap = !laps ? "" : "\"lap\":{\"pct\":" + pct.ToString("F6", CultureInfo.InvariantCulture) + ",\"track\":\"smoke track\",\"last\":" + Lap.Last(seconds, d.Value.Since, d.Value.Offset.Value).ToString("F1", CultureInfo.InvariantCulture) + ",\"pit\":false},";
                     Func<string, double, string> field = (key, middle) => "\"" + key + "\":" +
                         (middle + (key == d.Value.Channel ? d.Value.Swing * Math.Sin(seq * 0.3) : 0)).ToString("F4", CultureInfo.InvariantCulture);
-                    byte[] body = Encoding.UTF8.GetBytes("{\"v\":1,\"name\":\"" + d.Key.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\",\"driving\":true,\"seq\":" + seq + ",\"ts\":" + (long)(seconds * 1e6) + "," + (d.Value.Version == null ? "" : "\"app\":\"" + d.Value.Version + "\",") + lap +
+                    Send("{\"v\":1,\"name\":" + Quoted(d.Key) + (d.Value.Shares ? ",\"shares\":true" : "") + ",\"driving\":true,\"seq\":" + seq + ",\"ts\":" + (long)(seconds * 1e6) + "," + (d.Value.Version == null ? "" : "\"app\":\"" + d.Value.Version + "\",") + lap +
                         "\"slip\":{" + field("VelocityX", 40) + "," + field("VelocityY", laps ? Lap.Slide(marks) : 3) + "," + field("YawRate", 0.1) + "," + field("SteeringWheelAngle", laps ? Lap.Steer(marks) : 0.2) + "}," +
                         (d.Value.Data ? "\"inputs\":{" + field("throttle", 0.5) + "," + field("brake", laps ? Lap.Brake(marks) : 0.5) + "," + field("lat", 5) + "," + field("lon", 5) + "," + field("delta", 0.5) + "}," : "") +
                         "\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}}");
-                    byte[] tag = hmac.ComputeHash(body);
-                    var packet = new byte[tag.Length + body.Length];
-                    tag.CopyTo(packet, 0);
-                    body.CopyTo(packet, tag.Length);
-                    udp.Send(packet, packet.Length, app);
                 }
             }
             catch (SocketException) { }  // the app has exited
@@ -939,6 +1045,9 @@ function Exit-App($p) {
     Assert ($p.WaitForExit(8000)) 'Exit ends the process'
     Assert ($p.ExitCode -eq 0) 'the exit code is 0'
 }
+
+# The real relay would drop these, and nothing else here would notice. Before Exit-App.
+function Assert-Relay($relay) { Assert ($relay.Refused -eq '') "the relay refused nothing the app sent ($($relay.Refused))" }
 
 # What a user does: set the control, then the browser's change event
 function Set-Control([string]$id, [string]$value) {
@@ -1333,6 +1442,7 @@ function Test-Status {
         $p = Start-App
         Wait-Page
         Wait-Until { (Get-People) -ceq 'Nobody yet|Smoke Driver (relay)' } 5 'my name is known without iRacing after a restart'
+        Assert-Relay $relay
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
@@ -1864,6 +1974,7 @@ function Test-Stacks {
         Wait-Text 'status' 'On track' 20
         Wait-Rects $p $four[3] 'also after a restart'
         Wait-Until { (Get-Choices) -ceq 'Inputs' } 3 'with its graph'
+        Assert-Relay $relay
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
@@ -1989,6 +2100,7 @@ function Test-Graphs {
             $a, $b = $new, $old | ForEach-Object { [Win]::CountText([Win]::Row($_, 3, $i), 400, 8, 32) }
             Assert ($b -gt $a + 50) "row $i says why it has no data ($a and $b pixels)"
         }
+        Assert-Relay $relay
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
@@ -2182,6 +2294,7 @@ function Test-Metrics {
         Write-Config $json
         Load-Settings
         Wait-Until { (Get-Layout) -ceq 'slip mate1|speed me/g mate2|slip reference' } 3 'old settings that are loaded later are converted too'
+        Assert-Relay $relay
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
@@ -2268,6 +2381,7 @@ function Test-LineUp {
         $relay.Drive('B', 2)
         Wait-Until { (Get-Label) -gt $live + 50 } 3 "an older version gets another label (from $live pixels)"
         Wait-Moving 'and its row moves'
+        Assert-Relay $relay
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
@@ -2495,6 +2609,7 @@ function Test-Menu {
         Wait-Rects $p '600 320 200 120' 'which leaves the other one'
         $items = Get-MenuText $p '600 320 200 120' 0
         Assert ($items -clike '*|Remove-') "the only panel can't be removed ($items)"
+        Assert-Relay $relay
     }
     finally { foreach ($d in $sim, $iracing, $other, $relay) { if ($d) { $d.Dispose() } } }
 }
@@ -2662,6 +2777,7 @@ function Test-Choices {
         Wait-Until { (Get-Layout) -ceq 'slip me|g mate2/speed mate1' -and (Get-Mates) -ceq 'Bert|New Name' } 5 'and follows my new name'
         Wait-Until { (Get-Choices) -ceq 'Slip Angle|G-Forces (New Name)/Speed (Bert)' -and (Get-People) -ceq "Nobody yet|Bert|$odd|New Name (relay)-" } 3 'which leaves nothing under the old one'
         Log 'suite choices-teammates: ok'
+        Assert-Relay $relay
         Exit-App $p
     }
     finally { $relay.Dispose() }
@@ -2740,6 +2856,7 @@ function Test-Reference {
         Wait-Stretch $true 'also after another restart'
         $files = @(Get-ChildItem $Work -Recurse -Force | ForEach-Object { $_.Name })
         Assert ("$files" -eq 'config.json') "only config.json is in the settings folder ($files)"
+        Assert-Relay $relay
         Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
@@ -3438,6 +3555,142 @@ function Test-LayoutFile {
     Assert ((Get-Content -Raw -Encoding UTF8 $file) -ceq $was) 'the file is as it was'
 }
 
+# Sharing a layout, and getting one, with teammates that the relay simulates
+function Test-Share {
+    $relay = New-Object FakeRelay
+    $sim = $null
+    $old = "Zo$([char]0xEB) <b>"
+    $places = '100 100 240 240', '500 100 240 120'
+    function Get-Note { return Get-Text 'layoutNote' }
+    function Get-Offers { return Invoke-Page "[...document.querySelectorAll('.offer')].map(o => o.querySelector('p').textContent + ' ' + [...o.querySelectorAll('button')].map(b => b.textContent).join('/')).join('|')" }
+    function Wait-Offers([string]$want, [string]$text) { Wait-Until { (Get-Offers) -ceq $want } 3 "$text ($want)" }
+    function Test-Dot { return (Invoke-Page "getComputedStyle(document.getElementById('tabPanels'), '::after').content") -cne 'none' }
+    function Answer-Offer([int]$button) { [void](Invoke-Page "document.querySelectorAll('.offer button')[$button].click()") }  # 0: Add, 1: Dismiss
+    function Get-Panels { return "$((Get-Rects $p) -join '; ') $(Get-StackText 1) $(Get-StackText 2) $(Get-Mates)" }
+    try {
+        Write-Config @"
+{"General":{"team_name":"John \"<i>\"","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},"$Mine":{"enabled":true,"vr_enabled":false},
+ "Layout":$(Get-LayoutJson (New-Stack 1 '100 100 240 120' 'slip me / slip reference', 'throttle me + brake me'), (New-Stack 2 $places[1] 'speed mate1') 'Austin')}
+"@
+        $sim = New-Object FakeSim
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        $script:flip = [bool]$ForceFail
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        Wait-Rects $p $places 'both stacks show'
+        Assert ((Test-Disabled 'shareLayout') -and (Get-Text 'shareWhy') -ceq 'Enter the team key in Settings first') 'without a team key nothing can be shared'
+        Enter-TeamKey $relay.Key
+        Wait-Text 'shareWhy' 'No teammate is online' 3
+        Assert (Test-Disabled 'shareLayout') 'nor without teammates'
+        [void](Invoke-Page "send({ cmd: 'renameLayout', layout: 1, name: 'Race / <b>' })")
+        Wait-Bar 'Race / <b>*' 'the layout has a name'
+
+        # One answers, one doesn't, one can't. The first packet and the first answer get lost.
+        $relay.DriveSharing('Austin', $true)
+        $relay.DriveSharing('Pauly', $false)
+        $relay.Drive($old, 0)
+        Wait-Until { (Get-People) -ceq "Nobody yet|Austin|Pauly|$old|John `"<i>`" (relay)" } 5 'three teammates are heard from'
+        Wait-Until { -not (Test-Disabled 'shareLayout') -and (Get-Text 'shareWhy') -ceq '' } 3 'now it can be shared'
+        Click-Control 'addBelow-2'
+        Wait-Bar 'Race / <b>*!' 'there is an unsaved change'
+        $before = Get-Panels
+        $received = $relay.Received
+        $relay.Lose(1, 1)
+        Click-Control 'shareLayout'
+        Wait-Text 'layoutNote' "Sharing `"Race / <b>`"... $old needs a newer version of Slide Guide." 1
+        Wait-Text 'layoutNote' "Received by Austin. Waiting for Pauly. $old needs a newer version of Slide Guide." 5
+        Wait-Text 'layoutNote' "Received by Austin. Not received by Pauly. $old needs a newer version of Slide Guide." 10
+        $sent = $relay.Shared
+        Assert ($sent.Count -eq 9 -and @($sent | Select-Object -Unique).Count -eq 1) "every attempt was the same, and only the first got lost ($($sent.Count))"
+        $id, $rest = $sent[0] -split ' ', 2
+        Assert ($rest -clike 'Race / <b> *x* 100,100,240,120,0,*,A/J,CD 500,100,240,120,0,*,X,A') "with the change, and without who the teammates are ($rest)"
+        $screen = @([regex]::Match($rest, ' (\d+)x(\d+) ').Groups[1, 2] | ForEach-Object { [int]$_.Value })
+        Assert ($relay.Received - $received -gt 150) "telemetry went on meanwhile ($($relay.Received - $received) packets)"
+        Assert ((Get-Panels) -ceq $before -and (Get-Bar) -ceq 'Race / <b>*!') 'nothing changed here'
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+
+        # Until everyone has it
+        $relay.DriveSharing('Pauly', $true)
+        $relay.DriveSharing($old, $true)
+        Start-Sleep -Milliseconds 300
+        Click-Control 'shareLayout'
+        Wait-Until { (Get-Note) -clike 'Received by *' -and (Get-Note) -notlike '*.*.*' } 3 'all three have the next one'
+        Log (Get-Note)
+        Start-Sleep -Milliseconds 1500
+        $sent = $relay.Shared
+        Assert ($sent.Count -eq 10 -and ($sent[9] -split ' ')[0] -cne $id) 'which is sent once, with another id'
+        Click-Control 'saveLayout'
+        Wait-Text 'layoutNote' '' 3
+
+        # A teammate shares one, made on a screen that is 200 wider and 100 higher. The app is on the other tab.
+        $stack = '"s":[{0},{1}],"k":[[400,350,300,120,0,0,-0.25,-0.60,0,20,0.30,0,"H/Q?,S"]]' -f ($screen[0] + 200), ($screen[1] + 100)
+        $before = Get-Panels
+        Click-Control 'tabSettings'
+        Assert (-not (Test-Dot)) 'nobody shared anything yet'
+        $first = $relay.Share('Austin', "`"n`":`"Wet <b>`",$stack", 0)
+        Wait-Offers 'Austin shared "Wet <b>" Add/Dismiss' 'a layout from a teammate is offered'
+        Assert (Test-Dot) 'with a dot on the Panels tab'
+        Assert ((Invoke-Page "document.getElementById('panels').hidden") -eq $true) 'which doesn''t open by itself'
+        Click-Control 'tabPanels'
+        Assert (-not (Test-Dot)) 'the dot goes when it opens'
+        Assert ((Invoke-Page "document.querySelectorAll('#offers b').length") -eq 0) 'the names are only text'
+        [void]$relay.Share('Austin', "`"n`":`"Wet <b>`",$stack", $first)
+        Wait-Until { ($relay.Answered -join '|') -ceq "Austin $first|Austin $first" } 3 'a repeat is answered again'
+        Assert ((Get-Offers) -ceq 'Austin shared "Wet <b>" Add/Dismiss') 'but not shown twice'
+        Start-Sleep -Milliseconds 500
+        Assert ((Get-Panels) -ceq $before -and (Get-Bar) -ceq 'Race / <b>*') 'nothing on screen or in the settings changed'
+
+        # Add
+        Answer-Offer 0
+        Wait-Text 'layoutNote' '"Wet <b>" added' 3
+        Wait-Offers '' 'the offer is gone'
+        Assert ((Get-Bar) -ceq 'Race / <b>*|Wet <b>' -and (Get-Panels) -ceq $before) 'it is a new layout, and not opened'
+        $saved = @(Get-Setting 'Layout' 'saved' | ForEach-Object { $_ })[1].stacks
+        Assert ("$($saved.x) $($saved.y) $($saved.w) $($saved.h)" -ceq '300 300 300 120') "it is centered on this screen ($($saved.x) $($saved.y) $($saved.w) $($saved.h))"
+        [void]$relay.Share('Austin', "`"n`":`"Wet <b>`",$stack", $first)
+        Wait-Until { $relay.Answered.Count -eq 3 } 3 'one more repeat is answered'
+        Start-Sleep -Milliseconds 500
+        Assert ((Get-Offers) -ceq '') 'and not offered again'
+
+        # The latest of each teammate
+        $second = $relay.Share('Austin', "`"n`":`"Two`",$stack", 0)
+        [void]$relay.Share('Pauly', "`"n`":`"Other`",$stack", 0)
+        Wait-Offers 'Austin shared "Two" Add/Dismiss|Pauly shared "Other" Add/Dismiss' 'each teammate has one'
+        $third = $relay.Share('Austin', "`"n`":`"Three`",$stack", 0)
+        Wait-Offers 'Austin shared "Three" Add/Dismiss|Pauly shared "Other" Add/Dismiss' 'a newer one replaces it'
+        [void](Invoke-Page "send({ cmd: 'addShared', from: 'Austin', id: $second })")
+        Wait-Until { Select-String -Path $AppLog -SimpleMatch "Ignored a shared layout that isn't offered any more" -Quiet } 3 'the older one can no longer be added'
+        Assert ((Get-Bar) -ceq 'Race / <b>*|Wet <b>') 'and nothing is added'
+        Answer-Offer 1
+        Wait-Offers 'Pauly shared "Other" Add/Dismiss' 'Dismiss takes one away'
+        [void]$relay.Share('Austin', "`"n`":`"Three`",$stack", $third)
+        Start-Sleep -Milliseconds 600
+        Assert ((Get-Offers) -ceq 'Pauly shared "Other" Add/Dismiss') 'for good'
+        Click-Control 'layout-2'
+        Wait-Until { (Get-Layout) -ceq 'delta me / delta reference|slip mate1' } 3 'the added layout can be opened, without what this version does not know'
+        Wait-Rects $p '300 300 300 240' 'on screen too'
+
+        # As many as there can be
+        $c = Get-Content -Raw -Encoding UTF8 -Path $Config | ConvertFrom-Json
+        $c.Layout.saved = @(1..20 | ForEach-Object { @{ id = $_; name = "L$_"; stacks = $c.Layout.stacks } })
+        Write-Config ($c | ConvertTo-Json -Depth 32)
+        Load-Settings
+        Wait-Until { (Invoke-Page 'state.layouts.length') -eq 20 } 3 'there are 20 layouts'
+        Answer-Offer 0
+        Wait-Text 'layoutNote' 'Delete a layout first' 3
+        Assert ((Get-Offers) -ceq 'Pauly shared "Other" Add/Dismiss') 'the offer stays'
+        Click-Control 'deleteLayout'
+        Click-Control 'askYes'
+        Wait-Until { (Invoke-Page 'state.layouts.length') -eq 19 } 3 'after deleting one'
+        Answer-Offer 0
+        Wait-Text 'layoutNote' '"Other" added' 3
+        Assert-Relay $relay
+        Exit-App $p
+        Log "after $([int]$clock.Elapsed.TotalSeconds) s"
+    }
+    finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
+}
+
 # The tray icon's menu, opened as Windows does on a right-click
 function Open-TrayMenu($p) {
     [void][Win]::PostMessage((Get-Panel $p), 0x8003, [IntPtr](300 * 65536 + 300), [IntPtr]0x7B)  # WM_PANEL_TRAY, at x and y, WM_CONTEXTMENU
@@ -3703,6 +3956,7 @@ try {
         'zoom' { Test-Zoom }
         'layouts' { Test-Layouts }
         'layoutfile' { Test-LayoutFile }
+        'share' { Test-Share }
         'import' { Test-Import }
         'update' { Test-Update }
         'updateinstall' { Test-UpdateInstall }

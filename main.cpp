@@ -44,6 +44,7 @@ SOFTWARE.
 #include "Garage61File.h"
 #include "LapImport.h"
 #include "LayoutFile.h"
+#include "LayoutShare.h"
 #include "Layouts.h"
 #include "PanelMessages.h"
 #include "Update.h"
@@ -309,14 +310,20 @@ static bool changeLayouts( const PanelCommand& cmd, bool& opened )
 
 static const char* const NO_ROOM_FOR_LAYOUT = "Delete a layout first";
 
-// Saves the panels in use, also with unsaved changes, under the open layout's name
-static void exportLayout()
+// The panels in use, also with unsaved changes, under the open layout's name
+static PortableLayout portableLayout()
 {
     PortableLayout p;
     p.name = findLayout( g_layouts, g_layouts.open )->name;
     p.screenW = GetSystemMetrics( SM_CXSCREEN );
     p.screenH = GetSystemMetrics( SM_CYSCREEN );
     p.stacks = OverlaySlipAngleFrontRear::readLayout().stacks;
+    return p;
+}
+
+static void exportLayout()
+{
+    const PortableLayout p = portableLayout();
     panel_saveFile( layoutFileName( p.name ), layoutFileText( p ) );
 }
 
@@ -528,6 +535,9 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.layouts = g_layouts;
     s.unsaved = hasUnsaved( g_layouts, s.layout );
     s.layoutNote = layoutNote;
+    s.canShare = team_cantShare();
+    for( const Offer& o : team_offers() )
+        s.offers.push_back( { o.from, o.id, o.layout.name } );
     const std::vector<std::string> names = team_names();
     s.people = peopleEntries( names, s.layout, team_myName() );
     s.heardFromMate = heardFromMate( names, team_myName() );
@@ -636,8 +646,15 @@ int main()
     bool              quit     = false;
     unsigned          frameCnt = 0;
     std::string       panelState;
-    std::string       layoutNote;        // what happened to a layout file, until the next layout command
+    std::string       layoutNote;        // what happened to a layout from elsewhere, until the next layout command
+    bool              sharing  = false;  // team_shareLine() shows instead of it
     ULONGLONG         nextPanelState = 0;
+
+    const auto setLayoutNote = [&]( const std::string& text )
+    {
+        layoutNote = text;
+        sharing = false;
+    };
 
     const auto exitApp = [&]()
     {
@@ -781,19 +798,24 @@ int main()
         if( panel_pickedFile( picked ) )
         {
             PortableLayout p;
+            std::string note;
             if( picked.what != PickFor::Layout )
                 lapImport.start( picked.path, readSlipGeom( "OverlaySlipAngleFrontRear" ) );
             else if( !picked.error.empty() )
-                layoutNote = picked.error;
-            else if( parseLayoutFile( picked.text, p, layoutNote ) && addPortableLayout( p, layoutNote ) )
+                setLayoutNote( picked.error );
+            else
             {
-                g_cfg.save();
-                keysUnsaved = false;   // saved too
+                if( parseLayoutFile( picked.text, p, note ) && addPortableLayout( p, note ) )
+                {
+                    g_cfg.save();
+                    keysUnsaved = false;   // saved too
+                }
+                setLayoutNote( note );
             }
         }
         std::string saveError;
         if( panel_savedFile( saveError ) )
-            layoutNote = saveError.empty() ? "Layout exported" : saveError;
+            setLayoutNote( saveError.empty() ? "Layout exported" : saveError );
         lapImport.tick();
 
         const bool updateKnown = updater.state().status == "available";
@@ -824,7 +846,7 @@ int main()
             }
             else if( isLayoutsCommand( cmd ) )
             {
-                layoutNote.clear();
+                setLayoutNote( "" );
                 g_cfg.save();
                 keysUnsaved = false;   // saved too
                 if( opened )
@@ -832,15 +854,39 @@ int main()
             }
             else if( cmd.type == PanelCommand::ExportLayout )  // changes no setting
             {
-                layoutNote.clear();
+                setLayoutNote( "" );
                 exportLayout();
             }
             else if( cmd.type == PanelCommand::ImportLayout )
             {
                 const bool room = g_layouts.all.size() < MAX_LAYOUTS;
-                layoutNote = room ? "" : NO_ROOM_FOR_LAYOUT;
+                setLayoutNote( room ? "" : NO_ROOM_FOR_LAYOUT );
                 if( room )
                     panel_pickFile( PickFor::Layout );
+            }
+            else if( cmd.type == PanelCommand::ShareLayout )  // changes no setting
+            {
+                if( team_share( portableLayout() ) )
+                    sharing = true;
+                else
+                    printf( "Ignored a layout to share: %s\n", team_cantShare().c_str() );
+            }
+            else if( cmd.type == PanelCommand::AddShared || cmd.type == PanelCommand::DismissShared )
+            {
+                const bool add = cmd.type == PanelCommand::AddShared, room = g_layouts.all.size() < MAX_LAYOUTS;
+                Offer offer;
+                if( add && !room )
+                    setLayoutNote( NO_ROOM_FOR_LAYOUT );    // the offer stays
+                else if( !team_takeOffer( cmd.text, cmd.share, offer ) )
+                    printf( "Ignored a shared layout that isn't offered any more\n" );
+                else if( add )
+                {
+                    std::string note;
+                    addPortableLayout( offer.layout, note );
+                    setLayoutNote( note );
+                    g_cfg.save();
+                    keysUnsaved = false;   // saved too
+                }
             }
             else if( cmd.type == PanelCommand::Exit )
             {
@@ -951,7 +997,7 @@ int main()
         if( GetTickCount64() >= nextPanelState )
         {
             nextPanelState = GetTickCount64() + 250;
-            const std::string s = buildPanelState( status, uiEdit, vrLayer, lapImport, layoutNote, updates.version, updater );
+            const std::string s = buildPanelState( status, uiEdit, vrLayer, lapImport, sharing ? team_shareLine() : layoutNote, updates.version, updater );
             if( s != panelState )
             {
                 panelState = s;

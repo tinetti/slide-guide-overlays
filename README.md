@@ -69,6 +69,8 @@ A layout is a set of panels with their places on screen and in VR, for example o
 - **Switching with unsaved changes:** the window asks whether to save them, discard them, or stay where you are.
 - **The "⋯" button** has "New" (a layout with one panel, your own slip angle), "Duplicate" (a copy of the open layout as it was saved), "Rename" and "Delete". You can have up to 20 layouts, and there is always one.
 - **Files:** "Export to file", also under "⋯", writes the panels as you see them now, with unsaved changes, to a `.sglayout` file that you can send to someone. "Import file" adds the layout in such a file to yours, without opening it. If it was made on a screen of another size, the panels keep their size and their distance to the middle of the screen. A file has no teammates or other settings in it.
+- **Share with teammates:** also under "⋯". It sends the panels as you see them now, with unsaved changes, to every teammate who is running the app, through the same connection as your data. A line below the layouts says who received it, for up to 10 seconds. Who isn't online then doesn't get it. Teammates who need a newer version of this app are named.
+- **When a teammate shares a layout,** a line on the "Panels" tab offers it, with "Add" and "Dismiss". Nothing changes on your screen. If you are on the "Settings" tab, "Panels" gets an orange dot. "Add" puts it with your layouts without opening it, like "Import file". A newer one from the same teammate replaces the one before. Offers are gone when you exit the app.
 - Names have up to 32 characters. A name that is already in use gets a number, like "Race (2)".
 - The two teammates, scroll speed and everything on the "Settings" tab are the same for all layouts, and saved right away.
 

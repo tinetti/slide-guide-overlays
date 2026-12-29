@@ -39,8 +39,7 @@ static bool parseJson( const std::string& text, picojson::value& v )
     }
 }
 
-// 0 if it isn't there or impossible
-static int screenSide( const picojson::value& screen, size_t i )
+int screenSide( const picojson::value& screen, size_t i )
 {
     if( !screen.is<picojson::array>() || screen.get<picojson::array>().size() != 2 || !screen.get( i ).is<double>() )
         return 0;

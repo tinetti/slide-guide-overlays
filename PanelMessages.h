@@ -4,6 +4,7 @@
 // iRacing dependencies, so tests/telemetry_tests.cpp can exercise it. Main thread only: picojson's
 // number format is a process-wide global (see TeamTelemetry.cpp).
 
+#include <stdint.h>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,13 +12,13 @@
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TeamName, TeamKey, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, ShareLayout, AddShared, DismissShared, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals. VrLayer: install, else remove. MovePanel: up, else down
     float       seconds = 0;    // Duration: MIN_DURATION to MAX_DURATION
     bool        zoomVr = false; // Zoom: in VR, else on screen
     int         zoom = 0;   // Zoom: percent, within the limits in Zoom.h
-    std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. SetMate: the teammate, empty = nobody. RenameLayout: as layoutName() gives it. TeamKey: 64 hex characters, never print it
+    std::string text;       // TeamName: UTF-8, trimmed; empty = the iRacing name. UseLap: the teammate, empty for the others. SetMate: the teammate, empty = nobody. RenameLayout: as layoutName() gives it. AddShared, DismissShared: the teammate. TeamKey: 64 hex characters, never print it
     std::string from;       // UseLap: "best", "mine" or "teammate"
     Metric      metric;     // DropMetric
     DropAt      dropAt = DropAt::Front; // DropMetric
@@ -27,6 +28,7 @@ struct PanelCommand
     std::string at;         // AddPanel: "new" (a new stack), or "above" or "below" `panel`. PlacePanel: the same, but `next`. DropMetric: as sent, "new" is a new stack here too
     int         layout = 0; // OpenLayout, RenameLayout, DeleteLayout: SavedLayout::id. Whether it exists isn't checked
     std::string unsaved;    // OpenLayout, NewLayout, DuplicateLayout: what to do with unsaved changes, "save" or "discard"; empty if not sent
+    uint64_t    share = 0;  // AddShared, DismissShared: Offer::id. Whether it exists isn't checked
     int         slot = 0;   // SetMate: position in Layout::mates
     int         import = 0, lap = 0;    // UseImported: PanelImport::id and position in its laps
     std::string session;    // UseImported: PanelImport::session that was shown, empty if not sent
@@ -35,6 +37,9 @@ struct PanelCommand
 
 // Someone who can be a teammate, and what the user sees. UTF-8.
 struct PersonEntry { std::string name, label; };
+
+// A layout that a teammate shared (Offer in LayoutShare.h), without its panels. UTF-8.
+struct PanelOffer { std::string from; uint64_t id; std::string name; };
 
 // The laps of an .ibt or Garage 61 file (LapImport.h)
 struct PanelImport
@@ -84,7 +89,9 @@ struct PanelState
     Layout      layout;
     Layouts     layouts;
     bool        unsaved = false;    // hasUnsaved()
-    std::string layoutNote;         // what happened to a layout file, UTF-8, or empty
+    std::string layoutNote;         // what happened to a layout file or a shared layout, UTF-8, or empty
+    std::string canShare;           // why no layout can be shared now, for the user; empty = it can
+    std::vector<PanelOffer> offers;
     std::vector<PersonEntry> people;
     bool        heardFromMate = false;
     std::string reference;          // label of the reference lap, UTF-8; empty without one
@@ -122,6 +129,9 @@ struct PanelState
 //   {"cmd":"deleteLayout","layout":2}
 //   {"cmd":"exportLayout"}              the panels in use, to a file
 //   {"cmd":"importLayout"}              choose a layout file
+//   {"cmd":"shareLayout"}               the panels in use, with everyone online
+//   {"cmd":"addShared","from":"Austin","id":1766900000000}        what a teammate shared, by the `id` in the state: up to 2^53 - 1
+//   {"cmd":"dismissShared","from":"Austin","id":1766900000000}
 //   {"cmd":"useLap","from":"best"}      or "mine": the user's last lap
 //   {"cmd":"useLap","from":"teammate","name":"Pauly"}     their last lap; name: 1 to 128 bytes
 //   {"cmd":"importLap"}                 choose an .ibt file

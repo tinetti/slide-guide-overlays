@@ -160,6 +160,7 @@
     <ClCompile Include="irsdk\yaml_parser.cpp" />
     <ClCompile Include="Layout.cpp" />
     <ClCompile Include="LayoutFile.cpp" />
+    <ClCompile Include="LayoutShare.cpp" />
     <ClCompile Include="Layouts.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="Overlay.cpp" />
@@ -195,6 +196,7 @@
     <ClInclude Include="LapTrace.h" />
     <ClInclude Include="Layout.h" />
     <ClInclude Include="LayoutFile.h" />
+    <ClInclude Include="LayoutShare.h" />
     <ClInclude Include="Layouts.h" />
     <ClInclude Include="Garage61File.h" />
     <ClInclude Include="IbtFile.h" />
