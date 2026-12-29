@@ -12,6 +12,7 @@
 #include "OptimumLap.h"
 #include "TeamTelemetry.h"
 #include "iracing.h"
+#include "util.h"
 
 // ---------------------------------------------------------------------------------------------
 // Recorder
@@ -240,16 +241,7 @@ bool lapWrite( const std::wstring& path, const Lap& lap )
     out += values;
     out += gears;
 
-    const std::wstring temp = path + L".tmp";
-    FILE* f = _wfopen( temp.c_str(), L"wb" );
-    if( !f )
-        return false;
-    const bool written = fwrite( out.data(), 1, out.size(), f ) == out.size();
-    const bool closed = fclose( f ) == 0;
-    if( written && closed && MoveFileExW( temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING ) )
-        return true;
-    DeleteFileW( temp.c_str() );
-    return false;
+    return saveFile( path, out );
 }
 
 static bool parseLap( const std::string& file, Lap& out )

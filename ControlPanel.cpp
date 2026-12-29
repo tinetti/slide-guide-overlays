@@ -12,6 +12,7 @@
 #include <wrl.h>
 #include <wrl/event.h>
 #include "ControlPanel.h"
+#include "util.h"
 #include "WindowSize.h"
 #include "webview2/WebView2.h"
 
@@ -597,21 +598,6 @@ static void readPicked( PickedFile& f )
         f.error = "The file couldn't be read";
 }
 
-// First next to it, so that a full disk doesn't leave half a file
-static bool writeWhole( const std::wstring& path, const std::string& text )
-{
-    const std::wstring temp = path + L".tmp";
-    FILE* f = _wfopen( temp.c_str(), L"wb" );
-    if( !f )
-        return false;
-    const bool written = fwrite( text.data(), 1, text.size(), f ) == text.size();
-    const bool closed = fclose( f ) == 0;
-    if( written && closed && MoveFileExW( temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING ) )
-        return true;
-    DeleteFileW( temp.c_str() );
-    return false;
-}
-
 static void showPicker( PickFor what )
 {
     PickedFile f;
@@ -642,7 +628,7 @@ static void showSaveDialog()
     const std::wstring path = chooseFile( true, LAYOUT_FILES, L"Export a layout", L"", utf8ToWide( name ) );
     if( path.empty() )
         return;
-    const bool ok = writeWhole( path, text );
+    const bool ok = saveFile( path, text );
     std::lock_guard<std::mutex> lock( g_panel->mutex );
     g_panel->saved = true;
     g_panel->saveError = ok ? "" : "The file couldn't be saved";
