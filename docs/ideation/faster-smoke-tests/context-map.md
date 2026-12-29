@@ -1,12 +1,134 @@
 # Context Map: faster-smoke-tests
 
-**Phase**: 1
+**Phase**: 2
 **Gates**: 5/5 ready
 **Verdict**: GO
 
-Scouted read-only on the Mac at b7af2a6. Nothing was run on the Sim PC, so its reachability and the 413 s baseline are not verified. Line numbers are from before any phase 1 edit.
+Phase 2 was scouted read-only on the Mac at 7632efe (4988 lines in `tests/smoke.ps1`). Nothing was run on the Sim PC. `bun test tests/panel-rules.test.js` passes on the Mac (73 tests). Phase 2 line numbers are from before any phase 2 edit. The phase 1 sections at the end are kept as they were; their line numbers are from b7af2a6 and no longer fit.
 
 ## Gates
+
+| Gate | Status | Evidence |
+| --- | --- | --- |
+| Scope clarity | ready | Only `tests/smoke.ps1` changes. Every step that the spec names was found by its text and still means the same (table below). |
+| Pattern familiarity | ready | The spec has no "Pattern to follow" paths. All five cases and the helpers they use were read. |
+| Dependency awareness | ready | The edits are inside five `Test-*` functions, which only the `switch` in the run block calls. No shared helper changes. |
+| Edge case coverage | ready | Concrete list under Risks: waits that read back the test's own file, `[1]` in PowerShell, order in `choices`, stale texts. |
+| Test strategy | ready | `tests/sim-pc.sh smoke palette menu choices metrics stacks`, each case with `SMOKE_FORCE_FAIL=1`, `bun test tests/panel-rules.test.js`, `tests/sim-pc.sh unit`. |
+
+Phase 1 was 5/5 ready, GO.
+
+## Steps to change (phase 2)
+
+All in `/Users/tinetti/Projects/slide-guide-overlays/.worktrees/ideation-faster-smoke-tests/tests/smoke.ps1`.
+
+### palette (`Test-Palette`, `:2130-2235`)
+
+There are 16 `Drag-Metric` calls, as the spec says.
+
+| Line | Text | Phase 2 |
+| --- | --- | --- |
+| 2163, 2165, 2167, 2172 | foreground, a clash, background, a full background | stay |
+| 2175 | one that is there | remove |
+| 2177 | to a new panel above | stays |
+| 2178, 2179 | to a new panel below, back to the palette | remove |
+| 2180 | to a new stack | stays, new layout |
+| 2185 | to another panel | stays, new layout |
+| 2186, 2187 | to the other row, the last one in front | remove |
+| 2188 | to the palette | stays, new layout, note still `G-Forces removed` |
+| 2189 | a stack's only one | remove |
+| 2225, 2226 | a sixth panel, a fifth stack | remove |
+
+- `:2170-2174` (`Add-Metrics`, `Remove-Metrics`) and `Click-Control 'who-me'` (`:2176`) stay.
+- Expected values to change: `Get-Choices` `:2191`, the replacement `:2212`, `Get-Choices` after the restart `:2217`.
+- The spec's layout table was checked by following the drags that stay, and it is right. After the button it is `inputs me|slip me / slip reference|brake me/speed me/yaw me`.
+- The part "During a drag" (`:2193-2210`) still works by reading: `#chip-11-brake-mate1` is still in panel 11's background, panel 12's background is empty again after the drag to the palette, and Brake still clashes in its foreground, so a drop there still goes to the background.
+- `$full` (`:2224`) is still used at the end. The scrolling drag sets `scrollTop = 0` itself and does not depend on the two removed drags. Adapt the comment "A list that is too long, and limits".
+
+### menu (`Test-Menu`, `:3029-3260`)
+
+- Checks to remove: `:3085`, `:3089`, `:3105`, `:3107`. `$none` and `$graphs` are still used by others.
+- Actions to remove: `:3117-3122`. Before them the middle panel is `throttle me + speed me / slip reference + slip mate1`; the following steps need `slip mate1 / slip reference`.
+- The replacement: `Set-Layout (New-Stack 1 '600 200 200 120' 'slip me', 'slip mate1 / slip reference', 'g reference'), (New-Stack 2 $two 'speed me') 'Bert', $odd`. This is the start's rectangle, `top` and ids (11 to 13, 21), so `$three` and `$two` stay valid. Without the mates, `Teammate 2 ($oddItem)` in the next step isn't there.
+- Without the runtime: remove `:3247-3256`, from the `Select-Path` before `also to remove a metric` to `the only panel can't be removed`. `Assert-Relay $relay` stays. The case never exits that app itself; the run block's `finally` kills it, as today.
+- The earlier check that the only metric can't be removed (`Move to background-|Remove-`) stays.
+
+### choices (`Test-Choices`, `:3262-3428`)
+
+- Loop over three layouts `:3266-3275`: one start with `$invalid`, no `$p = $null` and no `Exit-App`.
+- `without panels in the file my slip angle is back` is `:3285-3286`. The new steps for `[1]` go directly after it, before `nobody can be a teammate yet`.
+- Loop over ten graphs `:3347-3354`: `foreach ($i in 9..0)` becomes `9, 0`. All ten at once: stacks from `$ids[0..4]` and `$ids[5..9]` with ` me` added, expected `($labels[0..4] -join '|') + '/' + ($labels[5..9] -join '|')`.
+
+### metrics (`Test-Metrics`, end `:2932-2942`)
+
+- Remove `Exit-App $p`, `Start-App`, `Wait-Text 'status'` and the three checks `:2932-2937`. Keep `one is changed` before and `Write-Config $json; Load-Settings` after.
+- `$places` is still used by the check after the first start.
+
+### stacks (`Test-Stacks`, end `:2378-2386`)
+
+- Remove the first `Exit-App $p`, `Start-App`, `Wait-Text`, `also after a restart` and `with its graph`. Then `and on screen`, `Assert-Relay $relay`, `Exit-App $p` follow each other.
+- Don't confuse it with the earlier restart (`:2352-2355`, `both are in the same places after a restart`), which stays and is what the spec's table counts on.
+
+## Key Patterns
+
+No "Pattern to follow" references in the spec for phase 2. Helpers to reuse in `tests/smoke.ps1`:
+
+- `:1471` `New-Stack`: id, `x y w h`, panels as `front + front / back`; panel ids are 10 x stack id + 1, 2...
+- `:1492` `Set-Layout`: replaces the whole `Layout` section in the file, then sends `loadSettings`. Mates are empty unless given.
+- `:1501` `Get-Layout`, `:1513` `Get-Mates`: read `config.json`, not the app.
+- `:1567` `Get-Choices`: reads the page, with labels and names: `Slip Angle (Bert) / Slip Angle (Reference)`.
+- `:1587` `Set-Metric`: two drops on the page (add behind, remove the old one), so two saves.
+- `:3033` `Wait-Layout` and `:3077` `Wait-Middle` in `menu` are both built on `Get-Layout`.
+- `:3288-3290` in `choices`: the pattern to change something in the file by hand (`Get-ConfigJson`, `Add-Member -Force`, `Write-Config`, `Load-Settings`).
+
+## Dependencies
+
+Phase 2
+- `Test-Palette`, `Test-Menu`, `Test-Choices`, `Test-Metrics`, `Test-Stacks` — consumed by → the `switch` in the run block of `tests/smoke.ps1` only
+- `Drag-Metric`, `Wait-Middle`, `Assert-Middle` — nested in their cases, no other consumers
+- Coverage that the cuts lean on, all present and called: `tests/telemetry_tests.cpp:4461` `test_layout_damaged`, `:4935` `test_metric_drops`, `:5086` `test_metrics_convert`, `:5155` `test_metric_commands`; `testdata/metric_drops.json` has the refusals (`AlreadyHere`, `TooManyPanels`, `TooManyStacks`), `Promoted`, `Full` and the clashes of Inputs with its lines; `tests/panel-rules.test.js` runs the same cases on the page's copy
+- `choices` still covers full stacks by the buttons (`after which both buttons are disabled`, `after which its button is disabled`) and by refused commands
+- Phases 3 and 4 work on the same file and expect these cuts to be in
+
+## Conventions
+
+Phase 2
+- **Texts**: assertion texts are lower-case and often continue the one before ("and...", "nor..."). After a removal, read the neighbours and reword only a text that no longer makes sense.
+- **Pull request**: the table "What is lost" from the spec goes into it. The contract's last criterion is that John reads it there.
+- **Working tree**: `sim-pc.sh` syncs the working tree, so uncommitted edits are tested.
+
+From phase 1
+- **Naming**: PowerShell `Verb-Noun` for helpers, `Test-<Case>` for cases, nested functions for helpers of one case. `$script:` for shared state (`$script:started`, `$script:flip`, `$script:items`).
+- **Language level**: Windows PowerShell 5.1 (`powershell.exe`), whose `Add-Type` compiles with the old C# 5 compiler. Existing code declares `out` variables first; no `out int x`, `$""`, `?.` or expression bodies.
+- **Style**: short comment above a function saying why; compact one-line functions; assertion texts are lower-case sentences that log as `ok: ...`.
+- **Error handling**: `$ErrorActionPreference = 'Stop'`, `throw` with a plain sentence. Readers that may hit a half-written file return `$null`. Win32 helpers restore the DPI context in `finally`.
+- **Types**: page replies are JSON via `returnByValue`; comparisons use `-ceq`.
+- **Testing**: no unit tests for the scripts. Cases run one after the other, each in its own process, in the real desktop session.
+- **Repo rules**: work only in this worktree; the test script syncs the working tree, not HEAD, so uncommitted changes are tested. Never stop another run or an app the run didn't start.
+
+## Risks
+
+Phase 2
+- **Waiting on the test's own write.** After `Set-Layout`, `Get-Layout` and `Get-Mates` are true at once, because the test wrote that file itself. In `menu`, `Wait-Middle` after the new `Set-Layout` would prove nothing, and the next menu could open with the old metrics. Wait for the page: `Get-Choices` equal to `Slip Angle|Slip Angle (Bert) / Slip Angle (Reference)|G-Forces (Reference)/Speed`. The same goes for `speed me` and the ten graphs in `choices`.
+- **choices, `[1]`**: wait until the page shows `Speed` before writing `[1]`, or the check passes on the old Slip Angle.
+- **choices, writing `[1]`**: the file must hold `"Layout": [1]`, not `1`. PowerShell unrolls arrays of one element easily; use `@(1)` as the member's value, and look at the written text once.
+- **choices, after `[1]`**: `Layout` in the file is still an array during the team name step (`:3288-3291`), which writes the file back and loads it again. The later `Set-Layout` replaces the section. The app reads a section of the wrong type as absent (`Config.cpp:164-172`), and `loadSettings` runs the same `convertLayout()` and `loadLayouts()` as a start (`main.cpp:924-931`), so this should work; it has not been tried in a running app.
+- **choices, first start**: the steps after it use panel id 1 (`remove-1`, `Set-Metric 1`). It comes from `orStartLayout()`, so `$invalid` should give the same id as `[1]` did. If not, find out why.
+- **choices, two graph changes**: `Set-Metric 11` takes the old metric from the page's state. If all ten labels are checked first, wait until the page shows only `Slip Angle` before changing it to `gear`.
+- **metrics without the restart**: the old settings are now written while the first app still runs. `Get-Layout` equal to `$new` means that the app's last write can be parsed; the app has no other reason to save then, as far as the code read shows. If the step becomes unreliable, look for a save after it instead of adding a sleep.
+- **stacks**: `Assert-Relay` stays before `Exit-App`.
+- **menu texts**: `also not for one from the foreground` follows the removed `nor for a sixth one in the background` and would then seem to be about the foreground. It checks that the background is full, so reword it.
+- **palette, first failure**: a wrong layout in one drag makes all later ones fail too. Look at the first failure, and derive values from the drags, never from what the app says.
+- **update stays alone.** Main already has 13d6294 (#55), which removes the wait for the web view in `Test-Update` and changes `ControlPanel.cpp`. This branch doesn't have it yet. Don't touch that line here, so that the merge has no conflict.
+- **Forced failure**: `SMOKE_FORCE_FAIL=1` flips the first Assert after `$script:flip` is set. In `palette`, `menu` and `choices` that line stays; keep it in `choices` after the single start.
+- **For phase 4**: there are 24 cases now (`drivers` was added), while the contract's checks name 23.
+- No contradictions found between the decision log and the code. The claim that `graphs` doesn't check background colors was not checked again.
+
+## Phase 1 findings (kept, line numbers from b7af2a6)
+
+Phase 1 is merged as 53df05f (#54). Its results are in `docs/ideation/faster-smoke-tests/implementation-notes-phase-1.html`: `smoke all` passed 24 of 24 in 477 s, against roughly 534 s before.
+
+### Gates of phase 1
 
 | Gate | Status | Evidence |
 | --- | --- | --- |
@@ -16,16 +138,14 @@ Scouted read-only on the Mac at b7af2a6. Nothing was run on the Sim PC, so its r
 | Edge case coverage | ready | Concrete list under Risks: stale sockets, page exceptions, half-written config, resize drags, edge scrolling, note timing, DLL hash and loading. |
 | Test strategy | ready | The smoke cases are the tests: per-part commands in the spec, then `tests/sim-pc.sh smoke all`, the forced failure of `lineup`, and `bash tests/check-test.sh`. |
 
-## Key Patterns
-
-No "Pattern to follow" references in the spec. Code to change:
+### Key patterns of phase 1
 
 **`/Users/tinetti/Projects/slide-guide-overlays/.worktrees/ideation-faster-smoke-tests/tests/sim-pc.ps1`**
 - `:197-231` `Invoke-Smoke`: scheduled task, result poll at `:213` (250 ms, to 50), 120 s deadline for each case.
 - `:245-254` the `'smoke'` branch: `$failed = @()`, loop with a `$clock` for each case, `== PASS|FAIL <case> (N s)`, then `if ($failed) { throw }`. Start `$total` beside `$failed`; print `== TOTAL N s` between loop and throw. `trap` (`:12`) prints the `FAIL: smoke ...` line, so TOTAL comes before it.
 - The contract's checks depend on the existing `== PASS <case> (` line. Phase 4 later appends `, limit 300 s` to TOTAL, so keep the number as the third field.
 
-**`/Users/tinetti/Projects/slide-guide-overlays/.worktrees/ideation-faster-smoke-tests/tests/smoke.ps1`** (4410 lines)
+**`/Users/tinetti/Projects/slide-guide-overlays/.worktrees/ideation-faster-smoke-tests/tests/smoke.ps1`** (4410 lines then)
 - `:25-29` `Assert`: consumes `$script:flip` (forced failure) on the first Assert after it is set. `Wait-Until` ends in one Assert, so replacing an Assert by a `Wait-Text` keeps this working.
 - `:31-42` `Wait-Until`: 100 ms sleep at `:38`.
 - `:44-1119` `Add-Type -ReferencedAssemblies System.Drawing, System.Core, System.Web.Extensions -TypeDefinition @'...'@`. Types: Win, VrSlot, FakeWindow, Lap, Ibt, Garage61, LapFile, FakeSim, FakeRelay, FakeUpdateServer, TestMsi.
@@ -37,7 +157,7 @@ No "Pattern to follow" references in the spec. Code to change:
 - `:4217-4226` `Wait-Restarted`, which calls `Wait-Page` itself: drop the connection before that line.
 - `:4363-4410` the run block with cleanup.
 
-## Dependencies
+### Dependencies of phase 1
 
 - `tests/sim-pc.ps1` — consumed by → `tests/sim-pc.sh:54,59` (copied and run over SSH; output goes through `tee`, with CRLF)
 - `tests/sim-pc.sh` output and exit code — consumed by → `tests/check.sh:102-106`, contract acceptance checks, `installer/release.sh` (only `package`). `tests/check-test.sh` uses a stand-in and is unaffected.
@@ -48,20 +168,10 @@ No "Pattern to follow" references in the spec. Code to change:
 - `[Win]::DragIn` — consumed by → `window` `:1624`, `:1631`, `:1690`; `menu` `:2875`; `zoom` `:3575`, `:3640`
 - `Win.Click` — consumed by → `ClickIn`, `ClickMenuItem` (`gear`, `menu`, `vrstacks`, `update`)
 - `Win.Pixels` — consumed by → `Capture` / `CaptureBoth`, so by every pixel check
-- `config.json` reads — 34 lines match `Get-Content ... $Config`. Besides those the spec names: `Set-Layout` `:1260`, `Get-Layout` `:1271`, `Send-Ignored` `:1318`, `:1321`, `Drag-Metric` `:1896`, `:1906`. List them with `rg -n 'Get-Content.*\$Config' tests/smoke.ps1`.
+- `config.json` reads — 34 lines matched `Get-Content ... $Config` then; besides those the spec named: `Set-Layout` `:1260`, `Get-Layout` `:1271`, `Send-Ignored` `:1318`, `:1321`, `Drag-Metric` `:1896`, `:1906`. They now go through `Read-Config` and `Get-ConfigJson`.
 - Later phases of this project build on these helpers and on the TOTAL line.
 
-## Conventions
-
-- **Naming**: PowerShell `Verb-Noun` for helpers, `Test-<Case>` for cases, nested functions for helpers of one case. `$script:` for shared state (`$script:started`, `$script:flip`, `$script:items`). `$script:page`, `Connect-Page`, `Read-Config` and `Get-ConfigJson` are unused so far.
-- **Language level**: Windows PowerShell 5.1 (`powershell.exe`), whose `Add-Type` compiles with the old C# 5 compiler. Existing code declares `out` variables first; no `out int x`, `$""`, `?.` or expression bodies.
-- **Style**: short comment above a function saying why; compact one-line functions; assertion texts are lower-case sentences that log as `ok: ...`.
-- **Error handling**: `$ErrorActionPreference = 'Stop'`, `throw` with a plain sentence. Readers that may hit a half-written file return `$null`. Win32 helpers restore the DPI context in `finally`.
-- **Types**: page replies are JSON via `returnByValue`; comparisons use `-ceq`.
-- **Testing**: no unit tests for the scripts. Cases run one after the other, each in its own process, in the real desktop session.
-- **Repo rules**: work only in this worktree; the test script syncs the working tree, not HEAD, so uncommitted changes are tested. Never stop another run or an app the run didn't start.
-
-## Risks
+### Risks of phase 1
 
 Page connection
 - A JavaScript exception in the page (`exceptionDetails`, `:1171`) is a valid reply, not a connection failure. Keep the text `page error: ...` and never resend. Whether the connection is kept or dropped after it, no resend may follow.
@@ -95,7 +205,7 @@ Pixels
 - `LockBits` rows must be copied by `Stride`. Check equality with `GetPixel` once on a real capture, then remove the check. `UnlockBits` belongs in `finally`.
 
 General
-- No assertion may be removed, weakened or reordered in this phase; duplicate steps are phase 2.
+- No assertion may be removed, weakened or reordered in phase 1; duplicate steps are phase 2.
 - Measure each part before and after, and take out a part that saves almost nothing. `sim-pc.sh` waits for other sessions' runs, so use the times it prints for cases and TOTAL, not the wall time of the command.
-- `smoke all` is estimated at about 413 s before the changes, plus sync, build and waiting. Run it in the background: a foreground command is limited to 600 s.
+- `smoke all` was estimated at about 413 s before the changes, plus sync, build and waiting. Run it in the background: a foreground command is limited to 600 s.
 - No contradictions found between the decision log and the code. The claims about run times come from the contract and were not measured here.

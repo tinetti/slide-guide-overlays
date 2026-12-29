@@ -2172,23 +2172,17 @@ function Test-Palette {
     Drag-Metric '#new-yaw' '#back-11' '' 'Full' 'a full background'
     Remove-Metrics 11 $extra
     Wait-Until { (Get-Layout) -ceq $before } 3 'and two again'
-    Drag-Metric '#new-brake' '#back-11' '' 'Already here' 'one that is there'
     Click-Control 'who-me'
     Drag-Metric '#new-inputs' '#addAbove-1' 'inputs me|slip me + g me / slip reference + brake mate1|brake me/speed me' $hint 'to a new panel above'
-    Drag-Metric '#new-delta' '#addBelow-2' 'inputs me|slip me + g me / slip reference + brake mate1|brake me/speed me|delta me' $hint 'to a new panel below'
-    Drag-Metric '#new-yaw' '#new-g' '' $hint 'back to the palette'
-    Drag-Metric '#new-yaw' '#addStack' 'inputs me|slip me + g me / slip reference + brake mate1|brake me/speed me|delta me/yaw me' $hint 'to a new stack'
+    Drag-Metric '#new-yaw' '#addStack' 'inputs me|slip me + g me / slip reference + brake mate1|brake me/speed me/yaw me' $hint 'to a new stack'
     Wait-Text 'move' 'Done moving' 2
     Switch-Move 'Move & resize'
 
     # Between rows and panels
-    Drag-Metric '#chip-11-g-me' '#back-12' 'inputs me|slip me / slip reference + brake mate1|brake me / g me/speed me|delta me/yaw me' $hint 'to another panel'
-    Drag-Metric '#chip-12-g-me' '#front-12' 'inputs me|slip me / slip reference + brake mate1|brake me + g me/speed me|delta me/yaw me' $hint 'to the other row'
-    Drag-Metric '#chip-11-slip-me' '#front-12' 'inputs me|slip reference / brake mate1|brake me + g me + slip me/speed me|delta me/yaw me' 'Slip Angle (Reference) moved to the foreground' 'the last one in front'
-    Drag-Metric '#chip-12-g-me' '#palette' 'inputs me|slip reference / brake mate1|brake me + slip me/speed me|delta me/yaw me' 'G-Forces removed' 'to the palette'
-    Drag-Metric '#chip-24-yaw-me' '#front-21' 'inputs me|slip reference / brake mate1|brake me + slip me/speed me + yaw me|delta me' $hint "a stack's only one"
+    Drag-Metric '#chip-11-g-me' '#back-12' 'inputs me|slip me / slip reference + brake mate1|brake me / g me/speed me/yaw me' $hint 'to another panel'
+    Drag-Metric '#chip-12-g-me' '#palette' 'inputs me|slip me / slip reference + brake mate1|brake me/speed me/yaw me' 'G-Forces removed' 'to the palette'
     $layout = Get-Layout
-    Assert ((Get-Choices) -ceq 'Inputs|Slip Angle (Reference) / Brake (Bert)|Brake + Slip Angle/Speed + Yaw Rate|Lap Delta') "the page shows the same ($(Get-Choices))"
+    Assert ((Get-Choices) -ceq 'Inputs|Slip Angle / Slip Angle (Reference) + Brake (Bert)|Brake/Speed/Yaw Rate') "the page shows the same ($(Get-Choices))"
 
     # During a drag
     $saved = Read-Config
@@ -2208,22 +2202,20 @@ function Test-Palette {
     Assert ((Read-Config) -ceq $saved) 'neither that nor a click changes anything'
     Move-To $p '#x-chip-11-brake-mate1' 2
     Move-To $p '#x-chip-11-brake-mate1' 4
-    $layout = $layout.Replace(' / brake mate1', '')
+    $layout = $layout.Replace(' + brake mate1', '')
     Wait-Until { (Get-Layout) -ceq $layout -and (Get-Text 'note') -ceq 'Brake (Bert) removed' } 3 'its button removes one'
     Exit-App $p
 
     $p = Start-App
     Wait-Page
-    Wait-Until { (Get-Choices) -ceq 'Inputs|Slip Angle (Reference)|Brake + Slip Angle/Speed + Yaw Rate|Lap Delta' } 3 'after a restart all of it is there'
+    Wait-Until { (Get-Choices) -ceq 'Inputs|Slip Angle / Slip Angle (Reference)|Brake/Speed/Yaw Rate' } 3 'after a restart all of it is there'
     Assert ((Get-Layout) -ceq $layout) 'as saved'
 
-    # A list that is too long, and limits
+    # A list that is too long
     $five = 'slip me', 'slip me', 'slip me', 'slip me', 'slip me'
     Set-Layout (New-Stack 1 '100 100 200 120' $five), (New-Stack 2 '400 100 200 120' $five), (New-Stack 3 '700 100 200 120' $five), (New-Stack 4 '1000 100 200 120' 'g me')
     Wait-Until { (Invoke-Page "document.querySelectorAll('.panel').length") -eq 16 } 3 'four stacks'
     $full = Get-Layout
-    Drag-Metric '#new-speed' '#addAbove-1' '' 'No more than 5 panels' 'a sixth panel'
-    Drag-Metric '#new-speed' '#addStack' '' 'No more than 4 stacks' 'a fifth stack'
     [void](Invoke-Page "document.getElementById('editor').scrollTop = 0")
     Move-To $p '#new-speed' 2 30
     Move-To $p '#editor' 0 0 -10
@@ -2375,12 +2367,6 @@ function Test-Stacks {
         Send-Ignored "{ cmd: 'removePanel', panel: 41 }" 'removing it anyway'
         Assert ((Get-Layout) -ceq 'inputs me') 'it is still saved'
         Wait-Rects $p $four[3] 'and on screen'
-        Exit-App $p
-
-        $p = Start-App
-        Wait-Text 'status' 'On track' 20
-        Wait-Rects $p $four[3] 'also after a restart'
-        Wait-Until { (Get-Choices) -ceq 'Inputs' } 3 'with its graph'
         Assert-Relay $relay
         Exit-App $p
     }
@@ -2929,12 +2915,6 @@ function Test-Metrics {
         Set-Metric 13 'throttle' 'me'
         $new = $new.Replace('speed me', 'throttle me')
         Wait-Until { (Get-Layout) -ceq $new } 3 'one is changed'
-        Exit-App $p
-        $p = Start-App
-        Wait-Text 'status' 'On track' 20
-        Wait-Rects $p $places 'after a restart they are the same'
-        Assert ((Get-Layout) -ceq $new -and (Get-Mates) -ceq "Bert|$e") 'as saved'
-        Assert (-not (Select-String -Path $AppLog -SimpleMatch 'layout: converted' -Quiet)) 'and nothing is converted again'
         Write-Config $json
         Load-Settings
         Wait-Until { (Get-Layout) -ceq 'slip mate1|speed me/g mate2|slip reference' } 3 'old settings that are loaded later are converted too'
@@ -3082,11 +3062,9 @@ function Test-Menu {
         $none = ($graphs -split '\|' | ForEach-Object { "$_-" }) -join '|'
         Assert-Middle 'Slip Angle (Bert)' 'Move to background-|Remove' 'the only metric has to stay in the foreground'
         Assert-Middle 'Add to foreground' "Me|Reference|Teammate 1 (Bert)|Teammate 2 ($oddItem)" 'a metric can be for four drivers'
-        Assert-Middle ('Add to background', 'Teammate 1 (Bert)') $graphs.Replace('Slip Angle', 'Slip Angle-') 'nor can it be added to the background'
         Select-Path $p (Open-Menu $p $three 1) 'Add to foreground', "Teammate 2 ($oddItem)", 'Brake'
         Assert (($script:items -join '|') -ceq $graphs.Replace('Slip Angle', 'Slip Angle-')) "a graph that is in the foreground can't be added there for another driver ($($script:items -join '|'))"
         Wait-Middle 'slip mate1 + brake mate2' 'a second metric in the foreground'
-        Assert-Middle ('Add to foreground', 'Me') $graphs.Replace('Slip Angle', 'Slip Angle-').Replace('Inputs', 'Inputs-').Replace('Brake', 'Brake-') 'Inputs has the brake too'
         Select-Path $p (Open-Menu $p $three 1) 'Add to background', 'Me', 'Speed'
         Assert (($script:items -join '|') -ceq $graphs) "any graph can go to the background ($($script:items -join '|'))"
         Wait-Middle 'slip mate1 + brake mate2 / speed me' 'a metric in the background'
@@ -3102,9 +3080,7 @@ function Test-Menu {
         Add-Metrics $middle 'back' $moreBack
         Wait-Middle 'slip mate1 + brake mate2 + throttle me + g me + yaw me / speed me + slip reference + g reference + yaw reference + delta reference' 'five in each'
         Assert-Middle ('Add to foreground', 'Teammate 1 (Bert)') $none 'there is no room for a sixth one in the foreground'
-        Assert-Middle ('Add to background', 'Reference') $none 'nor for a sixth one in the background'
-        Assert-Middle 'Throttle' 'Move to background-|Remove' 'also not for one from the foreground'
-        Assert-Middle 'Speed, background' 'Move to foreground-|Remove' 'or from the background'
+        Assert-Middle 'Throttle' 'Move to background-|Remove' 'nor in the background for one from the foreground'
         Remove-Metrics $middle ($moreFront + $moreBack)
         Wait-Middle 'slip mate1 + brake mate2 + throttle me / speed me + slip reference' 'the others are removed'
         Select-Path $p (Open-Menu $p $three 1) "Brake ($oddItem)", 'Remove'
@@ -3114,12 +3090,9 @@ function Test-Menu {
         Wait-Middle 'slip mate1 + throttle me + speed me / slip reference' 'a metric moves to the foreground'
         Select-Path $p (Open-Menu $p $three 1) 'Slip Angle (Bert)', 'Move to background'
         Wait-Middle 'throttle me + speed me / slip reference + slip mate1' 'and one to the background'
-        Select-Path $p (Open-Menu $p $three 1) 'Throttle', 'Remove'
-        Wait-Middle 'speed me / slip reference + slip mate1' 'one is left in the foreground'
-        Select-Path $p (Open-Menu $p $three 1) 'Speed', 'Remove'
-        Wait-Middle 'slip reference / slip mate1' 'without it, the first one in the background moves up'
-        Select-Path $p (Open-Menu $p $three 1) 'Slip Angle (Reference)', 'Move to background'
-        Wait-Middle 'slip mate1 / slip reference' 'and they change places'
+        # The page has to show it: the file has it at once
+        Set-Layout (New-Stack 1 '600 200 200 120' 'slip me', 'slip mate1 / slip reference', 'g reference'), (New-Stack 2 $two 'speed me') 'Bert', $odd
+        Wait-Until { (Get-Choices) -ceq 'Slip Angle|Slip Angle (Bert) / Slip Angle (Reference)|G-Forces (Reference)/Speed' } 5 'the middle panel has one metric in front and one behind'
 
         # Teammates again: nobody, and the user as the relay sends them back
         Select-Path $p (Open-Menu $p $three 1) "Teammate 2 ($oddItem)", 'Nobody yet'
@@ -3244,16 +3217,6 @@ function Test-Menu {
         Assert ($items -clike "Nobody yet|Bert[*]*|Team sharing isn't set up on this PC-") "without a team key the menu says so ($items)"
         Select-Path $p (Open-Menu $p '600 200 200 120' 0) 'Add to foreground', 'Me', 'Speed'
         Wait-Layout 'slip me + speed me' 'the menu works without the runtime'
-        Select-Path $p (Open-Menu $p '600 200 200 120' 0) 'Slip Angle', 'Remove'
-        Wait-Layout 'speed me' 'also to remove a metric'
-        Select-Path $p (Open-Menu $p '600 200 200 120' 0) 'Add below'
-        Wait-Layout 'speed me|slip me' 'also to add a panel'
-        Wait-Rects $p '600 200 200 240' 'which shows'
-        Select-Path $p (Open-Menu $p '600 200 200 240' 0) 'Remove'
-        Wait-Layout 'slip me' 'also to remove a panel'
-        Wait-Rects $p '600 320 200 120' 'which leaves the other one'
-        $items = Get-MenuText $p '600 320 200 120' 0
-        Assert ($items -clike '*|Remove-') "the only panel can't be removed ($items)"
         Assert-Relay $relay
     }
     finally { foreach ($d in $sim, $iracing, $other, $relay) { if ($d) { $d.Dispose() } } }
@@ -3264,14 +3227,10 @@ function Test-Choices {
     try {
         # Without a valid panel there is my slip angle. Hand edits can leave a section of the wrong type.
         $invalid = '{"stacks":[{"id":1,"panels":[]},{"id":2,"panels":[{"id":1,"graph":"fuel","who":"me"}]},3]}'
-        $p = $null
-        foreach ($layout in '{"stacks":[]}', $invalid, '[1]') {
-            if ($p) { Exit-App $p }
-            Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)},`"Layout`":$layout}"
-            $p = Start-App
-            Wait-Page
-            Wait-Until { (Get-Choices) -ceq 'Slip Angle' } 3 "a layout of $layout shows my slip angle"
-        }
+        Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)},`"Layout`":$invalid}"
+        $p = Start-App
+        Wait-Page
+        Wait-Until { (Get-Choices) -ceq 'Slip Angle' } 3 "a layout of $invalid shows my slip angle"
         $script:flip = [bool]$ForceFail
         Assert ((Get-Text 'noMates') -ceq '') 'my own metrics are in the palette first'
         Click-Control 'who-mate1'
@@ -3284,6 +3243,13 @@ function Test-Choices {
         Wait-Until { (Get-Choices) -ceq 'Speed (Reference)' } 3 'as the page shows'
         Set-Layout @()
         Wait-Until { (Get-Choices) -ceq 'Slip Angle' } 5 'without panels in the file my slip angle is back'
+        Set-Layout (New-Stack 1 '600 300 200 120' 'speed me')
+        Wait-Until { (Get-Choices) -ceq 'Speed' } 5 'another panel is shown'
+        $c = Get-ConfigJson
+        $c.PSObject.Properties.Remove('Layout')
+        Write-Config (($c | ConvertTo-Json -Depth 32) -replace '^\{', '{"Layout":[1],')
+        Load-Settings
+        Wait-Until { (Get-Choices) -ceq 'Slip Angle' } 5 'and with a layout of [1] it is back too'
         Assert ((Get-People) -ceq 'Nobody yet') 'nobody can be a teammate yet'
         $c = Get-ConfigJson
         $c.General | Add-Member team_name 'Smoke Driver' -Force  # saved as empty by now
@@ -3333,8 +3299,12 @@ function Test-Choices {
 
         $ids = 'slip', 'inputs', 'throttle', 'brake', 'steering', 'speed', 'g', 'delta', 'yaw', 'gear'
         $labels = 'Slip Angle', 'Inputs', 'Throttle', 'Brake', 'Steering', 'Speed', 'G-Forces', 'Lap Delta', 'Yaw Rate', 'Gear'
+        $all = $ids | ForEach-Object { "$_ me" }
+        Set-Layout (New-Stack 1 '600 300 200 120' $all[0..4]), (New-Stack 2 '900 300 200 120' $all[5..9])
+        Wait-Until { (Get-Choices) -ceq (($labels[0..4] -join '|') + '/' + ($labels[5..9] -join '|')) } 5 'every graph has its name'
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me')
-        foreach ($i in 9..0) {
+        Wait-Until { (Get-Choices) -ceq 'Slip Angle' } 5 'one panel is left'
+        foreach ($i in 9, 0) {
             Set-Metric 11 $ids[$i] 'me'
             Wait-Until { (Get-Layout) -ceq "$($ids[$i]) me" } 3 "$($labels[$i]) is saved"
             Wait-Until { (Get-Choices) -ceq $labels[$i] } 1 'and shown'

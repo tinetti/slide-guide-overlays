@@ -1,0 +1,111 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 2 (phase number, twice), Faster Smoke Tests, 2026-12-29, Remove duplicate steps —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 2</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 2</h1>
+      <p class="doc-meta">Faster Smoke Tests · 2026-12-29 · Remove duplicate steps</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>menu — waits for the page, not for the layout</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec says to set the layout and wait for it. The file has the new layout at once, because the test writes it, so that wait would prove nothing.</dd>
+          <dt>Decision</dt>
+          <dd>The case waits until the page shows the new metrics.</dd>
+          <dt>Alternative</dt>
+          <dd><code>Wait-Middle</code>, as the steps around it do.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>choices — <code>[1]</code> is put into the text of the settings</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>PowerShell can turn a list with one element into just that element.</dd>
+          <dt>Decision</dt>
+          <dd>The rest of the settings is converted as usual, and <code>"Layout":[1]</code> is inserted into the text.</dd>
+          <dt>Alternative</dt>
+          <dd>Setting it as a value, which needs a check of what was written.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>choices — one more wait after the ten graphs</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd><code>Set-Metric</code> takes the metric to replace from the page, which could still show the ten panels.</dd>
+          <dt>Decision</dt>
+          <dd>The case first waits until the page shows only Slip Angle.</dd>
+          <dt>Alternative</dt>
+          <dd>None.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>menu, palette — two texts changed</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>After the removals, "also not for one from the foreground" followed a check of the foreground, and the comment "and limits" had nothing left under it.</dd>
+          <dt>Decision</dt>
+          <dd>The text is now "nor in the background for one from the foreground"; "and limits" is gone.</dd>
+          <dt>Alternative</dt>
+          <dd>Leaving them, which would mislead.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>
