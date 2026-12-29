@@ -3956,7 +3956,6 @@ function Test-Drivers {
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
-# The open file dialogs, and the question whether to replace a file
 # The corners of the reference lap and the rules for them
 function Test-Corners {
     $sim = $null
@@ -3977,7 +3976,7 @@ function Test-Corners {
         $values = $want -split ' '
         Wait-Until {
             $got = ((Get-ListLine "${row}: ") -replace '^.*: ') -split ' '
-            $got.Count -eq 4 -and -not (0..3 | Where-Object { [Math]::Abs([double]$got[$_] - [double]$values[$_]) -gt 0.021 })
+            $got.Count -eq 4 -and $got -notcontains '-' -and -not (0..3 | Where-Object { [Math]::Abs([double]$got[$_] - [double]$values[$_]) -gt 0.021 })
         } 1 "the list has $want in row $row"
     }
     function Get-Slots { return "$([VrSlot]::Showing() | ForEach-Object { $_.Index })" }
@@ -4021,7 +4020,7 @@ function Test-Corners {
         Wait-Corners '3 corners in the reference lap' 2.3, 34.1, 65.9
 
         Click-Control 'cornerList'
-        $list = "0 $([Math]::Floor(([Win]::Screen()[1] - 260) / 2)) 320 260"
+        $list = "0 $([Math]::Max(0, [Math]::Floor(([Win]::Screen()[1] - 220) / 2) - 270)) 320 260"  # above the left marker
         Wait-Rects $p $wide, $low, $list 'the list shows when it is switched on'
         Assert ((Get-Setting 'CornerList' 'enabled') -eq $true) 'which is saved'
         Wait-Slots '0 1 4' 'it has a slot in VR beside those for stacks'
@@ -4084,6 +4083,7 @@ function Test-Corners {
         $sim.Reset(0.3, '1')
         Wait-Until { Get-DroppedLaps } 3 'a lap with an Active Reset does not count'
         Assert ([Math]::Abs($sim.Corners().Pct - 0.3) -lt 0.2) 'and the car drives on from there'
+        Wait-Until { (Get-Strip) -clike '*none' } 1 'a corner without its start has no time'
         Wait-Skipping { $sim.Corners().Pct -gt 0.68 } 6 'through the second corner' 0.5
         Wait-ListRow '2' '3.50 3.50 3.50 0.00'
         Wait-ListRow '1' '3.50 3.00 3.00 -0.50'
@@ -4185,6 +4185,7 @@ function Test-Corners {
     finally { if ($sim) { $sim.Dispose() }; if ($old) { $old.Dispose() }; if ($below) { $below.Dispose() } }
 }
 
+# The open file dialogs, and the question whether to replace a file
 function Get-Pickers($p) { return @([Win]::Find($p.Id, '#32770') | Where-Object { [Win]::IsWindowVisible($_) }) }
 
 # Opens a file dialog with a button of the page

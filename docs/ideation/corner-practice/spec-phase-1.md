@@ -118,7 +118,7 @@ std::vector<Corner> findCorners( const Lap& lap, const CornerRules& rules );
 - `turn`: add up yaw rate times time from the lift on. The direction in which the sum first passes 10 degrees counts, so a chicane has the direction of its first part. If it never does, the sign of the whole corner's sum if that is over 2 degrees, else 0. Positive yaw rate is to the left (`SLIP_ANGLE_FRONT_REAR.md:292`).
 - One lift gives one corner that is the whole lap.
 
-**Implementation steps**: write tests; extract `fullThrottleStretches( lap, shortestLift, shortestStraight )` with the existing corner tests staying green and unchanged; write `findCorners()`.
+**Implementation steps**: write tests; extract `fullThrottleStretches( full, at, shortestLift, shortestStraight, around )` with the existing corner tests staying green and unchanged; write `findCorners()`.
 
 **Feedback loop**:
 

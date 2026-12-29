@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**slide-guide-overlays** is a lightweight Windows overlay application for iRacing that shows front and rear axle slip angles for understeer/oversteer analysis, and other graphs, for the user, teammates and a reference lap. The user arranges them as panels in stacks, each stack an overlay window. A list of the times in corners is an overlay of its own.
+**slide-guide-overlays** is a lightweight Windows overlay application for iRacing that shows front and rear axle slip angles for understeer/oversteer analysis, and other graphs, for the user, teammates and a reference lap. The user arranges them as panels in stacks, each stack an overlay window. A list of the times in corners and a marker that flashes before each corner are overlays of their own.
 
 This project is a fork of the original **iRon** by **L. E. Spalt** (https://github.com/lespalt/iRon). The original iRon project provided the foundation overlay system and iRacing SDK integration. Its original overlays (relative, DDU, inputs, standings, cover) and this fork's body slip angle overlay have been removed; they can be recovered from git history (before the `feat/streamline` branch).
 

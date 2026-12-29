@@ -7890,6 +7890,11 @@ static void test_marker_timer()
 
     CHECK( markerShare( 1, true ) == 1 && markerShare( 1, false ) == 0.55f && markerShare( -1, true ) == 0.55f && markerShare( -1, false ) == 1 );
     CHECK( markerShare( 0, true ) == 0.75f && markerShare( 0, false ) == 0.75f );
+
+    // Digits of 40 x 60 at 100 px, with 6 px around them. DirectWrite refuses a size of 0 or less, which would close the app.
+    CHECK( near2( markerTextPx( 212, 132, 40, 60, 6, 1 ), 200 ) && near2( markerTextPx( 52, 500, 40, 60, 6, 1 ), 100 ) && near2( markerTextPx( 212, 132, 40, 60, 6, 0.55f ), 110 ) );
+    for( const float flat : { 1.0f, 8.0f, 12.0f, 12.1f } )
+        CHECK( markerTextPx( 375, flat, 40, 60, 6, 0.55f ) == 1 && markerTextPx( flat, 375, 40, 60, 6, 0.55f ) == 1 );
 }
 
 static void test_marker_commands()

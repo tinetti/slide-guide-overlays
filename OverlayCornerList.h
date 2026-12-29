@@ -36,7 +36,8 @@ protected:
     virtual OverlayPlacement getDefaultPlacement()
     {
         OverlayPlacement p;
-        p.row = { 0, std::max( 0, ( GetSystemMetrics( SM_CYSCREEN ) - 260 ) / 2 ), 320, 260 };
+        // Above the left corner marker, which is 220 high and in the middle
+        p.row = { 0, std::max( 0, ( GetSystemMetrics( SM_CYSCREEN ) - 220 ) / 2 - 270 ), 320, 260 };
         const float width = 0.25f;
         p.vr.posX -= ( p.vr.widthM + width ) / 2 + 0.025f;
         p.vr.widthM = width;

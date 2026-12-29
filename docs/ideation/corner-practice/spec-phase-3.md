@@ -99,7 +99,7 @@ int firstShownCorner( int corners, int room, int current );
 - The text's size follows the window's size. `opacity` applies. The zoom, text size and `show_text` settings don't: they are for the stacks, and the list can be resized itself. Say so in `CLAUDE.md`.
 - Without a reference or corners it shows the header and the reason. If `hasTimes()` is false: `Import or save the reference again`.
 - In Move & resize without driving it shows made-up rows.
-- Default place: 320 x 260 px at the left edge of the main screen, in the middle of its height. VR: 0.25 m wide, left of the default place of the stacks.
+- Default place: 320 x 260 px at the left edge of the main screen, above the left corner marker. VR: 0.25 m wide, left of the default place of the stacks.
 - It shows only while driving, and in Move & resize.
 
 **Feedback loop**: **Playground** suite `corner-display`. **Experiment**: 0, 1, 3 and 40 corners; room for 1, 5 and all rows; the current corner first, last and unknown; missing best or last. **Check command**: `tests/sim-pc.sh unit`

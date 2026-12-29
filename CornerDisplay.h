@@ -264,3 +264,10 @@ inline float markerShare( int turn, bool left )
 {
     return turn == 0 ? 0.75f : ( turn > 0 ) == left ? 1.0f : 0.55f;
 }
+
+// The font size for a number of inkW x inkH at 100, to take `share` of what fits in w x h with an outline around it.
+// At least 1, because DirectWrite refuses less, which would close the app: the image in VR can be flatter than the outline.
+inline float markerTextPx( float w, float h, float inkW, float inkH, float outline, float share )
+{
+    return std::max( 1.0f, share * 100 * std::min( ( w - 2 * outline ) / inkW, ( h - 2 * outline ) / inkH ) );
+}

@@ -1423,7 +1423,6 @@ protected:
 
 protected:
 
-
     const int m_stackId; // Stack::id
     const int m_vrSlot;
     OverlayPlacement m_placement; // The last known

@@ -118,10 +118,10 @@ protected:
         if( m_opacity < 1 )
             m_renderTarget->PushLayer( D2D1::LayerParameters( D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::Matrix3x2F::Identity(), m_opacity ), nullptr );
         const std::wstring text = std::to_wstring( m_number );
-        const float w = (float)m_drawWidth, h = (float)m_drawHeight, any = 100;
+        const float w = (float)m_drawWidth, h = (float)m_drawHeight;
         Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-        D2D1_RECT_F ink = digits( text, any, layout );
-        const float px = m_share * any * std::min( ( w - 2 * MAX_OUTLINE ) / ( ink.right - ink.left ), ( h - 2 * MAX_OUTLINE ) / ( ink.bottom - ink.top ) );
+        D2D1_RECT_F ink = digits( text, 100, layout );
+        const float px = markerTextPx( w, h, ink.right - ink.left, ink.bottom - ink.top, MAX_OUTLINE, m_share );
         ink = digits( text, px, layout );
         const float2 pos( ( w - ink.left - ink.right ) / 2, ( h - ink.top - ink.bottom ) / 2 );
         drawOutline( layout.Get(), pos, px );
