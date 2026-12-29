@@ -350,7 +350,9 @@ static void test_panel_command()
     CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":false}", c ) );
     CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleFrontRear" && !c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"exit\"}", c ) && c.type == PanelCommand::Exit );
-    CHECK( parsePanelCommand( "{\"cmd\":\"installUpdate\"}", c ) && c.type == PanelCommand::InstallUpdate );
+    CHECK( parsePanelCommand( "{\"cmd\":\"checkUpdate\"}", c ) && c.type == PanelCommand::CheckUpdate );
+    CHECK( parsePanelCommand( "{\"cmd\":\"installUpdate\",\"version\":\"2026.12.28\"}", c ) && c.type == PanelCommand::InstallUpdate && c.text == "2026.12.28" );
+    CHECK( !parsePanelCommand( "{\"cmd\":\"installUpdate\"}", c ) && !parsePanelCommand( "{\"cmd\":\"installUpdate\",\"version\":\"\"}", c ) && !parsePanelCommand( "{\"cmd\":\"installUpdate\",\"version\":2026}", c ) );
     CHECK( parsePanelCommand( "{\"cmd\":\"moveResize\",\"on\":true}", c ) && c.type == PanelCommand::MoveResize && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"moveResize\",\"on\":false}", c ) && c.type == PanelCommand::MoveResize && !c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"monitors\",\"on\":true}", c ) && c.type == PanelCommand::Monitors && c.on );
@@ -499,6 +501,8 @@ static void test_panel_state()
     s.textVr = 50;
     s.opacity = 60;
     s.gearTint = 0;
+    s.slipFill = 40;
+    s.border = 25;
     s.showText = false;
     s.teamName = "Zo\xc3\xab \"Z\"";
     s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
@@ -532,7 +536,7 @@ static void test_panel_state()
     CHECK( v.get( "duration" ).get<double>() == 12.5 );
     CHECK( v.get( "zoomScreen" ).get<double>() == 75 && v.get( "zoomVr" ).get<double>() == 130 );
     CHECK( v.get( "textScreen" ).get<double>() == 150 && v.get( "textVr" ).get<double>() == 50 );
-    CHECK( v.get( "opacity" ).get<double>() == 60 && v.get( "gearTint" ).get<double>() == 0 );
+    CHECK( v.get( "opacity" ).get<double>() == 60 && v.get( "gearTint" ).get<double>() == 0 && v.get( "slipFill" ).get<double>() == 40 && v.get( "border" ).get<double>() == 25 );
     CHECK( v.contains( "showText" ) && !v.get( "showText" ).get<bool>() );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
@@ -575,7 +579,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 37 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 39 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -1057,14 +1061,18 @@ static void test_opacity()
 {
     CHECK( limitOpacity( 100, MIN_OPACITY ) == 100 && limitOpacity( 62.4, MIN_OPACITY ) == 62 && limitOpacity( 0, MIN_OPACITY ) == 10 );
     CHECK( limitOpacity( 0, 0 ) == 0 && limitOpacity( 1e300, 0 ) == 100 && limitOpacity( -1e300, 0 ) == 0 );
-    CHECK( PanelState().opacity == DEFAULT_OPACITY && PanelState().gearTint == DEFAULT_GEAR_TINT && PanelState().showText );
+    CHECK( PanelState().opacity == DEFAULT_OPACITY && PanelState().gearTint == DEFAULT_GEAR_TINT && PanelState().slipFill == DEFAULT_SLIP_FILL && PanelState().border == DEFAULT_BORDER && PanelState().showText );
 
     PanelCommand c;
-    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"panels","value":10})", c ) && c.type == PanelCommand::Opacity && !c.gearTint && c.opacity == 10 );
-    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"panels","value":100})", c ) && c.type == PanelCommand::Opacity && !c.gearTint && c.opacity == 100 );
-    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"gearTint","value":0})", c ) && c.type == PanelCommand::Opacity && c.gearTint && c.opacity == 0 );
+    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"panels","value":10})", c ) && c.type == PanelCommand::Opacity && c.opacityOf == OpacityOf::Panels && c.opacity == 10 );
+    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"panels","value":100})", c ) && c.type == PanelCommand::Opacity && c.opacityOf == OpacityOf::Panels && c.opacity == 100 );
+    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"gearTint","value":0})", c ) && c.type == PanelCommand::Opacity && c.opacityOf == OpacityOf::GearTint && c.opacity == 0 );
+    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"slipFill","value":0})", c ) && c.type == PanelCommand::Opacity && c.opacityOf == OpacityOf::SlipFill && c.opacity == 0 );
+    CHECK( parsePanelCommand( R"({"cmd":"opacity","where":"border","value":0})", c ) && c.type == PanelCommand::Opacity && c.opacityOf == OpacityOf::Border && c.opacity == 0 );
+    CHECK( opacityKey( OpacityOf::Panels ) == std::string( "opacity" ) && opacityKey( OpacityOf::GearTint ) == std::string( "gear_tint" ) );
+    CHECK( opacityKey( OpacityOf::SlipFill ) == std::string( "slip_fill" ) && opacityKey( OpacityOf::Border ) == std::string( "border" ) );
     for( const char* bad : { R"("where":"panels")", R"("value":75)", R"("where":"vr","value":75)", R"("where":"panels","value":9)", R"("where":"panels","value":101)",
-                             R"("where":"gearTint","value":-1)", R"("where":"gearTint","value":101)", R"("where":"gearTint","value":2.5)", R"("where":"panels","value":"75")" } )
+                             R"("where":"gearTint","value":-1)", R"("where":"gearTint","value":101)", R"("where":"gearTint","value":2.5)", R"("where":"slipFill","value":101)", R"("where":"border","value":-1)", R"("where":"panels","value":"75")" } )
         CHECK( !parsePanelCommand( std::string( R"({"cmd":"opacity",)" ) + bad + "}", c ) );
 
     CHECK( parsePanelCommand( R"({"cmd":"showText","on":true})", c ) && c.type == PanelCommand::ShowText && c.on );
@@ -4964,7 +4972,8 @@ static void test_metrics_json()
     CHECK( text( "slip me, speed mate1, g reference", "slip reference, slip mate2" ) == "slip me, speed mate1, g reference / slip reference, slip mate2" );
     CHECK( text( "", "" ).empty() );
     // Surplus, repeated, clashing and invalid ones
-    CHECK( text( "slip me, speed me, g me, yaw me", "slip reference, speed reference, g reference" ) == "slip me, speed me, g me / slip reference, speed reference" );
+    CHECK( text( "slip me, speed me, g me, yaw me, delta me, gear me", "slip reference, speed reference, g reference, yaw reference, delta reference, gear reference" )
+        == "slip me, speed me, g me, yaw me, delta me / slip reference, speed reference, g reference, yaw reference, delta reference" );
     CHECK( text( "slip me, slip me, speed me", "yaw me, yaw me, g me" ) == "slip me, speed me / yaw me, g me" );
     CHECK( text( "slip me", "slip me, yaw me" ) == "slip me / yaw me" );
     CHECK( text( "slip me, slip reference, g me", "" ) == "slip me, g me" );
@@ -5469,8 +5478,9 @@ static PortableLayout largestLayout()
         for( Panel& panel : s.panels )
         {
             panel.id += 90000 + 10 * i;
-            panel.front = { { "throttle", "reference" }, { "steering", "reference" }, { "brake", "reference" } };
-            panel.back = { { "throttle", "me" }, { "steering", "mate1" } };
+            panel.front = { { "throttle", "reference" }, { "steering", "reference" }, { "brake", "reference" }, { "delta", "reference" }, { "speed", "reference" } };
+            panel.back = { { "throttle", "me" }, { "steering", "mate1" }, { "throttle", "mate1" }, { "steering", "mate2" }, { "inputs", "reference" } };
+            CHECK( panel.front.size() == MAX_FRONT && panel.back.size() == MAX_BACK );
         }
         p.stacks.push_back( s );
     }
@@ -5782,7 +5792,8 @@ static void test_sharing_damaged()
     CHECK( panels( "/J" ) == "J" && panels( "A/J/K" ) == "A/J" && panels( "A/" ) == "A" );
     CHECK( panels( "xA?/*J" ) == "A/J" && panels( "x,A,/,B" ) == "A,B" );           // unknown characters
     CHECK( panels( "" ) == "-" && panels( "x/y,," ) == "-" && panels( "\\u0000" ) == "-" );
-    CHECK( panels( "AAB/AJ" ) == "AB/J" && panels( "BC/CDJ" ) == "B/CD" );          // there twice, a clash, too many
+    CHECK( panels( "AAB/AJ" ) == "AB/J" && panels( "BC/CDJ" ) == "B/CDJ" );         // there twice, a clash
+    CHECK( panels( "ACDFGH/JLMOPQ" ) == "ACDFG/JLMOP" );                            // too many
     CHECK( panels( "A,A,A,A,A,A,A" ) == "A,A,A,A,A" );
 
     const std::string good = numbers + "\"A\"]";
@@ -6488,11 +6499,19 @@ static void test_update_state()
     writeBytes( dir + L"\\slide-guide-updater.exe", "old" );
     CHECK( exists( package ) );
     Updater off( dir );
-    off.start( UpdateSource() );
+    UpdateSource nowhere;
+    nowhere.why = "this is a dev build";
+    off.start( nowhere, true );
     CHECK( !exists( package ) && !exists( dir ) );
     off.tick();
     CHECK( off.state().status == "none" && off.state().version.empty() );
-    CHECK( !off.install() && !off.startPackage( false ) && off.state().status == "none" );  // nothing to install
+    CHECK( !off.install( "" ) && !off.install( "2026.12.28" ) && !off.startPackage( false ) && off.state().status == "none" );  // nothing to install
+
+    // A check that the user asks for always gets an answer
+    CHECK( off.state().checks == 0 && off.check() && off.state().checks == 1 && off.state().status == "unchecked" );
+    CHECK( off.state().error == "can't check for updates: this is a dev build" && off.state().version.empty() );
+    off.tick();
+    CHECK( off.check() && off.state().checks == 2 && !off.install( "" ) );
 
     // Not beside config.json, whose folder is watched
     const std::wstring folder = updateFolder(), end = L"\\SlideGuideOverlays\\update";
@@ -6510,9 +6529,11 @@ static void test_update_state()
     s.update.version = "2026.12.28";
     CHECK( picojson::parse( v, panelStateJson( s ) ).empty() );
     CHECK( v.get( "update" ).get( "status" ).get<std::string>() == "available" && v.get( "update" ).get( "version" ).get<std::string>() == "2026.12.28" );
+    s.update.checks = 3;
     s.update.percent = 45;
     s.update.error = "it's \"damaged\"";
     CHECK( picojson::parse( v, panelStateJson( s ) ).empty() );
+    CHECK( v.get( "update" ).get( "checks" ).get<double>() == 3 );
     CHECK( v.get( "update" ).get( "percent" ).get<double>() == 45 && v.get( "update" ).get( "error" ).get<std::string>() == s.update.error );
 }
 

@@ -44,17 +44,20 @@ std::wstring updateFolder();
 // package and starts the app again. False if it is another command line. Call before anything else.
 bool updateCommandLine( int& exitCode );
 
-// Checks once and downloads on request, each on a thread of its own, and holds what the Slide Guide window shows about it
+// Checks at the start and on request, and downloads on request, each on a thread of its own, and holds what the Slide Guide window shows about it
 class Updater
 {
 public:
     explicit Updater( const std::wstring& folder ) : m_folder( folder ) {}
 
-    void start( const UpdateSource& source );   // returns at once. Also deletes the package downloaded before
+    // Returns at once. Also deletes the package downloaded before. Without `automatic` it only checks when asked to.
+    void start( const UpdateSource& source, bool automatic );
     void tick();                                // every frame
 
-    // Starts the download. False if there is nothing to install, or it is already busy.
-    bool install();
+    // The user asks for a check, whose result shows in state() also if there is nothing new. False during a download.
+    bool check();
+    // Starts the download. False if this version isn't the one on offer, or it is already busy.
+    bool install( const std::string& version );
     // Every frame after tick(). Once the checked package is ready: starts the updater, unless iRacing runs. True if the
     // app should exit now, so that its files can be replaced.
     bool startPackage( bool simRunning );
@@ -63,10 +66,12 @@ public:
 
 private:
     struct Job;
+    void request();
     void fail( const std::string& error, const std::string& detail );
 
     const std::wstring   m_folder;
     std::shared_ptr<Job> m_job;     // while checking or downloading; shared with the thread
+    bool                 m_asked = false;   // the user is waiting for the check
     UpdateSource         m_source;
     UpdateInfo           m_info;    // the newer version, if there is one
     PanelUpdate          m_state;

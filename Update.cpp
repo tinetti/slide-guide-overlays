@@ -510,7 +510,7 @@ std::wstring updateFolder()
     return dir;
 }
 
-void Updater::start( const UpdateSource& source )
+void Updater::start( const UpdateSource& source, bool automatic )
 {
     m_source = source;
     if( !m_folder.empty() )
@@ -519,13 +519,36 @@ void Updater::start( const UpdateSource& source )
         DeleteFileW( ( m_folder + UPDATER_FILE ).c_str() );  // fails while it still runs: then the next start does it
         RemoveDirectoryW( m_folder.c_str() );                // nothing else is ever put there
     }
-    if( !source.enabled )
+    if( !source.enabled || !automatic )
+        printf( "update: not checking: %s\n", source.enabled ? "check_updates is off in config.json" : source.why.c_str() );
+    else
+        request();
+}
+
+bool Updater::check()
+{
+    if( m_state.status == "downloading" )
+        return false;
+    m_state.error.clear();
+    if( !m_source.enabled )
     {
-        printf( "update: not checking: %s\n", source.why.c_str() );
-        return;
+        m_state.status = "unchecked";
+        m_state.error = "can't check for updates: " + m_source.why;
+        ++m_state.checks;
+        printf( "update: not checking: %s\n", m_source.why.c_str() );
+        return true;
     }
+    m_state.status = "checking";
+    m_asked = true;
+    if( !m_job )    // else the check at the start is still running, and its answer will do
+        request();
+    return true;
+}
+
+void Updater::request()
+{
     m_job = std::make_shared<Job>();
-    m_job->url = source.baseUrl + "/latest/download/update-msi.signed";
+    m_job->url = m_source.baseUrl + "/latest/download/update-msi.signed";
     // Detached: a dead proxy or server must not keep the app from exiting
     std::thread( []( std::shared_ptr<Job> job )
     {
@@ -549,17 +572,28 @@ void Updater::tick()
         return;
     const std::shared_ptr<Job> job = std::move( m_job );
     m_job.reset();
+    const bool asked = m_asked;     // else a check that finds nothing says so only in the log
+    m_asked = false;
+    if( asked )
+        ++m_state.checks;
 
     UpdateInfo info;
     std::string error = job->error;
     if( !error.empty() || !parseSignedUpdate( job->text, m_source.publicKey, info, error ) )
     {
         printf( "update: check failed: %s\n", error.c_str() );
+        if( asked )
+        {
+            m_state.status = "unchecked";   // the version stays: one that was found before is still there
+            m_state.error = "couldn't check for updates, try again later";
+        }
         return;
     }
     if( compareVersions( info.version, m_source.version ) <= 0 )
     {
         printf( "update: up to date\n" );
+        m_state.version.clear();
+        m_state.status = asked ? "current" : "none";
         return;
     }
     m_info = info;
@@ -568,9 +602,9 @@ void Updater::tick()
     printf( "update: %s is available\n", info.version.c_str() );
 }
 
-bool Updater::install()
+bool Updater::install( const std::string& version )
 {
-    if( m_state.status != "available" && m_state.status != "failed" )
+    if( m_state.status != "available" || version != m_info.version )
         return false;
     m_state.status = "downloading";
     m_state.percent = 0;
