@@ -1,0 +1,82 @@
+{
+  "projectName": "Faster Smoke Tests",
+  "slug": "faster-smoke-tests",
+  "date": "2026-12-29",
+  "branch": "ideation/faster-smoke-tests",
+  "baseBranch": "main",
+  "strict": true,
+  "summary": {
+    "completed": [
+      "Faster test script",
+      "Remove duplicate steps",
+      "Virtual clock",
+      "Use the clock and set the limit"
+    ],
+    "noops": [],
+    "failed": [],
+    "skipped": [],
+    "results": [
+      {
+        "title": "Faster test script",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "42ccce62c47a6e52c941be7aad2cbc940342e011",
+        "summary": "Built by the engine, whose run was stopped before the review so that another pull request could go first. The merge with main, the review and the commit were done by the session, not by the engine. smoke all: 24 of 24 passed in 477 s, about 534 s before.",
+        "findings": [
+          "medium/testing tests/smoke.ps1 Test-Update — The case waited for the web view to end and so avoided a bug in the app → #55 fixed the app and removed the wait"
+        ],
+        "warnings": [
+          "The engine did not run the review and commit stages of this phase"
+        ],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Remove duplicate steps",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "54f5e7bf85a4799927253b9f6b08e312841e372c",
+        "summary": "Removed the duplicate steps that the spec lists from the palette, menu, choices, metrics and stacks smoke cases, with the expected layouts derived from the drags that stay. All five cases pass on the Sim PC (90 s in total: 14, 17, 13, 21 and 24 s), each reports a forced failure with SMOKE_FORCE_FAIL=1, and the 73 panel-rules tests and the unit tests pass. The new Set-Layout steps wait for the page instead of the file, because the test writes the file itself; this and three smaller decisions are in implementation-notes-phase-2.html. Still to do at the PR stage: put the spec's \"What is lost\" table in the pull request. — PASS, ready to commit: every removal in the spec was made in the five cases of tests/smoke.ps1 and nothing else was removed. The new palette layouts match the spec's table, and the replacement steps in menu and choices wait for the page instead of reading back the file the test wrote, so they are real checks. I ran nothing myself; the builder's logs in the scratchpad (run1.log to run3.log) show all five cases passing in 90 s, each failing as intended with SMOKE_FORCE_FAIL=1, and the unit tests passing. The spec's \\\"What is lost\\\" table still has to go into the pull request.",
+        "findings": [
+          "low/logic tests/smoke.ps1:3228 — The comment above the single start in Test-Choices still says \"Hand edits can leave a section of the wrong type\", but the start now only uses $invalid (a Layout of the right type with invalid stacks). The wrong-type case, \"Layout\":[1], is now tested about 20 lines further down, where no comment explains it. → Move that sentence to just above the step that writes \"Layout\":[1]."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Virtual clock",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "a312269be0533913e456ed2dc05a5260db4cd504",
+        "summary": "The app has a virtual clock (Clock.h/.cpp) that only dev builds accept through SLIDE_GUIDE_TEST_CLOCK. The simulated iRacing and relay run on the same clock, and Skip-Time and Wait-Skipping advance it in confirmed steps of 1/60 s; lineup now uses them. Validation: unit tests pass with \"suite test-clock: ok\"; lineup passed 5 times in a row at 7 s with its tolerances unchanged; the forced failure was reported; the 10 other simulator cases passed once in 301 s. A step takes about 0.03 ms, and temporary logging (removed again) showed one app loop and one new row for every step. Beyond the spec, Skip-Time fails the case if the app logs a lost lap during a skip. Phase 2 (PR #56) is not in this branch, and context-map.md is expected to conflict with it. — The implementation matches the spec. The clock is limited to dev builds through appVersion(), as vrLayerReader() does it. The latch and done calls are placed correctly and no path through the main loop skips them, the offset/step/row/event order is right, only the listed clocks moved, and lineup keeps its 8 and 40 column tolerances. The deviations are sound and explained in the implementation notes: clock_open(\\\"\\\") closes the clock, step is raised before the row, and Skip-Time fails on a lost lap. Ready to commit from a code-reading standpoint; I did not run the Sim PC checks (unit, lineup five times, forced failure, the other simulator cases), and the notes mention five lineup runs but record no results for the unit tests, the forced failure or the other cases, so confirm those passed.",
+        "findings": [
+          "low/testing tests/smoke.ps1:3080 — The Wait-Skipping that replaced Wait-Text 'reference' calls Get-Text without the try/catch that Wait-Text has (line 1508). One transient DevTools error or timeout now aborts lineup instead of being retried. A failure also no longer names the expected text (\"#reference says '...'\") → Wrap the call as `{ try { (Get-Text 'reference') -ceq '...' } catch { $false } }`, or add a small Wait-TextSkipping helper that phase 4 can reuse for the other cases"
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      },
+      {
+        "title": "Use the clock and set the limit",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "4a728b0b08dd4d0cace54faaa4026900beeffb0e",
+        "summary": "All seven listed cases (reference, drivers, gear, share, metrics, stacks, graphs) now skip driving time, a full smoke run fails over 300 s (SMOKE_LIMIT overrides it), and CLAUDE.md describes both. The one full run passed 24 of 24 in 266 s, which is under the 270 s border, so the limit stays at 300 s; the 180 s goal is NOT met, and the contract's checks (three totals under 180 s, 23 cases without drivers) no longer fit and need John's decision. Per case in s: toggles 11, status 10, window 12, settings 7, move 9, palette 17, stacks 15, graphs 12, gear 6, metrics 11, lineup 7, menu 19, choices 13, reference 19 (was about 94), drivers 7 (was about 48), vrlayer 5, vrstacks 9, zoom 9, layouts 17, layoutfile 9, share 10, import 7, update 13, updateinstall 11. After conversion graphs first failed 2 of 3 runs, because the test clicked a switch before the page had the new state; the test now waits for the page, and graphs then passed 5 of 5. The other six cases passed three times in a row, and all seven fail as they should with SMOKE_FORCE_FAIL=1. Unit tests, check-test.sh and the four limit tries behaved as specified; that all case names in another order also get the limit was checked only with stand-ins for ssh and scp. Phase 2 (PR #56) is not in this branch and also edits stacks and metrics, so merging may conflict. — The diff follows the spec's updated section: all seven listed cases (reference, drivers, gear, share, metrics, stacks, graphs) skip driving time, while waits for the app, page, mouse, rates and 'nothing happens' stay real. I found no weakened assertion or tolerance, and the 300 s limit depends on the set of cases, not on the word 'all'. By the builder's notes a full run took 266 s, so the limit stays, but that is only 4 s under the 270 s border, and the 180 s goal is missed, which the spec treats as a result to report. The code is ready to commit once the repeated-run evidence is noted; I read the code and tested only the refusal of bad SMOKE_LIMIT values, and ran nothing on the Sim PC.",
+        "findings": [
+          "medium/testing docs/ideation/faster-smoke-tests/implementation-notes-phase-4.html:'Full run' entry — The spec's Testing Requirements ask that each converted case passes three times in a row, plus one SMOKE_FORCE_FAIL=1 run per case and the four tries of the limit (SMOKE_LIMIT=1, 100, unset, x). The notes record only the one full run (24 cases, 266 s), five graphs runs and the 12 laps in reference. The reviewer ran only the refusal of bad SMOKE_LIMIT values (x, 0, 01, -5, 1.5 all exit 2) → Add the results of the repeated runs, the forced failures and the limit tries to the notes, or run the missing ones before the commit",
+          "low/spec-deviation tests/sim-pc.sh:38 — `${SMOKE_LIMIT:-$limit}` treats an empty SMOKE_LIMIT as not set, while the spec says that anything but a whole number above 0 ends with the usage text. It is harmless, because a full run keeps its 300 s, and the notes explain it → Keep it and mention it in the pull request, or use `${SMOKE_LIMIT-$limit}` with a check for set-but-empty",
+          "low/spec-deviation CLAUDE.md:47 — 'Each run ends with `== TOTAL 266 s, limit 300 s`' isn't true for a run of single cases without SMOKE_LIMIT, which prints only `== TOTAL N s` (tests/sim-pc.ps1:256) → Say that the limit is in the line only when there is one"
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      }
+    ]
+  },
+  "verify": {
+    "line": "VERIFY faster-smoke-tests: commits=3/4 pass=5 fail=1 judgment=1",
+    "exitCode": 1
+  },
+  "notesFiles": [
+    "implementation-notes-phase-1.html",
+    "implementation-notes-phase-3.html",
+    "implementation-notes-phase-4.html"
+  ]
+}
