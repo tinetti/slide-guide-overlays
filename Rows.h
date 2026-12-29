@@ -95,7 +95,7 @@ inline bool graphNeedsExtra( const std::string& graph )
 
 // The gray lines behind the graphs of every panel. at: 0 (bottom) to 1 (top). GUIDES in ui/panel.html has the same.
 struct GuideLine { float at, opacity; };
-static const GuideLine GUIDE_LINES[] = { { 0.1f, 0.195f }, { 0.25f, 0.39f }, { 0.5f, 0.65f }, { 0.75f, 0.39f }, { 0.9f, 0.195f } };
+static const GuideLine GUIDE_LINES[] = { { 0.1f, 0.195f }, { 0.5f, 0.65f }, { 0.9f, 0.195f } };
 
 // The pixel row of a guide line in a graph of height h, where a curve of this thickness has that value
 inline float guideTop( float at, float h, float thickness )

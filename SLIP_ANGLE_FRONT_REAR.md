@@ -55,7 +55,7 @@ The graph shows absolute slip angles from 0 (bottom) to 8 degrees (top). Larger 
 - **Blue line**: Rear axle slip angle
 - **Orange area**: The gap while the front slips more (understeer), at 75% opacity
 - **Blue area**: The gap while the rear slips more (oversteer), at 75% opacity
-- **Gray lines**: 10, 25, 50, 75 and 90% of the height, so 0.8, 2, 4, 6 and 7.2 degrees. The middle one is the brightest. Every panel has the same five, whatever its graphs
+- **Gray lines**: 10, 50 and 90% of the height, so 0.8, 4 and 7.2 degrees. The middle one is the brightest. Every panel has the same three, whatever its graphs
 - **Border**: Two pixels, almost white, with round corners. Everything else is drawn inside it
 
 In the background of a panel, for example the reference lap behind your own, slip angle is drawn as the areas only, at 25% opacity and in slightly washed-out colors (orange `#f09a45`, blue `#6398ee`). The front and rear lines aren't drawn for it, and the color settings below don't change it. Everything in the background is drawn before the foreground.

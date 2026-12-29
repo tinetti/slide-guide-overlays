@@ -146,7 +146,7 @@ public static class Win
         var inside = (int[])px.Clone();
         int height = px.Length / width;
         var lines = new List<int>();
-        foreach (double at in new double[] { 0.1, 0.25, 0.5, 0.75, 0.9 }) lines.Add(2 + (int)Math.Floor(1 + (1 - at) * (height - 6)));
+        foreach (double at in new double[] { 0.1, 0.5, 0.9 }) lines.Add(2 + (int)Math.Floor(1 + (1 - at) * (height - 6)));
         for (int y = 0; y < height; y++)
             for (int x = 0; x < width; x++)
                 if (x < 2 || x >= width - 2 || y < 2 || y >= height - 2 || lines.Contains(y)) inside[y * width + x] = 0;
@@ -2021,10 +2021,10 @@ function Test-Palette {
     $script:flip = [bool]$ForceFail
     Wait-Text 'note' $hint 2
     # 62 is the bottom of a preview's graph and 3 its top
-    $lines = 'M0 56.10H512 0.195|M0 47.25H512 0.39|M0 32.50H512 0.65|M0 17.75H512 0.39|M0 8.90H512 0.195'
+    $lines = 'M0 56.10H512 0.195|M0 32.50H512 0.65|M0 8.90H512 0.195'
     foreach ($id in 11, 21) {
         $is = Invoke-Page "[...document.querySelectorAll('#panel-$id .plot .guide')].map(e => e.getAttribute('d') + ' ' + e.getAttribute('opacity')).join('|')"
-        Assert ($is -ceq $lines) "the preview of panel $id has the five lines ($is)"
+        Assert ($is -ceq $lines) "the preview of panel $id has the three lines ($is)"
     }
     $leftovers = "[!!drag, document.body.className, document.querySelectorAll('#ghost, .hit, .no, .source').length].join('|')"
 
@@ -2338,12 +2338,13 @@ function Test-Graphs {
         foreach ($i in 0, 1) {
             $graph = $halves[$i][0]
             $row = [Win]::Crop([Win]::Capture($hwnds[$i]), 200, 0, 0, 200, 120)
-            foreach ($line in @(14, 33), @(31, 66), @(60, 111), @(88, 66), @(105, 33)) {
+            foreach ($line in @(14, 33), @(60, 111), @(105, 33)) {
                 $y, $want = $line
                 $wrong = @(160..195 | Where-Object { -not (Test-Near $row[$y * 200 + $_] $want $want $want) })
                 Assert ($wrong.Count -eq 0) "$graph has a line of $want at $y"
                 foreach ($beside in ($y - 1), ($y + 1)) { Assert (Test-Near $row[$beside * 200 + 190] 0 0 0) "and only there ($beside)" }
             }
+            foreach ($y in 31, 88) { Assert (Test-Near $row[$y * 200 + 190] 0 0 0) "and none at 25 or 75% ($y)" }
             $green = @(0..119 | Where-Object { $c = $row[$_ * 200 + 190]; ($c -shr 8 -band 255) -gt ($c -shr 16 -band 255) + 20 -and ($c -shr 8 -band 255) -gt ($c -band 255) + 20 })
             Assert ($green.Count -eq 0) "and nothing green ($green)"
             foreach ($at in @(100, 0), @(100, 1), @(100, 118), @(100, 119), @(0, 50), @(1, 50), @(198, 50), @(199, 50)) {
@@ -2580,6 +2581,18 @@ function Test-Gear {
         $row = Get-GearRow $others 0
         $gears = Get-Shifts ([Win]::Gears($row, 400, 104))
         Assert ($cycle.Contains($gears.Substring(0, 5))) "the reference lap has its gears ($gears)"
+
+        # The tint has a slider
+        function Get-Tinted {
+            $row = [Win]::Crop([Win]::Capture((Get-Overlay $p $others)), 448, 3, 240, 394, 120)
+            $tint = [Win]::Tint($row, 394, 42, $front, $back, 49.5)
+            return $tint[0] + $tint[1]
+        }
+        Wait-Until { (Get-Tinted) -gt 50 } 5 'the panel has a tint'
+        Set-Control 'gearTint' '0'
+        Wait-Until { (Get-Setting 'General' 'gear_tint') -eq 0 -and (Get-Tinted) -eq 0 } 3 'at 0% it has none'
+        Set-Control 'gearTint' '20'
+        Wait-Until { (Get-Tinted) -gt 50 } 5 'and at 20% it is back'
 
         # Both panels of the first stack at the same time
         Wait-Until {
@@ -3917,6 +3930,23 @@ function Test-Zoom {
     Send-Ignored "{ cmd: 'textSize', where: 'vr', value: 49 }" 'a text size that is too small'
     Assert ((Get-Texts) -ceq $texts -and (Get-Zooms) -ceq '100 100') 'nothing about the stacks or the zoom has changed'
 
+    # The title is between the gray lines, and too dark to count at 30%: a capture is the panel on black
+    function Get-TitleText { return [Win]::CountText([Win]::Capture((Get-Overlay $p '544 203 240 121')), 240, 8, 28) }
+    Assert ((Get-TitleText) -gt 50) 'the panel has a title'
+    Click-Control 'showText'
+    Wait-Until { (Get-Setting $Mine 'show_text') -eq $false -and (Get-TitleText) -eq 0 } 3 'the switch hides it'
+    Click-Control 'showText'
+    Wait-Until { (Get-Setting $Mine 'show_text') -eq $true -and (Get-TitleText) -gt 50 } 3 'and shows it again'
+    Set-Control 'opacity' '30'
+    Wait-Until { (Get-Setting 'General' 'opacity') -eq 30 -and (Get-TitleText) -eq 0 } 3 'the panels fade with their opacity'
+    Set-Control 'opacityValue' '1'
+    Wait-Until { (Get-Setting 'General' 'opacity') -eq 10 } 3 'but never disappear'
+    Set-Control 'opacity' '100'
+    Wait-Until { (Get-TitleText) -gt 50 } 3 'and come back'
+    Set-Control 'gearTint' '0'
+    Wait-Until { (Get-Setting 'General' 'gear_tint') -eq 0 -and (Get-Setting 'General' 'opacity') -eq 100 } 3 'the gear mismatch has an opacity of its own'
+    Send-Ignored "{ cmd: 'opacity', where: 'panels', value: 9 }" 'an opacity that is too low'
+
     # A real drag, in one jump
     [Win]::DragIn((Get-Overlay $p '301 203 243 242'), 120, 60, 181, 97)
     $first = '362 240 243 121'
@@ -3998,6 +4028,7 @@ function Test-Zoom {
     Wait-Page
     Wait-Zooms '50 73' 'both are there after a restart'
     Assert ((Invoke-Page "state.textScreen + ' ' + state.textVr") -ceq '100 150') 'and so are the text sizes'
+    Assert ((Invoke-Page "state.opacity + ' ' + state.gearTint + ' ' + state.showText") -ceq '100 0 true') 'and the opacities'
     Exit-App $p
 }
 

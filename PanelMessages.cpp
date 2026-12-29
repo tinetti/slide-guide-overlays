@@ -6,6 +6,7 @@
 #include "WindowSize.h"
 #include "Zoom.h"
 #include "TextSize.h"
+#include "Opacity.h"
 #include "picojson.h"
 
 static bool getStr( const picojson::object& o, const char* k, std::string& out )
@@ -156,6 +157,22 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
             return false;
         c.textVr = where == "vr";
         if( !getIndex( o, "value", c.textSize ) || c.textSize < MIN_TEXT_SIZE || c.textSize > MAX_TEXT_SIZE )
+            return false;
+    }
+    else if( cmd == "opacity" )
+    {
+        c.type = PanelCommand::Opacity;
+        std::string where;
+        if( !getStr( o, "where", where ) || where != "panels" && where != "gearTint" )
+            return false;
+        c.gearTint = where == "gearTint";
+        if( !getIndex( o, "value", c.opacity ) || c.opacity < ( c.gearTint ? 0 : MIN_OPACITY ) || c.opacity > 100 )
+            return false;
+    }
+    else if( cmd == "showText" )
+    {
+        c.type = PanelCommand::ShowText;
+        if( !getBool( o, "on", c.on ) )
             return false;
     }
     else if( cmd == "teamName" )
@@ -549,6 +566,9 @@ std::string panelStateJson( const PanelState& s )
     o["zoomVr"] = picojson::value( (double)s.zoomVr );
     o["textScreen"] = picojson::value( (double)s.textScreen );
     o["textVr"] = picojson::value( (double)s.textVr );
+    o["opacity"] = picojson::value( (double)s.opacity );
+    o["gearTint"] = picojson::value( (double)s.gearTint );
+    o["showText"] = picojson::value( s.showText );
     o["teamName"] = picojson::value( s.teamName );
     o["stacks"] = picojson::value( stacks );
     o["canAddStack"] = picojson::value( s.layout.stacks.size() < MAX_STACKS );
