@@ -12,7 +12,6 @@
 #include "TeamTelemetry.h"
 #include "Clock.h"
 #include "Config.h"
-#include "LayoutShare.h"
 #include "Update.h"
 #include "iracing.h"
 
@@ -43,7 +42,7 @@ static picojson::value num( double d )
     return picojson::value( std::isfinite( d ) ? d : 0.0 );  // picojson throws on NaN/inf
 }
 
-static std::string encodeBody( const Packet& p, size_t nvars )
+static std::string encodeBody( const Packet& p )
 {
     picojson::object o;
     o["v"] = picojson::value( 1.0 );
@@ -58,10 +57,8 @@ static std::string encodeBody( const Packet& p, size_t nvars )
     o["driving"] = picojson::value( p.driving );
     if( !p.app.empty() )
         o["app"] = picojson::value( p.app );
-    if( p.shares )
-        o["shares"] = picojson::value( true );
 
-    picojson::object slip, geom, vars;
+    picojson::object slip, geom;
     slip["VelocityX"] = num( p.data.slip.vx );
     slip["VelocityY"] = num( p.data.slip.vy );
     slip["YawRate"] = num( p.data.slip.yawRate );
@@ -69,11 +66,8 @@ static std::string encodeBody( const Packet& p, size_t nvars )
     geom["cg_to_front_axle_m"] = num( p.geom.cgToFront );
     geom["cg_to_rear_axle_m"] = num( p.geom.cgToRear );
     geom["steering_ratio"] = num( p.geom.steeringRatio );
-    for( size_t i = 0; i < nvars; ++i )
-        vars[p.vars[i].first] = num( p.vars[i].second );
     o["slip"] = picojson::value( slip );
     o["geom"] = picojson::value( geom );
-    o["vars"] = picojson::value( vars );
     if( p.driving && p.data.extra )
     {
         picojson::object inputs;
@@ -116,57 +110,9 @@ static std::string signedDatagram( const std::string& body, const std::string& k
     return std::string( (const char*)tag, TEAM_TAG_LEN ) + body;
 }
 
-std::string encodePacket( const Packet& p, const std::string& key, std::vector<std::string>* dropped )
+std::string encodePacket( const Packet& p, const std::string& key )
 {
-    const size_t maxBody = TEAM_MAX_DATAGRAM - TEAM_TAG_LEN;
-    size_t n = p.vars.size();
-    std::string body = encodeBody( p, n );
-    if( body.size() > maxBody )
-    {
-        // The body only grows with the number of vars kept: binary search the most that fit (0 always does)
-        size_t lo = 0, hi = n;
-        while( hi - lo > 1 )
-        {
-            const size_t mid = (lo + hi) / 2;
-            if( encodeBody( p, mid ).size() <= maxBody )
-                lo = mid;
-            else
-                hi = mid;
-        }
-        n = lo;
-        body = encodeBody( p, n );
-        if( dropped )
-            for( size_t i = n; i < p.vars.size(); ++i )
-                dropped->push_back( p.vars[i].first );
-    }
-
-    return signedDatagram( body, key );
-}
-
-// ts is 0, so the echo doesn't count for the latency
-static std::string encodeOther( const std::string& name, uint64_t seq, const char* kind, const picojson::value& content, const std::string& key )
-{
-    picojson::object o;
-    o["v"] = picojson::value( 1.0 );
-    o["name"] = picojson::value( name );
-    o["seq"] = num( (double)seq );
-    o["ts"] = picojson::value( 0.0 );
-    o[kind] = content;
-    const std::string body = picojson::value( o ).serialize();
-    return body.size() <= TEAM_MAX_DATAGRAM - TEAM_TAG_LEN ? signedDatagram( body, key ) : std::string();
-}
-
-std::string encodeShare( const std::string& name, uint64_t seq, const PortableLayout& layout, uint64_t id, const std::string& key )
-{
-    return encodeOther( name, seq, "share", shareToJson( layout, id ), key );
-}
-
-std::string encodeAnswer( const ShareAnswer& answer, uint64_t seq, const std::string& key )
-{
-    picojson::object got;
-    got["from"] = picojson::value( answer.from );
-    got["id"] = num( (double)answer.id );
-    return encodeOther( answer.by, seq, "got", picojson::value( got ), key );
+    return signedDatagram( encodeBody( p ), key );
 }
 
 static bool getNum( const picojson::object& o, const char* k, double& out )
@@ -283,9 +229,6 @@ static bool readTelemetry( const picojson::object& o, Packet& p )
                 p.app = version;
         }
 
-        const picojson::object::const_iterator shares = o.find( "shares" );
-        p.shares = shares != o.end() && shares->second.is<bool>() && shares->second.get<bool>();
-
         const picojson::object* slip = getObj( o, "slip" );
         const picojson::object* geom = getObj( o, "geom" );
         if( !slip || !geom ||
@@ -294,11 +237,6 @@ static bool readTelemetry( const picojson::object& o, Packet& p )
             !getFinite( *geom, "cg_to_front_axle_m", p.geom.cgToFront ) || !getFinite( *geom, "cg_to_rear_axle_m", p.geom.cgToRear ) ||
             !getFinite( *geom, "steering_ratio", p.geom.steeringRatio ) )
             return false;
-
-        if( const picojson::object* vars = getObj( o, "vars" ) )
-            for( const auto& kv : *vars )
-                if( kv.second.is<double>() )
-                    p.vars.push_back( std::make_pair( kv.first, kv.second.get<double>() ) );
 
         if( const picojson::object* inputs = getObj( o, "inputs" ) )
         {
@@ -329,46 +267,14 @@ static bool readTelemetry( const picojson::object& o, Packet& p )
     return true;
 }
 
-Datagram decodeDatagram( const uint8_t* buf, size_t len, const std::string& key, Packet& packet, Offer& offer, ShareAnswer& answer )
+bool decodeDatagram( const uint8_t* buf, size_t len, const std::string& key, Packet& out )
 {
     picojson::object o;
     Packet p;
-    if( !openDatagram( buf, len, key, o, p ) )
-        return Datagram::Invalid;
-
-    // Whatever else is in one with these, it never counts as telemetry
-    const picojson::object::const_iterator share = o.find( "share" );
-    if( !p.echo && share != o.end() )
-    {
-        Offer read;
-        read.from = p.name;
-        if( !shareFromJson( share->second, read.layout, read.id ) )
-            return Datagram::Invalid;
-        offer = read;
-        return Datagram::Layout;
-    }
-    if( !p.echo && o.count( "got" ) )
-    {
-        const picojson::object* const got = getObj( o, "got" );
-        if( !got || !got->count( "from" ) || !got->count( "id" ) || !got->at( "from" ).is<std::string>() || !shareId( got->at( "id" ) ) )
-            return Datagram::Invalid;
-        answer.by = p.name;
-        answer.from = got->at( "from" ).get<std::string>();
-        answer.id = shareId( got->at( "id" ) );
-        return Datagram::Answer;
-    }
-
-    if( !readTelemetry( o, p ) )
-        return Datagram::Invalid;
-    packet = p;
-    return Datagram::Telemetry;
-}
-
-bool decodePacket( const uint8_t* buf, size_t len, const std::string& key, Packet& out )
-{
-    Offer offer;
-    ShareAnswer answer;
-    return decodeDatagram( buf, len, key, out, offer, answer ) == Datagram::Telemetry;
+    if( !openDatagram( buf, len, key, o, p ) || !readTelemetry( o, p ) )
+        return false;
+    out = p;
+    return true;
 }
 
 float p95( std::vector<float> samples )
@@ -510,15 +416,6 @@ std::vector<std::string> outdatedPeers( const PeerTable& peers, const std::strin
     return names;
 }
 
-std::vector<std::string> onlinePeers( const PeerTable& peers, const std::string& myName, bool shares, double now )
-{
-    std::vector<std::string> names;
-    for( const auto& kv : peers )
-        if( kv.first != myName && kv.second.last.shares == shares && now - kv.second.lastSeen < SHARE_SECONDS )
-            names.push_back( kv.first );
-    return names;
-}
-
 RowSource rowSource( const Peer* p, const LapPos& mine, bool linedUp, RowData& data, SlipGeom& geom )
 {
     if( !p )
@@ -569,14 +466,6 @@ RowData sampleRowData( double t )
 
 namespace
 {
-    struct TeamVar
-    {
-        std::string label;      // as configured, e.g. "Throttle" or "CarIdxLap[3]"
-        irsdkCVar   cvar;
-        int         entry = 0;
-        bool        warned = false;
-    };
-
     bool                    g_wsa = false;
     SOCKET                  g_sock = INVALID_SOCKET;
     std::string             g_key;
@@ -586,8 +475,6 @@ namespace
     bool                    g_resolved = false;
     bool                    g_resolveFailLogged = false;
     double                  g_resolveAt = 0;
-    std::vector<TeamVar>    g_vars;
-    bool                    g_droppedWarned = false;
     PeerTable               g_peers;
     std::deque<Packet>      g_unechoed;     // sent, echo not received yet
     Peer                    g_self;         // my own telemetry as echoed by the relay
@@ -600,8 +487,6 @@ namespace
     double                  g_statsStart = 0;
     unsigned                g_sent = 0;
     std::vector<float>      g_rttMs;
-    ShareSender             g_share;        // my layout on its way to the teammates
-    ShareInbox              g_inbox;        // theirs. Kept until the app exits, also without a key.
 }
 
 static double nowSec()
@@ -638,19 +523,6 @@ void team_init()
     g_nameOverride = g_cfg.getString( "General", "team_name", "" );
     g_rememberedName = g_cfg.getString( "General", "iracing_name", "" );
 
-    g_vars.clear();
-    g_droppedWarned = false;
-    for( const std::string& label : g_cfg.getStringVec( "General", "team_vars", std::vector<std::string>() ) )
-    {
-        TeamVar v;
-        v.label = label;
-        const size_t br = label.find( '[' );
-        v.cvar.setVarName( label.substr( 0, br ).c_str() );
-        if( br != std::string::npos )
-            v.entry = atoi( label.c_str() + br + 1 );
-        g_vars.push_back( v );
-    }
-
     if( key.empty() )
     {
         if( g_sock != INVALID_SOCKET )
@@ -660,10 +532,7 @@ void team_init()
     }
 
     if( key != g_key )
-    {
         g_peers.clear();
-        g_share = ShareSender();
-    }
     if( !g_seq )  // wall-clock ms, so seq keeps rising across app restarts (the relay never forgets last_seq)
         g_seq = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::system_clock::now().time_since_epoch() ).count();
     g_key = key;
@@ -719,7 +588,6 @@ void team_shutdown()
     g_peers.clear();
     g_unechoed.clear();
     g_self = Peer();
-    g_share = ShareSender();
     g_myName.clear();
 }
 
@@ -758,17 +626,6 @@ static bool sendDatagram( const std::string& d )
     return !d.empty() && sendto( g_sock, d.data(), (int)d.size(), 0, (const sockaddr*)&g_addr, sizeof(g_addr) ) != SOCKET_ERROR;
 }
 
-// Every attempt needs a new seq, or the relay drops it as a replay. The id stays.
-static void sendShare( double now )
-{
-    if( !g_resolved || g_myName.empty() || !g_share.due( now ) )
-        return;
-    const uint64_t seq = ++g_seq;
-    if( !g_share.id )
-        g_share.id = seq;
-    sendDatagram( encodeShare( g_myName, seq, g_share.layout, g_share.id, g_key ) );
-}
-
 static void receive( double now )
 {
     uint8_t buf[TEAM_MAX_DATAGRAM + 1];  // one extra byte so oversized datagrams are seen as such
@@ -784,26 +641,7 @@ static void receive( double now )
         }
 
         Packet p;
-        Offer offer;
-        ShareAnswer answer;
-        const Datagram kind = decodeDatagram( buf, (size_t)n, g_key, p, offer, answer );
-        if( kind == Datagram::Layout )
-        {
-            if( offer.from == g_myName )
-                continue;
-            g_inbox.receive( offer );
-            // Also when it was seen before: the last answer may be lost
-            if( g_resolved && !g_myName.empty() )
-                sendDatagram( encodeAnswer( { g_myName, offer.from, offer.id }, ++g_seq, g_key ) );
-            continue;
-        }
-        if( kind == Datagram::Answer )
-        {
-            if( answer.from == g_myName && answer.by != g_myName )
-                g_share.got( answer.by, answer.id );
-            continue;
-        }
-        if( kind != Datagram::Telemetry )
+        if( !decodeDatagram( buf, (size_t)n, g_key, p ) )
             continue;
 
         if( p.name == g_myName )
@@ -859,7 +697,6 @@ static void sendPacket( bool driving, const std::string& version )
     p.driving = driving;
     p.name = g_myName;
     p.app = version;
-    p.shares = true;
     p.seq = ++g_seq;
     p.ts = nowUs();
     p.geom = readSlipGeom( "OverlaySlipAngleFrontRear" );  // this PC's tuning for the car being driven
@@ -867,32 +704,9 @@ static void sendPacket( bool driving, const std::string& version )
     {
         localRowData( p.data );
         p.lap = team_myLapPos();
-
-        for( TeamVar& v : g_vars )
-        {
-            if( !v.cvar.isValid() || v.entry < 0 || v.entry >= v.cvar.getCount() )
-            {
-                if( !v.warned )
-                    printf( "team: unknown irsdk var '%s' in General.team_vars, skipped\n", v.label.c_str() );
-                v.warned = true;
-                continue;
-            }
-            p.vars.push_back( std::make_pair( v.label, v.cvar.getDouble( v.entry ) ) );
-        }
     }
 
-    std::vector<std::string> dropped;
-    const std::string d = encodePacket( p, g_key, &dropped );
-    if( !dropped.empty() && !g_droppedWarned )
-    {
-        printf( "team: packet over %u bytes, not sending these General.team_vars:", (unsigned)TEAM_MAX_DATAGRAM );
-        for( const std::string& name : dropped )
-            printf( " %s", name.c_str() );
-        printf( "\n" );
-        g_droppedWarned = true;
-    }
-
-    if( sendDatagram( d ) )
+    if( sendDatagram( encodePacket( p, g_key ) ) )
     {
         if( driving )
             g_sent++;
@@ -981,8 +795,6 @@ void team_tick( ConnectionStatus status, const std::string& version )
         g_nextKeepalive = now + 1.0;
     }
 
-    sendShare( now );
-
     printStats( driving, now );
 }
 
@@ -1033,46 +845,6 @@ std::string team_myName()
 bool team_isSetUp()
 {
     return !g_key.empty();
-}
-
-std::string team_cantShare()
-{
-    const double now = nowSec();
-    if( g_key.empty() )
-        return "Enter the team key in Settings first";
-    if( g_myName.empty() )
-        return "Enter your name in Settings first";
-    if( onlinePeers( g_peers, g_myName, true, now ).empty() && onlinePeers( g_peers, g_myName, false, now ).empty() )
-        return "No teammate is online";
-    return std::string();
-}
-
-bool team_share( const PortableLayout& layout )
-{
-    if( !team_cantShare().empty() )
-        return false;
-    const double now = nowSec();
-    g_share.start( layout, onlinePeers( g_peers, g_myName, true, now ), onlinePeers( g_peers, g_myName, false, now ), now );
-    return true;
-}
-
-std::string team_shareLine()
-{
-    return g_share.line( nowSec() );
-}
-
-const std::vector<Offer>& team_offers()
-{
-    return g_inbox.offers;
-}
-
-bool team_takeOffer( const std::string& from, uint64_t id, Offer& out )
-{
-    const Offer* const o = g_inbox.find( from, id );
-    if( !o )
-        return false;
-    out = *o;
-    return g_inbox.remove( from, id );
 }
 
 std::string team_teammateName()

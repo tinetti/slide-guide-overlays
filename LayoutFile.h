@@ -1,7 +1,7 @@
 #pragma once
 
-// A layout on its own, for a file or a teammate: its name, its stacks and the screen it was made on. Never the teammates
-// or other settings. Pure code like Layouts.h, so tests/telemetry_tests.cpp can exercise it. Main thread only.
+// A layout on its own, for a file: its name, its stacks and the screen it was made on. Never the teammates or other
+// settings. Pure code like Layouts.h, so tests/telemetry_tests.cpp can exercise it. Main thread only.
 
 #include <string>
 #include <vector>

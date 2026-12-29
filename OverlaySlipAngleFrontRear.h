@@ -44,10 +44,6 @@ SOFTWARE.
 #include <array>
 #include <map>
 
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
-#endif
-
 // One stack of the layout (Layout.h): its panels as equally large rows. main.cpp creates and deletes one
 // instance for each stack. They share the config section for everything but position, size and VR placement.
 class OverlaySlipAngleFrontRear : public Overlay
@@ -1326,52 +1322,15 @@ protected:
 
     void addSlip(Trace& t, const SlipInputs& in, const SlipGeom& geom)
     {
-        float vx = in.vx;
-        float vy = in.vy;
-        float yawRate = in.yawRate;
-        float steerWheelAngle = in.steer;
-        float cgToFrontAxle = geom.cgToFront;     // meters
-        float cgToRearAxle = geom.cgToRear;       // meters
-        float steeringRatio = geom.steeringRatio; // wheel turns to road wheel turns
-
-        // Calculate actual road wheel angle from steering wheel angle
-        float roadWheelAngle = steerWheelAngle / steeringRatio;
-
-        // Calculate lateral velocity at front and rear axles
-        // When car is rotating, different parts have different velocities
-        // v_lateral_at_point = v_lateral_at_cg + yawRate * distance_forward_of_cg
-        float vy_front = vy + yawRate * cgToFrontAxle;
-        float vy_rear = vy - yawRate * cgToRearAxle;
-
-        // Forward velocity is approximately the same at all points for small angles
-        float vx_front = vx;
-        float vx_rear = vx;
-
-        // Velocity threshold to avoid noise when stationary
-        const float minVelocity = 1.0f; // m/s
-
-        float frontSlipAngleDeg = 0.0f;
-        float rearSlipAngleDeg = 0.0f;
-
-        // Calculate slip angles only if moving
-        float velocityMagnitude = sqrtf(vx * vx + vy * vy);
-        if (velocityMagnitude > minVelocity)
-        {
-            // Calculate slip angles
-            float rearSlipAngleRad = atan2(vy_rear, vx_rear);
-            float frontSlipAngleRad = atan2(vy_front, vx_front) - roadWheelAngle;
-
-            frontSlipAngleDeg = frontSlipAngleRad * 180.0f / (float)M_PI;
-            rearSlipAngleDeg = rearSlipAngleRad * 180.0f / (float)M_PI;
-        }
+        const SlipAngles slip = slipAngles(in, geom);
 
         // Store raw values for display
-        t.lastFrontSlip = frontSlipAngleDeg;
-        t.lastRearSlip = rearSlipAngleDeg;
-        t.lastForwardSpeed = vx;
+        t.lastFrontSlip = slip.front;
+        t.lastRearSlip = slip.rear;
+        t.lastForwardSpeed = in.vx;
 
-        addSamples(t.frontSlip, normalizedSlip(frontSlipAngleDeg), m_newSamples);
-        addSamples(t.rearSlip, normalizedSlip(rearSlipAngleDeg), m_newSamples);
+        addSamples(t.frontSlip, normalizedSlip(slip.front), m_newSamples);
+        addSamples(t.rearSlip, normalizedSlip(slip.rear), m_newSamples);
     }
 
     // Labels and values of the latest slip angles (compact, below the title)

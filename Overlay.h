@@ -55,7 +55,6 @@ class Overlay
 
         std::string     getName() const;
         virtual bool    canEnableWhileNotDriving() const;
-        virtual bool    canEnableWhileDisconnected() const;
 
         virtual bool    isSwitchedOn() const;    // in the settings, wherever it shows
         bool            canShowInVr() const;     // then the switches for monitors and VR are for it too
@@ -67,7 +66,6 @@ class Overlay
         bool            isUiEditEnabled() const;
 
         void            configChanged();
-        void            sessionChanged();
 
         // Whether anything can show overlays in VR on this PC. Without it nothing is drawn for that. Takes effect with configChanged().
         static void     setVrAvailable( bool on ) { vrAvailable() = on; }
@@ -84,7 +82,7 @@ class Overlay
         // The user moved or resized the window to `window`: saves the anchor row, not the whole window
         void            placedByUser( const RECT& window, bool resized );
         bool            isPlacing() const;       // the app places the window itself: nothing to save
-        void            applySavedPos();         // after a drag: whole rows, and what depends on the size. Not from the window procedure.
+        bool            applySavedPos();         // after a drag: whole rows, and what depends on the size. False if there was none. Not from the window procedure.
 
         // The mouse was pressed on it in Move & resize. Called from its window procedure, so it only takes note of it.
         void            onSelect() { if( canShowInVr() ) pressed() = this; }
@@ -100,12 +98,10 @@ class Overlay
         static bool&    vrAvailable() { static bool on = false; return on; }
         static Overlay*& pressed() { static Overlay* o = nullptr; return o; }
 
-        virtual void    onEnable();
         virtual void    onDisable();
         virtual void    onSample();           // once in each update, before anything is drawn
         virtual void    onUpdate();           // draws into m_renderTarget: in one update for the window, for VR or for both
         virtual void    onConfigChanged();
-        virtual void    onSessionChanged();
         virtual float2  getDefaultSize();
         virtual OverlayPlacement getDefaultPlacement();
         virtual bool    hasCustomBackground();

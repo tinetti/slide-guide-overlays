@@ -15,7 +15,6 @@
     <ClCompile Include="Clock.cpp" />
     <ClCompile Include="Config.cpp" />
     <ClCompile Include="Overlay.cpp" />
-    <ClCompile Include="OverlayDebug.cpp" />
     <ClCompile Include="VrLayerSetup.cpp" />
     <ClCompile Include="VrPublisher.cpp" />
     <ClCompile Include="Garage61File.cpp" />
@@ -31,7 +30,6 @@
     <ClCompile Include="PanelMessages.cpp" />
     <ClCompile Include="Layout.cpp" />
     <ClCompile Include="LayoutFile.cpp" />
-    <ClCompile Include="LayoutShare.cpp" />
     <ClCompile Include="Layouts.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -55,7 +53,6 @@
     <ClInclude Include="Config.h" />
     <ClInclude Include="picojson.h" />
     <ClInclude Include="util.h" />
-    <ClInclude Include="OverlayDebug.h" />
     <ClInclude Include="OverlaySlipAngleFrontRear.h" />
     <ClInclude Include="OverlayCornerList.h" />
     <ClInclude Include="OverlayCornerMarker.h" />
@@ -67,7 +64,6 @@
     <ClInclude Include="LapTrace.h" />
     <ClInclude Include="Layout.h" />
     <ClInclude Include="LayoutFile.h" />
-    <ClInclude Include="LayoutShare.h" />
     <ClInclude Include="Layouts.h" />
     <ClInclude Include="Garage61File.h" />
     <ClInclude Include="IbtFile.h" />

@@ -225,7 +225,6 @@ void Overlay::enable( bool on )
         //
 
         m_enabled = true;
-        onEnable();
     }
     else if( !on && m_hwnd ) // disable
     {
@@ -365,11 +364,6 @@ void Overlay::updateOnMonitors()
         ShowWindow( m_hwnd, m_onMonitors ? SW_SHOWNOACTIVATE : SW_HIDE );
         m_placing = false;
     }
-}
-
-void Overlay::sessionChanged()
-{
-    onSessionChanged();
 }
 
 void Overlay::update()
@@ -585,12 +579,13 @@ void Overlay::placedByUser( const RECT& r, bool resized )
     update();  // draw window content while moving/resizing
 }
 
-void Overlay::applySavedPos()
+bool Overlay::applySavedPos()
 {
     if( !m_posSaved )
-        return;
+        return false;
     m_posSaved = false;
     configChanged();
+    return true;
 }
 
 OverlayPlacement Overlay::getDefaultPlacement()
@@ -685,17 +680,10 @@ bool Overlay::canEnableWhileNotDriving() const
     return false;
 }
 
-bool Overlay::canEnableWhileDisconnected() const
-{
-    return false;
-}
-
-void Overlay::onEnable() {}
 void Overlay::onDisable() {}
 void Overlay::onSample() {}
 void Overlay::onUpdate() {}
 void Overlay::onConfigChanged() {}
-void Overlay::onSessionChanged() {}
 float2 Overlay::getDefaultSize() { return float2(400,300); }
 bool Overlay::hasCustomBackground() { return false; }
 void Overlay::getStack( int& above, int& below ) const { above = below = 0; }

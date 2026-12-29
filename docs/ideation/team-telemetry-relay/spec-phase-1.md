@@ -40,10 +40,10 @@ Telemetry body (sender = the app):
 ```json
 {"v":1,"name":"Jane Doe","driving":true,"seq":42,"ts":123456789,
  "slip":{"VelocityX":41.2,"VelocityY":-0.8,"YawRate":0.12,"SteeringWheelAngle":0.31},
- "geom":{"cg_to_front_axle_m":1.3,"cg_to_rear_axle_m":1.4,"steering_ratio":14.0},
- "vars":{"Throttle":0.98,"Brake":0.0}}
+ "geom":{"cg_to_front_axle_m":1.3,"cg_to_rear_axle_m":1.4,"steering_ratio":14.0}}
 ```
 
+- Older versions also send `"vars":{"Throttle":0.98,"Brake":0.0}`, from a setting that is gone. Nothing reads it.
 - `slip`: always present. These are exactly the four irsdk vars `OverlaySlipAngleFrontRear::onUpdate()` reads (`OverlaySlipAngleFrontRear.h:126-129`).
 - `geom`: the sender's own slip-overlay geometry config, so the viewer computes slip with the teammate's car geometry.
 - `vars`: user-configured extra irsdk vars, name to number (array vars as `Name[i]`). The sender drops vars that would push the datagram past 1200 bytes and prints a console warning.
