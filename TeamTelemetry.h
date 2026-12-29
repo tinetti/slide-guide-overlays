@@ -33,7 +33,6 @@ struct Packet
     LapPos      lap;
     std::string app;        // the sender's version or "dev"; empty = not sent (versions before this field) or malformed
     bool        shares = false; // the sender can receive layouts (LayoutShare.h). Older versions don't send it.
-    std::vector<std::pair<std::string,double>> vars;
 };
 
 struct Peer
@@ -50,14 +49,13 @@ typedef std::map<std::string, Peer> PeerTable;
 
 bool        hmacSha256( const std::string& key, const uint8_t* data, size_t len, uint8_t out[32] );
 
-// Tag + JSON body. If it would exceed TEAM_MAX_DATAGRAM, trailing vars are dropped until it fits and
-// their names are returned in `dropped`. Echo packets carry only v, echo, name, seq and ts.
-std::string encodePacket( const Packet& p, const std::string& key, std::vector<std::string>* dropped );
+// Tag + JSON body. Echo packets carry only v, echo, name, seq and ts.
+std::string encodePacket( const Packet& p, const std::string& key );
 
 // Verifies the MAC over the body bytes as received, then requires v==1 and a 1..32 character name;
 // telemetry (non-echo) packets also need numeric seq and slip/geom fields. "inputs", "lap" and "app" are optional:
 // malformed ones are left out (RowData::extra and LapPos::valid false, `app` empty), and so is a malformed gear, car or
-// incident count alone. Unknown keys are ignored.
+// incident count alone. Unknown keys are ignored, like the "vars" of older versions.
 bool        decodePacket( const uint8_t* buf, size_t len, const std::string& key, Packet& out );
 
 // What teammates send: telemetry (or an echo of my own), a layout, or that they got one.

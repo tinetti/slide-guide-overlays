@@ -43,7 +43,7 @@ static picojson::value num( double d )
     return picojson::value( std::isfinite( d ) ? d : 0.0 );  // picojson throws on NaN/inf
 }
 
-static std::string encodeBody( const Packet& p, size_t nvars )
+static std::string encodeBody( const Packet& p )
 {
     picojson::object o;
     o["v"] = picojson::value( 1.0 );
@@ -61,7 +61,7 @@ static std::string encodeBody( const Packet& p, size_t nvars )
     if( p.shares )
         o["shares"] = picojson::value( true );
 
-    picojson::object slip, geom, vars;
+    picojson::object slip, geom;
     slip["VelocityX"] = num( p.data.slip.vx );
     slip["VelocityY"] = num( p.data.slip.vy );
     slip["YawRate"] = num( p.data.slip.yawRate );
@@ -69,11 +69,8 @@ static std::string encodeBody( const Packet& p, size_t nvars )
     geom["cg_to_front_axle_m"] = num( p.geom.cgToFront );
     geom["cg_to_rear_axle_m"] = num( p.geom.cgToRear );
     geom["steering_ratio"] = num( p.geom.steeringRatio );
-    for( size_t i = 0; i < nvars; ++i )
-        vars[p.vars[i].first] = num( p.vars[i].second );
     o["slip"] = picojson::value( slip );
     o["geom"] = picojson::value( geom );
-    o["vars"] = picojson::value( vars );
     if( p.driving && p.data.extra )
     {
         picojson::object inputs;
@@ -116,31 +113,9 @@ static std::string signedDatagram( const std::string& body, const std::string& k
     return std::string( (const char*)tag, TEAM_TAG_LEN ) + body;
 }
 
-std::string encodePacket( const Packet& p, const std::string& key, std::vector<std::string>* dropped )
+std::string encodePacket( const Packet& p, const std::string& key )
 {
-    const size_t maxBody = TEAM_MAX_DATAGRAM - TEAM_TAG_LEN;
-    size_t n = p.vars.size();
-    std::string body = encodeBody( p, n );
-    if( body.size() > maxBody )
-    {
-        // The body only grows with the number of vars kept: binary search the most that fit (0 always does)
-        size_t lo = 0, hi = n;
-        while( hi - lo > 1 )
-        {
-            const size_t mid = (lo + hi) / 2;
-            if( encodeBody( p, mid ).size() <= maxBody )
-                lo = mid;
-            else
-                hi = mid;
-        }
-        n = lo;
-        body = encodeBody( p, n );
-        if( dropped )
-            for( size_t i = n; i < p.vars.size(); ++i )
-                dropped->push_back( p.vars[i].first );
-    }
-
-    return signedDatagram( body, key );
+    return signedDatagram( encodeBody( p ), key );
 }
 
 // ts is 0, so the echo doesn't count for the latency
@@ -294,11 +269,6 @@ static bool readTelemetry( const picojson::object& o, Packet& p )
             !getFinite( *geom, "cg_to_front_axle_m", p.geom.cgToFront ) || !getFinite( *geom, "cg_to_rear_axle_m", p.geom.cgToRear ) ||
             !getFinite( *geom, "steering_ratio", p.geom.steeringRatio ) )
             return false;
-
-        if( const picojson::object* vars = getObj( o, "vars" ) )
-            for( const auto& kv : *vars )
-                if( kv.second.is<double>() )
-                    p.vars.push_back( std::make_pair( kv.first, kv.second.get<double>() ) );
 
         if( const picojson::object* inputs = getObj( o, "inputs" ) )
         {
@@ -569,14 +539,6 @@ RowData sampleRowData( double t )
 
 namespace
 {
-    struct TeamVar
-    {
-        std::string label;      // as configured, e.g. "Throttle" or "CarIdxLap[3]"
-        irsdkCVar   cvar;
-        int         entry = 0;
-        bool        warned = false;
-    };
-
     bool                    g_wsa = false;
     SOCKET                  g_sock = INVALID_SOCKET;
     std::string             g_key;
@@ -586,8 +548,6 @@ namespace
     bool                    g_resolved = false;
     bool                    g_resolveFailLogged = false;
     double                  g_resolveAt = 0;
-    std::vector<TeamVar>    g_vars;
-    bool                    g_droppedWarned = false;
     PeerTable               g_peers;
     std::deque<Packet>      g_unechoed;     // sent, echo not received yet
     Peer                    g_self;         // my own telemetry as echoed by the relay
@@ -637,19 +597,6 @@ void team_init()
     const int port = g_cfg.getInt( "General", "relay_port", 47800 );
     g_nameOverride = g_cfg.getString( "General", "team_name", "" );
     g_rememberedName = g_cfg.getString( "General", "iracing_name", "" );
-
-    g_vars.clear();
-    g_droppedWarned = false;
-    for( const std::string& label : g_cfg.getStringVec( "General", "team_vars", std::vector<std::string>() ) )
-    {
-        TeamVar v;
-        v.label = label;
-        const size_t br = label.find( '[' );
-        v.cvar.setVarName( label.substr( 0, br ).c_str() );
-        if( br != std::string::npos )
-            v.entry = atoi( label.c_str() + br + 1 );
-        g_vars.push_back( v );
-    }
 
     if( key.empty() )
     {
@@ -867,32 +814,9 @@ static void sendPacket( bool driving, const std::string& version )
     {
         localRowData( p.data );
         p.lap = team_myLapPos();
-
-        for( TeamVar& v : g_vars )
-        {
-            if( !v.cvar.isValid() || v.entry < 0 || v.entry >= v.cvar.getCount() )
-            {
-                if( !v.warned )
-                    printf( "team: unknown irsdk var '%s' in General.team_vars, skipped\n", v.label.c_str() );
-                v.warned = true;
-                continue;
-            }
-            p.vars.push_back( std::make_pair( v.label, v.cvar.getDouble( v.entry ) ) );
-        }
     }
 
-    std::vector<std::string> dropped;
-    const std::string d = encodePacket( p, g_key, &dropped );
-    if( !dropped.empty() && !g_droppedWarned )
-    {
-        printf( "team: packet over %u bytes, not sending these General.team_vars:", (unsigned)TEAM_MAX_DATAGRAM );
-        for( const std::string& name : dropped )
-            printf( " %s", name.c_str() );
-        printf( "\n" );
-        g_droppedWarned = true;
-    }
-
-    if( sendDatagram( d ) )
+    if( sendDatagram( encodePacket( p, g_key ) ) )
     {
         if( driving )
             g_sent++;

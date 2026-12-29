@@ -82,12 +82,12 @@ bool Config::save()
     return ok;
 }
 
-template<typename T> static bool isArrayOf( const picojson::value& value )
+static bool isFourNumbers( const picojson::value& value )
 {
-    if( !value.is<picojson::array>() )
+    if( !value.is<picojson::array>() || value.get<picojson::array>().size() != 4 )
         return false;
     for( const picojson::value& entry : value.get<picojson::array>() )
-        if( !entry.is<T>() )
+        if( !entry.is<double>() )
             return false;
     return true;
 }
@@ -122,7 +122,7 @@ float Config::getFloat( const std::string& component, const std::string& key, fl
 float4 Config::getFloat4( const std::string& component, const std::string& key, const float4& defaultVal )
 {
     picojson::value& value = getOrInsertValue( component, key );
-    if( !isArrayOf<double>( value ) || value.get<picojson::array>().size() != 4 )
+    if( !isFourNumbers( value ) )
     {
         picojson::array arr( 4 );
         arr[0].set<double>( defaultVal.x );
@@ -148,24 +148,6 @@ std::string Config::getString( const std::string& component, const std::string& 
         value.set<std::string>( defaultVal );
 
     return value.get<std::string>();
-}
-
-std::vector<std::string> Config::getStringVec( const std::string& component, const std::string& key, const std::vector<std::string>& defaultVal )
-{
-    picojson::value& value = getOrInsertValue( component, key );
-    if( !isArrayOf<std::string>( value ) )
-    {
-        picojson::array arr( defaultVal.size() );
-        for( int i=0; i<(int)defaultVal.size(); ++i )
-            arr[i].set<std::string>( defaultVal[i] );
-        value.set<picojson::array>( arr );
-    }
-
-    picojson::array& arr = value.get<picojson::array>();
-    std::vector<std::string> ret;
-    for( picojson::value& entry : arr )
-        ret.push_back( entry.get<std::string>() );
-    return ret;
 }
 
 picojson::value Config::getValue( const std::string& component, const std::string& key )
