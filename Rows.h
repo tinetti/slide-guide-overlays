@@ -12,6 +12,21 @@
 struct SlipInputs { float vx = 0, vy = 0, yawRate = 0, steer = 0; };                    // VelocityX, VelocityY, YawRate, SteeringWheelAngle
 struct SlipGeom { float cgToFront = 1.3f, cgToRear = 1.4f, steeringRatio = 14.0f; };   // JSON keys = the overlay's config keys
 
+struct SlipAngles { float front = 0, rear = 0; };   // degrees
+
+// The angle between where an axle's wheels point and where it moves (SLIP_ANGLE_FRONT_REAR.md). Zero up to 1 m/s, where it is noise.
+inline SlipAngles slipAngles( const SlipInputs& in, const SlipGeom& geom )
+{
+    if( sqrtf( in.vx * in.vx + in.vy * in.vy ) <= 1 )
+        return {};
+
+    // Turning moves the axles sideways, in opposite directions. The forward speed is about the same everywhere.
+    const float front = atan2f( in.vy + in.yawRate * geom.cgToFront, in.vx ) - in.steer / geom.steeringRatio;
+    const float rear = atan2f( in.vy - in.yawRate * geom.cgToRear, in.vx );
+    const float r2d = 180.0f / 3.14159265f;
+    return { front * r2d, rear * r2d };
+}
+
 static const int GEAR_UNKNOWN = -128;   // from before there was one, or not in the file
 inline bool validGear( double g ) { return g >= -1 && g <= 15 && g == floor( g ); }     // -1 = reverse, 0 = neutral
 
