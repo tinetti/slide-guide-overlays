@@ -364,7 +364,7 @@ public static class Win
 public sealed class VrSlot
 {
     public int Index;
-    public uint Generation, Frame;
+    public uint Generation, Frame, TexWidth, TexHeight;
     public string Texture;
     public float X, Y, Z, Width, Height;
     [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
@@ -384,7 +384,7 @@ public sealed class VrSlot
                     if (mem.ReadUInt32(at) != 0x52565347 || mem.ReadUInt32(at + 4) != 1 || mem.ReadUInt32(at + 224) == 0 || beat == 0 || beat + 1000 < now) continue;
                     var name = new StringBuilder();
                     for (int c = 0; c < 96 && mem.ReadChar(at + 32 + 2 * c) != 0; c++) name.Append(mem.ReadChar(at + 32 + 2 * c));
-                    found.Add(new VrSlot { Index = i, Frame = mem.ReadUInt32(at + 16), Generation = mem.ReadUInt32(at + 20), Texture = name.ToString(),
+                    found.Add(new VrSlot { Index = i, Frame = mem.ReadUInt32(at + 16), Generation = mem.ReadUInt32(at + 20), TexWidth = mem.ReadUInt32(at + 24), TexHeight = mem.ReadUInt32(at + 28), Texture = name.ToString(),
                         X = mem.ReadSingle(at + 228), Y = mem.ReadSingle(at + 232), Z = mem.ReadSingle(at + 236),
                         Width = mem.ReadSingle(at + 248), Height = mem.ReadSingle(at + 252) });
                 }
@@ -1843,7 +1843,7 @@ function Test-Stacks {
         $p = Start-App
         Wait-Text 'status' 'On track' 20
         $script:flip = [bool]$ForceFail
-        Wait-Rects $p '40 40 800 200' 'without settings one panel shows on track'
+        Wait-Rects $p '40 40 1000 120' 'without settings one panel shows on track'
         Wait-Until { (Get-Choices) -ceq 'Slip Angle' } 3 'my slip angle'
         Assert ((Get-Text 'move') -ceq 'Move & resize') 'and Move & resize is off'
         Assert (Test-Disabled 'remove-1') "it can't be removed"
@@ -1859,7 +1859,7 @@ function Test-Stacks {
         Wait-Until { (Get-Text 'teammate') -like '* is driving now' } 5 'the settings are loaded'
 
         Switch-Move 'Done moving'
-        [void][Win]::Place((Get-Overlay $p '40 40 800 200'), 600, 400, 200, 120)
+        [void][Win]::Place((Get-Overlay $p '40 40 1000 120'), 600, 400, 200, 120)
         Wait-Until { (Get-SavedRect 1) -eq '600 400 200 120' } 3 'it can be moved'
         Assert ((Get-Layout) -ceq 'slip me') 'which saves it'
         Start-Sleep -Milliseconds 500
@@ -3060,6 +3060,20 @@ function Test-VrStacks {
     Assert ($later.Count -eq 3) 'they stay fresh'
     foreach ($i in 0..2) { Assert ($later[$i].Frame -gt $slots[$i].Frame + 10) "slot $i gets new frames ($($later[$i].Frame - $slots[$i].Frame) in 1.5 s)" }
 
+    # Their images don't depend on the windows of 240 x 120, and their text has its own size
+    function Get-VrImages { return "$([VrSlot]::Showing() | ForEach-Object { "$($_.TexWidth)x$($_.TexHeight)" })" }
+    Assert ((Get-VrImages) -ceq '1000x500 1000x500 1000x500') "each image has 2500 pixels per meter ($(Get-VrImages))"
+    Set-Control 'textScreen' '300'
+    Set-Control 'textVr' '200'
+    Wait-Until { Select-String -Path $AppLog -SimpleMatch 'VR slot 0: image 1000x500, text 32.0 px' -Quiet } 3 'the text in VR follows its slider'
+    Set-Control 'zoomScreen' '50'
+    Set-Control 'zoomVr' '50'
+    Wait-Until { (Get-VrImages) -ceq '500x250 500x250 500x250' } 3 'the zoom in VR makes the images smaller'
+    Wait-Until { Select-String -Path $AppLog -SimpleMatch 'VR slot 0: image 500x250, text 32.0 px' -Quiet } 3 'and leaves the text as it is'
+    foreach ($id in 'textScreen', 'textVr', 'zoomScreen', 'zoomVr') { Set-Control $id '100' }
+    Wait-Until { (Get-VrImages) -ceq '1000x500 1000x500 1000x500' } 3 'and back'
+    Wait-Rects $p $rects 'on screen too'
+
     # The arrow keys move the first stack until another one is selected
     $saved = Get-Content -Raw -Encoding UTF8 -Path $Config
     Wait-Until { (Get-Marked) -ceq $rects[0] } 2 'the first stack is marked'
@@ -3167,6 +3181,23 @@ function Test-Zoom {
     Wait-Rects $p (Get-All '301 203 243 121' 100) 'three stacks show'
     Assert ((Get-Zooms) -ceq '100 100') 'without a zoom'
 
+    # The text has a size of its own. At 100% it ends above line 36, at 200% most of it is below.
+    function Get-LargeText { return [Win]::CountText([Win]::Capture((Get-Overlay $p '544 203 240 121')), 240, 36, 56) }
+    $small = Get-LargeText
+    Set-Control 'textScreen' '200'
+    Wait-Until { (Get-Setting 'General' 'text_screen') -eq 200 } 3 'the slider saves the text size'
+    $texts = Get-Texts  # in the app's own words, since it has saved them
+    Wait-Until { (Get-LargeText) -gt $small + 150 } 3 "the text is larger ($small pixels before)"
+    Wait-Rects $p (Get-All '301 203 243 121' 100) 'and the stacks are not'
+    Set-Control 'textScreenValue' '100'
+    Wait-Until { [Math]::Abs((Get-LargeText) - $small) -lt 100 } 3 'and back'
+    Set-Control 'textVrValue' '999'
+    Wait-Until { (Get-Setting 'General' 'text_vr') -eq 300 } 3 'a typed one that is too high becomes the highest'
+    Set-Control 'textVrValue' '149.6'
+    Wait-Until { (Get-Setting 'General' 'text_vr') -eq 150 -and (Get-Setting 'General' 'text_screen') -eq 100 } 3 'and one with decimals is rounded'
+    Send-Ignored "{ cmd: 'textSize', where: 'vr', value: 49 }" 'a text size that is too small'
+    Assert ((Get-Texts) -ceq $texts -and (Get-Zooms) -ceq '100 100') 'nothing about the stacks or the zoom has changed'
+
     # A real drag, in one jump
     [Win]::DragIn((Get-Overlay $p '301 203 243 242'), 120, 60, 181, 97)
     $first = '362 240 243 121'
@@ -3247,6 +3278,7 @@ function Test-Zoom {
     $p = Start-App
     Wait-Page
     Wait-Zooms '50 73' 'both are there after a restart'
+    Assert ((Invoke-Page "state.textScreen + ' ' + state.textVr") -ceq '100 150') 'and so are the text sizes'
     Exit-App $p
 }
 
@@ -3310,7 +3342,7 @@ function Test-Layouts {
         # A new one, without a question
         Click-Control 'newLayout'
         Wait-Bar 'Practice|New layout*' 'New opens a new one'
-        Wait-Rects $p '40 40 800 200' 'with only one panel on screen'
+        Wait-Rects $p '40 40 1000 120' 'with only one panel on screen'
         Wait-Until { [VrSlot]::Showing().Count -eq 1 } 3 'and in VR'
         Assert ((Get-Choices) -ceq 'Slip Angle') 'my slip angle'
         Assert ((Get-Mates) -ceq 'Bert|') 'the teammates stay'
@@ -3322,7 +3354,7 @@ function Test-Layouts {
         # Each kind of change
         Switch-Move 'Done moving'
         Assert ((Get-Bar) -ceq 'Practice|Race*') 'Move & resize changes nothing by itself'
-        [void][Win]::Place((Get-Overlay $p '40 40 800 200'), 300, 500, 240, 120)
+        [void][Win]::Place((Get-Overlay $p '40 40 1000 120'), 300, 500, 240, 120)
         Wait-Bar 'Practice|Race*!' 'a moved stack is an unsaved change'
         Assert ((Invoke-Page "document.getElementById('layout-2').title") -ceq 'Race: unsaved changes') 'and the button says so'
         Click-Control 'saveLayout'

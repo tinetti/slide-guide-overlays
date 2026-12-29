@@ -70,6 +70,7 @@
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />
     <ClInclude Include="Zoom.h" />
+    <ClInclude Include="TextSize.h" />
     <ClInclude Include="WindowSize.h" />
     <ClInclude Include="webview2\WebView2.h" />
     <ClInclude Include="VrLayerSetup.h" />

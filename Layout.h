@@ -27,7 +27,7 @@ struct Panel
 struct Stack
 {
     int                id = 0;                      // unique among the stacks, > 0
-    RowRect            row = { 0, 0, 800, 200 };    // the anchor row on screen
+    RowRect            row = { 0, 0, 1000, 120 };   // the anchor row on screen
     VrPlacement        vr;                          // the anchor row in VR
     int                top = 0;                     // row number of panels[0]; the anchor row is 0
     std::vector<Panel> panels;                      // top to bottom, never empty

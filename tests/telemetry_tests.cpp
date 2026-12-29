@@ -35,6 +35,7 @@
 #include "../VrShared.h"
 #include "../WindowSize.h"
 #include "../Zoom.h"
+#include "../TextSize.h"
 #include "../irsdk/irsdk_defines.h"
 #include "../picojson.h"
 
@@ -489,6 +490,8 @@ static void test_panel_state()
     s.duration = 12.5f;
     s.zoomScreen = 75;
     s.zoomVr = 130;
+    s.textScreen = 150;
+    s.textVr = 50;
     s.teamName = "Zo\xc3\xab \"Z\"";
     s.overlays = { { "OverlaySlipAngleFrontRear", true }, { "OverlayMadeUp", false } };
     s.layout = panelLayout( { { { "brake", "mate2" }, { "speed", "me" } } } );
@@ -517,6 +520,7 @@ static void test_panel_state()
     CHECK( v.contains( "changingPedals" ) && !v.get( "changingPedals" ).get<bool>() );
     CHECK( v.get( "duration" ).get<double>() == 12.5 );
     CHECK( v.get( "zoomScreen" ).get<double>() == 75 && v.get( "zoomVr" ).get<double>() == 130 );
+    CHECK( v.get( "textScreen" ).get<double>() == 150 && v.get( "textVr" ).get<double>() == 50 );
     CHECK( v.get( "teamName" ).get<std::string>() == s.teamName );
     CHECK( v.get( "reference" ).get<std::string>() == s.reference );
     CHECK( v.get( "overlays" ).get( "OverlaySlipAngleFrontRear" ).get<bool>() );
@@ -547,7 +551,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 29 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 31 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -948,6 +952,51 @@ static void test_zoom_commands()
                              "\"where\":\"vr\",\"value\":24", "\"where\":\"vr\",\"value\":201", "\"where\":\"vr\",\"value\":62.5",
                              "\"where\":\"vr\",\"value\":\"75\"", "\"where\":\"vr\",\"value\":-75", "\"where\":\"vr\",\"value\":1e999" } )
         CHECK( !parsePanelCommand( std::string( "{\"cmd\":\"zoom\"," ) + bad + "}", c ) );
+}
+
+static void test_text_size()
+{
+    CHECK( limitTextSize( 100 ) == 100 && limitTextSize( 62.4 ) == 62 && limitTextSize( 10 ) == 50 && limitTextSize( 1e300 ) == 300 && limitTextSize( -1e300 ) == 50 );
+
+    // A title with its margins is 28 pixels high at 16
+    CHECK( fitTextPx( 16, 120 ) == 16 && fitTextPx( 16, 28 ) == 16 && fitTextPx( 48, 120 ) == 48 );
+    CHECK( fitTextPx( 16, 14 ) == 8 && fitTextPx( 48, 56 ) == 32 && fitTextPx( 16, 0 ) == 1 );
+
+    const auto same = []( VrImageSize a, int w, int h ) { return a.w == w && a.h == h; };
+    CHECK( same( vrImageSize( 0.4f, 0.048f, 1 ), 1000, 120 ) && same( vrImageSize( 0.4f, 0.144f, 3 ), 1000, 360 ) );
+    CHECK( same( vrImageSize( 0.2f, 0.024f, 1 ), 500, 60 ) );
+    CHECK( vrImageSize( 0.3f, 0.1f, 3 ).h % 3 == 0 );       // whole rows
+    CHECK( same( vrImageSize( 3.2768f, 0.4f, 1 ), 4096, 500 ) );    // half the resolution
+    for( const float w : { 0.011f, 0.4f, 7.0f, 1000.0f } )
+        for( const float h : { 0.011f, 0.4f, 7.0f, 1000.0f } )
+            for( const int rows : { 1, 3, 5 } )
+            {
+                const VrImageSize s = vrImageSize( w, h, rows );
+                CHECK( s.w >= 1 && s.w <= 4096 && s.h >= rows && s.h <= 4096 && s.h % rows == 0 );
+            }
+
+    // The same size in the headset, however large the panel and its image are
+    CHECK( fabsf( vrTextPx( 1000, 0.4f, 100 ) - 16 ) < 1e-4f && fabsf( vrTextPx( 500, 0.2f, 100 ) - 16 ) < 1e-4f );
+    CHECK( fabsf( vrTextPx( 1000, 0.4f, 250 ) - 40 ) < 1e-4f );
+    CHECK( fabsf( vrTextPx( 4096, 3.2768f, 100 ) - 8 ) < 1e-3f && fabsf( vrTextPx( 1000, 0.8f, 100 ) - 8 ) < 1e-4f );
+
+    // While a key is held the image keeps its size
+    VrImageSettle settle;
+    CHECK( same( settle.due( 1000, { 1000, 120 }, 1 ), 1000, 120 ) );      // the first one at once
+    for( int i = 1; i <= 20; ++i )
+        CHECK( same( settle.due( 1000 + 100 * i, { 1000 + 25 * i, 120 }, 1 ), 1000, 120 ) );
+    CHECK( same( settle.due( 3400, { 1500, 120 }, 1 ), 1000, 120 ) );
+    CHECK( same( settle.due( 3500, { 1500, 120 }, 1 ), 1500, 120 ) );
+    CHECK( same( settle.due( 3600, { 1600, 120 }, 1 ), 1500, 120 ) && same( settle.due( 9000, { 1500, 120 }, 1 ), 1500, 120 ) );
+    CHECK( same( settle.due( 9100, { 1600, 120 }, 1 ), 1500, 120 ) );      // back in between: it counts anew
+    CHECK( same( settle.due( 9200, { 1600, 240 }, 2 ), 1600, 240 ) );   // another number of rows: at once
+
+    PanelCommand c;
+    CHECK( parsePanelCommand( "{\"cmd\":\"textSize\",\"where\":\"screen\",\"value\":50}", c ) && c.type == PanelCommand::TextSize && !c.textVr && c.textSize == 50 );
+    CHECK( parsePanelCommand( "{\"cmd\":\"textSize\",\"where\":\"vr\",\"value\":300}", c ) && c.type == PanelCommand::TextSize && c.textVr && c.textSize == 300 );
+    for( const char* bad : { "\"where\":\"screen\"", "\"value\":75", "\"where\":\"both\",\"value\":75", "\"where\":\"vr\",\"value\":49",
+                             "\"where\":\"vr\",\"value\":301", "\"where\":\"vr\",\"value\":62.5", "\"where\":\"vr\",\"value\":\"75\"" } )
+        CHECK( !parsePanelCommand( std::string( "{\"cmd\":\"textSize\"," ) + bad + "}", c ) );
 }
 
 // Updates let through in 10 s when asked every `step` ms
@@ -2599,7 +2648,7 @@ static void test_layout_damaged()
     const VrPlacement vr;
     const auto isDefault = [&]( const Stack& s )
     {
-        return sameRect( s.row, { 0, 0, 800, 200 } ) && s.top == 0 && s.vr.posX == vr.posX && s.vr.posY == vr.posY && s.vr.posZ == vr.posZ
+        return sameRect( s.row, { 0, 0, 1000, 120 } ) && s.top == 0 && s.vr.posX == vr.posX && s.vr.posY == vr.posY && s.vr.posZ == vr.posZ
             && s.vr.yawDeg == vr.yawDeg && s.vr.pitchDeg == vr.pitchDeg && s.vr.widthM == vr.widthM && s.vr.heightM == vr.heightM;
     };
     CHECK( isDefault( layoutFromText( "[" + stack( "1", panel( "1" ) ) + "]" ).stacks.at( 0 ) ) );
@@ -2894,7 +2943,7 @@ static void test_layout_new_stack()
     {
         for( size_t i = 0; i < l.stacks.size(); ++i )
             for( size_t j = 0; j < i; ++j )
-                if( overlap( windowOf( l.stacks[i] ), windowOf( l.stacks[j] ) ) || fabsf( l.stacks[i].vr.posX - l.stacks[j].vr.posX ) < 0.3f )
+                if( overlap( windowOf( l.stacks[i] ), windowOf( l.stacks[j] ) ) || fabsf( l.stacks[i].vr.posX - l.stacks[j].vr.posX ) < 0.4f )
                     return false;
         return true;
     };
@@ -2908,41 +2957,54 @@ static void test_layout_new_stack()
         CHECK( l.stacks[i].vr.posY == VrPlacement().posY && l.stacks[i].vr.posZ == VrPlacement().posZ );
         l = reread( l );    // rounded numbers must still count as used
     }
-    CHECK( sameRect( l.stacks[0].row, { 40, 40, 800, 200 } ) && sameRect( l.stacks[1].row, { 880, 40, 800, 200 } ) && sameRect( l.stacks[2].row, { 40, 280, 800, 200 } ) );
-    CHECK( l.stacks[0].vr.posX == 0 && l.stacks[1].vr.posX == 0.33f && l.stacks[2].vr.posX == -0.33f && l.stacks[3].vr.posX == 0.66f );
+    CHECK( sameRect( l.stacks[0].row, { 40, 40, 1000, 120 } ) && sameRect( l.stacks[1].row, { 40, 200, 1000, 120 } ) && sameRect( l.stacks[2].row, { 40, 360, 1000, 120 } ) );
+    CHECK( l.stacks[0].vr.posX == 0 && l.stacks[1].vr.posX == 0.44f && l.stacks[2].vr.posX == -0.44f && l.stacks[3].vr.posX == 0.88f );
     const std::string text = layoutText( l );
     CHECK( !addStack( l, me, 1920, 1080 ) && layoutText( l ) == text );
 
     // The spot of a removed one is free again
     CHECK( removePanel( l, 2 ) && addStack( l, me, 1920, 1080 ) );
-    CHECK( sameRect( l.stacks[3].row, { 880, 40, 800, 200 } ) && l.stacks[3].vr.posX == 0.33f );
+    CHECK( sameRect( l.stacks[3].row, { 40, 200, 1000, 120 } ) && fabsf( l.stacks[3].vr.posX - 0.44f ) < 1e-6f );
+
+    // In VR next to stacks as wide as new ones used to be
+    l = Layout();
+    CHECK( addStack( l, me, 1920, 1080 ) && addStack( l, me, 1920, 1080 ) );
+    l.stacks[0].vr.widthM = l.stacks[1].vr.widthM = 0.3f;
+    l.stacks[1].vr.posX = 0.33f;
+    CHECK( addStack( l, me, 1920, 1080 ) && fabsf( l.stacks[2].vr.posX + 0.44f ) < 1e-6f );
+
+    // One so wide that only the outer places are free
+    l = Layout();
+    CHECK( addStack( l, me, 1920, 1080 ) );
+    l.stacks[0].vr.widthM = 1.5f;
+    CHECK( addStack( l, me, 1920, 1080 ) && fabsf( l.stacks[1].vr.posX - 1.32f ) < 1e-6f );
 
     // The whole window counts, not only the anchor row
     l = Layout();
     CHECK( addStack( l, me, 1920, 1080 ) );
-    l.stacks[0].row.y = 700;
+    l.stacks[0].row.y = 460;
     for( int i = 1; i <= 3; ++i )
         CHECK( addPanel( l, i, true, me ) );
-    CHECK( addStack( l, me, 1920, 1080 ) && separate( l ) && sameRect( l.stacks[1].row, { 880, 40, 800, 200 } ) );
+    CHECK( addStack( l, me, 1920, 1080 ) && separate( l ) && sameRect( l.stacks[1].row, { 40, 680, 1000, 120 } ) );
 
     // Nothing free: next to the newest, and on screen
     l = Layout();
     for( size_t i = 0; i < MAX_STACKS; ++i )
     {
-        CHECK( addStack( l, me, 1000, 360 ) );
-        CHECK( onScreen( l.stacks[i].row, 1000, 360 ) );
+        CHECK( addStack( l, me, 1200, 300 ) );
+        CHECK( onScreen( l.stacks[i].row, 1200, 300 ) );
     }
-    CHECK( sameRect( l.stacks[1].row, { 80, 80, 800, 200 } ) );
+    CHECK( sameRect( l.stacks[1].row, { 80, 80, 1000, 120 } ) );
     l.stacks.resize( 1 );
     l.stacks[0].row = { -3000, -3000, 5000, 5000 };
-    CHECK( addStack( l, me, 1920, 1080 ) && sameRect( l.stacks[1].row, { 0, 0, 800, 200 } ) );
-    l.stacks[1].row = { 5000, 5000, 800, 200 };
-    CHECK( addStack( l, me, 1920, 1080 ) && sameRect( l.stacks[2].row, { 1120, 880, 800, 200 } ) );
+    CHECK( addStack( l, me, 1920, 1080 ) && sameRect( l.stacks[1].row, { 0, 0, 1000, 120 } ) );
+    l.stacks[1].row = { 5000, 5000, 1000, 120 };
+    CHECK( addStack( l, me, 1920, 1080 ) && sameRect( l.stacks[2].row, { 920, 960, 1000, 120 } ) );
 
     // A screen smaller than a stack
     l = Layout();
     CHECK( addStack( l, me, 640, 100 ) && addStack( l, me, 640, 100 ) );
-    CHECK( sameRect( l.stacks[0].row, { 0, 0, 800, 200 } ) && sameRect( l.stacks[1].row, { 0, 0, 800, 200 } ) );
+    CHECK( sameRect( l.stacks[0].row, { 0, 0, 1000, 120 } ) && sameRect( l.stacks[1].row, { 0, 0, 1000, 120 } ) );
 }
 
 static void test_layout_commands()
@@ -4819,6 +4881,10 @@ int wmain( int argc, wchar_t** argv )
     test_zoom_commands();
     if( g_failures == beforeZoom )
         printf( "suite zoom: ok\n" );
+    const int beforeTextSize = g_failures;
+    test_text_size();
+    if( g_failures == beforeTextSize )
+        printf( "suite text size: ok\n" );
 
     const int beforeWindowSize = g_failures;
     test_window_size();

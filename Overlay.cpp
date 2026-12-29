@@ -198,7 +198,8 @@ void Overlay::enable( bool on )
         targetProperties.type = D2D1_RENDER_TARGET_TYPE_DEFAULT;
         targetProperties.pixelFormat.format = DXGI_FORMAT_UNKNOWN;
         targetProperties.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
-        HRCHECK(m_d2dFactory->CreateDxgiSurfaceRenderTarget( dxgiSurface.Get(), &targetProperties, &m_renderTarget ));
+        HRCHECK(m_d2dFactory->CreateDxgiSurfaceRenderTarget( dxgiSurface.Get(), &targetProperties, &m_windowTarget ));
+        m_renderTarget = m_windowTarget;
 
         // Composition stuff
         HRCHECK(DCompositionCreateDevice( dxgiDevice.Get(), IID_PPV_ARGS(&m_compositionDevice) ));
@@ -233,6 +234,11 @@ void Overlay::enable( bool on )
         m_compositionTarget.Reset();
         m_compositionDevice.Reset();
         m_renderTarget.Reset();
+        m_windowTarget.Reset();
+        m_vrTarget.Reset();
+        m_vrTexture.Reset();
+        m_vrImage = { 0, 0 };
+        m_vrSettle = VrImageSettle();
         m_d2dFactory.Reset();
         m_swapChain.Reset();
         m_d3dDevice.Reset();
@@ -277,6 +283,8 @@ void Overlay::configChanged()
     getStack( m_stackAbove, m_stackBelow );
     m_zoomScreen = getZoom( false );
     m_zoomVr = getZoom( true );
+    m_textScreen = getTextSize( false );
+    m_textVr = getTextSize( true );
     m_savedRow = m_placedRow = placement.row;
     const RowRect row = zoomRow( placement.row, m_zoomScreen, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
     const RowRect window = stackWindow( row, m_stackAbove, m_stackBelow, minRowHeight() );
@@ -339,8 +347,54 @@ void Overlay::update()
             return;
     }
 
-    const float w = (float)m_width;
-    const float h = (float)m_height;
+    onSample();
+
+    if( m_onMonitors )
+    {
+        m_drawWidth = m_width;
+        m_drawHeight = m_height;
+        m_textPx = TEXT_PX * m_textScreen / 100;
+        draw();
+    }
+
+    // VR gets an image of its own, so neither the window's size nor its text matter there
+    if( m_vr )
+    {
+        // The shape of the saved row, not of the window: the zoom on screen changes that a little by rounding
+        VrPlacement vr = m_vrPlacement;
+        if( vr.heightM <= 0 )
+            vr.heightM = vr.widthM * m_savedRow.h / m_savedRow.w;
+        vr = stackVr( zoomVr( vr, m_zoomVr ), (float)m_savedRow.w, (float)m_savedRow.h, m_stackAbove, m_stackBelow );
+        if( prepareVrImage( vr ) )
+        {
+            m_drawVr = true;
+            m_renderTarget = m_vrTarget;
+            m_drawWidth = m_vrImage.w;
+            m_drawHeight = m_vrImage.h;
+            m_textPx = vrTextPx( m_vrImage.w, vr.widthM, m_textVr );
+            draw();
+            m_renderTarget = m_windowTarget;
+            m_drawVr = false;
+            m_vr->publish( m_d3dDevice.Get(), m_vrTexture.Get(), m_vrImage.w, m_vrImage.h, vr );
+        }
+    }
+
+    if( m_onMonitors )
+    {
+        HRCHECK(m_swapChain->Present( 1, 0 ));
+        return;
+    }
+
+    // Nothing takes frames from the swap chain of a hidden window, but the copy for VR still has to be sent to the GPU
+    ComPtr<ID3D11DeviceContext> ctx;
+    m_d3dDevice->GetImmediateContext( &ctx );
+    ctx->Flush();
+}
+
+void Overlay::draw()
+{
+    const float w = (float)m_drawWidth;
+    const float h = (float)m_drawHeight;
     const float cornerRadius = g_cfg.getFloat( m_name, "corner_radius", 6.0f );
 
     // Clear/draw background
@@ -382,32 +436,49 @@ void Overlay::update()
         m_renderTarget->DrawLine( float2(w-0.5f-ResizeBorderWidth,h-0.5f), float2(w-0.5f-ResizeBorderWidth,h-0.5f-ResizeBorderWidth), m_brush.Get(), 2 );
         m_renderTarget->EndDraw();
     }
+}
 
-    // Mirror the finished frame into VR. With the flip model, buffer 0 is the current back buffer.
-    if( m_vr )
+bool Overlay::prepareVrImage( const VrPlacement& whole )
+{
+    const int rows = m_stackAbove + 1 + m_stackBelow;
+    const VrImageSize size = m_vrSettle.due( (double)GetTickCount64(), vrImageSize( whole.widthM, whole.heightM, rows ), rows );
+    const bool same = size.w == m_vrImage.w && size.h == m_vrImage.h;
+    if( !same )
     {
-        ComPtr<ID3D11Texture2D> backBuffer;
-        if( SUCCEEDED(m_swapChain->GetBuffer( 0, IID_PPV_ARGS(&backBuffer) )) )
+        m_vrImage = size;  // also if it fails: not again for each frame
+        m_vrTarget.Reset();
+        m_vrTexture.Reset();
+
+        D3D11_TEXTURE2D_DESC desc = {};
+        desc.Width = size.w;
+        desc.Height = size.h;
+        desc.MipLevels = 1;
+        desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+
+        D2D1_RENDER_TARGET_PROPERTIES targetProperties = {};
+        targetProperties.type = D2D1_RENDER_TARGET_TYPE_DEFAULT;
+        targetProperties.pixelFormat.format = DXGI_FORMAT_UNKNOWN;
+        targetProperties.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
+
+        ComPtr<IDXGISurface> surface;
+        if( FAILED(m_d3dDevice->CreateTexture2D( &desc, NULL, &m_vrTexture )) ||
+            FAILED(m_vrTexture.As( &surface )) ||
+            FAILED(m_d2dFactory->CreateDxgiSurfaceRenderTarget( surface.Get(), &targetProperties, &m_vrTarget )) )
         {
-            // The shape of the saved row, not of the window: the zoom on screen changes that a little by rounding
-            VrPlacement vr = m_vrPlacement;
-            if( vr.heightM <= 0 )
-                vr.heightM = vr.widthM * m_savedRow.h / m_savedRow.w;
-            m_vr->publish( m_d3dDevice.Get(), backBuffer.Get(), m_width, m_height, stackVr( zoomVr( vr, m_zoomVr ), (float)m_savedRow.w, (float)m_savedRow.h, m_stackAbove, m_stackBelow ) );
+            printf( "VR slot %d: could not create an image of %dx%d\n", getVrSlot(), size.w, size.h );
+            m_vrTarget.Reset();
         }
     }
-
-    if( m_onMonitors )
+    if( m_vrTarget && ( !same || m_vrImageText != m_textVr ) )
     {
-        HRCHECK(m_swapChain->Present( 1, 0 ));
-        return;
+        m_vrImageText = m_textVr;
+        printf( "VR slot %d: image %dx%d, text %.1f px\n", getVrSlot(), size.w, size.h, vrTextPx( size.w, whole.widthM, m_textVr ) );
     }
-
-    // Nothing takes frames from the swap chain of a hidden window. Without Present the back buffer stays
-    // the same one, drawn anew each time, but the copy for VR still has to be sent to the GPU.
-    ComPtr<ID3D11DeviceContext> ctx;
-    m_d3dDevice->GetImmediateContext( &ctx );
-    ctx->Flush();
+    return m_vrTarget != nullptr;
 }
 
 void Overlay::setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindowPos )
@@ -428,6 +499,7 @@ void Overlay::setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindo
     m_width = w;
     m_height = h;
 
+    m_windowTarget.Reset();
     m_renderTarget.Reset();  // need to release all references to swap chain's back buffers before calling ResizeBuffers
 
     HRCHECK(m_swapChain->ResizeBuffers( 0, w, h, DXGI_FORMAT_UNKNOWN, 0 ));
@@ -439,7 +511,8 @@ void Overlay::setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindo
     targetProperties.type = D2D1_RENDER_TARGET_TYPE_DEFAULT;
     targetProperties.pixelFormat.format = DXGI_FORMAT_UNKNOWN;
     targetProperties.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
-    HRCHECK(m_d2dFactory->CreateDxgiSurfaceRenderTarget( dxgiSurface.Get(), &targetProperties, &m_renderTarget ));
+    HRCHECK(m_d2dFactory->CreateDxgiSurfaceRenderTarget( dxgiSurface.Get(), &targetProperties, &m_windowTarget ));
+    m_renderTarget = m_windowTarget;
 }
 
 bool Overlay::isPlacing() const
@@ -570,6 +643,7 @@ bool Overlay::canEnableWhileDisconnected() const
 
 void Overlay::onEnable() {}
 void Overlay::onDisable() {}
+void Overlay::onSample() {}
 void Overlay::onUpdate() {}
 void Overlay::onConfigChanged() {}
 void Overlay::onSessionChanged() {}
@@ -578,6 +652,7 @@ bool Overlay::hasCustomBackground() { return false; }
 void Overlay::getStack( int& above, int& below ) const { above = below = 0; }
 int Overlay::getVrSlot() const { return -1; }
 int Overlay::getZoom( bool vr ) const { return 100; }
+int Overlay::getTextSize( bool vr ) const { return 100; }
 int Overlay::minRowHeight() const { return minShownRow( m_zoomScreen ); }
 bool Overlay::canShowInVr() const { return getVrSlot() >= 0; }
 

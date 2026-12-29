@@ -112,6 +112,7 @@
     <ClInclude Include="..\Rows.h" />
     <ClInclude Include="..\StackLayout.h" />
     <ClInclude Include="..\Zoom.h" />
+    <ClInclude Include="..\TextSize.h" />
     <ClInclude Include="..\WindowSize.h" />
     <ClInclude Include="..\TeamTelemetry.h" />
     <ClInclude Include="..\Update.h" />
