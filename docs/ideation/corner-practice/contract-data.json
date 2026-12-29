@@ -1,0 +1,322 @@
+{
+  "projectName": "Corner Practice",
+  "slug": "corner-practice",
+  "date": "2026-12-29",
+  "status": "Approved",
+  "gates": {
+    "dimensions": [
+      {
+        "key": "problem",
+        "label": "Problem Clarity",
+        "status": "ready",
+        "evidence": "John chose two problems: he doesn't know which corners cost the most time over a lap, and after a corner he can't tell what he gained or lost without studying the curves. The marker he asked for adds the third: starting every attempt at the reference's lift."
+      },
+      {
+        "key": "goals",
+        "label": "Goal Definition",
+        "status": "ready",
+        "evidence": "Five goals name what appears, where and when, with John's numbers: flashes 0.25 s apart, gray within 0.05 s, full color at 0.3 s."
+      },
+      {
+        "key": "criteria",
+        "label": "Success Criteria",
+        "status": "ready",
+        "evidence": "Every goal has a unit or smoke check with a command; only readability on track and VR in the headset are left to John's judgment."
+      },
+      {
+        "key": "scope",
+        "label": "Scope Boundaries",
+        "status": "ready",
+        "evidence": "John confirmed the scope: marker, bar and list on screen and in VR with settings are in; sounds, official corner names, teammates' corner times, choosing corners and history across sessions are out."
+      },
+      {
+        "key": "consistency",
+        "label": "Consistency",
+        "status": "ready",
+        "evidence": "Corners belong to the loaded reference, but the session's best passes must survive another reference; keeping the driven times by track position and cutting them again resolves it."
+      }
+    ]
+  },
+  "problem": [
+    "John practises corners in iRacing, on full laps and by repeating one corner with Active Reset. Three things slow that down. Over a lap he can't see which corners cost him the most time against his reference lap, so he doesn't know what to practise. And after a corner he can't tell what he gained or lost there without studying the curves, so he repeats attempts without knowing which one was better. And without a cue he starts each attempt at a different place, so attempts are hard to compare.",
+    "The app already splits laps into corners, but only inside the optimum laps: the result isn't shown anywhere, and only complete laps count, so a corner repeated with Active Reset leaves no trace."
+  ],
+  "goals": [
+    "When a reference lap is loaded, the app finds its corners by rules that the user can change in the window: at least 1000 ms at full throttle, then at least 300 ms off it, with the corner starting 30 m before the lift. They are numbered from 1 after the start line, and the last one runs across the line.",
+    "Every corner that is driven from its start to its end gets a time, on full laps and with Active Reset. The reference can be any of today's presets, also a lap imported from Garage 61.",
+    "A Corner delta metric shows a bar along the top of a panel with one section per corner. Its color follows the time gained or lost against the reference while the corner and its straight are driven, and is fixed at the next corner: gray within 0.05 s, green when faster, red when slower, strongest from 0.3 s.",
+    "A corner list of its own shows a row per corner with the reference's time, the best clean pass of this session, the last pass and its difference to the reference in the same colors, and the lap at the bottom.",
+    "A corner marker flashes the next corner's number three times on the left and right of the screen, larger on the side that the corner turns to. The flashes come 0.25 s apart, adjustable, and the third is where the reference lifts or, if the user chooses that, where it brakes.",
+    "The list and the marker can be moved, resized and switched on and off, and show in VR next to four stacks of panels."
+  ],
+  "successCriteria": [
+    {
+      "criterion": "The app and the VR layer build in Release x64 on the Sim PC",
+      "check": {
+        "cmd": "tests/sim-pc.sh build",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests for corners and times pass: each of the three rules moves or removes corners as described; the last corner runs across the line; a corner's lift, brake point and turn direction are right, also for a corner without braking and a chicane; a corner entered or left by a reset has no time; a repeated corner without a finished lap has one; only clean passes count as the best; a lap imported from a Garage 61 file has times by position; after another reference is loaded, best and last times are right for the new corners; an optimum that improves while it is the reference gives new reference times; and the corners of the optimum laps are the same as before",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite corners: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests for what is shown pass: the colors at 0, 0.05, 0.3 and 1 s in both directions; the list's rows, texts and which rows show when not all fit; and the three flash positions, also across the start line, when they would fall before the previous corner's last flash, and never when the car jumps past them",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite corner-display: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Unit tests for the VR slots pass: eight slots, the first four where older versions look for them, a mapping of the old size gives four slots instead of an error, and stacks get a slot before the list and the marker",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite vrslots-eight: ok'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "In the real app with a simulated session: without settings for them, neither the list nor the marker shows, and each comes and goes with its switch, with Hide panels and with the switch for monitors; a panel with Corner delta shows a section with the right color for a faster and a slower corner, and the section of the current corner changes color before the corner ends; the list shows the right times for a full lap and for a corner repeated with a reset; changing a corner rule in the window changes the number of corners in the list and is saved; the marker flashes the right number three times, larger on the turn's side, for a left and a right corner, and at the lift or at the brake point as chosen; the list and marker keep their place and size after they are moved, resized and the app is restarted; and with four stacks the list and both marker sides each have their own VR slot",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke corners",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Everything else still works, and the whole smoke run with the new case stays within its limit of 300 s. Phase 4 runs it on the final code and saves the output in x64/ (ignored by git) under a hash of the tested files",
+      "check": {
+        "cmd": "bash -c 'f=\"x64/smoke-full-$(git ls-files -coz --exclude-standard -- . \":!docs\" \":!*.md\" | LC_ALL=C sort -z | xargs -0 shasum 2>/dev/null | shasum | cut -c1-16).txt\"; tr -d \"\\r\" < \"$f\" | awk \"/^== TOTAL [0-9]+ s, limit 300 s\\$/{n++} /^PASS: smoke /{p++} /^== PASS corners \\(/{c++} /^(== )?FAIL/{bad=1} END{exit !(n==1 && p==1 && c==1 && !bad)}\"'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The page's rules for dropping a metric still agree with the app's, with the corner delta in the shared cases",
+      "check": {
+        "cmd": "bun -e 'const t = await Bun.file(\"testdata/metric_drops.json\").json(); process.exit(t.some(c => c.drop.graph === \"cornerDelta\" && c.result !== \"Invalid\") ? 0 : 1)' && bun test tests/panel-rules.test.js",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "On track, John sees at a glance which corner cost the most time, how the last attempt went, and the flashes without looking away from the road, on the monitor and in the VR headset; and the corners found on his usual tracks are the ones he would count, if needed after changing the rules",
+      "check": {
+        "judgment": "John drives full laps and repeats one corner with Active Reset, on the monitor and in VR. In VR, with the new layer installed and iRacing restarted, four stacks, the list and both marker sides all show"
+      }
+    }
+  ],
+  "scope": {
+    "mvp": [
+      {
+        "item": "Corners from the reference lap, by three rules in the window",
+        "reason": "The bar, list and marker all need the same corners"
+      },
+      {
+        "item": "Times of single corners, also from laps that aren't finished",
+        "reason": "John practises with Active Reset too"
+      },
+      {
+        "item": "Times by position for laps imported from Garage 61",
+        "reason": "Without them such a reference has corners but no corner times. Its file has 60 rows a second, so they can be calculated"
+      },
+      {
+        "item": "Corner delta metric, along the top of a panel",
+        "reason": "The quick answer after a corner"
+      },
+      {
+        "item": "Corner list with reference, best, last and difference, and the lap",
+        "reason": "Shows which corner to practise"
+      },
+      {
+        "item": "Corner marker on both sides, at the lift or the brake point",
+        "reason": "John asked for it, to start each attempt at the reference's lift"
+      },
+      {
+        "item": "List and marker in VR, with eight slots instead of four",
+        "reason": "The list and both marker sides take three slots, so today's four leave room for only one stack"
+      }
+    ],
+    "full": [],
+    "stretch": [],
+    "outOfScope": [
+      {
+        "item": "Sounds",
+        "reason": "Not asked for; the marker is visual"
+      },
+      {
+        "item": "Corner names or official track maps",
+        "reason": "iRacing doesn't give them, and a table per track would have to be maintained"
+      },
+      {
+        "item": "Corner times for teammates",
+        "reason": "The three features are about the user against the reference; a teammate's lap can be the reference"
+      },
+      {
+        "item": "Choosing single corners for the marker",
+        "reason": "John left it out"
+      },
+      {
+        "item": "Best passes kept across sessions",
+        "reason": "John chose this session's best; stored times would also need new files"
+      },
+      {
+        "item": "Changing how the optimum laps are built",
+        "reason": "They keep their own fixed corner borders, so a setting for the display never changes a lap time"
+      }
+    ],
+    "future": []
+  },
+  "decisions": [
+    {
+      "decision": "The app counts corners itself, by rules that the user can change, when a reference is loaded",
+      "rejected": "Correcting single numbers per track, or a table of official numbers",
+      "reason": "John's choice; the rules work on every track without maintenance"
+    },
+    {
+      "decision": "Colors follow the corner live and are fixed at the next corner",
+      "rejected": "Only a final color, or judging the corner without its straight",
+      "reason": "Quick, and a slow exit still counts"
+    },
+    {
+      "decision": "Single passes count, from full laps and Active Reset",
+      "rejected": "Only corners of complete laps",
+      "reason": "John practises both ways"
+    },
+    {
+      "decision": "The list shows three times and one difference",
+      "rejected": "Differences only, or columns that can be chosen",
+      "reason": "John's choice; fewer settings"
+    },
+    {
+      "decision": "Green and red shades by the size of the difference",
+      "rejected": "Racing colors with purple",
+      "reason": "Shows how much, not only which way"
+    },
+    {
+      "decision": "Flashes 0.25 s apart by default, adjustable",
+      "rejected": "1 s, 0.5 s or fixed distances",
+      "reason": "John's choice"
+    },
+    {
+      "decision": "BEST is the best clean pass of this session",
+      "rejected": "Best ever, or the corners of the best lap",
+      "reason": "Shows whether today's practice works, also with Active Reset"
+    },
+    {
+      "decision": "The app keeps the driven times by track position for the session, and cuts them into corners again when the corners change",
+      "rejected": "Keeping one best and last time per corner",
+      "reason": "With the best lap as reference, every new best lap would otherwise empty the list"
+    },
+    {
+      "decision": "List and marker are overlays of their own",
+      "rejected": "A new kind of panel in a stack",
+      "reason": "Everything in a stack assumes a graph over time with rows of equal height"
+    },
+    {
+      "decision": "Eight VR slots, falling back to four when an older mapping is still open",
+      "rejected": "Sharing the four slots",
+      "reason": "The list or marker would silently be missing next to four stacks"
+    },
+    {
+      "decision": "The list and the marker are off until the user switches them on",
+      "rejected": "On by default",
+      "reason": "Teammates who update shouldn't get three new windows"
+    },
+    {
+      "decision": "One smoke case for all three features",
+      "rejected": "One case each",
+      "reason": "A full run takes about 267 s of the 300 s limit"
+    },
+    {
+      "decision": "A reference without times by position (a lap saved by an old version, or imported from Garage 61 before this) gives corners and the marker, but no times; the list says to import or save it again",
+      "rejected": "Estimating the times from the speed",
+      "reason": "The car's line is longer or shorter than the track's middle, so an estimate can be off by more than the 0.05 s that count as equal"
+    },
+    {
+      "decision": "The bar, list and marker use the new rules; the optimum laps keep cornerBorders() with its fixed values. Both share the search for full-throttle stretches",
+      "rejected": "The adjustable rules for the optimum laps too",
+      "reason": "Critics: the contract didn't say which; this is the smaller change, and settings for the display don't affect lap times"
+    },
+    {
+      "decision": "The distance before the lift is calculated from the reference's speed and times",
+      "rejected": "Reading the track's length from iRacing",
+      "reason": "Critic: the app doesn't know the length; laps already have speed"
+    },
+    {
+      "decision": "Corner delta is only for the user (me)",
+      "rejected": "Every driver, like all other metrics",
+      "reason": "Critic: corner times for teammates are out of scope, so it would have no meaning for them"
+    },
+    {
+      "decision": "Hide panels and the switches for monitors and VR also control the list and the marker",
+      "rejected": "Switches of their own for each place",
+      "reason": "Critic: new overlays would ignore them; for the user they are all panels"
+    },
+    {
+      "decision": "In the fallback with four slots, stacks go first, and the window says that iRacing must be restarted for the rest",
+      "rejected": "Leaving something out without a word",
+      "reason": "Critic: the list or marker would silently be missing"
+    },
+    {
+      "decision": "Phase 1 first checks in a recorded .ibt what Active Reset does to time, position and incident count",
+      "rejected": "Simulating it from a guess",
+      "reason": "Critic: the simulated reset could pass while the real one fails"
+    },
+    {
+      "decision": "The acceptance check reads the saved output of a full smoke run on the same code",
+      "rejected": "Running all cases in the check",
+      "reason": "Critic: the verifier stops a command after 120 s"
+    },
+    {
+      "decision": "The VR slot tests get a new suite, vrslots-eight",
+      "rejected": "Extending the suite vrslots",
+      "reason": "Critic: its line is already printed today, so the check would pass without the feature"
+    }
+  ],
+  "execution": {
+    "strategy": "Sequential",
+    "phases": [
+      {
+        "title": "Corners and their times",
+        "risk": "medium",
+        "blocking": true,
+        "specPath": "docs/ideation/corner-practice/spec-phase-1.md",
+        "notes": "Rules, corners of the reference, single passes, the settings in the window, and a simulated lap with brake points and a right-hand corner. Starts with what Active Reset does in a recorded file"
+      },
+      {
+        "title": "Corner delta bar",
+        "risk": "medium",
+        "blocking": true,
+        "prereqs": [
+          "Corners and their times"
+        ],
+        "specPath": "docs/ideation/corner-practice/spec-phase-2.md",
+        "notes": "New metric along the top of a panel, in the app, the page, shared layouts and the menu"
+      },
+      {
+        "title": "Corner list, and room in VR",
+        "risk": "high",
+        "blocking": true,
+        "prereqs": [
+          "Corner delta bar"
+        ],
+        "specPath": "docs/ideation/corner-practice/spec-phase-3.md",
+        "notes": "The first overlay beside the stacks: switches, moving, zoom, VR keys, eight slots and a new VR layer. The corners case may take at most 15 s so far"
+      },
+      {
+        "title": "Corner marker",
+        "risk": "medium",
+        "blocking": true,
+        "prereqs": [
+          "Corner list, and room in VR"
+        ],
+        "specPath": "docs/ideation/corner-practice/spec-phase-4.md",
+        "notes": "Two windows at the sides, three flashes, lift or brake point. The corners case may take at most 25 s in all; ends with a saved full smoke run"
+      }
+    ]
+  },
+  "approvalMode": "express",
+  "branch": "ideation/corner-practice",
+  "approvedOn": "2026-12-29"
+}
