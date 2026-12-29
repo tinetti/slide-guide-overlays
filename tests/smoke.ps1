@@ -1451,6 +1451,14 @@ function Send-Ignored([string]$js, [string]$text) {
 
 function Test-Disabled([string]$id) { return Invoke-Page "document.getElementById('$id').disabled" }
 
+# Adds metrics like 'yaw me' to a panel, as a drop on the page does, or removes them
+function Add-Metrics([int]$panel, [string]$at, [string[]]$metrics) {
+    foreach ($m in $metrics) { $graph, $who = $m -split ' '; [void](Invoke-Page "drop({ graph: '$graph', who: '$who' }, 0, '$at', $panel)") }
+}
+function Remove-Metrics([int]$panel, [string[]]$metrics) {
+    foreach ($m in $metrics) { $graph, $who = $m -split ' '; [void](Invoke-Page "drop({ graph: '$graph', who: '$who' }, $panel, 'remove')") }
+}
+
 # What the page shows on its panels, as in Get-Layout but with names: "Slip Angle + Speed (Bert) / Brake|..."
 function Get-Choices {
     return Invoke-Page @"
@@ -2051,7 +2059,13 @@ function Test-Palette {
     Drag-Metric '#new-slip' '#front-11' 'slip me + g me / slip reference|brake me/speed me' 'Slip Angle (Reference) went to the background, because Slip Angle is already in the foreground' 'a clash'
     Click-Control 'who-mate1'
     Drag-Metric '#new-brake' '#back-11' 'slip me + g me / slip reference + brake mate1|brake me/speed me' $hint 'to the background'
+    $before = Get-Layout
+    $extra = 'speed me', 'g reference', 'delta me'
+    Add-Metrics 11 'back' $extra
+    Wait-Until { (Get-Layout) -ceq $before.Replace(' + brake mate1|', ' + brake mate1 + speed me + g reference + delta me|') } 3 'five in the background'
     Drag-Metric '#new-yaw' '#back-11' '' 'Full' 'a full background'
+    Remove-Metrics 11 $extra
+    Wait-Until { (Get-Layout) -ceq $before } 3 'and two again'
     Drag-Metric '#new-brake' '#back-11' '' 'Already here' 'one that is there'
     Click-Control 'who-me'
     Drag-Metric '#new-inputs' '#addAbove-1' 'inputs me|slip me + g me / slip reference + brake mate1|brake me/speed me' $hint 'to a new panel above'
@@ -2397,10 +2411,10 @@ function Test-Graphs {
 
         # Round corners, also where two panels meet: the background is not in them
         $settings = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
-        $settings.$script:Mine.background_col = 0, 0, 1, 1
+        $settings.$script:Mine.background_col = 0, 0, 1, 0.7  # solid anyway
         Write-Config ($settings | ConvertTo-Json -Depth 32)
         Load-Settings
-        Wait-Until { $script:blue = [Win]::Capture($hwnd); Test-Near $blue[45 * 200 + 150] 0 0 255 } 3 'the background is blue'
+        Wait-Until { $script:blue = [Win]::Capture($hwnd); Test-Near $blue[45 * 200 + 150] 0 0 255 } 3 'the background is blue, and nothing shows through it'
         foreach ($y in 0, 119, 120, 239, 240, 479) {
             foreach ($x in 0, 1, 198, 199) { Assert (Test-Near $blue[$y * 200 + $x] 0 0 0) "but not the corner at $x $y" }
         }
@@ -2703,8 +2717,15 @@ function Test-Metrics {
         }
         $five = 'slip me + speed me + throttle me / brake mate1 + delta mate1'
         Wait-Until { (Get-Layout) -ceq "$five/$five" } 3 'both have three metrics in front and two behind'
-        Send-Ignored "{ cmd: 'dropMetric', graph: 'yaw', who: 'me', at: 'front', panel: 11 }" 'a fourth in front'
-        Send-Ignored "{ cmd: 'dropMetric', graph: 'yaw', who: 'me', at: 'back', panel: 11 }" 'a third behind'
+        $moreFront = 'g me', 'yaw me'; $moreBack = 'speed mate1', 'yaw mate1', 'slip mate1'
+        Add-Metrics 11 'front' $moreFront
+        Add-Metrics 11 'back' $moreBack
+        $ten = 'slip me + speed me + throttle me + g me + yaw me / brake mate1 + delta mate1 + speed mate1 + yaw mate1 + slip mate1'
+        Wait-Until { (Get-Layout) -ceq "$ten/$five" } 3 'there is room for five and five'
+        Send-Ignored "{ cmd: 'dropMetric', graph: 'steering', who: 'me', at: 'front', panel: 11 }" 'a sixth in front'
+        Send-Ignored "{ cmd: 'dropMetric', graph: 'g', who: 'mate1', at: 'back', panel: 11 }" 'a sixth behind'
+        Remove-Metrics 11 ($moreFront + $moreBack)
+        Wait-Until { (Get-Layout) -ceq "$five/$five" } 3 'and both have five metrics again'
         Send-Ignored "{ cmd: 'setMate', slot: 2, name: 'Bert' }" 'the same person as both teammates'
         $hwnds = @(Get-Overlay $p $wide; Get-Overlay $p $narrow)
         # One after the other, far enough to come out from behind those in front
@@ -2938,7 +2959,7 @@ function Test-Menu {
         Wait-Until { (Get-Mates) -ceq "Bert|$odd" } 3 'the second teammate is set'
         Wait-Until { [Win]::GetForegroundWindow() -eq $iracing.Hwnd } 2 'iRacing gets the focus back'
 
-        # The metrics of the middle panel, up to 3 in the foreground and 2 in the background
+        # The metrics of the middle panel, up to 5 in the foreground and 5 in the background
         function Wait-Middle([string]$want, [string]$text) { Wait-Layout "slip me|$want|g reference/speed me" $text }
         function Assert-Middle([string[]]$path, [string]$want, [string]$text) {
             $items = Get-MenuText $p $three 1 $path
@@ -2961,10 +2982,17 @@ function Test-Menu {
         Wait-Middle 'slip mate1 + brake mate2 + throttle me / speed me + slip reference' 'a third metric in the foreground'
         $items = Get-MenuText $p $three 1
         Assert ($items -clike "Slip Angle (Bert)|Brake ($oddItem)|Throttle|Speed, background|Slip Angle (Reference), background|$adds|*") "the menu begins with all five ($items)"
-        Assert-Middle ('Add to foreground', 'Teammate 1 (Bert)') $none 'there is no room for a fourth one in the foreground'
-        Assert-Middle ('Add to background', 'Reference') $none 'nor for a third one in the background'
+        $middle = Invoke-Page 'state.stacks[0].panels[1].id'
+        $moreFront = 'g me', 'yaw me'; $moreBack = 'g reference', 'yaw reference', 'delta reference'
+        Add-Metrics $middle 'front' $moreFront
+        Add-Metrics $middle 'back' $moreBack
+        Wait-Middle 'slip mate1 + brake mate2 + throttle me + g me + yaw me / speed me + slip reference + g reference + yaw reference + delta reference' 'five in each'
+        Assert-Middle ('Add to foreground', 'Teammate 1 (Bert)') $none 'there is no room for a sixth one in the foreground'
+        Assert-Middle ('Add to background', 'Reference') $none 'nor for a sixth one in the background'
         Assert-Middle 'Throttle' 'Move to background-|Remove' 'also not for one from the foreground'
         Assert-Middle 'Speed, background' 'Move to foreground-|Remove' 'or from the background'
+        Remove-Metrics $middle ($moreFront + $moreBack)
+        Wait-Middle 'slip mate1 + brake mate2 + throttle me / speed me + slip reference' 'the others are removed'
         Select-Path $p (Open-Menu $p $three 1) "Brake ($oddItem)", 'Remove'
         Wait-Middle 'slip mate1 + throttle me / speed me + slip reference' 'a metric is removed'
         Assert-Middle 'Slip Angle (Reference), background' 'Move to foreground-|Remove' "one that clashes there can't move to the foreground"
@@ -4519,6 +4547,15 @@ function Wait-UpdateLog([string]$pattern) {
     Assert ($lines.Count -eq 1 -and $lines[0] -cmatch $pattern) "the log says $pattern ($($lines -join '; '))"
 }
 
+function Test-UpdateAsked { return (Invoke-Page "document.getElementById('updateAsk').hidden") -eq $false }
+
+# Clicks Update, which checks again and then asks about this version
+function Open-UpdateQuestion([string]$version) {
+    Click-Control 'update'
+    Wait-Until { Test-UpdateAsked } 5 'Update asks first'
+    Assert ((Get-Text 'updateAskText') -ceq "Update from 2026.12.27 to $version`? The app closes and starts again.") "whether to install $version"
+}
+
 function Test-Update {
     $server = New-Object FakeUpdateServer
     try {
@@ -4558,18 +4595,47 @@ function Test-Update {
             Log "after $([int]$clock.Elapsed.TotalSeconds) s"
         }
 
+        # Each click checks again, and says what it found
         $server.Offer('2026.12.27', $true)
         $p = Start-App $vars
         Wait-Page
         Wait-UpdateLog '^update: up to date$'
-        . $nothing
+        Start-Sleep -Milliseconds 500
+        Wait-Text 'version' 'Version 2026.12.27' 3
+        Assert ((Test-Disabled 'update') -eq $false) 'Update can be clicked without a newer version'
+        foreach ($i in 1, 2) {
+            Click-Control 'update'
+            Assert ((Get-Text 'version') -ceq 'Version 2026.12.27 - checking for updates...' -and (Test-Disabled 'update')) "click $i shows that it checks"
+            Wait-Text 'version' 'Version 2026.12.27 - this is the newest version' 5
+            Assert ($server.Requests -eq 2 + $i) "and asks the server once ($($server.Requests))"
+        }
+        Assert (-not (Test-UpdateAsked)) 'there is nothing to install'
+        Assert-TrayMenu $p 'Open Slide Guide|Exit'
+        $server.Offer('2026.12.27.2', $true)
+        Open-UpdateQuestion '2026.12.27.2'
+        Assert-TrayMenu $p 'Open Slide Guide|Update to 2026.12.27.2...|Exit'
+        Click-Control 'updateNo'
+        Assert (-not (Test-UpdateAsked) -and (Get-Text 'version') -ceq 'Version 2026.12.27 - 2026.12.27.2 is available') 'Not now installs nothing'
+        [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'installUpdate', version: '2026.12.27.3' })")
+        Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an update command: that version isn''t on offer' -Quiet } 3 'another version than the one found is not installed'
+        $server.Offer('2026.12.28', $false)
+        Click-Control 'update'
+        Wait-Text 'version' "Version 2026.12.27 - couldn't check for updates, try again later" 5
+        Assert (-not (Test-UpdateAsked)) 'a wrong signature is not offered'
+        Assert-TrayMenu $p 'Open Slide Guide|Update to 2026.12.27.2...|Exit'
+        $server.Offer('2026.12.27', $true)
+        Click-Control 'update'
+        Wait-Text 'version' 'Version 2026.12.27 - this is the newest version' 5
+        Assert-TrayMenu $p 'Open Slide Guide|Exit'
+        Exit-App $p
+        $requests = $server.Requests
 
         $server.Offer('2026.12.28', $false)
         $p = Start-App $vars
         Wait-Page
         Wait-UpdateLog '^update: check failed: the signature doesn''t match$'
         . $nothing
-        Assert ($server.Requests -eq 3) "one request for each start ($($server.Requests))"
+        Assert ($server.Requests -eq $requests + 1) "one request for a start ($($server.Requests))"
 
         # Switched off, with an update that would be offered
         $server.Offer('2026.12.28', $true)
@@ -4577,8 +4643,12 @@ function Test-Update {
         $p = Start-App $vars
         Wait-Page
         Wait-UpdateLog '^update: not checking: check_updates is off in config\.json$'
-        . $nothing
-        Assert ($server.Requests -eq 3) 'the server got no request'
+        Start-Sleep -Milliseconds 500
+        Wait-Text 'version' 'Version 2026.12.27' 3
+        Assert ($server.Requests -eq $requests + 1) 'the server got no request'
+        Open-UpdateQuestion '2026.12.28'
+        Assert ($server.Requests -eq $requests + 2) 'but a click checks'
+        Exit-App $p
 
         $server.Dispose()
         Write-Config '{}'
@@ -4632,10 +4702,11 @@ public static class Package
     $good.CopyTo($long, 0)
 
     function Get-UpdateLog { return @(Get-Content $AppLog | Where-Object { $_ -like 'update: *' }) }
-    # Clicks Update, which fails with this text, and can be clicked again after it
+    # Installs the update, which fails with this text, and can be tried again after it
     function Assert-Fails([string]$what, [string]$text, [string]$logged) {
+        Open-UpdateQuestion '2026.12.28'
         $lines = (Get-UpdateLog).Count
-        Click-Control 'update'
+        Click-Control 'updateYes'
         Wait-Until { (Get-UpdateLog).Count -eq $lines + 2 } 12 "$what`: the download starts and ends"
         $last = (Get-UpdateLog)[-1]
         Assert ($last -cmatch "^update: $([regex]::Escape($text))$logged`$") "the log says why ($last)"
@@ -4667,23 +4738,28 @@ public static class Package
 
         # iRacing starts during the download. Only one session for each start of the app, which keeps its memory open.
         [void]$server.Go.Reset()
-        Click-Control 'update'
+        Open-UpdateQuestion '2026.12.28'
+        Click-Control 'updateYes'
         Wait-Text 'version' 'Version 2026.12.27 - downloading 2026.12.28... 50%' 5
         Assert (Test-Disabled 'update') 'Update is disabled during the download'
-        [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'installUpdate' })")
-        Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an update command: there is nothing to install, or it is being downloaded' -Quiet } 3 'a second command is ignored'
+        [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'checkUpdate' })")
+        Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an update check: an update is being downloaded' -Quiet } 3 'and a check is ignored'
+        [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'installUpdate', version: '2026.12.28' })")
+        Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an update command: that version isn''t on offer, or it is being downloaded' -Quiet } 3 'a second command is ignored'
         $sim = New-Object FakeSim
         Wait-Text 'status' 'On track' 5
         [void]$server.Go.Set()
         Wait-Text 'version' $close 5
-        Assert (Test-Disabled 'update') 'Update is disabled while iRacing runs'
-        [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'installUpdate' })")
+        Click-Control 'update'
+        Wait-Until { (Test-Disabled 'update') -eq $false } 5 'Update still checks while iRacing runs'
+        Assert ((Get-Text 'version') -ceq $close -and -not (Test-UpdateAsked)) 'and only says what to do'
+        [void](Invoke-Page "chrome.webview.postMessage({ cmd: 'installUpdate', version: '2026.12.28' })")
         Wait-Until { Select-String -Path $AppLog -SimpleMatch 'Ignored an update command: iRacing is running' -Quiet } 3 'the command is ignored then'
         $sim.Dispose()
         Wait-Text 'version' $offered 5
-        Assert ((Test-Disabled 'update') -eq $false) 'and enabled again after it'
+        Assert ((Test-Disabled 'update') -eq $false) 'and can be clicked after it'
         Assert (-not $p.HasExited -and -not (Test-Path $marker)) 'the finished download was not started'
-        Assert ($server.Requests -eq 2) "and nothing else was downloaded ($($server.Requests))"
+        Assert ($server.Requests -eq 4) "and nothing else was downloaded ($($server.Requests))"
 
         $server.Send($null, 0)
         Assert-Fails 'no such file' 'the download failed' ': the server answered 404'
@@ -4698,7 +4774,8 @@ public static class Package
         Log "after $([int]$clock.Elapsed.TotalSeconds) s"
 
         $server.Send($good, $good.Length)
-        Click-Control 'update'
+        Open-UpdateQuestion '2026.12.28'
+        Click-Control 'updateYes'
         Assert ($p.WaitForExit(10000)) 'with a good package the app exits'
         Assert ($p.ExitCode -eq 0) 'the exit code is 0'
         Wait-Until { Test-Path $marker } 15 'Windows Installer runs the package'
@@ -4719,7 +4796,8 @@ public static class Package
         Wait-UpdateLog '^update: 2026\.12\.28 is available$'
         Assert (-not (Test-Path $folder)) 'the next start leaves nothing of an update'
         Wait-Text 'version' $offered 3
-        Click-Control 'update'
+        Open-UpdateQuestion '2026.12.28'
+        Click-Control 'updateYes'
         Assert ($p.WaitForExit(10000)) 'the app exits'
         $p = Wait-Restarted
         Wait-Text 'version' $offered 5

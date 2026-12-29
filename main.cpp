@@ -565,20 +565,14 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     return panelStateJson( s );
 }
 
-// Where to look for a newer version, if at all
+// Where to look for a newer version
 static UpdateSource chooseUpdateSource()
 {
-    UpdateSource s = updateSource( appVersion(), UPDATE_PUBLIC_KEY, []( const char* name )
+    return updateSource( appVersion(), UPDATE_PUBLIC_KEY, []( const char* name )
     {
         const char* value = getenv( name );
         return std::string( value ? value : "" );
     } );
-    if( !g_cfg.getBool( "General", "check_updates", true ) )
-    {
-        s.enabled = false;
-        s.why = "check_updates is off in config.json";
-    }
-    return s;
 }
 
 // The window's saved width or height, 0 if there is none. WindowSize.h judges the number.
@@ -607,7 +601,7 @@ int main()
     printf( "Version %s\n", appVersion() );
     const UpdateSource updates = chooseUpdateSource();
     Updater updater( updateFolder() );
-    updater.start( updates );
+    updater.start( updates, g_cfg.getBool( "General", "check_updates", true ) );
 
     // High priority used to be the default (inherited from iRon, to get time from the sim), but
     // in VR iRacing is often CPU bound and we shouldn't compete with it. Opt-in, read at startup.
@@ -851,10 +845,10 @@ int main()
             setLayoutNote( saveError.empty() ? "Layout exported" : saveError );
         lapImport.tick();
 
-        const bool updateKnown = updater.state().status == "available";
+        const std::string knownUpdate = updater.state().version;
         updater.tick();
-        if( !updateKnown && updater.state().status == "available" )
-            panel_setTrayUpdate( "Update to " + updater.state().version + "..." );
+        if( updater.state().version != knownUpdate )
+            panel_setTrayUpdate( updater.state().version.empty() ? "" : "Update to " + updater.state().version + "..." );
         if( updater.startPackage( simRunning ) )
             exitApp();  // the updater replaces the exe and starts it again
 
@@ -981,10 +975,15 @@ int main()
                 g_cfg.setValue( "General", "window_h", picojson::value( (double)cmd.height ) );
                 g_cfg.save();
             }
-            else if( cmd.type == PanelCommand::InstallUpdate )  // changes no setting
+            else if( cmd.type == PanelCommand::CheckUpdate )    // changes no setting
             {
-                if( simRunning || !updater.install() )
-                    printf( "Ignored an update command: %s\n", simRunning ? "iRacing is running" : "there is nothing to install, or it is being downloaded" );
+                if( !updater.check() )
+                    printf( "Ignored an update check: an update is being downloaded\n" );
+            }
+            else if( cmd.type == PanelCommand::InstallUpdate )  // nor does this
+            {
+                if( simRunning || !updater.install( cmd.text ) )
+                    printf( "Ignored an update command: %s\n", simRunning ? "iRacing is running" : "that version isn't on offer, or it is being downloaded" );
             }
             else
             {

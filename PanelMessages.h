@@ -13,7 +13,7 @@
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, Opacity, ShowText, TeamName, TeamKey, Reference, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, ShareLayout, AddShared, DismissShared, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, Opacity, ShowText, TeamName, TeamKey, Reference, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, ShareLayout, AddShared, DismissShared, CheckUpdate, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals, ShowText. VrLayer: install, else remove. MovePanel: up, else down
     float       seconds = 0;    // Duration: MIN_DURATION to MAX_DURATION
@@ -70,10 +70,13 @@ struct PanelImport
 // Whether there is a newer version (Update.h)
 struct PanelUpdate
 {
-    std::string status = "none";    // or "available", "downloading", "failed": installing it didn't work and can be tried again
-    std::string version;            // the newer one
+    // "none": nothing to say. "available", "downloading", "failed": installing it didn't work.
+    // Only after the user asked: "checking", "current": there is no newer one, "unchecked": the check failed.
+    std::string status = "none";
+    std::string version;            // the newer one, empty if none is known
+    int         checks = 0;         // finished ones that the user asked for
     int         percent = 0;        // while downloading
-    std::string error;              // why it failed, for the user
+    std::string error;              // why it, or the check, failed, for the user
 };
 
 struct PanelState
@@ -156,7 +159,8 @@ struct PanelState
 //   {"cmd":"useImported","import":1,"lap":0,"session":"..."}      PanelImport::id, position in its laps; session: only for a Garage 61 file
 //   {"cmd":"closeImport"}
 //   {"cmd":"vrLayer","install":true}
-//   {"cmd":"installUpdate"}
+//   {"cmd":"checkUpdate"}
+//   {"cmd":"installUpdate","version":"2026.12.28"}      the one that the user confirmed
 //   {"cmd":"windowSize","w":960,"h":1000}       the user resized the window; whole numbers from 100 to 10000
 //   {"cmd":"loadSettings"}              read config.json again, without saving. Only the smoke tests send it.
 //   {"cmd":"exit"}

@@ -52,7 +52,7 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 #layoutNames [aria-pressed=true], #layoutNames [aria-pressed=true]:hover { color: var(--ground); background: #fff; border-color: #fff; font-weight: 600; }
 #layoutNames .unsaved::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; background: var(--front); border-radius: 50%; vertical-align: 1px; }
 #rename { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
-#layoutNames[hidden], #rename[hidden], #ask[hidden], #layoutMenu[hidden] { display: none; }
+#layoutNames[hidden], #rename[hidden], #ask[hidden], #updateAsk[hidden], #layoutMenu[hidden] { display: none; }
 #layoutName { flex: 0 1 260px; min-width: 0; }
 .more { position: relative; }
 #layoutMenu { position: absolute; z-index: 5; right: 0; top: 36px; width: 180px; padding: 4px; background: var(--recessed); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 20px #000a; }
@@ -66,10 +66,10 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 .offer p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .offer button { flex: none; }
 .offer button:focus-visible { outline-offset: -3px; }  /* the list cuts off what reaches out of it */
-#ask { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 6px 6px 12px; background: var(--recessed); border-radius: 6px; box-shadow: inset 0 0 0 1px var(--front); }
-#ask:focus { outline: none; }  /* its first button is one Tab away */
-#ask p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-#ask button { flex: none; }
+#ask, #updateAsk { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 6px 6px 12px; background: var(--recessed); border-radius: 6px; box-shadow: inset 0 0 0 1px var(--front); }
+#ask:focus, #updateAsk:focus { outline: none; }  /* its first button is one Tab away */
+#ask p, #updateAsk p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#ask button, #updateAsk button { flex: none; }
 
 /* What can be dragged onto the panels. A metric dropped here is removed from its panel. */
 #palette { flex: none; margin-top: 10px; padding: 10px 24px; border: solid var(--line); border-width: 1px 0; }
@@ -108,8 +108,8 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 .panels { position: relative; padding: 0 8px; }
 .panel { position: relative; background: var(--plot); border: 2px solid var(--border); border-radius: 8px; overflow: hidden; cursor: grab; touch-action: none; }
 .panel + .panel { margin-top: 8px; }
-.lane { position: relative; display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 8px 0 10px; }
-.chips { display: flex; gap: 6px; min-width: 0; }
+.lane { position: relative; display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 5px 8px 5px 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .chips:empty { display: none; }
 .spot {
     flex: 1 0 34px; min-width: 34px; height: 32px; padding: 0 12px; line-height: 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -379,7 +379,12 @@ input[type=text], input[type=password], input[type=number] {
         <div><label for="key">Team key</label> <span id="keyStatus" class="secondary" role="status"></span></div>
         <input type="password" id="key" autocomplete="off" aria-describedby="keyStatus">
     </div>
-    <div class="row last"><button type="button" id="exit" class="small">Exit Slide Guide</button> <span class="update"><span class="secondary" id="version"></span><button type="button" id="update" class="small" hidden>Update</button></span></div>
+    <div class="row last"><button type="button" id="exit" class="small">Exit Slide Guide</button> <span class="update"><span class="secondary" id="version"></span><button type="button" id="update" class="small" disabled>Update</button></span></div>
+    <div id="updateAsk" role="group" aria-labelledby="updateAskText" tabindex="-1" hidden>
+        <p id="updateAskText"></p>
+        <button type="button" id="updateYes" class="primary small">Update</button>
+        <button type="button" id="updateNo" class="small">Not now</button>
+    </div>
 </main>
 <span class="unseen" id="versionSpoken" role="status"></span>
 <span class="unseen" id="offersSpoken" role="status"></span>
@@ -399,7 +404,7 @@ const STATUS = {
 };
 
 // ---- Metric rules ----  (tests/panel-rules.test.js runs what is between these two lines)
-const MAX_PANELS = 5, MAX_STACKS = 4, MAX_FRONT = 3, MAX_BACK = 2;  // as in Layout.h
+const MAX_PANELS = 5, MAX_STACKS = 4, MAX_FRONT = 5, MAX_BACK = 5;  // as in Layout.h
 const DRIVERS = ["me", "reference", "mate1", "mate2"];
 const GRAPHS = [["slip", "Slip Angle"], ["inputs", "Inputs"], ["throttle", "Throttle"], ["brake", "Brake"], ["steering", "Steering"],
     ["speed", "Speed"], ["g", "G-Forces"], ["delta", "Lap Delta"], ["yaw", "Yaw Rate"], ["gear", "Gear"]];
@@ -665,10 +670,43 @@ function versionLine({ version, update, iracing }, spoken) {
     const { status } = update;
     return "Version " + version + (
         status === "none" ? "" :
+        status === "checking" ? " - checking for updates..." :
+        status === "current" ? " - this is the newest version" :
+        status === "unchecked" ? " - " + update.error :
         status === "downloading" ? " - downloading " + update.version + "..." + (spoken ? "" : " " + update.percent + "%") :
         iracing !== "disconnected" ? " - " + update.version + " is available, close iRacing to update" :
         status === "failed" ? " - " + update.error :
         " - " + update.version + " is available");
+}
+
+let updateClick = null;  // { checks, until }: Update was clicked, and the check for it hasn't ended
+let updateOffer = "";    // the version in the question whether to install it
+
+function renderUpdate(s) {
+    const { update } = s, { status } = update, idle = s.iracing === "disconnected";
+    let asked = false;
+    if (updateClick && update.checks > updateClick.checks && Date.now() >= updateClick.until) {
+        updateClick = null;
+        asked = true;
+        if (status === "available" && idle) updateOffer = update.version;  // else the line says to close iRacing
+    }
+    // Not about another version than the one that was found, and nothing can be installed while iRacing runs
+    if (updateClick || status !== "available" || update.version !== updateOffer || !idle) updateOffer = "";
+
+    const shown = updateClick ? { ...s, update: { ...update, status: "checking" } } : s;
+    setText("version", versionLine(shown));
+    setText("versionSpoken", versionLine(shown, true));
+    $("update").disabled = !!updateClick || status === "checking" || status === "downloading";
+    $("tabSettings").classList.toggle("news", !!update.version);
+    $("updateAsk").hidden = !updateOffer;
+    if (updateOffer) setText("updateAskText", "Update from " + s.version + " to " + updateOffer + "? The app closes and starts again.");
+    if (!asked) return;
+    // Not one of its buttons, as in askFirst(). The button lost the focus when it was disabled.
+    if (updateOffer) {
+        $("updateAsk").scrollIntoView({ block: "nearest" });
+        $("updateAsk").focus();
+    }
+    else if (document.activeElement === document.body) $("update").focus();
 }
 
 function setOptions(select, options) {
@@ -1445,11 +1483,7 @@ function render() {
     setValue($("name"), state.teamName);
     setText("keyStatus", wrongKey ? "That isn't a team key. Copy all 64 characters and paste them again." : state.teamSetUp ? "Set up" : "Not set up");
     $("key").placeholder = state.teamSetUp ? "Paste a new key" : "Paste the key";
-    setText("version", versionLine(state));
-    setText("versionSpoken", versionLine(state, true));
-    $("update").hidden = state.update.status === "none";
-    $("tabSettings").classList.toggle("news", state.update.status !== "none");
-    $("update").disabled = state.update.status === "downloading" || state.iracing !== "disconnected";
+    renderUpdate(state);
 }
 
 function send(command) {
@@ -1536,7 +1570,23 @@ $("vrLayerSet").addEventListener("click", () => { if (state) send({ cmd: "vrLaye
 $("importLap").addEventListener("click", () => send({ cmd: "importLap" }));
 $("importGarage61").addEventListener("click", () => send({ cmd: "importGarage61" }));
 $("importClose").addEventListener("click", () => send({ cmd: "closeImport" }));
-$("update").addEventListener("click", () => send({ cmd: "installUpdate" }));
+$("update").addEventListener("click", () => {
+    if (!state) return;
+    updateClick = { checks: state.update.checks, until: Date.now() + 500 };  // long enough to see that it checks, also if nothing changes
+    send({ cmd: "checkUpdate" });
+    render();
+    setTimeout(render, 550);
+});
+$("updateYes").addEventListener("click", () => {
+    send({ cmd: "installUpdate", version: updateOffer });
+    updateOffer = "";
+    render();
+});
+$("updateNo").addEventListener("click", () => {
+    updateOffer = "";
+    render();
+    $("update").focus();
+});
 function openTab(tab) {
     for (const el of document.querySelectorAll("[role=tab]")) {
         el.setAttribute("aria-selected", el === tab);
@@ -1590,7 +1640,7 @@ if (app) {
         import: { id: 1, status: "done", percent: 100, file: "sample.csv", error: "", driver: "Jörg Müller", track: "Road America (Full Course)",
             car: "Mercedes-AMG GT3 2020", laps: ["2:00.159"], fastest: 0, saved: -1, saveFailed: false, garage61: true,
             session: "roadamerica_full__mercedesamgevogt3", sessionTrack: "Road America (Bend)", sessionCar: "Mercedes-AMG GT3 2020", sameTrack: false, sameCar: true },
-        version: "2026.12.27", update: { status: "available", version: "2026.12.28", percent: 0, error: "" }
+        version: "2026.12.27", update: { status: "available", version: "2026.12.28", checks: 0, percent: 0, error: "" }
     };
     render();
 }

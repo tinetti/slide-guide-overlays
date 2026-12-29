@@ -433,7 +433,7 @@ protected:
     static constexpr float BALANCE_FILL_OPACITY = 0.75f;
     float4 COLOR_LOWER_GEAR = float4(1.0f, 1.0f, 1.0f, 1.0f);        // White: the gear behind is lower
     float4 COLOR_HIGHER_GEAR = D2D1::ColorF(0xff5fc4);               // Pink
-    float4 COLOR_GEAR_BOX = float4(0.0f, 0.0f, 0.0f, 0.75f);
+    float4 COLOR_GEAR_BOX = float4(0.0f, 0.0f, 0.0f, 1.0f);
 
     // The lines of a graph other than slip angles, in the order of graphValues()
     static std::array<float4, 3> lineColors(const std::string& graph, bool back)
@@ -639,7 +639,9 @@ protected:
         const auto wholePanel = D2D1::Matrix3x2F::Translation((float)rowLeft(), (float)top);
 
         m_renderTarget->SetTransform(wholePanel);
-        m_brush->SetColor(g_cfg.getFloat4(m_name, "background_col", float4(0, 0, 0, 0.7f)));
+        // Solid, whatever its fourth number says (0.7 in older settings): only the opacity of the panels lets something through
+        const float4 background = g_cfg.getFloat4(m_name, "background_col", float4(0, 0, 0, 1));
+        m_brush->SetColor(float4(background.r, background.g, background.b, 1));
         m_renderTarget->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0, 0, (float)rowWidth(), (float)height), (float)PANEL_RADIUS, (float)PANEL_RADIUS), m_brush.Get());
 
         // Everything up to PopLayer() draws in coordinates of the area inside the border and can't leave it

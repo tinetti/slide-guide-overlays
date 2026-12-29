@@ -350,7 +350,9 @@ static void test_panel_command()
     CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":false}", c ) );
     CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleFrontRear" && !c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"exit\"}", c ) && c.type == PanelCommand::Exit );
-    CHECK( parsePanelCommand( "{\"cmd\":\"installUpdate\"}", c ) && c.type == PanelCommand::InstallUpdate );
+    CHECK( parsePanelCommand( "{\"cmd\":\"checkUpdate\"}", c ) && c.type == PanelCommand::CheckUpdate );
+    CHECK( parsePanelCommand( "{\"cmd\":\"installUpdate\",\"version\":\"2026.12.28\"}", c ) && c.type == PanelCommand::InstallUpdate && c.text == "2026.12.28" );
+    CHECK( !parsePanelCommand( "{\"cmd\":\"installUpdate\"}", c ) && !parsePanelCommand( "{\"cmd\":\"installUpdate\",\"version\":\"\"}", c ) && !parsePanelCommand( "{\"cmd\":\"installUpdate\",\"version\":2026}", c ) );
     CHECK( parsePanelCommand( "{\"cmd\":\"moveResize\",\"on\":true}", c ) && c.type == PanelCommand::MoveResize && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"moveResize\",\"on\":false}", c ) && c.type == PanelCommand::MoveResize && !c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"monitors\",\"on\":true}", c ) && c.type == PanelCommand::Monitors && c.on );
@@ -4964,7 +4966,8 @@ static void test_metrics_json()
     CHECK( text( "slip me, speed mate1, g reference", "slip reference, slip mate2" ) == "slip me, speed mate1, g reference / slip reference, slip mate2" );
     CHECK( text( "", "" ).empty() );
     // Surplus, repeated, clashing and invalid ones
-    CHECK( text( "slip me, speed me, g me, yaw me", "slip reference, speed reference, g reference" ) == "slip me, speed me, g me / slip reference, speed reference" );
+    CHECK( text( "slip me, speed me, g me, yaw me, delta me, gear me", "slip reference, speed reference, g reference, yaw reference, delta reference, gear reference" )
+        == "slip me, speed me, g me, yaw me, delta me / slip reference, speed reference, g reference, yaw reference, delta reference" );
     CHECK( text( "slip me, slip me, speed me", "yaw me, yaw me, g me" ) == "slip me, speed me / yaw me, g me" );
     CHECK( text( "slip me", "slip me, yaw me" ) == "slip me / yaw me" );
     CHECK( text( "slip me, slip reference, g me", "" ) == "slip me, g me" );
@@ -5469,8 +5472,9 @@ static PortableLayout largestLayout()
         for( Panel& panel : s.panels )
         {
             panel.id += 90000 + 10 * i;
-            panel.front = { { "throttle", "reference" }, { "steering", "reference" }, { "brake", "reference" } };
-            panel.back = { { "throttle", "me" }, { "steering", "mate1" } };
+            panel.front = { { "throttle", "reference" }, { "steering", "reference" }, { "brake", "reference" }, { "delta", "reference" }, { "speed", "reference" } };
+            panel.back = { { "throttle", "me" }, { "steering", "mate1" }, { "throttle", "mate1" }, { "steering", "mate2" }, { "inputs", "reference" } };
+            CHECK( panel.front.size() == MAX_FRONT && panel.back.size() == MAX_BACK );
         }
         p.stacks.push_back( s );
     }
@@ -6488,11 +6492,19 @@ static void test_update_state()
     writeBytes( dir + L"\\slide-guide-updater.exe", "old" );
     CHECK( exists( package ) );
     Updater off( dir );
-    off.start( UpdateSource() );
+    UpdateSource nowhere;
+    nowhere.why = "this is a dev build";
+    off.start( nowhere, true );
     CHECK( !exists( package ) && !exists( dir ) );
     off.tick();
     CHECK( off.state().status == "none" && off.state().version.empty() );
-    CHECK( !off.install() && !off.startPackage( false ) && off.state().status == "none" );  // nothing to install
+    CHECK( !off.install( "" ) && !off.install( "2026.12.28" ) && !off.startPackage( false ) && off.state().status == "none" );  // nothing to install
+
+    // A check that the user asks for always gets an answer
+    CHECK( off.state().checks == 0 && off.check() && off.state().checks == 1 && off.state().status == "unchecked" );
+    CHECK( off.state().error == "can't check for updates: this is a dev build" && off.state().version.empty() );
+    off.tick();
+    CHECK( off.check() && off.state().checks == 2 && !off.install( "" ) );
 
     // Not beside config.json, whose folder is watched
     const std::wstring folder = updateFolder(), end = L"\\SlideGuideOverlays\\update";
@@ -6510,9 +6522,11 @@ static void test_update_state()
     s.update.version = "2026.12.28";
     CHECK( picojson::parse( v, panelStateJson( s ) ).empty() );
     CHECK( v.get( "update" ).get( "status" ).get<std::string>() == "available" && v.get( "update" ).get( "version" ).get<std::string>() == "2026.12.28" );
+    s.update.checks = 3;
     s.update.percent = 45;
     s.update.error = "it's \"damaged\"";
     CHECK( picojson::parse( v, panelStateJson( s ) ).empty() );
+    CHECK( v.get( "update" ).get( "checks" ).get<double>() == 3 );
     CHECK( v.get( "update" ).get( "percent" ).get<double>() == 45 && v.get( "update" ).get( "error" ).get<std::string>() == s.update.error );
 }
 
