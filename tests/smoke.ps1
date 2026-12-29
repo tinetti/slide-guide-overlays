@@ -1508,6 +1508,11 @@ function Wait-Text([string]$id, [string]$text, [double]$seconds) {
     Wait-Until { try { (Get-Text $id) -ceq $text } catch { $false } } $seconds "#$id says '$text'"
 }
 
+# Wait-Text, skipping time between the tries
+function Wait-TextSkipping([string]$id, [string]$text, [double]$seconds, [double]$by = 0.5) {
+    Wait-Skipping { try { (Get-Text $id) -ceq $text } catch { $false } } $seconds "#$id says '$text'" $by
+}
+
 function Wait-Page { Wait-Text 'status' "iRacing isn't running" 20 }
 
 function Get-Switch([string]$overlay) { return (Invoke-Page "document.querySelector('[data-overlay=$overlay]').textContent") -ceq 'Hide panels' }
@@ -3077,7 +3082,7 @@ function Test-LineUp {
         Wait-Rects $p $MyRect, $all 'my stack and the one to compare with'
         $script:flip = [bool]$ForceFail
 
-        Wait-Skipping { (Get-Text 'reference') -ceq 'Reference lap: My best lap 8.0' } 25 'there is a best lap of 8.0 s' 1
+        Wait-TextSkipping 'reference' 'Reference lap: My best lap 8.0' 25 1
         Skip-Time 6
         Wait-Centers 'the marked stretch is in every row'
         foreach ($i in 0..4) { Assert ([Math]::Abs($c[$i + 1] - $c[0]) -le 8) "$($names[$i]) is lined up with mine (columns $c)" }
