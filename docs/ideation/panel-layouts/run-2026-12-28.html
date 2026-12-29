@@ -944,7 +944,7 @@ body {
 
     </style>
   </head>
-  <body data-run-outcome="pending">
+  <body data-run-outcome="clean">
 
     <header class="band masthead" id="top">
       <div class="wrap">
@@ -957,7 +957,7 @@ body {
             <h1>Panel Layouts</h1>
           </div>
           <div class="masthead-aside">
-            <span class="stamp is-caution">pending</span>
+            <span class="stamp is-go">clean</span>
             <div class="masthead-dates">
               <span class="meta">run 2026-12-28</span>
             </div>
@@ -998,8 +998,8 @@ body {
           </div>
           <div class="fs-cell">
             <span class="kicker">verify</span>
-            <span class="fs-figure"><span class="num">—</span></span>
-            <span class="fs-note">verification had not run when this record was written</span>
+            <span class="fs-figure"><span class="num">0</span><span class="fs-of">fail</span></span>
+            <span class="fs-note">commits 4/4 · 11 pass · 3 for a human</span>
           </div>
         </div>
       </div>
@@ -1173,14 +1173,15 @@ body {
       <div class="sec-head">
         <div>
           <h2 id="verify-h">Verification</h2>
-          <p class="sec-sub">The contract’s completion predicate, run against the repository after the phases finished.</p>
+          <p class="sec-sub">The contract’s completion predicate, run against the repository after the phases finished. The line below is verbatim.</p>
         </div>
       </div>
       <div class="verify">
         <div>
-          <p class="verify-line placeholder">Verification had not run when this record was written.</p>
-          <p class="verify-note">This report was rendered from the run record as it stood at the end of the run. Re-render it after <code>scripts/verify.mjs</code> has run to fill this band in.</p>
+          <p class="verify-line">VERIFY panel-layouts: commits=4/4 pass=11 fail=0 judgment=3</p>
+          <p class="verify-note">Exit 0 — every command criterion passed and every phase expected to commit did. Criteria marked for judgment still need a human to look.</p>
         </div>
+        <span class="stamp is-go">verified</span>
       </div>
       </div>
     </section>
@@ -1190,11 +1191,11 @@ body {
         <div class="close">
           <div>
             <span class="kicker">what to do next</span>
-            <h2 id="close-h">Verification has not run yet.</h2>
-            <p>Every phase completed with a passing review, but nothing has checked the contract’s completion predicate, so this run is not finished. Run <code>scripts/verify.mjs</code> and re-render this report from the same record.</p>
+            <h2 id="close-h">This run is done.</h2>
+            <p>Every phase completed with a passing review, and verification passed.</p>
           </div>
           <div class="close-meta">
-            <span class="stamp is-caution">pending</span>
+            <span class="stamp is-go">clean</span>
             <span class="meta">2026-12-28</span>
           </div>
         </div>
