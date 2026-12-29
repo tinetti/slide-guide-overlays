@@ -738,6 +738,7 @@ int main()
     panel_start( savedWindowSide( "window_w" ), savedWindowSide( "window_h" ) );
 
     std::string myName;  // last known
+    bool showsDrivers = false;
 
     while( !quit )
     {
@@ -754,6 +755,12 @@ int main()
         if( vrLayer.installed() != hadVrLayer )
         {
             Overlay::setVrAvailable( vrLayer.installed() );
+            handleConfigChange( overlays, status, uiEdit );
+        }
+        // The strip and the box for who is quickest come and go with the lap that is shown, which can change by itself
+        if( OverlaySlipAngleFrontRear::showsDrivers() != showsDrivers )
+        {
+            showsDrivers = !showsDrivers;
             handleConfigChange( overlays, status, uiEdit );
         }
         if( status != prevStatus )

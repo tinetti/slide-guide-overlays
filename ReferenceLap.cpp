@@ -55,6 +55,13 @@ bool LapRecorder::add( const LapPos& pos, const RowData& d, const SlipGeom& geom
     else if( line )
     {
         const double lineAt = passedAt( 1 );
+        // add() has filled in the positions between the line and this sample, which are the start of the new lap
+        LapTrace next;
+        RowData start;
+        for( int i = 0; i < LapTrace::bin( pos.pct ); ++i )
+            if( m_trace.getBin( i, start ) )
+                next.setBin( i, start );
+        next.add( pos.pct, d, t );
         if( m_started && lapComplete( m_trace ) )
         {
             m_finished = Lap();
@@ -69,8 +76,7 @@ bool LapRecorder::add( const LapPos& pos, const RowData& d, const SlipGeom& geom
             m_measured = (float)( lineAt - m_startedAt );
             m_timeBefore = m_prevLastLap;  // not this sample's, which can already have the new time
         }
-        m_trace = LapTrace();
-        m_trace.add( pos.pct, d, t );
+        m_trace = std::move( next );
         m_started = true;
         m_startedAt = lineAt;
         m_mark = LapMark::Clean;

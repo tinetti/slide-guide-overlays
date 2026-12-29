@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 #include "../Config.h"
+#include "../DriverStrip.h"
 #include "../Garage61File.h"
 #include "../Gear.h"
 #include "../IbtFile.h"
@@ -3170,6 +3171,31 @@ static void test_lap_times()
     }
 }
 
+// A lap has no gap at the line, also when the next one's first sample is closer to it than this one's
+static void test_lap_across_line()
+{
+    LapRecorder rec;
+    double t = 1000;
+    float lastLap = 25;
+    const auto feed = [&]( double pct )
+    {
+        t += 0.05;
+        return rec.add( makeLapPos( pct, "spa", lastLap, false ), lapSample( pct ), { 1, 2, 3 }, t );
+    };
+    const double step = 0.0025;  // 20 bins
+    for( int i = 0; i <= 40; ++i )
+        CHECK( !feed( 0.899 + step * i ) );
+    for( int i = 0; i < 400; ++i )
+        CHECK( !feed( 0.0015 + step * i ) );
+    CHECK( !feed( 0.0005 ) );
+    lastLap = 20;
+    int completed = 0;
+    for( int i = 1; i <= 80; ++i )
+        completed += feed( 0.0005 + step * i );
+    CHECK( completed == 1 && rec.last() && rec.last()->time == 20 );
+    CHECK( rec.last() && rec.last()->trace.filled() == LAP_BINS );
+}
+
 static void test_lap_marks()
 {
     for( const int hz : { 20, 60 } )
@@ -3486,6 +3512,92 @@ static void test_team_presets()
     // The corners are known before the user's next lap
     CHECK( s.offerTeam( "Pauly", lap( 9, 9, 5 ) ) && times( 25, 19, 31, 0 ) );
     CHECK( removeLaps( folder ) );
+}
+
+// Who is quickest in each corner: names and colors
+static void test_driver_colors()
+{
+    // The short names of the user and then these teammates, in the order in which they are seen
+    const auto names = []( const std::string& user, const std::vector<std::string>& others )
+    {
+        DriverColors d;
+        d.setUser( user );
+        std::string text;
+        for( const std::string& name : others )
+            d.id( name );
+        for( int i = 0; i <= (int)others.size(); ++i )
+            text += ( i ? "|" : "" ) + d.shortName( i );
+        return text;
+    };
+    const struct { const char* user; std::vector<std::string> others; const char* want; } CASES[] =
+    {
+        { "Austin", {}, "AUS" },
+        { "John Tinetti", { "Pauly", "Austin" }, "JOH|PAU|AUS" },
+        { "Paul Smith", { "Paula Jones", "Paul Young" }, "PAU|PJO|PYO" },
+        { "Paul", { "Pauly Shore Jones" }, "PAU|PJO" },                             // the last of three names
+        { "Paul Jones", { "Paul Johnson", "Paul Jost", "Pam" }, "PAU|PJO|PAU|PAM" },  // that is taken too
+        { "Paul", { "Pauly" }, "PAU|PAU" },                                         // no last name
+        { "B", { "Bo", "B", "Bo X" }, "B|BO|B|BX" },                                // the first three characters of the last are "BO "
+        { "Bo", { "Bo X" }, "BO|BX" },
+        { "  jo  smith ", { "A" }, "JO|A" },
+        { "\xc3\xa9lodie", { "Zo\xc3\xab", "J\xc3\xbcrgen" }, "\xc3\x89LO|ZO\xc3\x8b|J\xc3\x9cR" },
+        { "\xf0\x9f\x8f\x81\xf0\x9f\x8f\x81" "abc", { "\xf0\x9f\x8f\x81" }, "\xf0\x9f\x8f\x81\xf0\x9f\x8f\x81" "A|\xf0\x9f\x8f\x81" },
+        { "", { "Pauly" }, "ME|PAU" },                                              // not known yet
+        { "a\xff", {}, "A\xef\xbf\xbd" },                                           // damaged
+    };
+    for( const auto& c : CASES )
+    {
+        const std::string got = names( c.user, c.others );
+        CHECK( got == c.want );
+        if( got != c.want )
+            printf( "  %s, not %s\n", got.c_str(), c.want );
+    }
+
+    DriverColors d;
+    CHECK( d.id( "" ) == 0 && d.id( "Pauly" ) == 1 && d.id( "Austin" ) == 2 && d.id( "Pauly" ) == 1 && d.id( "" ) == 0 );
+    CHECK( d.shortName( NO_DRIVER ) == "-" && d.shortName( 3 ) == "-" );
+    d.setUser( "Austin Powers" );       // now the same as a teammate's, who has no last name
+    CHECK( d.shortName( 0 ) == "AUS" && d.shortName( 2 ) == "AUS" && d.id( "" ) == 0 && d.id( "Austin" ) == 2 );
+
+    const unsigned want[] = { 0x4aa3ff, 0xffb02e, 0xff5fc4, 0xffffff, 0xa866ff, 0xfff04a, 0xffb02e, 0xff5fc4 };
+    for( int i = 0; i < 8; ++i )
+        CHECK( d.color( i ) == want[i] );
+}
+
+// The strip: its sections, and what a history keeps when the optimum changes
+static void test_driver_sections()
+{
+    const auto text = []( const std::vector<int>& ids )
+    {
+        std::string s;
+        for( const DriverSection& d : driverSections( ids ) )
+            s += ( s.empty() ? "" : " " ) + std::to_string( d.id ) + ":" + std::to_string( d.from ) + "-" + std::to_string( d.to );
+        return s;
+    };
+    CHECK( text( {} ) == "" && text( { -1, -1 } ) == "" );
+    CHECK( text( { 0, 0, 1, 0, 2, 2 } ) == "0:0-1 1:2-2 0:3-3 2:4-5" );     // the user's shortest one too
+    CHECK( text( { -1, 1, 1, -1, 1 } ) == "1:1-2 1:4-4" );
+
+    LapStore s;
+    s.load( L"", "spa", "gt3", 5 );
+    const auto lap = []( double a, double b, double c ) { Lap l = pieceLap( threeCorners( a, b, c ) ); l.drivenCar = "gt3"; return l; };
+    CHECK( s.offer( lap( 3, 5, 9 ) ) && s.offerTeam( "Pauly", lap( 5, 3, 10 ) ) && s.offerTeam( "Austin", lap( 6, 6, 5 ) ) );
+    DriverColors d;
+    std::vector<int> ids( 80, NO_DRIVER );
+    const auto drive = [&]()       // one lap in 80 steps
+    {
+        const Lap* optimum = s.preset( "teamOptimum" );
+        for( int i = 0; optimum && i < 80; ++i )
+            addGears( ids, d.id( lapSourceAt( *optimum, ( i + 0.5f ) / 80 ).driver ), 1 );
+    };
+    drive();
+    CHECK( text( ids ) == "0:0-21 1:22-45 2:46-79" );                       // borders at 27.5% and 57.5%
+
+    const std::vector<int> before = ids;
+    CHECK( s.offerTeam( "Austin", lap( 6, 1, 6 ) ) && ids == before );      // Pauly's corner is gone from the optimum
+    ids.insert( ids.begin(), 80, NO_DRIVER );                               // room for another lap
+    drive();
+    CHECK( text( ids ) == "0:0-21 1:22-45 2:46-79 0:80-101 2:102-159" );    // in what is on screen Pauly still has it
 }
 
 static void test_preset_files()
@@ -6498,6 +6610,7 @@ int wmain( int argc, wchar_t** argv )
 
     const int beforeCleanLaps = g_failures;
     test_lap_times();
+    test_lap_across_line();
     test_lap_marks();
     test_clean_best();
     test_clean_files();
@@ -6518,6 +6631,12 @@ int wmain( int argc, wchar_t** argv )
     test_team_laps();
     if( g_failures == beforeTeamLaps )
         printf( "suite teamlaps: ok\n" );  // and here
+
+    const int beforeDrivers = g_failures;
+    test_driver_colors();
+    test_driver_sections();
+    if( g_failures == beforeDrivers )
+        printf( "suite drivers: ok\n" );  // and here
 
     const int beforeStrip = g_failures;
     test_gear_sections();

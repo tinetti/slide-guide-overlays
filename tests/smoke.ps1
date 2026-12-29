@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'gear', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'share', 'import', 'update', 'updateinstall')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'gear', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'drivers', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'share', 'import', 'update', 'updateinstall')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -257,6 +257,20 @@ public static class Win
             list.Add(gears[x]);
         }
         starts = string.Join(" ", at);
+        return string.Join(" ", list);
+    }
+    // Who a strip says was quickest along one line: "me", "B", or "" where there is no strip or a letter. The first two colors of DriverColors.
+    public static string[] DriversAt(int[] px, int width, int y)
+    {
+        var drivers = new string[width];
+        for (int x = 0; x < width; x++) { int p = px[y * width + x]; drivers[x] = Near(p, 0x4aa3ff) ? "me" : Near(p, 0xffb02e) ? "B" : ""; }
+        return drivers;
+    }
+    // Everyone in it, from the oldest to the newest
+    public static string Drivers(int[] px, int width, int y)
+    {
+        var list = new List<string>();
+        foreach (string d in DriversAt(px, width, y)) if (d != "" && (list.Count == 0 || list[list.Count - 1] != d)) list.Add(d);
         return string.Join(" ", list);
     }
     // The columns of thin lines that are brighter than both sides
@@ -811,6 +825,23 @@ public sealed class FakeSim : IDisposable
 
     // Where it is now
     public LapPlan Plan() { lock (mem) return plan.At(Lap.Clock.Elapsed.TotalSeconds); }
+
+    // Compares a strip of this many seconds, captured at `when`, with where the car was then: the second corner is B's, the
+    // others are mine. "my columns, B's columns, wrong ones", without those near a border.
+    public int[] CheckDrivers(int[] px, int width, int y, double duration, double when)
+    {
+        string[] drivers = Win.DriversAt(px, width, y);
+        var count = new int[3];
+        lock (mem)
+            for (int x = 6; x < width - 6; x++)
+            {
+                double t = when - (width - 2 - x) * duration / (width - 4);
+                bool theirs = plan.At(t).Corner == 2;
+                if (plan.At(t - 0.3).Corner == 2 != theirs || plan.At(t + 0.3).Corner == 2 != theirs) continue;
+                count[drivers[x] != (theirs ? "B" : "me") ? 2 : theirs ? 1 : 0]++;
+            }
+        return count;
+    }
 
     void OnTick(object state)
     {
@@ -3239,8 +3270,13 @@ function Test-Reference {
     $relay = New-Object FakeRelay
     $sim = $null
     $stem = 'smoke_track__smokecar_gt3'
+    $OtherBox = $OtherRect.Replace(' 400 ', ' 448 ')
     function Get-Laps { return "$(Get-ChildItem $Laps -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.Name.Replace("$stem.", '').Replace('.lap', '') })" }
-    function Get-Rows { return [Win]::Capture((Get-Overlay $p $OtherRect)) }
+    # One of the reference lap's rows. With the team optimum there is a box beside them, and a strip of 16 pixels at the bottom of each.
+    function Get-Row([int]$i) {
+        if ((Get-Rects $p) -ccontains $OtherBox) { return [Win]::Crop([Win]::Capture((Get-Overlay $p $OtherBox)), 448, 0, 120 * $i, 400, 104) }
+        return [Win]::Row([Win]::Capture((Get-Overlay $p $OtherRect)), 2, $i)
+    }
     # The presets as the window lists them, the chosen one with a *
     function Get-Presets { return Invoke-Page "[...document.getElementById('preset').options].map(o => o.textContent + (o.selected ? '*' : '')).join('|')" }
     function Wait-Presets([string]$want, [string]$text, [double]$seconds = 3) { Wait-Until { $script:presets = Get-Presets; $presets -ceq $want } $seconds "$text ($want)" }
@@ -3249,7 +3285,7 @@ function Test-Reference {
     function Wait-Row([string]$laps, [string]$text, [int]$corner = 0) {
         Wait-Until {
             $at = $sim.Plan().Corner
-            ($at -eq $corner -or (-not $corner -and $at -ne 3)) -and "$([Win]::BrakeLevel([Win]::Row((Get-Rows), 2, 1), 400))" -ceq $laps[$at - 1]
+            ($at -eq $corner -or (-not $corner -and $at -ne 3)) -and "$([Win]::BrakeLevel((Get-Row 1), 400))" -ceq $laps[$at - 1]
         } 9 $text
     }
     function Wait-Reference([string]$label, [string]$laps, [double]$seconds = 3) {
@@ -3265,7 +3301,7 @@ function Test-Reference {
     # 16 pixels high Consolas, from column 15
     function Wait-Title([string]$title, [string]$text) {
         $want = 15 + 8.8 * $title.Length
-        Wait-Until { [Math]::Abs([Win]::TextRight([Win]::Row((Get-Rows), 2, 1), 400, 10, 28) - $want) -lt 9 } 3 "$text`: '$title'"
+        Wait-Until { [Math]::Abs([Win]::TextRight((Get-Row 1), 400, 10, 28) - $want) -lt 9 } 3 "$text`: '$title'"
     }
     function Select-Reference([string]$label) { Select-Path $p (Open-Menu $p $OtherRect 0) 'Reference lap', $label }
     function Start-OnTrack {
@@ -3287,7 +3323,7 @@ function Test-Reference {
         Wait-Text 'teammate' 'B is driving now' 5
         $script:flip = [bool]$ForceFail
         # The pixels of a reference row's line that aren't at the bottom
-        function Get-High([int]$i) { return [Win]::CountTrace([Win]::Row((Get-Rows), 2, $i)[0..(400 * 110 - 1)], $i -eq 1) }
+        function Get-High([int]$i) { return [Win]::CountTrace((Get-Row $i)[0..(400 * 110 - 1)], $i -eq 1) }
         Switch-Move 'Done moving'
         Start-Sleep -Milliseconds 1500
         foreach ($i in 0, 1) { $n = Get-High $i; Assert ($n -gt 50) "without a lap, reference row $i shows sample data in Move & resize ($n pixels)" }
@@ -3364,7 +3400,7 @@ function Test-Reference {
         Set-Choice 'preset' 'Team session optimum (8.3)'
         Wait-Reference 'Team session optimum 8.3' '153'
         Wait-Row '153' "the second corner is B's, and nothing is C's" 2
-        Select-Reference 'Team best lap: C (7.8)'
+        Select-Path $p (Open-Menu $p $MyRect 0) 'Reference lap', 'Team best lap: C (7.8)'  # its button isn't above a strip
         Wait-Reference 'Team best lap (C) 7.8' '000'
         Select-Reference "C's optimum (7.8)"
         Wait-Reference "C's optimum 7.8" '000'
@@ -3401,6 +3437,115 @@ function Test-Reference {
         Assert-Relay $relay
         Exit-App $p
         Log 'suite reference-presets: ok'
+    }
+    finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
+}
+
+# With the team optimum, who was quickest in each corner: the strip, the name in the box, and what that does to the window
+function Test-Drivers {
+    $relay = New-Object FakeRelay
+    $sim = $null
+    $narrow = '600 300 400 240'; $wide = '600 300 448 240'  # without and with the box
+    $gear = '100 300 448 120'; $none = '100 500 400 120'    # always has one, and never
+    $seconds = 6
+    $line = 104  # in the strip at the bottom of a row of 120, above the names
+    function Get-Pixels([string]$rect) { return [Win]::Capture((Get-Overlay $p $rect)) }
+    # The first of a stack's rows, without the box
+    function Get-First([string]$rect, [int]$width) { return [Win]::Crop((Get-Pixels $rect), $width, 0, 0, 400, 120) }
+    try {
+        New-Item -ItemType Directory -Path $Laps | Out-Null
+        [LapFile]::Write((Join-Path $Laps 'smoke_track__smokecar_gt3.best.lap'), 12, $true)  # slower than all others
+        $stacks = (New-Stack 1 '600 300 400 120' 'brake me', 'brake reference'), (New-Stack 2 '100 300 400 120' 'gear me + slip reference'), (New-Stack 3 $none 'slip me')
+        Write-Config @"
+{"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),"reference":"teamOptimum",$LapsSetting},
+ "$Mine":{"enabled":true,"duration_s":$seconds,"background_col":[0,0,0,1]},
+ "Layout":$(Get-LayoutJson $stacks)}
+"@
+        $sim = New-Object FakeSim
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        $relay.DrivePlan('B', 'b', 'smokecar gt3')
+        $script:flip = [bool]$ForceFail
+
+        # Before anybody's lap
+        Wait-Text 'reference' 'Reference lap: My best lap 12.0 (no Team session optimum yet)' 3
+        Wait-Rects $p $narrow, $gear, $none 'with a substitute, only the panel with a gear has a box'
+        Start-Sleep -Milliseconds 6500  # until the curves are flat all the way
+        $saved = Get-SavedRect 1
+        $before = Get-First $narrow 400
+        Assert ([Win]::Drivers([Win]::Row((Get-Pixels $narrow), 2, 1), 400, $line) -ceq '') 'and there is no strip'
+        Assert ([Win]::Gears((Get-First $gear 448), 400, $line) -ceq '3') "the gear's strip is at the bottom"
+
+        # B's first lap counts. Nobody clicks anything.
+        $want = @($wide, $gear, $none | Sort-Object) -join '; '
+        Wait-Until { (@(Get-Rects $p) -join '; ') -ceq $want } 12 'the first team lap brings the box'
+        Wait-Text 'reference' 'Reference lap: Team session optimum 9.9' 2
+        Assert ((Get-SavedRect 1) -ceq $saved) "the saved place doesn't change"
+        Assert ([Win]::CountDifferent((Get-First $wide 448), $before) -eq 0) 'and the panel without the reference looks the same, column by column'
+        Assert ([Win]::BrightestColor([Win]::Crop((Get-Pixels $wide), 448, 400, 0, 48, 120)) -ceq '000000') 'with nothing beside it'
+        Assert ([Win]::Gears((Get-First $gear 448), 400, 90) -ceq '3') "the gear's strip has moved up"
+
+        # Until I have a lap, all is B's
+        $sim.SetPlan('13x')
+        Start-Sleep -Seconds 2
+        $all = Get-Pixels $wide
+        Assert ([Win]::Drivers([Win]::Crop($all, 448, 0, 120, 400, 120), 400, $line) -ceq 'B') 'the strip has the color of B'
+        Assert ([Win]::BrightestColor([Win]::Crop($all, 448, 400, 120, 48, 120)) -ceq 'ffb02e') 'and so has the name'
+        [Win]::ClickIn((Get-Overlay $p $wide), 19, 240 - 16 - 19)
+        Wait-Until { (Get-Menus $p).Count -eq 1 } 3 'the menu button is above the strip'
+        [Win]::Escape()
+        Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'and the menu closes'
+        [Win]::Mouse((Get-Overlay $p $wide), 200, 60, 0)  # off the button: it is brighter under the mouse, also in the next case
+
+        # My first lap takes over the first corner, and the second one the third
+        Wait-Text 'reference' 'Reference lap: Team session optimum 8.3' 28
+        Start-Sleep -Milliseconds (1000 * $seconds + 500)  # until all of the strip is from this optimum
+        $colors = @{}; $mine = 0; $theirs = 0
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while ($clock.Elapsed.TotalSeconds -lt 12 -and ($colors.Count -lt 2 -or $clock.Elapsed.TotalSeconds -lt 3)) {
+            $hwnd = Get-Overlay $p $wide  # first, because it takes a while
+            $when = [Lap]::Clock.Elapsed.TotalSeconds
+            $all = [Win]::Capture($hwnd)
+            $n = $sim.CheckDrivers([Win]::Crop($all, 448, 0, 120, 400, 120), 400, $line, $seconds, $when)
+            if ($n[2] -gt 0) { throw "the strip is wrong in $($n[2]) columns ($n)" }
+            $mine += $n[0]; $theirs += $n[1]
+            $newest = '{0:x6}' -f ($all[(120 + $line) * 448 + 394] -band 0xFFFFFF)
+            $name = [Win]::BrightestColor([Win]::Crop($all, 448, 400, 120, 48, 120))
+            # A column is 15 ms, so the last ones can be from just before a border
+            if ($name -cne $newest -and '{0:x6}' -f ($all[(120 + $line) * 448 + 397] -band 0xFFFFFF) -cne $name) { throw "the name is $name where the strip is $newest" }
+            $colors[$name] = $true
+        }
+        Assert ($mine -gt 100 -and $theirs -gt 100) "the strip is mine in the first and third corner and B's in the second ($mine and $theirs columns)"
+        Assert ("$($colors.Keys | Sort-Object)" -ceq '4aa3ff ffb02e') "and the name has the color of the corner where I am ($($colors.Keys))"
+
+        # Below a gear
+        $hwnd = Get-Overlay $p $gear  # first, because it takes a while
+        $when = [Lap]::Clock.Elapsed.TotalSeconds
+        $all = [Win]::Capture($hwnd)
+        $row = [Win]::Crop($all, 448, 0, 0, 400, 120)
+        $n = $sim.CheckDrivers($row, 400, $line, $seconds, $when)
+        Assert ($n[0] -gt 50 -and $n[1] -gt 50 -and $n[2] -eq 0) "a panel with a gear has the same strip ($n)"
+        Assert ([Win]::Gears($row, 400, 90) -ceq '3') "below the gear's"
+        Assert ([Win]::BrightestColor([Win]::Crop($all, 448, 400, 15, 48, 60)) -ceq 'ffffff') 'its box has the number of the gear'
+        $name = [Win]::BrightestColor([Win]::Crop($all, 448, 400, 80, 48, 30))
+        Assert ($name -ceq '4aa3ff' -or $name -ceq 'ffb02e') "and below it the name ($name)"
+
+        # Another preset, and back
+        Set-Choice 'preset' 'My best lap (10.0)'
+        Wait-Rects $p $narrow, $gear, $none 'with another preset the box is gone'
+        Wait-Until { [Win]::Drivers([Win]::Row((Get-Pixels $narrow), 2, 1), 400, $line) -ceq '' } 1 'and the strip too'
+        Wait-Until { [Win]::Gears((Get-First $gear 448), 400, $line) -ceq '3' } 1 'also below the gear'
+        Set-Choice 'preset' 'Team session optimum (8.3)'
+        Wait-Rects $p $wide, $gear, $none 'with the team optimum it is back'
+        Wait-Until { [Win]::Drivers([Win]::Crop((Get-Pixels $wide), 448, 0, 120, 400, 120), 400, $line) -cne '' } 2 'with the strip'
+
+        # Without a panel for the reference
+        [void](Invoke-Page "drop({ graph: 'brake', who: 'reference' }, 12, 'remove')")
+        Wait-Rects $p '600 300 400 120', $gear, $none 'without the reference in it, a stack has no box'
+        Assert ((Get-SavedRect 1) -ceq $saved) 'and its place is still the same'
+        Wait-Until { [Win]::Drivers((Get-Pixels '600 300 400 120'), 400, $line) -ceq '' } 1 'nor a strip'
+        Assert-Relay $relay
+        Exit-App $p
     }
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
@@ -4574,6 +4719,7 @@ try {
         'menu'    { Test-Menu }
         'choices' { Test-Choices }
         'reference' { Test-Reference }
+        'drivers' { Test-Drivers }
         'vrlayer' { Test-VrLayer }
         'vrstacks' { Test-VrStacks }
         'zoom' { Test-Zoom }
