@@ -547,7 +547,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 28 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 29 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -926,6 +926,10 @@ static void test_zoom_vr()
     p.widthM = 0.02f;   // the narrowest one that the keys make
     CHECK( zoomVr( p, 25 ).widthM > 0.01f );
     p.widthM = 0.3f;
+    p.heightM = 0.02f;  // the lowest one
+    CHECK( zoomVr( p, 25 ).heightM > 0.01f );
+    p.heightM = 0;
+    CHECK( zoomVr( p, 25 ).heightM == 0 );
     const VrPlacement start = zoomVr( VrPlacement(), 200 );
     CHECK( start.posX == VrPlacement().posX && start.posY == VrPlacement().posY );
 

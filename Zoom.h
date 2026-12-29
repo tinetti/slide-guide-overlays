@@ -60,8 +60,8 @@ inline RowRect unzoomRow( RowRect shown, bool resized, RowRect saved, int percen
     return saved;
 }
 
-// The VR layer takes a width up to 1 cm as not set, and would show the panel 30 cm wide
-static const float MIN_VR_WIDTH = 0.011f;
+// The VR layer takes a width or height up to 1 cm as not set, and would show the panel 30 cm wide or in another shape
+static const float MIN_VR_SIZE = 0.011f;
 
 // Sideways and up around the default place (VrPlacement()); the distance and the turns stay.
 inline VrPlacement zoomVr( VrPlacement saved, int percent )
@@ -72,7 +72,8 @@ inline VrPlacement zoomVr( VrPlacement saved, int percent )
     const float by = percent / 100.0f;
     saved.posX = center.posX + (saved.posX - center.posX) * by;
     saved.posY = center.posY + (saved.posY - center.posY) * by;
-    saved.widthM = std::max( MIN_VR_WIDTH, saved.widthM * by );
-    saved.heightM *= by;    // 0 stays 0: it follows the row's shape
+    saved.widthM = std::max( MIN_VR_SIZE, saved.widthM * by );
+    if( saved.heightM > 0 )     // 0 follows the row's shape
+        saved.heightM = std::max( MIN_VR_SIZE, saved.heightM * by );
     return saved;
 }

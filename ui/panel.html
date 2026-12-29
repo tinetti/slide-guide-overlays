@@ -1091,6 +1091,8 @@ function createLayoutButton(id) {
     return button;
 }
 
+let knownOffers = [];
+
 // What teammates shared. Another layout from the same one is another row, so a click can't add one that wasn't read.
 function renderOffers({ offers }) {
     arrange($("offers"), offers.map(offer => {
@@ -1098,7 +1100,10 @@ function renderOffers({ offers }) {
         return $(id) || createOffer(id, offer);
     }));
     const text = offers.map(offerText).join(". ");
-    setText("offersSpoken", text);
+    // A screen reader reads all of this when it changes, so only what is new goes in
+    const key = offer => offer.id + "-" + offer.from, fresh = offers.filter(offer => !knownOffers.includes(key(offer)));
+    if (fresh.length || !offers.length) setText("offersSpoken", fresh.map(offerText).join(". "));
+    knownOffers = offers.map(key);
     $("tabPanels").classList.toggle("news", offers.length > 0);
     if ($("tabPanels").title !== text) $("tabPanels").title = text;
 }

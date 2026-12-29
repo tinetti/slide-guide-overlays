@@ -468,7 +468,7 @@ void Overlay::applySavedPos()
 {
     if( !m_posSaved )
         return;
-    m_posSaved = false;  // first: placing the window can save again
+    m_posSaved = false;
     configChanged();
 }
 

@@ -3269,7 +3269,7 @@ function Test-Layouts {
     $right = 101  # Hotkey id in main.cpp
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $sim = $null
-    $settings = "`"General`":{$LapsSetting},`"$Mine`":{`"enabled`":true,`"vr_enabled`":true,`"scroll_speed`":1,`"background_col`":[0,0,0,1]}"
+    $settings = "`"General`":{$LapsSetting},`"$Mine`":{`"enabled`":true,`"vr_enabled`":true,`"duration_s`":4,`"background_col`":[0,0,0,1]}"
     function Rename-Layout([string]$name) {
         Click-Control 'renameLayout'
         [void](Invoke-Page "document.getElementById('layoutName').value = '$name'")
@@ -3410,6 +3410,31 @@ function Test-Layouts {
         Click-Control 'askYes'
         Wait-Bar 'Practice|Race*' 'Delete opens the one before it'
         Wait-Rects $p '300 500 240 120' 'with its panels'
+
+        # The two other answers for New and Duplicate
+        Click-Control 'addAbove-1'
+        Wait-Bar 'Practice|Race*!' 'a change'
+        Click-Control 'newLayout'
+        Click-Control 'askDiscard'
+        Wait-Bar 'Practice|Race|New layout*' 'New can discard it'
+        Click-Control 'deleteLayout'
+        Click-Control 'askYes'
+        Wait-Bar 'Practice|Race*' 'back again'
+        Wait-Rects $p '300 500 240 120' 'it is gone'
+        Click-Control 'addAbove-1'
+        Wait-Bar 'Practice|Race*!' 'the same change'
+        Click-Control 'duplicateLayout'
+        Click-Control 'askYes'
+        Wait-Bar 'Practice|Race|Race (2)*' 'Duplicate can save it'
+        Wait-Rects $p '300 380 240 240' 'the copy has it'
+        Click-Control 'deleteLayout'
+        Click-Control 'askYes'
+        Wait-Bar 'Practice|Race*' 'back again'
+        Wait-Rects $p '300 380 240 240' 'and so has the first one'
+        Click-Control 'remove-2'
+        Wait-Bar 'Practice|Race*!' 'without it again'
+        Click-Control 'saveLayout'
+        Wait-Bar 'Practice|Race*' 'for the rest of the test'
 
         # After a restart
         Click-Control 'addAbove-1'
