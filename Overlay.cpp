@@ -279,7 +279,13 @@ void Overlay::configChanged()
     m_zoomVr = getZoom( true );
     m_savedRow = m_placedRow = placement.row;
     const RowRect row = zoomRow( placement.row, m_zoomScreen, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
-    const RowRect window = stackWindow( row, m_stackAbove, m_stackBelow, minRowHeight() );
+    RowRect window = stackWindow( row, m_stackAbove, m_stackBelow, minRowHeight() );
+    m_box.width = getSideBox();
+    const RECT panels = { window.x, window.y, window.x + window.w, window.y + window.h };
+    MONITORINFO monitor = { sizeof(monitor) };
+    m_box.left = m_box.width > 0 && GetMonitorInfo( MonitorFromRect( &panels, MONITOR_DEFAULTTONEAREST ), &monitor )
+                 && boxOnLeft( window, m_box.width, monitor.rcMonitor.left, monitor.rcMonitor.right );
+    window = addBox( window, m_box );
     setWindowPosAndSize( window.x, window.y, window.w, window.h );
 
     // VR mirroring
@@ -349,7 +355,7 @@ void Overlay::update()
         m_renderTarget->BeginDraw();
         m_renderTarget->Clear( float4(0,0,0,0) );
         D2D1_ROUNDED_RECT rr;
-        rr.rect = { 0.5f, 0.5f, w-0.5f, h-0.5f };
+        rr.rect = { rowLeft()+0.5f, 0.5f, rowLeft()+rowWidth()-0.5f, h-0.5f };  // the box draws its own, where there is one
         rr.radiusX = cornerRadius;
         rr.radiusY = cornerRadius;
         m_brush->SetColor( g_cfg.getFloat4( m_name, "background_col", float4(0,0,0,0.7f) ) );
@@ -393,7 +399,8 @@ void Overlay::update()
             VrPlacement vr = m_vrPlacement;
             if( vr.heightM <= 0 )
                 vr.heightM = vr.widthM * m_savedRow.h / m_savedRow.w;
-            m_vr->publish( m_d3dDevice.Get(), backBuffer.Get(), m_width, m_height, stackVr( zoomVr( vr, m_zoomVr ), (float)m_savedRow.w, (float)m_savedRow.h, m_stackAbove, m_stackBelow ) );
+            const VrPlacement rows = stackVr( zoomVr( vr, m_zoomVr ), (float)m_savedRow.w, (float)m_savedRow.h, m_stackAbove, m_stackBelow );
+            m_vr->publish( m_d3dDevice.Get(), backBuffer.Get(), m_width, m_height, addBoxVr( rows, (float)rowWidth(), m_box ) );
         }
     }
 
@@ -413,7 +420,7 @@ void Overlay::update()
 void Overlay::setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindowPos )
 {
     const int most = 16384;  // the largest texture, which a zoom can exceed
-    w = std::min( most, std::max( w, minRowHeight() ) );
+    w = std::min( most, std::max( w, minRowHeight() + m_box.width ) );
     h = std::min( most, std::max( h, minRowHeight() ) );
 
     if( callSetWindowPos )
@@ -455,7 +462,7 @@ void Overlay::placedByUser( const RECT& r, bool resized )
         setWindowPosAndSize( r.left, r.top, r.right - r.left, r.bottom - r.top, false );
 
     OverlayPlacement p = readPlacement();  // the VR part stays as it is
-    const RowRect shown = stackRow( { m_xpos, m_ypos, m_width, m_height }, m_stackAbove, m_stackBelow, minRowHeight() );
+    const RowRect shown = stackRow( removeBox( { m_xpos, m_ypos, m_width, m_height }, m_box ), m_stackAbove, m_stackBelow, minRowHeight() );
     p.row = m_savedRow = unzoomRow( shown, resized, m_placedRow, m_zoomScreen, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
     writePlacement( p );
 
@@ -576,6 +583,9 @@ void Overlay::onSessionChanged() {}
 float2 Overlay::getDefaultSize() { return float2(400,300); }
 bool Overlay::hasCustomBackground() { return false; }
 void Overlay::getStack( int& above, int& below ) const { above = below = 0; }
+int Overlay::getSideBox() const { return 0; }
+int Overlay::rowLeft() const { return m_box.left ? m_box.width : 0; }
+int Overlay::rowWidth() const { return m_width - m_box.width; }
 int Overlay::getVrSlot() const { return -1; }
 int Overlay::getZoom( bool vr ) const { return 100; }
 int Overlay::minRowHeight() const { return minShownRow( m_zoomScreen ); }

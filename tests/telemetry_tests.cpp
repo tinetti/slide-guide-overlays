@@ -14,10 +14,12 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 #include "../Config.h"
 #include "../Garage61File.h"
+#include "../Gear.h"
 #include "../IbtFile.h"
 #include "../LapImport.h"
 #include "../LapTrace.h"
@@ -646,7 +648,7 @@ static void test_graph_values()
     // The made-up driving moves every graph and stays on it
     for( const Graph& g : GRAPHS )
     {
-        if( std::string( g.id ) == "slip" )
+        if( std::string( g.id ) == "slip" || std::string( g.id ) == "gear" )
             continue;
         float a[3], b[3];
         const int n = graphValues( g.id, sampleRowData( 1.0 ), a );
@@ -1091,6 +1093,209 @@ static void test_stack_vr()
         CHECK( fabsf( p.posX + z * sinf( b ) - row.posX ) < 1e-5f );
         CHECK( fabsf( p.posY + y - row.posY ) < 1e-5f );
         CHECK( fabsf( p.posZ + z * cosf( b ) - row.posZ ) < 1e-5f );
+    }
+}
+
+// "3x40 Nx29" -> 40 samples of 3, then 29 of neutral. ? = unknown
+static std::vector<int> gearList( const std::string& text )
+{
+    std::vector<int> gears;
+    std::istringstream in( text );
+    for( std::string part; in >> part; )
+    {
+        const size_t x = part.find( 'x' );
+        const std::string gear = part.substr( 0, x );
+        gears.insert( gears.end(), atoi( part.c_str() + x + 1 ), gear == "?" ? GEAR_UNKNOWN : gear == "N" ? 0 : gear == "R" ? -1 : atoi( gear.c_str() ) );
+    }
+    return gears;
+}
+
+// "3:0-68 4:69-79"
+static std::string sectionText( const std::string& gears )
+{
+    std::string text;
+    for( const GearSection& s : gearSections( gearList( gears ) ) )
+        text += ( text.empty() ? "" : " " ) + gearText( s.gear ) + ":" + std::to_string( s.from ) + "-" + std::to_string( s.to );
+    return text;
+}
+
+static void test_gear_sections()
+{
+    const struct { const char* gears; const char* sections; } CASES[] =
+    {
+        { "", "" },
+        { "3x10", "3:0-9" },
+        { "3x40 Nx29 4x10", "3:0-68 4:69-78" },             // a shift
+        { "3x40 Nx30 4x10", "3:0-39 N:40-69 4:70-79" },
+        { "3x40 Nx29 3x10", "3:0-78" },
+        { "Nx5 3x10", "N:0-4 3:5-14" },                     // nothing before it
+        { "?x5 Nx5 3x10", "N:5-9 3:10-19" },
+        { "3x10 Nx29", "3:0-38" },                          // at the end: N only after half a second, then all of it
+        { "3x10 Nx30", "3:0-9 N:10-39" },
+        { "3x5 ?x5 3x5", "3:0-4 3:10-14" },
+        { "3x5 ?x5 Nx5", "3:0-4 N:10-14" },
+        { "?x9", "" },
+        { "4x5 Rx5 Nx5 1x5", "4:0-4 R:5-14 1:15-19" },
+        { "9x3 15x3", "9:0-2 15:3-5" },
+        { "2x1 3x1 4x1", "2:0-0 3:1-1 4:2-2" },
+    };
+    for( const auto& c : CASES )
+    {
+        CHECK( sectionText( c.gears ) == c.sections );
+        if( sectionText( c.gears ) != c.sections )
+            printf( "  %s: %s\n", c.gears, sectionText( c.gears ).c_str() );
+    }
+
+    const auto newest = []( const std::string& gears ) { return newestGear( gearSections( gearList( gears ) ), (int)gearList( gears ).size() ); };
+    CHECK( newest( "3x10 Nx29" ) == 3 && newest( "3x10 Nx30" ) == 0 && newest( "3x10 4x1" ) == 4 );
+    CHECK( newest( "3x10 ?x1" ) == GEAR_UNKNOWN && newest( "" ) == GEAR_UNKNOWN );
+
+    std::vector<int> gears = gearList( "2x4" );
+    addGears( gears, 3, 0 );
+    CHECK( gears == gearList( "2x4" ) );
+    addGears( gears, 4, 2 );                // never a 3 in between
+    CHECK( gears == gearList( "2x2 4x2" ) );
+    addGears( gears, GEAR_UNKNOWN, 1 );
+    CHECK( gears == gearList( "2x1 4x2 ?x1" ) );
+    addGears( gears, 5, 99 );
+    CHECK( gears == gearList( "5x4" ) );
+    std::vector<int> none;
+    addGears( none, 5, 1 );
+    CHECK( none.empty() );
+}
+
+static void test_gear_differences()
+{
+    const struct { const char* front; const char* back; const char* differences; } CASES[] =    // + = the one behind is higher
+    {
+        { "", "", "" },
+        { "3x50", "3x50", "" },
+        { "3x20 4x17 3x20", "3x57", "" },
+        { "3x20 4x18 3x20", "3x58", "-20-37" },
+        { "3x20 2x18 3x20", "3x58", "+20-37" },
+        { "4x5 3x50", "3x55", "-0-4" },                     // may have started earlier
+        { "3x50 4x17", "3x67", "" },                        // the newest one: not yet
+        { "3x50 4x18", "3x68", "-50-67" },
+        { "4x20 2x20", "3x40", "-0-19 +20-39" },            // lower, then right away higher
+        { "3x20 4x10 2x10 3x20", "3x60", "" },              // each too short
+        { "4x20 5x20", "3x40", "-0-39" },
+        { "Nx40", "3x40", "" },
+        { "Rx40", "3x40", "" },
+        { "?x40", "3x40", "" },
+        { "3x40", "Nx40", "" },
+        { "3x40", "?x40", "" },
+        { "4x20 ?x5 4x20", "3x45", "-0-19 -25-44" },
+        { "4x20 Nx29 3x20", "3x69", "-0-48" },              // as the strip shows it: 4 until the 3
+        { "4x20 Nx30 3x20", "3x70", "-0-19" },
+    };
+    for( const auto& c : CASES )
+    {
+        std::string text;
+        for( const GearDifference& d : gearDifferences( gearList( c.front ), gearList( c.back ) ) )
+            text += std::string( text.empty() ? "" : " " ) + ( d.higher ? "+" : "-" ) + std::to_string( d.from ) + "-" + std::to_string( d.to );
+        CHECK( text == c.differences );
+        if( text != c.differences )
+            printf( "  %s, %s: %s\n", c.front, c.back, text.c_str() );
+    }
+}
+
+static void test_gear_looks()
+{
+    CHECK( gearColor( 1 ) == 0x769ecb && gearColor( 5 ) == 0x264364 && gearColor( 8 ) == 0x0f1b29 && gearColor( 9 ) == 0x0f1b29 && gearColor( 15 ) == 0x0f1b29 );
+    CHECK( gearColor( 0 ) == 0x8a93a0 && gearColor( -1 ) == 0x8a93a0 );
+    CHECK( gearText( -1 ) == "R" && gearText( 0 ) == "N" && gearText( 1 ) == "1" && gearText( 15 ) == "15" && gearText( GEAR_UNKNOWN ) == "-" );
+    CHECK( gearStripHeight( 120, false ) == 17 && gearStripHeight( 120, true ) == 6 );
+    CHECK( gearStripHeight( 8, false ) == 4 && gearStripHeight( 8, true ) == 2 );
+    CHECK( gearStripHeight( 400, false ) == 20 && gearStripHeight( 400, true ) == 8 );
+
+    CHECK( std::string( graphLabel( "gear" ) ) == "Gear" && !graphHasCenter( "gear" ) && !graphNeedsExtra( "gear" ) );
+    CHECK( metricsClash( { "gear", "me" }, { "gear", "reference" } ) && !metricsClash( { "gear", "me" }, { "inputs", "me" } ) );
+}
+
+static void test_side_box()
+{
+    const RowRect window = { 100, 200, 300, 120 };
+    CHECK( sameRect( addBox( window, SideBox() ), window ) && sameRect( removeBox( window, SideBox() ), window ) );
+    SideBox box;
+    box.width = 48;
+    CHECK( sameRect( addBox( window, box ), { 100, 200, 348, 120 } ) );
+    box.left = true;
+    CHECK( sameRect( addBox( window, box ), { 52, 200, 348, 120 } ) );
+
+    CHECK( !boxOnLeft( { 100, 0, 300, 120 }, 48, 0, 1920 ) );
+    CHECK( !boxOnLeft( { 1572, 0, 300, 120 }, 48, 0, 1920 ) );      // just fits
+    CHECK( boxOnLeft( { 1573, 0, 300, 120 }, 48, 0, 1920 ) );
+    CHECK( boxOnLeft( { 1700, 0, 300, 120 }, 48, 0, 1920 ) );       // partly off the screen already
+    CHECK( !boxOnLeft( { 40, 0, 1880, 120 }, 48, 0, 1920 ) );       // fits on neither side
+    CHECK( boxOnLeft( { 48, 0, 1872, 120 }, 48, 0, 1920 ) );
+    CHECK( boxOnLeft( { -300, 0, 300, 120 }, 48, -1920, 0 ) );      // a second monitor on the left
+    CHECK( !boxOnLeft( { -1910, 0, 300, 120 }, 48, -1920, 0 ) );
+}
+
+// The box is never part of what is saved, at any zoom
+static void test_side_box_saved()
+{
+    const int W = 2560, H = 1440;
+    for( int percent = MIN_ZOOM; percent <= MAX_ZOOM; ++percent )
+    for( const bool left : { false, true } )
+    for( const int above : { 0, 2 } )
+    for( const int below : { 0, 2 } )
+    for( const int h : { 30, 121 } )
+    {
+        SideBox box;
+        box.width = zoomLength( GEAR_BOX_WIDTH, percent );
+        box.left = left;
+        const RowRect saved = { 301, 203, 243, h };
+        const int least = minShownRow( percent );
+        const RowRect window = addBox( stackWindow( zoomRow( saved, percent, W, H ), above, below, least ), box );
+        CHECK( sameRect( unzoomRow( stackRow( removeBox( window, box ), above, below, least ), true, saved, percent, W, H ), saved ) );
+
+        // Made 10 pixels wider or moved, it saves the same as without a box
+        const RowRect plain = stackWindow( zoomRow( saved, percent, W, H ), above, below, least );
+        for( const bool resized : { true, false } )
+        {
+            const int dx = resized ? 0 : 7, dw = resized ? 10 : 0;
+            const RowRect with = stackRow( removeBox( { window.x + dx, window.y, window.w + dw, window.h }, box ), above, below, least );
+            const RowRect without = stackRow( { plain.x + dx, plain.y, plain.w + dw, plain.h }, above, below, least );
+            CHECK( sameRect( unzoomRow( with, resized, saved, percent, W, H ), unzoomRow( without, resized, saved, percent, W, H ) ) );
+        }
+    }
+}
+
+// In VR the rows stay where they are, at the same size: their four corners, turned as the VR layer turns them
+static void test_side_box_vr()
+{
+    const auto corner = []( const VrPlacement& p, float x, float y )    // from the center, in meters
+    {
+        const float a = -p.pitchDeg * 3.14159265f / 180, b = p.yawDeg * 3.14159265f / 180;
+        const float z = y * sinf( a );
+        return std::array<float, 3>{ p.posX + x * cosf( b ) + z * sinf( b ), p.posY + y * cosf( a ), p.posZ - x * sinf( b ) + z * cosf( b ) };
+    };
+    for( const float pitch : { 0.0f, 30.0f, -90.0f } )
+    for( const float yaw : { 0.0f, 30.0f, -90.0f } )
+    for( const bool left : { false, true } )
+    for( const int below : { 0, 4 } )
+    {
+        VrPlacement row;
+        row.posX = 0.1f; row.posY = -0.2f; row.posZ = -0.7f;
+        row.pitchDeg = pitch; row.yawDeg = yaw; row.widthM = 0.4f; row.heightM = 0.1f;
+        const VrPlacement was = stackVr( row, 400, 100, 0, below );
+        CHECK( addBoxVr( was, 400, SideBox() ).widthM == was.widthM && addBoxVr( was, 400, SideBox() ).posX == was.posX );
+        SideBox box;
+        box.width = 48;
+        box.left = left;
+        const VrPlacement now = addBoxVr( was, 400, box );
+        CHECK( fabsf( now.widthM - 0.448f ) < 1e-6f && now.heightM == was.heightM && now.yawDeg == yaw && now.pitchDeg == pitch );
+
+        const float rowsLeft = -now.widthM / 2 + ( left ? 0.048f : 0.0f );
+        for( const float side : { 0.0f, 0.4f } )
+        for( const float up : { -0.5f, 0.5f } )
+        {
+            const auto before = corner( was, side - 0.2f, up * was.heightM );
+            const auto after = corner( now, rowsLeft + side, up * now.heightM );
+            for( int i = 0; i < 3; ++i )
+                CHECK( fabsf( before[i] - after[i] ) < 1e-5f );
+        }
     }
 }
 
@@ -3982,10 +4187,10 @@ static void test_sharing_codes()
 {
     // Never change one of these: teammates have other versions. New ones get other characters.
     const std::string table =
-        "A slip me|B inputs me|C throttle me|D brake me|E steering me|F speed me|G g me|H delta me|I yaw me|"
-        "J slip reference|K inputs reference|L throttle reference|M brake reference|N steering reference|O speed reference|P g reference|Q delta reference|R yaw reference|"
-        "S slip mate1|T inputs mate1|U throttle mate1|V brake mate1|W steering mate1|X speed mate1|Y g mate1|Z delta mate1|0 yaw mate1|"
-        "1 slip mate2|2 inputs mate2|3 throttle mate2|4 brake mate2|5 steering mate2|6 speed mate2|7 g mate2|8 delta mate2|9 yaw mate2|";
+        "A slip me|B inputs me|C throttle me|D brake me|E steering me|F speed me|G g me|H delta me|I yaw me|a gear me|"
+        "J slip reference|K inputs reference|L throttle reference|M brake reference|N steering reference|O speed reference|P g reference|Q delta reference|R yaw reference|b gear reference|"
+        "S slip mate1|T inputs mate1|U throttle mate1|V brake mate1|W steering mate1|X speed mate1|Y g mate1|Z delta mate1|0 yaw mate1|c gear mate1|"
+        "1 slip mate2|2 inputs mate2|3 throttle mate2|4 brake mate2|5 steering mate2|6 speed mate2|7 g mate2|8 delta mate2|9 yaw mate2|d gear mate2|";
     std::string now;
     for( const char* who : { "me", "reference", "mate1", "mate2" } )
         for( const Graph& g : GRAPHS )
@@ -4134,8 +4339,8 @@ static void test_sharing_damaged()
     const auto panels = [&]( const std::string& text ) { return read( "[" + numbers + "\"" + text + "\"]]" ); };
     CHECK( panels( "A/J,CD" ) == "A/J,CD" );
     CHECK( panels( "/J" ) == "J" && panels( "A/J/K" ) == "A/J" && panels( "A/" ) == "A" );
-    CHECK( panels( "aA?/*J" ) == "A/J" && panels( "a,A,/,B" ) == "A,B" );           // unknown characters
-    CHECK( panels( "" ) == "-" && panels( "a/b,," ) == "-" && panels( "\\u0000" ) == "-" );
+    CHECK( panels( "xA?/*J" ) == "A/J" && panels( "x,A,/,B" ) == "A,B" );           // unknown characters
+    CHECK( panels( "" ) == "-" && panels( "x/y,," ) == "-" && panels( "\\u0000" ) == "-" );
     CHECK( panels( "AAB/AJ" ) == "AB/J" && panels( "BC/CDJ" ) == "B/CD" );          // there twice, a clash, too many
     CHECK( panels( "A,A,A,A,A,A,A" ) == "A,A,A,A,A" );
 
@@ -4155,7 +4360,7 @@ static void test_sharing_damaged()
     // The limits of a layout, and panels that stay where they are when one above them is left out
     Offer o;
     ShareAnswer a;
-    CHECK( decodeShared( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":9,\"share\":{\"id\":9,\"n\":\"Race\",\"s\":[0,\"x\"],\"k\":[[1e300,2,1,100,-1,0,0,0,500,0,0.3,0,\"a,A,b,B\"]]}}" ), o, a ) == Datagram::Layout );
+    CHECK( decodeShared( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":9,\"share\":{\"id\":9,\"n\":\"Race\",\"s\":[0,\"x\"],\"k\":[[1e300,2,1,100,-1,0,0,0,500,0,0.3,0,\"x,A,y,B\"]]}}" ), o, a ) == Datagram::Layout );
     const Stack& s = o.layout.stacks[0];
     CHECK( s.row.x == 100000 && s.row.w == MIN_ROW_HEIGHT && s.vr.yawDeg == 90 && s.top == 0 && s.panels.size() == 2 && o.layout.screenW == 0 && o.layout.screenH == 0 );
 }
@@ -4976,6 +5181,16 @@ int wmain( int argc, wchar_t** argv )
     test_gear_imports();
     if( g_failures == beforeGear )
         printf( "suite gear-data: ok\n" );  // and here
+
+    const int beforeStrip = g_failures;
+    test_gear_sections();
+    test_gear_differences();
+    test_gear_looks();
+    test_side_box();
+    test_side_box_saved();
+    test_side_box_vr();
+    if( g_failures == beforeStrip )
+        printf( "suite gear-strip: ok\n" );  // and here
 
     const int beforeLayout = g_failures;
     test_layout_json();

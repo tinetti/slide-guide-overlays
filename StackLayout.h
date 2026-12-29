@@ -43,6 +43,25 @@ inline RowRect stackRow( RowRect window, int above, int below, int minHeight = M
     return { window.x, window.y + above * h, window.w, h };
 }
 
+// What is beside the panels (the gear box, Gear.h). It makes the window wider and never counts in what is saved.
+struct SideBox { int width = 0; bool left = false; };   // width in pixels as shown
+
+inline RowRect addBox( RowRect window, SideBox box )
+{
+    return { window.x - ( box.left ? box.width : 0 ), window.y, window.w + box.width, window.h };
+}
+
+inline RowRect removeBox( RowRect window, SideBox box )
+{
+    return { window.x + ( box.left ? box.width : 0 ), window.y, window.w - box.width, window.h };
+}
+
+// Where the box goes. window: without it. On the right, unless it only fits on the left.
+inline bool boxOnLeft( RowRect window, int width, int screenLeft, int screenRight )
+{
+    return window.x + window.w + width > screenRight && window.x - width >= screenLeft;
+}
+
 // Placement of the anchor row -> placement of the whole VR panel, so that the anchor row doesn't move
 // One side can be negative: the panel is then on the other side of the row, and the sum can be 0 although it has moved
 inline VrPlacement stackVr( const VrPlacement& row, float rowPxW, float rowPxH, int above, int below )
@@ -62,5 +81,22 @@ inline VrPlacement stackVr( const VrPlacement& row, float rowPxW, float rowPxH, 
     p.posX += up * -sinf( pitch ) * sinf( yaw );
     p.posY += up * cosf( pitch );
     p.posZ += up * -sinf( pitch ) * cosf( yaw );
+    return p;
+}
+
+// After stackVr(): the panel gets wider by the box, and what was there stays in its place. rowPxW: a row's width as shown
+inline VrPlacement addBoxVr( const VrPlacement& panel, float rowPxW, SideBox box )
+{
+    VrPlacement p = panel;
+    if( box.width == 0 )
+        return p;
+    const float grow = panel.widthM * box.width / rowPxW;
+    p.widthM += grow;
+
+    // The center moves along the panel's right direction (see placementOrientation in xr_layer/layer.cpp)
+    const float yaw = panel.yawDeg * 3.14159265f / 180.0f;
+    const float right = box.left ? -grow / 2 : grow / 2;
+    p.posX += right * cosf( yaw );
+    p.posZ -= right * sinf( yaw );
     return p;
 }

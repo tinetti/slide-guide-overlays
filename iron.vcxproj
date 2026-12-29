@@ -202,6 +202,7 @@
     <ClInclude Include="IbtFile.h" />
     <ClInclude Include="LapImport.h" />
     <ClInclude Include="ReferenceLap.h" />
+    <ClInclude Include="Gear.h" />
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />
     <ClInclude Include="Zoom.h" />

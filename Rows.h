@@ -62,6 +62,7 @@ static const Graph GRAPHS[] =   // in menu order; ui/panel.html has the same lis
     { "g",        "G-Forces" },
     { "delta",    "Lap Delta" },
     { "yaw",      "Yaw Rate" },
+    { "gear",     "Gear" },
 };
 
 // Null for an unknown id
@@ -82,7 +83,7 @@ inline bool graphNeedsExtra( const std::string& graph )
 // Whether it goes below zero, with zero in the middle. Slip angles are drawn without their sign.
 inline bool graphHasCenter( const std::string& graph )
 {
-    return graph != "slip" && graph != "throttle" && graph != "brake" && graph != "speed";
+    return graph != "slip" && graph != "throttle" && graph != "brake" && graph != "speed" && graph != "gear";
 }
 
 // Position of v between bottom and top, 0 to 1. NAN stays NAN.
@@ -92,7 +93,7 @@ inline float graphScale( float v, float bottom, float top )
 }
 
 // Values 0 (bottom) to 1 (top) of a graph's lines for one sample; NAN where there is no value. Returns how many lines (1 to 3).
-// Not for "slip", which has its own drawing.
+// Not for "slip" and "gear" (Gear.h), which have their own drawing.
 inline int graphValues( const std::string& graph, const RowData& d, float out[3] )
 {
     const float r2d = 180.0f / 3.14159265f;

@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'share', 'import', 'update', 'updateinstall')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'gear', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'share', 'import', 'update', 'updateinstall')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -194,6 +194,91 @@ public static class Win
         for (int y = 34; y < px.Length / width - 10; y++)
             for (int x = 40; x < width; x++) { int p = px[y * width + x]; most = Math.Max(most, Math.Max(p >> 16 & 255, Math.Max(p >> 8 & 255, p & 255))); }
         return most;
+    }
+    // A part of a capture
+    public static int[] Crop(int[] px, int width, int x, int y, int w, int h)
+    {
+        var part = new int[w * h];
+        for (int i = 0; i < h; i++) Array.Copy(px, (y + i) * width + x, part, i * w, w);
+        return part;
+    }
+    // The gears of a strip along one line, "" where there is none, a line or a digit. The colors of gearColor().
+    static string[] GearsAt(int[] px, int width, int y)
+    {
+        int[] colors = { 0x8a93a0, 0x769ecb, 0x5586be, 0x3f6fa6, 0x325985, 0x264364 };
+        var gears = new string[width];
+        for (int x = 0; x < width; x++)
+        {
+            int i = Array.FindIndex(colors, c => Near(px[y * width + x], c));
+            gears[x] = i < 0 ? "" : i == 0 ? "N" : i.ToString();
+        }
+        return gears;
+    }
+    static bool Near(int p, int rgb) { return Math.Abs((p >> 16 & 255) - (rgb >> 16 & 255)) <= 3 && Math.Abs((p >> 8 & 255) - (rgb >> 8 & 255)) <= 3 && Math.Abs((p & 255) - (rgb & 255)) <= 3; }
+    // From the oldest to the newest, like "4 2 3", and where each one after the first begins, like "120 201"
+    public static string Gears(int[] px, int width, int y) { string starts; return Gears(px, width, y, out starts); }
+    public static string GearStarts(int[] px, int width, int y) { string starts; Gears(px, width, y, out starts); return starts; }
+    static string Gears(int[] px, int width, int y, out string starts)
+    {
+        var list = new List<string>();
+        var at = new List<int>();
+        string[] gears = GearsAt(px, width, y);
+        for (int x = 0; x < width; x++)
+        {
+            if (gears[x] == "" || list.Count > 0 && list[list.Count - 1] == gears[x]) continue;
+            if (list.Count > 0) at.Add(x > 0 && gears[x - 1] == "" ? x - 1 : x);  // the line is its first column
+            list.Add(gears[x]);
+        }
+        starts = string.Join(" ", at);
+        return string.Join(" ", list);
+    }
+    // The columns of thin lines that are brighter than both sides
+    public static string Lines(int[] px, int width, int y)
+    {
+        var at = new List<int>();
+        for (int x = 2; x < width - 2; x++)
+        {
+            int r = px[y * width + x] >> 16 & 255;
+            if (r - (px[y * width + x - 2] >> 16 & 255) > 40 && r - (px[y * width + x + 2] >> 16 & 255) > 40) at.Add(x);
+        }
+        return string.Join(" ", at);
+    }
+    // Compares the tint along one line with the gears in both strips: "white columns, pink columns, wrong ones".
+    // second: columns for one second.
+    public static int[] Tint(int[] px, int width, int y, int yMine, int yTheirs, double second)
+    {
+        string[] mine = GearsAt(px, width, yMine), theirs = GearsAt(px, width, yTheirs);
+        var way = new int[width];
+        for (int x = 0; x < width; x++)
+        {
+            if (x > 0 && mine[x] == "") mine[x] = mine[x - 1];
+            int a, b;
+            way[x] = int.TryParse(mine[x], out a) && int.TryParse(theirs[x], out b) ? Math.Sign(b - a) : 0;
+        }
+        var count = new int[3];
+        for (int from = 0, to; from < width; from = to)
+        {
+            for (to = from + 1; to < width && way[to] == way[from]; to++) { }
+            double seconds = (to - from) / second;
+            if (way[from] != 0 && seconds < 0.4 && (from == 0 || seconds > 0.2)) continue;  // it may be either
+            int want = seconds < 0.4 ? 0 : way[from];
+            for (int x = from + 2; x < to - 2; x++)
+            {
+                int p = px[y * width + x];
+                int got = Near(p, 0x333333) ? -1 : Near(p, 0x331327) ? 1 : Near(p, 0) ? 0 : 2;
+                if (got == 2 && Near(px[y * width + x - 1], px[y * width + x + 1])) continue;  // the line of a gear change
+                if (got != want) count[2]++;
+                else if (got != 0) count[got < 0 ? 0 : 1]++;
+            }
+        }
+        return count;
+    }
+    // The brightest pixel, as "rrggbb"
+    public static string BrightestColor(int[] px)
+    {
+        int best = 0;
+        foreach (int p in px) if ((p >> 16 & 255) + (p >> 8 & 255) + (p & 255) > (best >> 16 & 255) + (best >> 8 & 255) + (best & 255)) best = p;
+        return (best & 0xFFFFFF).ToString("x6");
     }
     public static int CountDifferent(int[] a, int[] b)
     {
@@ -440,6 +525,17 @@ public static class Lap
     public static float Slide(double pct) { return Marked(pct) ? 6 : 1; }  // m/s sideways at 40 m/s forward
     public static float Steer(double pct) { return Marked(pct) ? 1.2f : 0.2f; }
     public static float Brake(double pct) { return Marked(pct) ? 1 : 0; }
+    // Mine and a teammate's: theirs is lower, then higher, and in between the same. They shift to 5th 0.1 s after me.
+    // Each shift has 0.2 s of neutral first.
+    static readonly double[] MyShifts = { 0, 0.3, 0.5, 0.75 }, TheirShifts = { 0, 0.7625 };
+    static readonly int[] MyGears = { 4, 2, 3, 5 }, TheirGears = { 3, 5 };
+    public static int Gear(double pct, bool mine)
+    {
+        double[] shifts = mine ? MyShifts : TheirShifts;
+        int i = shifts.Length - 1;
+        while (pct < shifts[i]) i--;
+        return pct < shifts[i] + 0.025 ? 0 : (mine ? MyGears : TheirGears)[i];
+    }
 }
 
 // A telemetry file with two laps of 20 and 19 s. The layout is in irsdk/irsdk_defines.h.
@@ -489,6 +585,25 @@ public static class Garage61
     }
 }
 
+// A saved lap for FakeSim's track and car, in the format of ReferenceLap.cpp. With my gears of Lap, or as older versions wrote it.
+public static class LapFile
+{
+    public static void Write(string path, float time, bool gears)
+    {
+        const int Bins = 8000;
+        using (var w = new BinaryWriter(File.Create(path)))
+        {
+            w.Write(Encoding.ASCII.GetBytes(gears ? "SGL2" : "SGL1"));
+            w.Write(Bins);
+            foreach (float v in new float[] { time, 1.3f, 1.4f, 14 }) w.Write(v);
+            foreach (string text in new string[] { "Someone", "smoke track", "smokecar gt3" }) { w.Write((byte)text.Length); w.Write(Encoding.ASCII.GetBytes(text)); }
+            for (int i = 0; i < Bins; i++) w.Write((byte)3);  // there, with inputs
+            for (int i = 0; i < Bins; i++) foreach (float v in new float[] { 40, 1, 0.1f, 0.2f, 0.5f, 0.5f, 5, 5, 0 }) w.Write(v);
+            for (int i = 0; gears && i < Bins; i++) w.Write((sbyte)Lap.Gear((i + 0.5) / Bins, true));
+        }
+    }
+}
+
 // An iRacing session as other programs see it, with only the values the overlay reads. The layout is
 // in irsdk/irsdk_defines.h. Other iRacing tools running on this PC may react to it too.
 public sealed class FakeSim : IDisposable
@@ -503,7 +618,7 @@ public sealed class FakeSim : IDisposable
     [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
     readonly Dictionary<string, int> offsets = new Dictionary<string, int>();
     int vars = 0;
-    bool ended = false, lapping = false;
+    bool ended = false, lapping = false, shifting = false;
     double lappingSince;
     string swinging;  // this variable moves up and down around a value
     float middle, swing;
@@ -532,6 +647,8 @@ public sealed class FakeSim : IDisposable
         AddVar("LapLastLapTime", 4, 44);
         AddVar("SessionTime", 5, 48);
         AddVar("DisplayUnits", 2, 56);  // 0, imperial
+        AddVar("Gear", 2, 60);
+        SetGear(3);
         Set("VelocityX", 40);
         Set("VelocityY", 1);
         Set("YawRate", 0.1f);
@@ -549,7 +666,7 @@ public sealed class FakeSim : IDisposable
         mem.WriteArray(YamlAt, yaml, 0, yaml.Length);
 
         // irsdk_header: ver, status, tickRate, sessionInfo update/length/offset, vars count/offset, buffer count/length, padding, varBuf[0]
-        int[] header = { 2, 1, 60, 1, yaml.Length + 1, YamlAt, vars, VarsAt, 1, 60, 0, 0, 1, RowAt };
+        int[] header = { 2, 1, 60, 1, yaml.Length + 1, YamlAt, vars, VarsAt, 1, 64, 0, 0, 1, RowAt };
         mem.WriteArray(0, header, 0, header.Length);
         timeBeginPeriod(1);
         timer = new Timer(OnTick, null, 0, 16);
@@ -577,6 +694,11 @@ public sealed class FakeSim : IDisposable
     }
 
     public void SetMetric() { lock (mem) mem.Write(RowAt + offsets["DisplayUnits"], 1); }
+
+    public void SetGear(int gear) { lock (mem) mem.Write(RowAt + offsets["Gear"], gear); }
+
+    // Lapping with the gears of Lap, instead of always the same one
+    public void SetShifting() { lock (mem) shifting = true; }
 
     // Only one at a time: the previous one goes back to where it was
     public void Swing(string name, float by)
@@ -611,6 +733,7 @@ public sealed class FakeSim : IDisposable
                 Set("VelocityY", Lap.Slide(pct));
                 Set("SteeringWheelAngle", Lap.Steer(pct));
                 Set("Brake", Lap.Brake(pct));
+                if (shifting) SetGear(Lap.Gear(pct, true));
             }
             mem.Write(Tick, tick);
             ready.Set();
@@ -648,7 +771,7 @@ public sealed class FakeRelay : IDisposable
     public readonly int Port;
     readonly UdpClient udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
     readonly HMACSHA256 hmac;
-    sealed class Driver { public bool Data; public string Channel, Version; public double Swing; public double? Offset; public double Shift, Since; public bool Shares, Answers; }
+    sealed class Driver { public bool Data; public string Channel, Version; public double Swing; public double? Offset; public double Shift, Since; public bool Shares, Answers, Gears; }
     readonly Dictionary<string, Driver> drivers = new Dictionary<string, Driver>();
     readonly Timer timer;
     long seq = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -677,6 +800,8 @@ public sealed class FakeRelay : IDisposable
     public void DriveData(string name, string channel, double swing) { lock (drivers) drivers[name] = new Driver { Data = true, Channel = channel, Swing = swing }; }
     // The laps of Lap, this far ahead of the simulated session (in laps), with positions. The marked stretch is moved by `shift` laps.
     public void DriveLap(string name, double offset, double shift) { lock (drivers) drivers[name] = new Driver { Data = true, Offset = offset, Shift = shift, Since = Lap.Clock.Elapsed.TotalSeconds }; }
+    // The same with a teammate's gears of Lap. The ones above send none, like versions before there was one.
+    public void DriveGears(string name, double offset) { lock (drivers) drivers[name] = new Driver { Data = true, Offset = offset, Gears = true, Since = Lap.Clock.Elapsed.TotalSeconds }; }
     // Can receive layouts, as the ones above can't. answers: says so when it gets one.
     public void DriveSharing(string name, bool answers) { lock (drivers) drivers[name] = new Driver { Channel = "VelocityY", Shares = true, Answers = answers }; }
     public void Stop(string name) { lock (drivers) drivers.Remove(name); }
@@ -808,7 +933,7 @@ public sealed class FakeRelay : IDisposable
                         (middle + (key == d.Value.Channel ? d.Value.Swing * Math.Sin(seq * 0.3) : 0)).ToString("F4", CultureInfo.InvariantCulture);
                     Send("{\"v\":1,\"name\":" + Quoted(d.Key) + (d.Value.Shares ? ",\"shares\":true" : "") + ",\"driving\":true,\"seq\":" + seq + ",\"ts\":" + (long)(seconds * 1e6) + "," + (d.Value.Version == null ? "" : "\"app\":\"" + d.Value.Version + "\",") + lap +
                         "\"slip\":{" + field("VelocityX", 40) + "," + field("VelocityY", laps ? Lap.Slide(marks) : 3) + "," + field("YawRate", 0.1) + "," + field("SteeringWheelAngle", laps ? Lap.Steer(marks) : 0.2) + "}," +
-                        (d.Value.Data ? "\"inputs\":{" + field("throttle", 0.5) + "," + field("brake", laps ? Lap.Brake(marks) : 0.5) + "," + field("lat", 5) + "," + field("lon", 5) + "," + field("delta", 0.5) + "}," : "") +
+                        (d.Value.Data ? "\"inputs\":{" + field("throttle", 0.5) + "," + field("brake", laps ? Lap.Brake(marks) : 0.5) + "," + field("lat", 5) + "," + field("lon", 5) + "," + field("delta", 0.5) + (d.Value.Gears ? ",\"gear\":" + Lap.Gear(pct, false) : "") + "}," : "") +
                         "\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}}");
                 }
             }
@@ -2106,6 +2231,170 @@ function Test-Graphs {
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
+# The gear strip, its box beside the panels, and what that does to the window and to VR
+function Test-Gear {
+    $relay = New-Object FakeRelay
+    $sim = $null
+    $screen = [Win]::Screen()
+    $own = '600 300 448 240'; $others = '100 300 448 360'  # with the box
+    $front = 99; $back = 117  # lines in the two strips of a row of 120, above the digits
+    $cycle = '4 2 3 5 4 2 3 5 4 2'
+    # A row of 400 pixels, without the box
+    function Get-GearRow([string]$rect, [int]$row) { return [Win]::Crop([Win]::Capture((Get-Overlay $p $rect)), 448, 0, 120 * $row, 400, 120) }
+    function Get-VrPanel { return [VrSlot]::Showing() | Where-Object { $_.Index -eq 0 } }
+    # 16 pixels high Consolas, from column 15
+    function Wait-Title([int]$row, [string]$title, [string]$text) {
+        $want = 15 + 8.8 * $title.Length
+        Wait-Until { $script:end = [Win]::TextRight((Get-GearRow $others $row), 400, 10, 28); [Math]::Abs($end - $want) -lt 9 } 5 "$text`: '$title' (to column $([int]$want))"
+    }
+    try {
+        New-Item -ItemType Directory -Path $Laps | Out-Null
+        [LapFile]::Write((Join-Path $Laps 'smoke_track__smokecar_gt3.best.lap'), 7, $true)  # faster than the simulator's
+        [LapFile]::Write((Join-Path $Laps 'smoke_track__smokecar_gt3.saved.lap'), 9, $false)
+        $stacks = (New-Stack 1 '600 300 400 120' 'slip me', 'slip me'), (New-Stack 2 '100 300 400 120' 'gear reference', 'gear mate2', 'gear me / gear mate1')
+        $stacks[0].vr_width = 0.4; $stacks[0].vr_pos_x = 0.1; $stacks[0].vr_yaw = 0
+        Write-Config @"
+{"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
+ "$Mine":{"enabled":true,"vr_enabled":true,"duration_s":1,"background_col":[0,0.2,0,1]},
+ "Layout":$(Get-LayoutJson $stacks 'B', 'C')}
+"@
+        $sim = New-Object FakeSim
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        Wait-Rects $p '600 300 400 240', $others 'only the stack with gears has a box'
+        $script:flip = [bool]$ForceFail
+
+        # The box: with flat curves, so that all captures are the same. The background isn't black, as what is transparent is.
+        Start-Sleep -Milliseconds 1500
+        $saved = Get-SavedRect 1
+        $vr = Get-VrPanel
+        $row = [Win]::Row([Win]::Capture((Get-Overlay $p '600 300 400 240')), 2, 1)
+        Show-Elements '#new-gear', '#front-11'
+        Move-To $p '#new-gear' 2 30
+        Move-To $p '#front-11'
+        Move-To $p '#front-11' 4
+        Wait-Until { (Get-Layout) -clike 'slip me + gear me|slip me/*' } 3 'gear is dragged from the palette onto a panel'
+        Wait-Rects $p $own, $others 'the window gets wider by the box, and its left edge stays'
+        Assert ((Get-SavedRect 1) -ceq $saved) "the saved place doesn't change"
+        Start-Sleep -Milliseconds 1200
+        Assert ([Win]::CountDifferent((Get-GearRow $own 1), $row) -eq 0) "the other panel's curves are the same"
+        $box = [Win]::Crop([Win]::Capture((Get-Overlay $p $own)), 448, 400, 0, 48, 240)
+        Assert ([Win]::BrightestColor([Win]::Row($box, 2, 0)) -ceq 'ffffff') 'the box has a white number'
+        Assert ([Win]::BrightestColor([Win]::Row($box, 2, 1)) -ceq '000000') 'and beside the panel without a gear there is nothing, not even the background'
+        $now = Get-VrPanel
+        Assert ([Math]::Abs($now.Width - 0.448) -lt 0.0005 -and [Math]::Abs($now.X - $vr.X - 0.024) -lt 0.0005 -and $now.Height -eq $vr.Height -and $now.Z -eq $vr.Z) "in VR the panel gets wider to the right ($($vr.Width) at $($vr.X), $($now.Width) at $($now.X))"
+        Assert ((Invoke-Page "[...document.querySelectorAll('#panel-11 .plot path')].filter(e => e.getAttribute('fill') === '#3f6fa6').length") -gt 0) "the editor's plot has the colors of the gears"
+
+        # Resized by 10 pixels, and at the right edge of the screen
+        Switch-Move 'Done moving'
+        Assert ([Win]::Place((Get-Overlay $p $own), 600, 300, 458, 240)) 'the window is made wider'
+        Wait-Until { (Get-SavedRect 1) -ceq '600 300 410 120' } 3 'which saves the panels without the box'
+        $x = $screen[0] - 420
+        Assert ([Win]::Place((Get-Overlay $p '600 300 458 240'), $x, 300, 448, 240)) 'it is put where the box leaves the screen'
+        Wait-Until { (Get-SavedRect 1) -ceq "$x 300 400 120" } 3 'which saves that place'
+        Wait-Rects $p "$($x - 48) 300 448 240", $others 'and the box goes to the left, where the panels stay'
+        Wait-Until { [Win]::BrightestColor([Win]::Crop([Win]::Capture((Get-Overlay $p "$($x - 48) 300 448 240")), 448, 10, 20, 28, 60)) -ceq 'ffffff' } 2 'with the number'
+        Wait-Until { [Math]::Abs((Get-VrPanel).X - $vr.X + 0.024) -lt 0.0005 } 2 'in VR too'
+        # Only a new size is taken for the user's
+        Assert ([Win]::Place((Get-Overlay $p "$($x - 48) 300 448 240"), 552, 300, 458, 240)) 'it is moved back, a bit wider'
+        Wait-Until { (Get-SavedRect 1) -ceq '600 300 410 120' } 3 'which saves where the panels are, right of the box'
+        Wait-Rects $p '600 300 458 240', $others 'and the box is on the right again'
+        Assert ([Win]::Place((Get-Overlay $p '600 300 458 240'), 600, 300, 448, 240)) 'it gets its old size'
+        Wait-Until { (Get-SavedRect 1) -ceq $saved } 3 'and is saved as before'
+        Switch-Move 'Move & resize'
+
+        # Laps with shifts
+        $settings = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
+        $settings.$Mine.background_col = 0, 0, 0, 1
+        Write-Config ($settings | ConvertTo-Json -Depth 32)
+        Load-Settings
+        $relay.DriveGears('B', 0.1)
+        $relay.DriveLap('C', 0.1, 0)
+        $sim.SetShifting()
+        $sim.SetLapping($true)
+        Set-Control 'duration' '8'
+        Wait-Text 'teammate' 'B is driving now' 5
+        Wait-Until { (Get-Setting $Mine 'duration_s') -eq 8 } 3 'the panels show 8 seconds'
+        [Win]::ClickIn((Get-Overlay $p $own), 19, 120 - 17 - 19)
+        Wait-Until { (Get-Menus $p).Count -eq 1 } 3 'the menu button is above the strip'
+        Select-Path $p (Get-Menus $p)[0] 'Add to background', 'Teammate 1 (B)', 'Gear'
+        Wait-Until { (Get-Layout) -clike 'slip me + gear me / gear mate1|slip me/*' } 3 "and the menu adds a teammate's gear"
+        Wait-Title 0 'Gear (Reference, no gear in this lap)' 'a lap from an older version says why it has none'
+        Assert ([Win]::Gears((Get-GearRow $others 0), 400, 105) -ceq '') 'and has no strip'
+        Wait-Title 1 'Gear (C, needs the new version)' 'so does a teammate'
+        [void](Invoke-Page "send({ cmd: 'useLap', from: 'best' })")
+        Wait-Title 0 'Gear (Reference)' 'the best lap has gears'
+        Start-Sleep -Seconds 9  # for a whole panel
+
+        # Only the oldest gear can be a neutral: the one before it is out of the panel, so nothing says that it was a shift
+        function Get-Shifts([string]$gears) { return $gears -creplace '^N ', '' }
+
+        # Everything in one picture, for as long as it takes to see each gear and each color of the teammate's number
+        $numbers = @{}; $colors = @{}; $lines = 0; $white = 0; $pink = 0
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while ($clock.Elapsed.TotalSeconds -lt 16 -and ($numbers.Count -lt 4 -or $colors.Count -lt 3 -or $clock.Elapsed.TotalSeconds -lt 3)) {
+            $all = [Win]::Capture((Get-Overlay $p $others))
+            $row = [Win]::Crop($all, 448, 0, 240, 400, 120)
+            $gears = Get-Shifts ([Win]::Gears($row, 400, $front))
+            if (-not $cycle.Contains($gears) -or $gears.Length -lt 7) { throw "my strip has the gears $gears" }
+            $theirs = Get-Shifts ([Win]::Gears($row, 400, $back))
+            if ($theirs -cnotmatch '^(3 5( 3)?|5 3( 5)?)$') { throw "the teammate's strip has the gears $theirs" }
+            $starts = [Win]::GearStarts($row, 400, $front)
+            $found = [Win]::Lines($row, 400, 95)
+            # One at the very edge has no two sides
+            $wanted = @($starts -split ' ' | Where-Object { [int]$_ -ge 2 -and [int]$_ -lt 398 }) -join ' '
+            if ($found -cne $wanted) { throw "gear changes at $starts, lines at $found" }
+            $lines += @($found -split ' ').Count
+            $tint = [Win]::Tint($row, 400, 42, $front, $back, 50)
+            if ($tint[2] -gt 0) { throw "the tint is wrong in $($tint[2]) columns ($tint; mine $gears at $starts, theirs $theirs at $([Win]::GearStarts($row, 400, $back)))" }
+            $white += $tint[0]; $pink += $tint[1]
+
+            # The box has the gear of the strip's last column, except right at a shift: then that is the line
+            $edge = [Win]::Gears([Win]::Crop($row, 400, 399, 0, 1, 120), 1, $front)
+            $number = [Win]::Crop($all, 448, 400, 240, 48, 74)
+            if ($edge) {
+                if (-not $numbers.ContainsKey($edge)) { $numbers[$edge] = $number }
+                elseif ([Win]::CountDifferent($numbers[$edge], $number) -gt 0) { throw "the number of gear $edge isn't always the same" }
+            }
+            $color = [Win]::BrightestColor([Win]::Crop($all, 448, 400, 240 + 78, 48, 40))
+            $newest = '{0:x6}' -f ($row[42 * 400 + 399] -band 0xFFFFFF)
+            $want = switch ($newest) { '333333' { 'ffffff' } '331327' { 'ff5fc4' } '000000' { 'gray' } default { '' } }
+            $is = if ($color -cmatch '^([89a].)\1\1$') { 'gray' } else { $color }
+            if ($want -and $is -cne $want) { throw "the teammate's number is $color where the tint is $newest" }
+            if ($want) { $colors[$want] = $true }
+        }
+        Assert ($numbers.Count -eq 4) "the box has had my four gears ($($numbers.Keys))"
+        $pictures = @($numbers.Values)
+        foreach ($i in 0..2) { foreach ($j in ($i + 1)..3) { if ([Win]::CountDifferent($pictures[$i], $pictures[$j]) -lt 50) { throw 'two gears have the same number' } } }
+        Log 'ok: and each has its own number'
+        Assert ($lines -gt 5) "every change of my gear has a line above the strip, and the teammate's have none ($lines lines)"
+        Assert ($white -gt 50 -and $pink -gt 50) "the panel is white where the teammate is in a lower gear and pink where it is higher ($white and $pink columns)"
+        Assert ($colors.Count -eq 3) "and so is the teammate's number, otherwise faint ($($colors.Keys))"
+        $row = Get-GearRow $others 0
+        $gears = Get-Shifts ([Win]::Gears($row, 400, 104))
+        Assert ($cycle.Contains($gears.Substring(0, 5))) "the reference lap has its gears ($gears)"
+
+        # Both panels of the first stack at the same time
+        Wait-Until {
+            $all = [Win]::Capture((Get-Overlay $p $own))
+            $script:c = @(0, 1 | ForEach-Object { [Win]::TopCenter([Win]::Crop($all, 448, 0, 120 * $_, 400, 120), 400, 'rear') })
+            ($c | Measure-Object -Minimum).Minimum -ge 0
+        } 10 'the marked stretch is in both panels of the other stack'
+        Assert ([Math]::Abs($c[0] - $c[1]) -le 1) "in the same columns, with and without a gear ($c)"
+
+        # Without gears it is as before
+        [void](Invoke-Page "drop({ graph: 'gear', who: 'me' }, 11, 'remove')")
+        Wait-Until { (Get-Layout) -clike 'slip me / gear mate1|*' } 3 'my gear is removed'
+        [void](Invoke-Page "drop({ graph: 'gear', who: 'mate1' }, 11, 'remove')")
+        Wait-Rects $p '600 300 400 240', $others 'without gears the window is as wide as before'
+        Assert ((Get-SavedRect 1) -ceq $saved) 'and saved as before'
+        Wait-Until { $now = Get-VrPanel; [Math]::Abs($now.Width - $vr.Width) -lt 0.0005 -and [Math]::Abs($now.X - $vr.X) -lt 0.0005 } 2 'also in VR'
+        Assert-Relay $relay
+        Exit-App $p
+    }
+    finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
+}
+
 # Panels with several metrics: what draws, in which color, titles, and who keeps a panel visible. Then an old config.json.
 function Test-Metrics {
     $relay = New-Object FakeRelay
@@ -2401,7 +2690,7 @@ function Test-Menu {
 "@
         $odd = "Zo$([char]0xEB) `"&\"
         $oddItem = "Zo$([char]0xEB) `"&&\"
-        $graphs = 'Slip Angle|Inputs|Throttle|Brake|Steering|Speed|G-Forces|Lap Delta|Yaw Rate'
+        $graphs = 'Slip Angle|Inputs|Throttle|Brake|Steering|Speed|G-Forces|Lap Delta|Yaw Rate|Gear'
         $relay.Drive('Bert', 2)
         $relay.Drive($odd, 0)
         $sim = New-Object FakeSim
@@ -2686,10 +2975,10 @@ function Test-Choices {
         Click-Control 'who-me'
         Assert ((Invoke-Page $picks) -ceq 'false|false') 'my own metrics have no such list'
 
-        $ids = 'slip', 'inputs', 'throttle', 'brake', 'steering', 'speed', 'g', 'delta', 'yaw'
-        $labels = 'Slip Angle', 'Inputs', 'Throttle', 'Brake', 'Steering', 'Speed', 'G-Forces', 'Lap Delta', 'Yaw Rate'
+        $ids = 'slip', 'inputs', 'throttle', 'brake', 'steering', 'speed', 'g', 'delta', 'yaw', 'gear'
+        $labels = 'Slip Angle', 'Inputs', 'Throttle', 'Brake', 'Steering', 'Speed', 'G-Forces', 'Lap Delta', 'Yaw Rate', 'Gear'
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me')
-        foreach ($i in 8..0) {
+        foreach ($i in 9..0) {
             Set-Metric 11 $ids[$i] 'me'
             Wait-Until { (Get-Layout) -ceq "$($ids[$i]) me" } 3 "$($labels[$i]) is saved"
             Wait-Until { (Get-Choices) -ceq $labels[$i] } 1 'and shown'
@@ -3971,6 +4260,7 @@ try {
         'palette' { Test-Palette }
         'stacks'  { Test-Stacks }
         'graphs'  { Test-Graphs }
+        'gear'    { Test-Gear }
         'metrics' { Test-Metrics }
         'lineup'  { Test-LineUp }
         'menu'    { Test-Menu }

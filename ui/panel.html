@@ -368,7 +368,7 @@ const STATUS = {
 const MAX_PANELS = 5, MAX_STACKS = 4, MAX_FRONT = 3, MAX_BACK = 2;  // as in Layout.h
 const DRIVERS = ["me", "reference", "mate1", "mate2"];
 const GRAPHS = [["slip", "Slip Angle"], ["inputs", "Inputs"], ["throttle", "Throttle"], ["brake", "Brake"], ["steering", "Steering"],
-    ["speed", "Speed"], ["g", "G-Forces"], ["delta", "Lap Delta"], ["yaw", "Yaw Rate"]];
+    ["speed", "Speed"], ["g", "G-Forces"], ["delta", "Lap Delta"], ["yaw", "Yaw Rate"], ["gear", "Gear"]];
 const INPUTS = ["throttle", "brake", "steering"];
 
 const sameMetric = (a, b) => a.graph === b.graph && a.who === b.who;
@@ -485,15 +485,38 @@ const LINES = {
     speed: [["speed", "#ffd84a", "#ffd84a"]],
     g: [["turn", "#c39bff", "#c39bff"], ["forward", "#ff7ac6", "#ff7ac6"]],
     delta: [["delta", "#35dcd5", "#35dcd5"]],
-    yaw: [["yaw", "#c49a6c", "#c49a6c"]]
+    yaw: [["yaw", "#c49a6c", "#c49a6c"]],
+    gear: [["gear", "#769ecb"], ["gear", "#3f6fa6"], ["gear", "#264364"]]  // only for its chip: 1, 3 and 5
 };
-const NO_CENTER = ["slip", "throttle", "brake", "speed"];
+const GEARS = { 2: "#5586be", 3: "#3f6fa6", 4: "#325985", 5: "#264364", 6: "#192d43" };  // as gearColor() in Gear.h
+const NO_CENTER = ["slip", "throttle", "brake", "speed", "gear"];
 const CENTERED = ["turn", "forward", "delta", "yaw"];  // values
 // The others drive a bit differently, or their lines would cover mine: position, strength
 const DRIVES = { me: [0, 1], reference: [-7, 0.88], mate1: [6, 1.06], mate2: [-3, 0.94] };
 
+// Stretches with the same value of f, from left to right: [from, to, value]
+function stretches(f) {
+    const list = [];
+    for (let x = 0; x < 512; x += 2) {
+        const value = f(x), last = list.at(-1);
+        if (last && last[2] === value) last[1] = x + 2;
+        else list.push([x, x + 2, value]);
+    }
+    return list;
+}
+
+// 2 to 6, by the speed
+function sampleGear(who) {
+    const [shift, strength] = DRIVES[who];
+    return x => 2 + Math.min(4, Math.floor(clamp((SAMPLE.speed(x + shift) * strength - 0.3) / 0.6) * 5));
+}
+
 function drawPlot(svg, panel, onlyChanging) {
-    const HEIGHT = 64;
+    // Gears are strips at the bottom, the foreground's above the others, and the curves get the rest: as drawPanel() in the overlay
+    const gearOf = ({ graph }) => graph === "gear";
+    const frontGear = panel.front.find(gearOf), backGears = panel.back.filter(gearOf);
+    const FRONT_STRIP = 9, BACK_STRIP = 3;
+    const HEIGHT = 64 - (frontGear ? FRONT_STRIP : 0) - backGears.length * BACK_STRIP;
     const paths = [];
     const add = (d, attributes) => {
         const path = document.createElementNS(svg.namespaceURI, "path");
@@ -538,8 +561,26 @@ function drawPlot(svg, panel, onlyChanging) {
     };
     if ([...panel.front, ...panel.back].some(({ graph }) => !NO_CENTER.includes(graph)))
         add("M0 " + HEIGHT / 2 + "H512", { stroke: "#7b8697", opacity: 0.5, "vector-effect": "non-scaling-stroke" });
-    for (const m of [...panel.back].reverse()) draw(m, true);
-    for (const m of [...panel.front].reverse()) draw(m, false);  // the first ends up on top
+    const rect = (from, to, top, bottom, attributes) => add(`M${from} ${top}H${to}V${bottom}H${from}Z`, attributes);
+    if (frontGear && backGears.length) {
+        const mine = sampleGear(frontGear.who), other = sampleGear(backGears[0].who);
+        for (const [from, to, way] of stretches(x => Math.sign(other(x) - mine(x))))
+            if (way && (from === 0 || to - from >= 4)) rect(from, to, 0, HEIGHT, { fill: way > 0 ? "#ff5fc4" : "#ffffff", opacity: 0.2 });
+    }
+    for (const m of [...panel.back].reverse()) if (!gearOf(m)) draw(m, true);
+    for (const m of [...panel.front].reverse()) if (!gearOf(m)) draw(m, false);  // the first ends up on top
+    let top = HEIGHT;
+    for (const m of frontGear ? [frontGear, ...backGears] : backGears) {
+        const back = m !== frontGear, bottom = top + (back ? BACK_STRIP : FRONT_STRIP);
+        for (const [from, to, gear] of stretches(sampleGear(m.who))) {
+            rect(from, to, top, bottom, { fill: GEARS[gear] });
+            if (back || !from) continue;
+            for (let i = 0; i < 5; ++i) rect(from, from + 1, top - 5 * (i + 1), top - 5 * i, { fill: "#ffffff", opacity: 0.41 - 0.09 * i });  // fades out
+            rect(from, from + 1, top, bottom, { fill: "#ffffff", opacity: 0.6 });
+        }
+        if (top > HEIGHT) rect(0, 512, top, top + 0.5, { fill: "#14171c" });
+        top = bottom;
+    }
     svg.replaceChildren(...paths);
 }
 

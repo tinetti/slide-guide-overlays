@@ -90,6 +90,9 @@ class Overlay
         virtual float2  getDefaultSize();
         virtual bool    hasCustomBackground();
         virtual void    getStack( int& above, int& below ) const;  // rows on each side of the anchor row, from g_cfg
+        virtual int     getSideBox() const;   // width of what is beside the rows, in pixels as shown, from g_cfg. 0 = nothing
+        int             rowLeft() const;      // where the rows are in the window: all of it but the box
+        int             rowWidth() const;
         virtual OverlayPlacement readPlacement();                        // from g_cfg, here from the section m_name
         virtual void    writePlacement( const OverlayPlacement& p );     // to g_cfg, in memory only: callers save
         virtual int     getVrSlot() const;    // its own slot in VrShared.h, mirrored into VR via the OpenXR layer. -1 = not shown in VR.
@@ -119,6 +122,7 @@ class Overlay
         int             m_height = 0;
         int             m_stackAbove = 0;  // stack that m_ypos and m_height include
         int             m_stackBelow = 0;
+        SideBox         m_box;             // that m_xpos and m_width include
 
         Microsoft::WRL::ComPtr<ID3D11Device>            m_d3dDevice;
         Microsoft::WRL::ComPtr<IDXGISwapChain1>         m_swapChain;
