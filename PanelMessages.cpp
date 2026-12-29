@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <set>
 #include <stdexcept>
-#include "LayoutShare.h"
 #include "PanelMessages.h"
 #include "WindowSize.h"
 #include "Zoom.h"
@@ -256,29 +255,14 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         c.type = cmd == "openLayout" ? PanelCommand::OpenLayout : cmd == "newLayout" ? PanelCommand::NewLayout : PanelCommand::DuplicateLayout;
         if( cmd == "openLayout" && !getPanelId( o, c.layout, "layout" ) )
             return false;
-        if( o.count( "unsaved" ) && ( !getStr( o, "unsaved", c.unsaved ) || c.unsaved != "save" && c.unsaved != "discard" ) )
-            return false;
     }
-    else if( cmd == "saveLayout" || cmd == "resetLayout" )
+    else if( cmd == "undoLayout" )
     {
-        c.type = cmd == "saveLayout" ? PanelCommand::SaveLayout : PanelCommand::ResetLayout;
+        c.type = PanelCommand::UndoLayout;
     }
     else if( cmd == "exportLayout" || cmd == "importLayout" )
     {
         c.type = cmd == "exportLayout" ? PanelCommand::ExportLayout : PanelCommand::ImportLayout;
-    }
-    else if( cmd == "shareLayout" )
-    {
-        c.type = PanelCommand::ShareLayout;
-    }
-    else if( cmd == "addShared" || cmd == "dismissShared" )
-    {
-        c.type = cmd == "addShared" ? PanelCommand::AddShared : PanelCommand::DismissShared;
-        if( !getStr( o, "from", c.text ) || !validDriverName( c.text ) )
-            return false;
-        c.share = shareId( v.get( "id" ) );     // too large for getIndex()
-        if( !c.share )
-            return false;
     }
     else if( cmd == "renameLayout" )
     {
@@ -489,16 +473,6 @@ std::string panelStateJson( const PanelState& s )
         layouts.push_back( picojson::value( o ) );
     }
 
-    picojson::array offers;
-    for( const PanelOffer& offer : s.offers )
-    {
-        picojson::object o;
-        o["from"] = picojson::value( offer.from );
-        o["id"] = picojson::value( (double)offer.id );
-        o["name"] = picojson::value( offer.name );
-        offers.push_back( picojson::value( o ) );
-    }
-
     picojson::array people;
     for( const PersonEntry& e : s.people )
     {
@@ -583,10 +557,8 @@ std::string panelStateJson( const PanelState& s )
     o["canAddStack"] = picojson::value( s.layout.stacks.size() < MAX_STACKS );
     o["layouts"] = picojson::value( layouts );
     o["openLayout"] = picojson::value( (double)s.layouts.open );
-    o["unsaved"] = picojson::value( s.unsaved );
+    o["canUndo"] = picojson::value( s.canUndo );
     o["layoutNote"] = picojson::value( s.layoutNote );
-    o["canShare"] = picojson::value( s.canShare );
-    o["offers"] = picojson::value( offers );
     o["mates"] = matesToJson( s.layout );
     o["people"] = picojson::value( people );
     o["heardFromMate"] = picojson::value( s.heardFromMate );

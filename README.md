@@ -47,7 +47,7 @@ Shows the front and rear axle slip angles separately, so you can see which end o
 
 #### Panels and stacks
 
-A panel shows one or more metrics. A metric is a graph for one driver: "Brake" is your own brake, "Brake (Austin)" is Austin's. Up to 5 metrics are in the foreground and up to 5 in the background, where they are fainter. An older version of the app shows only the first 3 and 2 of a layout that you share or export. Panels directly above each other form a stack, which moves and resizes as one. You can have up to 4 stacks of up to 5 panels each, anywhere on the screen.
+A panel shows one or more metrics. A metric is a graph for one driver: "Brake" is your own brake, "Brake (Austin)" is Austin's. Up to 5 metrics are in the foreground and up to 5 in the background, where they are fainter. An older version of the app shows only the first 3 and 2 of a layout that you export. Panels directly above each other form a stack, which moves and resizes as one. You can have up to 4 stacks of up to 5 panels each, anywhere on the screen.
 
 1. To begin with there is one panel: your own slip angle. Click "Move & resize" in the Slide Guide window, drag the panel to where you want it, drag its bottom-right corner to resize it, and click "Done moving".
 2. On the "Panels" tab the window draws your stacks as they look on the screen, with sample curves instead of live ones. Above them are the metrics. Choose whose they are ("Me", "Reference", "Teammate 1" or "Teammate 2"), and drag one onto a panel: onto its top half for the foreground, or its bottom half for the background.
@@ -89,12 +89,10 @@ The Slide Guide window can be resized, and opens in the same size the next time.
 
 A layout is a set of panels with their places on screen and in VR, for example one for practice and one for the race. The buttons on the "Panels" tab, above the metrics, are your layouts. Click one to switch to it. You start with "My layout", which has the panels you already had.
 
-- **Save and Reset:** an orange dot on the button means that you changed something since you last saved the layout: a metric, a panel, or where a stack is. "Save" keeps the changes, and "Reset" goes back to what you saved last. Changes you haven't saved are still there after a restart.
-- **Switching with unsaved changes:** the window asks whether to save them, discard them, or stay where you are.
-- **The "⋯" button** has "New" (a layout with one panel, your own slip angle), "Duplicate" (a copy of the open layout as it was saved), "Rename" and "Delete". You can have up to 20 layouts, and there is always one.
-- **Files:** "Export to file", also under "⋯", writes the panels as you see them now, with unsaved changes, to a `.sglayout` file that you can send to someone. "Import file" adds the layout in such a file to yours, without opening it. If it was made on a screen of another size, the panels keep their size and their distance to the middle of the screen. A file has no teammates or other settings in it.
-- **Share with teammates:** also under "⋯". It sends the panels as you see them now, with unsaved changes, to every teammate who is running the app, through the same connection as your data. A line below the layouts says who received it, for up to 10 seconds. Who isn't online then doesn't get it. Teammates who need a newer version of this app are named.
-- **When a teammate shares a layout,** a line on the "Panels" tab offers it, with "Add" and "Dismiss". Nothing changes on your screen. If you are on the "Settings" tab, "Panels" gets an orange dot. "Add" puts it with your layouts without opening it, like "Import file". A newer one from the same teammate replaces the one before. Offers are gone when you exit the app.
+- **Changes are kept by themselves:** when you change a metric, a panel, or where a stack is, that is part of the open layout at once.
+- **Undo** takes back the last change to the open layout, one with each click. Moving a stack with the mouse is one change, and so are key presses less than a second apart. It goes back up to 50 changes, but not to before you opened the layout or started the app. To try something out and keep the layout as it is, duplicate it first.
+- **Export and Import:** "Export" writes the panels as you see them now to a `.sglayout` file that you can send to someone. "Import" adds the layout in such a file to yours, without opening it. If it was made on a screen of another size, the panels keep their size and their distance to the middle of the screen. A file has no teammates or other settings in it.
+- **The "⋯" button** has "New" (a layout with one panel, your own slip angle), "Duplicate" (a copy of the open layout), "Rename" and "Delete", which asks first, because it can't be undone. You can have up to 20 layouts, and there is always one.
 - Names have up to 32 characters. A name that is already in use gets a number, like "Race (2)".
 - The two teammates and everything on the "Settings" tab are the same for all layouts, and saved right away.
 
@@ -181,7 +179,7 @@ The stacks are fixed in the cockpit, relative to your recentered head position. 
 
 Shift-ctrl and + or - zoom all stacks in VR together: their size, and how far they are to the side and up or down from the default place, but not how far away they are. The keys above still change the saved placement, so a step looks smaller at a smaller zoom.
 
-Each press moves or resizes it 1 cm, or tilts or turns it 1° (`vr_move_step`, `vr_resize_step` and `vr_rotate_step` under `General`), and holding a key repeats. These keys only belong to the app while this mode is on. Press ctrl-shift-m again to leave it. The new placement is an unsaved change until you click "Save" on the "Panels" tab.
+Each press moves or resizes it 1 cm, or tilts or turns it 1° (`vr_move_step`, `vr_resize_step` and `vr_rotate_step` under `General`), and holding a key repeats. These keys only belong to the app while this mode is on. Press ctrl-shift-m again to leave it. The new placement is part of the open layout, and "Undo" on the "Panels" tab takes it back.
 
 You can also edit the placement directly in `config.json`, in each entry of `stacks` under `Layout` (while the app is not running). It describes one panel's height of the stack; the others are placed above and below it. `vr_enabled` ("Show in VR headset" in the window, `true` by default) is for all stacks, and is under `OverlaySlipAngleFrontRear`.
 
