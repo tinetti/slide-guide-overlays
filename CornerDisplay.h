@@ -155,7 +155,7 @@ inline CornerListFit cornerListFit( float w, float h, int corners, float leastPx
 
 // ---- The marker (OverlayCornerMarker.h) ----
 
-static const int MIN_FLASH_MS = 100, MAX_FLASH_MS = 2000, DEFAULT_FLASH_MS = 250;     // from one flash to the next
+static const int MIN_FLASH_MS = 100, MAX_FLASH_MS = 2000, DEFAULT_FLASH_MS = 333;     // from one flash to the next
 
 struct Flash { int bin; int corner; int count; };       // count: 1 to 3
 
@@ -246,7 +246,7 @@ private:
         m_pct = pct;
         if( m_started )
         {
-            m_until = t + std::min( 0.12, interval / 2 );
+            m_until = t + ( m_flash.count == 3 ? 1.0 : std::min( 0.175, interval * 0.6 ) );     // dark for a moment before the next one
             m_updates = 1;
         }
     }
@@ -262,7 +262,13 @@ private:
 // How large the number is on one side, of what fits: largest where the corner goes. turn: as in Corner
 inline float markerShare( int turn, bool left )
 {
-    return turn == 0 ? 0.75f : ( turn > 0 ) == left ? 1.0f : 0.55f;
+    return turn == 0 ? 0.75f : ( turn > 0 ) == left ? 1.0f : 0.5f;
+}
+
+// White, or light gray for the smaller number
+inline float markerBrightness( float share )
+{
+    return share < 0.75f ? 0.83f : 1.0f;
 }
 
 // The font size for a number of inkW x inkH at 100, to take `share` of what fits in w x h with an outline around it.

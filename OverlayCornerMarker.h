@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include "Overlay.h"
+#include "Bell.h"
 #include "Clock.h"
 #include "Config.h"
 #include "CornerDisplay.h"
@@ -33,6 +34,19 @@ public:
     {
         const picojson::value v = g_cfg.getValue( "General", "corner_marker_at" );
         return v.is<std::string>() && v.get<std::string>() == "brake";
+    }
+
+    // A bell rings with each flash
+    static bool readBell()
+    {
+        const picojson::value v = g_cfg.getValue( "General", "corner_bell" );
+        return !v.is<bool>() || v.get<bool>();
+    }
+
+    static int readBellVolume()
+    {
+        const picojson::value v = g_cfg.getValue( "General", "corner_bell_volume" );
+        return v.is<double>() ? limitBellVolume( v.get<double>() ) : DEFAULT_BELL_VOLUME;
     }
 
     // From one flash to the next
@@ -68,6 +82,8 @@ protected:
         m_opacity = OverlaySlipAngleFrontRear::readOpacity() / 100.0f;
         m_interval = readFlashMs() / 1000.0;
         m_atBrake = readAtBrake();
+        m_bell = readBell();
+        m_bellVolume = readBellVolume();
     }
 
     virtual void onDisable()
@@ -96,11 +112,13 @@ protected:
             m_share = markerShare( 1, m_left );
         }
 
-        // For the smoke tests, which skip time. Both sides flash at once.
+        // Both sides flash at once, so one of them rings. The log is for the smoke tests, which skip time.
         static const bool dev = std::string( appVersion() ) == "dev";
-        if( const Flash* const f = m_timer.started() )
-            if( dev && m_left )
-                printf( "marker: corner %d, flash %d at %.1f%%\n", f->corner + 1, f->count, 100.0 * f->bin / LAP_BINS );
+        const Flash* const f = m_left ? m_timer.started() : NULL;
+        if( f && dev )
+            printf( "marker: corner %d, flash %d at %.1f%%\n", f->corner + 1, f->count, 100.0 * f->bin / LAP_BINS );
+        if( f && m_bell )
+            bell_ring( f->count == 3, m_bellVolume );
     }
 
     virtual void onUpdate()
@@ -125,7 +143,8 @@ protected:
         ink = digits( text, px, layout );
         const float2 pos( ( w - ink.left - ink.right ) / 2, ( h - ink.top - ink.bottom ) / 2 );
         drawOutline( layout.Get(), pos, px );
-        m_brush->SetColor( float4( 1, 1, 1, 1 ) );
+        const float white = markerBrightness( m_share );
+        m_brush->SetColor( float4( white, white, white, 1 ) );
         m_renderTarget->DrawTextLayout( pos, layout.Get(), m_brush.Get() );
         if( m_opacity < 1 )
             m_renderTarget->PopLayer();
@@ -150,4 +169,6 @@ protected:
     float       m_opacity = 1;
     double      m_interval = DEFAULT_FLASH_MS / 1000.0;
     bool        m_atBrake = false;
+    bool        m_bell = true;
+    int         m_bellVolume = DEFAULT_BELL_VOLUME;
 };

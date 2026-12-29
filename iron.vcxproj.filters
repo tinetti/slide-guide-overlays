@@ -20,6 +20,7 @@
     <ClCompile Include="Garage61File.cpp" />
     <ClCompile Include="IbtFile.cpp" />
     <ClCompile Include="LapImport.cpp" />
+    <ClCompile Include="Bell.cpp" />
     <ClCompile Include="Corners.cpp" />
     <ClCompile Include="OptimumLap.cpp" />
     <ClCompile Include="ReferenceLap.cpp" />
@@ -74,6 +75,7 @@
     <ClInclude Include="ReferenceLap.h" />
     <ClInclude Include="SessionLog.h" />
     <ClInclude Include="Gear.h" />
+    <ClInclude Include="Bell.h" />
     <ClInclude Include="CornerDisplay.h" />
     <ClInclude Include="DriverStrip.h" />
     <ClInclude Include="Rows.h" />
