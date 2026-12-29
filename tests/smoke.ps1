@@ -138,6 +138,19 @@ public static class Win
         }
         finally { SetThreadDpiAwarenessContext(old); }
     }
+    // One row of a stack with its border and the gray lines behind its graphs in black, so that they count for nothing.
+    // The lines are where a row without a gear has them, as guideTop() in Rows.h.
+    static int[] Inside(int[] px, int width)
+    {
+        var inside = (int[])px.Clone();
+        int height = px.Length / width;
+        var lines = new List<int>();
+        foreach (double at in new double[] { 0.1, 0.25, 0.5, 0.75, 0.9 }) lines.Add(2 + (int)Math.Floor(1 + (1 - at) * (height - 6)));
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                if (x < 2 || x >= width - 2 || y < 2 || y >= height - 2 || lines.Contains(y)) inside[y * width + x] = 0;
+        return inside;
+    }
     // Pixels of the front (orange) or rear (blue) trace, by default colors. Not the area between them, which has 75% of these.
     public static int CountTrace(int[] px, bool front)
     {
@@ -159,11 +172,13 @@ public static class Win
                 if (what == "brake" ? r > 200 && b < 80 : what == "rear" ? b > 200 && r < 100
                   : what == "brake behind" ? r > 60 && r < 140 && g < 60 && b < 70 : b > 45 && b < 80 && r < 40) { first = x; if (last < 0) last = x; }
             }
-        return first < 3 || last > width - 4 ? -1 : (first + last) / 2;
+        // Cut off at an edge. The round corners hide a few columns there.
+        return first < 8 || last > width - 9 ? -1 : (first + last) / 2;
     }
-    // White or gray pixels, as in a name, between two lines of a capture
+    // White or gray pixels, as in a name, between two lines of a row
     public static int CountText(int[] px, int width, int top, int bottom)
     {
+        px = Inside(px, width);
         int n = 0;
         for (int i = top * width; i < bottom * width; i++) { int r = px[i] >> 16 & 255, g = px[i] >> 8 & 255, b = px[i] & 255; if (r > 90 && Math.Abs(r - g) < 12 && Math.Abs(g - b) < 12) n++; }
         return n;
@@ -171,6 +186,7 @@ public static class Win
     // The rightmost column with such pixels
     public static int TextRight(int[] px, int width, int top, int bottom)
     {
+        px = Inside(px, width);
         for (int x = width - 1; x >= 0; x--)
             for (int y = top; y < bottom; y++) { int p = px[y * width + x], r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255; if (r > 90 && Math.Abs(r - g) < 12 && Math.Abs(g - b) < 12) return x; }
         return -1;
@@ -178,6 +194,7 @@ public static class Win
     // Pixels of about this color in the graph of one row: without its name, its menu button and values near zero
     public static int CountColor(int[] px, int width, int rgb, int tolerance)
     {
+        px = Inside(px, width);
         int n = 0;
         for (int y = 34; y < px.Length / width - 10; y++)
             for (int x = 40; x < width; x++)
@@ -190,6 +207,7 @@ public static class Win
     // The brightest pixel there
     public static int Brightest(int[] px, int width)
     {
+        px = Inside(px, width);
         int most = 0;
         for (int y = 34; y < px.Length / width - 10; y++)
             for (int x = 40; x < width; x++) { int p = px[y * width + x]; most = Math.Max(most, Math.Max(p >> 16 & 255, Math.Max(p >> 8 & 255, p & 255))); }
@@ -1865,6 +1883,12 @@ function Test-Palette {
     Wait-Page
     $script:flip = [bool]$ForceFail
     Wait-Text 'note' $hint 2
+    # 62 is the bottom of a preview's graph and 3 its top
+    $lines = 'M0 56.10H512 0.195|M0 47.25H512 0.39|M0 32.50H512 0.65|M0 17.75H512 0.39|M0 8.90H512 0.195'
+    foreach ($id in 11, 21) {
+        $is = Invoke-Page "[...document.querySelectorAll('#panel-$id .plot .guide')].map(e => e.getAttribute('d') + ' ' + e.getAttribute('opacity')).join('|')"
+        Assert ($is -ceq $lines) "the preview of panel $id has the five lines ($is)"
+    }
     $leftovers = "[!!drag, document.body.className, document.querySelectorAll('#ghost, .hit, .no, .source').length].join('|')"
 
     # want: the layout afterwards, or empty if nothing may change
@@ -2138,6 +2162,11 @@ function Get-MovingGraphs([object[]]$hwnds, [string[]]$labels) {
     }
 }
 
+# Whether a pixel has this color, or almost
+function Test-Near([int]$pixel, [int]$r, [int]$g, [int]$b) {
+    return [Math]::Abs(($pixel -shr 16 -band 255) - $r) -le 6 -and [Math]::Abs(($pixel -shr 8 -band 255) - $g) -le 6 -and [Math]::Abs(($pixel -band 255) - $b) -le 6
+}
+
 # For every graph, my own row above a teammate's: both follow their channel and no other
 function Test-Graphs {
     $relay = New-Object FakeRelay
@@ -2146,7 +2175,7 @@ function Test-Graphs {
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"duration_s":1,"background_col":[0,0,0,1],"target_zone_col":[0,1,0,0.1]}}
+ "$Mine":{"enabled":true,"duration_s":1,"background_col":[0,0,0,1],"show_target_zones":true,"green_zone_col":[0,1,0,1],"centerline_col":[0,1,0,1]}}
 "@
         $sim = New-Object FakeSim
         $relay.DriveData('Bert', 'brake', 0)
@@ -2165,11 +2194,27 @@ function Test-Graphs {
         Set-Layout $stacks 'Bert'
         Wait-Rects $p $rects 'all graphs show, mine and the teammate''s'
         $hwnds = @($rects | ForEach-Object { Get-Overlay $p $_ })
-        # At 5 degrees, right of the label, with the car driving straight. Older versions saved a color that can't be seen in VR.
-        Wait-Until {
-            $script:stripe = [Win]::Capture($hwnds[0])[60 * 200 + 190]
-            ($stripe -shr 8 -band 255) -in 60..70 -and ($stripe -band 0xFF00FF) -eq 0
-        } 3 'the green stripe is strong enough for VR, also with the old color in the settings'
+        # The lines, right of the titles, and the border. Without slip, whose curves are then at the bottom. Older versions
+        # had a green band, and its settings are still in the file.
+        foreach ($name in 'VelocityY', 'YawRate', 'SteeringWheelAngle') { $sim.Set($name, 0) }
+        Start-Sleep -Milliseconds 1500
+        foreach ($i in 0, 1) {
+            $graph = $halves[$i][0]
+            $row = [Win]::Crop([Win]::Capture($hwnds[$i]), 200, 0, 0, 200, 120)
+            foreach ($line in @(14, 33), @(31, 66), @(60, 111), @(88, 66), @(105, 33)) {
+                $y, $want = $line
+                $wrong = @(160..195 | Where-Object { -not (Test-Near $row[$y * 200 + $_] $want $want $want) })
+                Assert ($wrong.Count -eq 0) "$graph has a line of $want at $y"
+                foreach ($beside in ($y - 1), ($y + 1)) { Assert (Test-Near $row[$beside * 200 + 190] 0 0 0) "and only there ($beside)" }
+            }
+            $green = @(0..119 | Where-Object { $c = $row[$_ * 200 + 190]; ($c -shr 8 -band 255) -gt ($c -shr 16 -band 255) + 20 -and ($c -shr 8 -band 255) -gt ($c -band 255) + 20 })
+            Assert ($green.Count -eq 0) "and nothing green ($green)"
+            foreach ($at in @(100, 0), @(100, 1), @(100, 118), @(100, 119), @(0, 50), @(1, 50), @(198, 50), @(199, 50)) {
+                Assert (Test-Near $row[$at[1] * 200 + $at[0]] 211 216 220) "and an almost white border at $at"
+            }
+            Assert (-not (Test-Near $row[50 * 200 + 2] 211 216 220) -and -not (Test-Near $row[50 * 200 + 197] 211 216 220)) 'of two pixels'
+        }
+        $sim.Set('VelocityY', 1); $sim.Set('YawRate', 0.1); $sim.Set('SteeringWheelAngle', 0.2)
         foreach ($c in $GraphChannels) {
             $mine, $theirs, $by, $follow, $may, $null = $c
             $sim.Swing($mine, $by); $relay.DriveData('Bert', $theirs, $by)
@@ -2202,6 +2247,30 @@ function Test-Graphs {
             $rows = Get-ChangedRows
             Assert ($rows -ceq $case[2]) "throttle $($case[0]) and brake $($case[1]): the setting hides rows '$($case[2])' ('$rows')"
         }
+
+        # Shown all the time, a curve at 0 or 100% is inside the border
+        Click-Control 'changingPedals'
+        Wait-Until { (Get-Setting $script:Mine 'only_changing_pedals') -eq $false } 3 'pedals are shown all the time'
+        $sim.Set('Throttle', 1); $sim.Set('Brake', 0)
+        Start-Sleep -Milliseconds 1500
+        $px = [Win]::Capture($hwnd)
+        foreach ($y in 2, 3) { Assert (Test-Near $px[$y * 200 + 150] 0x57 0xD1 0x47) "a throttle of 100% is all visible (line $y)" }
+        foreach ($y in 116, 117) { Assert (Test-Near $px[(120 + $y) * 200 + 150] 0xD5 0x07 0x1E) "and so is a brake of 0% (line $y)" }
+
+        # Round corners, also where two panels meet: the background is not in them
+        $settings = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
+        $settings.$script:Mine.background_col = 0, 0, 1, 1
+        Write-Config ($settings | ConvertTo-Json -Depth 32)
+        Load-Settings
+        Wait-Until { $script:blue = [Win]::Capture($hwnd); Test-Near $blue[45 * 200 + 150] 0 0 255 } 3 'the background is blue'
+        foreach ($y in 0, 119, 120, 239, 240, 479) {
+            foreach ($x in 0, 1, 198, 199) { Assert (Test-Near $blue[$y * 200 + $x] 0 0 0) "but not the corner at $x $y" }
+        }
+        foreach ($y in 112, 127) { Assert (Test-Near $blue[$y * 200 + 150] 0 0 255) "inside it is (line $y)" }
+        $settings.$script:Mine.background_col = 0, 0, 0, 1
+        $settings.$script:Mine.only_changing_pedals = $true
+        Write-Config ($settings | ConvertTo-Json -Depth 32)
+        Load-Settings
 
         Set-Layout (New-Stack 1 '600 280 200 120' 'speed me')
         Wait-Rects $p '600 280 200 120' 'the speed row'
@@ -2238,7 +2307,7 @@ function Test-Gear {
     $sim = $null
     $screen = [Win]::Screen()
     $own = '600 300 448 240'; $others = '100 300 448 360'  # with the box
-    $front = 99; $back = 117  # lines in the two strips of a row of 120, above the digits
+    $front = 98; $back = 114  # lines in the two strips of a row of 120, above the digits
     $cycle = '4 2 3 5 4 2 3 5 4 2'
     # A row of 400 pixels, without the box
     function Get-GearRow([string]$rect, [int]$row) { return [Win]::Crop([Win]::Capture((Get-Overlay $p $rect)), 448, 0, 120 * $row, 400, 120) }
@@ -2335,30 +2404,30 @@ function Test-Gear {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         while ($clock.Elapsed.TotalSeconds -lt 16 -and ($numbers.Count -lt 4 -or $colors.Count -lt 3 -or $clock.Elapsed.TotalSeconds -lt 3)) {
             $all = [Win]::Capture((Get-Overlay $p $others))
-            $row = [Win]::Crop($all, 448, 0, 240, 400, 120)
-            $gears = Get-Shifts ([Win]::Gears($row, 400, $front))
+            $row = [Win]::Crop($all, 448, 3, 240, 394, 120)  # inside the border, without what the round corners hide of the lower strip
+            $gears = Get-Shifts ([Win]::Gears($row, 394, $front))
             if (-not $cycle.Contains($gears) -or $gears.Length -lt 7) { throw "my strip has the gears $gears" }
-            $theirs = Get-Shifts ([Win]::Gears($row, 400, $back))
+            $theirs = Get-Shifts ([Win]::Gears($row, 394, $back))
             if ($theirs -cnotmatch '^(3 5( 3)?|5 3( 5)?)$') { throw "the teammate's strip has the gears $theirs" }
-            $starts = [Win]::GearStarts($row, 400, $front)
-            $found = [Win]::Lines($row, 400, 95)
+            $starts = [Win]::GearStarts($row, 394, $front)
+            $found = [Win]::Lines($row, 394, 95)
             # One at the very edge has no two sides
-            $wanted = @($starts -split ' ' | Where-Object { [int]$_ -ge 2 -and [int]$_ -lt 398 }) -join ' '
+            $wanted = @($starts -split ' ' | Where-Object { [int]$_ -ge 2 -and [int]$_ -lt 392 }) -join ' '
             if ($found -cne $wanted) { throw "gear changes at $starts, lines at $found" }
             $lines += @($found -split ' ').Count
-            $tint = [Win]::Tint($row, 400, 42, $front, $back, 50)
-            if ($tint[2] -gt 0) { throw "the tint is wrong in $($tint[2]) columns ($tint; mine $gears at $starts, theirs $theirs at $([Win]::GearStarts($row, 400, $back)))" }
+            $tint = [Win]::Tint($row, 394, 42, $front, $back, 49.5)
+            if ($tint[2] -gt 0) { throw "the tint is wrong in $($tint[2]) columns ($tint; mine $gears at $starts, theirs $theirs at $([Win]::GearStarts($row, 394, $back)))" }
             $white += $tint[0]; $pink += $tint[1]
 
-            # The box has the gear of the strip's last column, except right at a shift: then that is the line
-            $edge = [Win]::Gears([Win]::Crop($row, 400, 399, 0, 1, 120), 1, $front)
+            # The box has the gear of the strip's last column, beside the border, except right at a shift: then that is the line
+            $edge = [Win]::Gears([Win]::Crop($all, 448, 397, 240, 1, 120), 1, $front)
             $number = [Win]::Crop($all, 448, 400, 240, 48, 74)
             if ($edge) {
                 if (-not $numbers.ContainsKey($edge)) { $numbers[$edge] = $number }
                 elseif ([Win]::CountDifferent($numbers[$edge], $number) -gt 0) { throw "the number of gear $edge isn't always the same" }
             }
             $color = [Win]::BrightestColor([Win]::Crop($all, 448, 400, 240 + 78, 48, 40))
-            $newest = '{0:x6}' -f ($row[42 * 400 + 399] -band 0xFFFFFF)
+            $newest = '{0:x6}' -f ($all[(240 + 42) * 448 + 397] -band 0xFFFFFF)
             $want = switch ($newest) { '333333' { 'ffffff' } '331327' { 'ff5fc4' } '000000' { 'gray' } default { '' } }
             $is = if ($color -cmatch '^([89a].)\1\1$') { 'gray' } else { $color }
             if ($want -and $is -cne $want) { throw "the teammate's number is $color where the tint is $newest" }
@@ -2416,7 +2485,7 @@ function Test-Metrics {
     try {
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
- "$Mine":{"enabled":true,"duration_s":1,"background_col":[0,0,0,1],"show_target_zones":false}}
+ "$Mine":{"enabled":true,"duration_s":1,"background_col":[0,0,0,1]}}
 "@
         $sim = New-Object FakeSim
         $relay.DriveData('Bert', 'brake', 0)

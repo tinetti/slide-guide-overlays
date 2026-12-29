@@ -73,6 +73,7 @@ The Slide Guide window can be resized, and opens in the same size the next time.
 | Yaw Rate | 60 degrees per second each way |
 | Gear | A strip at the bottom of the panel, in blue: brighter for lower gears, with the gear's number where it fits. Neutral and reverse are gray, but the neutral of a normal shift isn't shown. The current gear is a large number in a box beside the panel |
 
+- **Gray lines:** every panel has the same five, at 10, 25, 50, 75 and 90% of the graph's height. The middle one is the brightest. Speed, for example, is 100 mph there, and steering is straight.
 - **Two or three gears in one panel:** the second and third go to the background, with a thinner strip and a smaller number below the first one's. Where the first gear in the background is another one than the gear in the foreground, the panel has a tint and the number has its color: white if the gear in the background is lower, pink if it is higher. Differences shorter than 0.3 seconds, from shifting a bit earlier or later, aren't marked.
 - **The box beside the panels** makes the stack wider while a panel in it has a gear. The curves don't move or change size. It is on the right, or on the left if it only fits on the screen there. It can cover another stack right beside it: move that one a bit.
 
