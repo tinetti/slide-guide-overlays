@@ -331,6 +331,22 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         if( !getStr( o, "version", c.text ) || c.text.empty() )
             return false;
     }
+    else if( cmd == "recordSessions" )
+    {
+        c.type = PanelCommand::RecordSessions;
+        if( !getBool( o, "on", c.on ) )
+            return false;
+    }
+    else if( cmd == "sessionsMaxGb" )
+    {
+        c.type = PanelCommand::SessionsMaxGb;
+        if( !getIndex( o, "value", c.maxGb ) || c.maxGb > 10000 )
+            return false;
+    }
+    else if( cmd == "pickSessionsFolder" || cmd == "sessionsFolderDefault" )
+    {
+        c.type = cmd == "pickSessionsFolder" ? PanelCommand::PickSessionsFolder : PanelCommand::SessionsFolderDefault;
+    }
     else if( cmd == "windowSize" )
     {
         c.type = PanelCommand::WindowSize;
@@ -550,6 +566,13 @@ std::string panelStateJson( const PanelState& s )
     vrLayer["installed"] = picojson::value( s.vrLayerInstalled );
     vrLayer["status"] = picojson::value( s.vrLayerStatus );
 
+    picojson::object sessions;
+    sessions["on"] = picojson::value( s.sessions.on );
+    sessions["folder"] = picojson::value( s.sessions.folder );
+    sessions["maxGb"] = picojson::value( (double)s.sessions.maxGb );
+    sessions["usedMb"] = picojson::value( (double)s.sessions.usedMb );
+    sessions["error"] = picojson::value( s.sessions.error );
+
     picojson::object update;
     update["status"] = picojson::value( s.update.status );
     update["version"] = picojson::value( s.update.version );
@@ -595,6 +618,7 @@ std::string panelStateJson( const PanelState& s )
     o["presetMate"] = picojson::value( s.presetMate );
     o["presets"] = picojson::value( presets );
     o["import"] = picojson::value( import );
+    o["sessions"] = picojson::value( sessions );
     o["version"] = picojson::value( s.version );
     o["update"] = picojson::value( update );
     return picojson::value( o ).serialize();

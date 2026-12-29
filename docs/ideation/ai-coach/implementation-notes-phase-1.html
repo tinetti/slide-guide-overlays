@@ -1,0 +1,177 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 1 (phase number, twice), ai-coach, 2026-12-29, Record sessions —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 1</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 1</h1>
+      <p class="doc-meta">ai-coach · 2026-12-29 · Record sessions</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Limit — a lower limit works at the next trim</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec trims when a file is opened and every 50 MB, and says nothing about the limit being lowered.</dd>
+          <dt>Decision</dt>
+          <dd>Followed literally. Choosing a smaller size by mistake doesn&#x27;t delete gigabytes at once.</dd>
+          <dt>Alternative</dt>
+          <dd>Trim as soon as the setting changes.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Used space — measured also while recording is off</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The state example shows used space with recording off, but sessions_tick() returns at once then.</dd>
+          <dt>Decision</dt>
+          <dd>The thread always runs, measures the folder once at the start and after a folder change, and deletes nothing then. It lets go of the file when a second passes without samples, so a drive can be removed.</dd>
+          <dt>Alternative</dt>
+          <dd>Start the thread only while recording is on, and show no size otherwise.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Samples — none without a known position</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The record has no mark for an unknown position.</dd>
+          <dt>Decision</dt>
+          <dd>Such samples aren&#x27;t written. They show as a gap in time, like everything else that isn&#x27;t driving on the track.</dd>
+          <dt>Alternative</dt>
+          <dd>Use a bit for it, which leaves fewer for the session number.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Queue — encoded samples, by count</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec says samples in a queue, at most 5 minutes.</dd>
+          <dt>Decision</dt>
+          <dd>The queue holds 28-byte records, 18,000 at most (5 minutes at 60 Hz). They are encoded on the main thread, so dropping the oldest is cheap. While a write hangs, the thread holds up to that many more.</dd>
+          <dt>Alternative</dt>
+          <dd>Keep SessionSample objects, with two strings each.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Folder changed while the old one can&#x27;t be written</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Samples in the queue belong to the old folder, but the error must go once the user chose another one.</dd>
+          <dt>Decision</dt>
+          <dd>One more try in the old folder, then those samples are dropped and logged. They are never written to the new folder.</dd>
+          <dt>Alternative</dt>
+          <dd>Keep trying the old folder, which would block the new one.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Writer — sets the time of the last write itself</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>sessionsLatest() goes by that time, but Windows can update it only when the file is closed.</dd>
+          <dt>Decision</dt>
+          <dd>The writer sets it after each write, with the precise clock: two files can be written within one tick of the normal one.</dd>
+          <dt>Alternative</dt>
+          <dd>Close the file after every write.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>File name — local time, at most 100 characters of track and car</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec doesn&#x27;t say local or UTC, and the longest names would exceed the 260 characters of a Windows path.</dd>
+          <dt>Decision</dt>
+          <dd>Local time, because people read it; the head has UTC and the whole names. A second file in the same second gets _2.</dd>
+          <dt>Alternative</dt>
+          <dd>UTC in the name.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Geometry — as it was when the file started</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The head has the geometry once per file.</dd>
+          <dt>Decision</dt>
+          <dd>A changed axle setting during a session isn&#x27;t recorded in that file. The spec lists what starts a new file, and this isn&#x27;t in it.</dd>
+          <dt>Alternative</dt>
+          <dd>Start a new file when it changes.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Settings page — 36 px rows and a 6 px gap</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The three new rows didn&#x27;t fit the default window without scrolling, which the settings case checks.</dd>
+          <dt>Decision</dt>
+          <dd>The same row height as on the corner practice branch, and a gap of 6 instead of 8 px. When both branches are merged, the page may need another cut.</dd>
+          <dt>Alternative</dt>
+          <dd>Fewer rows for sessions.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke — real sessions are compared in every case</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec wants the real folder to be the same before and after a run.</dd>
+          <dt>Decision</dt>
+          <dd>smoke.ps1 compares names, sizes and times before and after each case and fails if they differ. Recording for real during a case is impossible, because the cases refuse to run beside the app.</dd>
+          <dt>Alternative</dt>
+          <dd>Only a check in the coach case.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

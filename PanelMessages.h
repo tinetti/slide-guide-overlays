@@ -14,9 +14,9 @@
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, Opacity, ShowText, TeamName, TeamKey, Reference, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, ShareLayout, AddShared, DismissShared, CheckUpdate, InstallUpdate, WindowSize, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, Opacity, ShowText, TeamName, TeamKey, Reference, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, SaveLayout, ResetLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, ShareLayout, AddShared, DismissShared, CheckUpdate, InstallUpdate, WindowSize, RecordSessions, SessionsMaxGb, PickSessionsFolder, SessionsFolderDefault, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
-    bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals, ShowText. VrLayer: install, else remove. MovePanel: up, else down
+    bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals, ShowText, RecordSessions. VrLayer: install, else remove. MovePanel: up, else down
     float       seconds = 0;    // Duration: MIN_DURATION to MAX_DURATION
     bool        zoomVr = false; // Zoom: in VR, else on screen
     int         zoom = 0;   // Zoom: percent, within the limits in Zoom.h
@@ -39,6 +39,7 @@ struct PanelCommand
     int         slot = 0;   // SetMate: position in Layout::mates
     int         import = 0, lap = 0;    // UseImported: PanelImport::id and position in its laps
     std::string session;    // UseImported: PanelImport::session that was shown, empty if not sent
+    int         maxGb = 0;  // SessionsMaxGb: 0 to 10000, 0 = no limit
     int         width = 0, height = 0;  // WindowSize: client area at 96 dpi (WindowSize.h)
 };
 
@@ -80,6 +81,16 @@ struct PanelUpdate
     std::string error;              // why it, or the check, failed, for the user
 };
 
+// The recorded sessions (SessionLog.h)
+struct PanelSessions
+{
+    bool        on = false;
+    std::string folder;             // UTF-8
+    int         maxGb = 2;          // 0 = no limit
+    int         usedMb = 0;         // by all of them
+    std::string error;              // why nothing can be written, for the user, or empty
+};
+
 struct PanelState
 {
     std::string iracing;            // "disconnected", "connected" or "driving"
@@ -112,6 +123,7 @@ struct PanelState
     std::string presetMate;         // the teammate, if that is "mateOptimum"
     std::vector<PresetEntry> presets;
     PanelImport import;
+    PanelSessions sessions;
     std::string version;            // of this app
     PanelUpdate update;
 };
@@ -162,6 +174,10 @@ struct PanelState
 //   {"cmd":"vrLayer","install":true}
 //   {"cmd":"checkUpdate"}
 //   {"cmd":"installUpdate","version":"2026.12.28"}      the one that the user confirmed
+//   {"cmd":"recordSessions","on":true}
+//   {"cmd":"sessionsMaxGb","value":20}      whole numbers from 0 (no limit) to 10000
+//   {"cmd":"pickSessionsFolder"}        choose the folder for sessions
+//   {"cmd":"sessionsFolderDefault"}
 //   {"cmd":"windowSize","w":960,"h":1000}       the user resized the window; whole numbers from 100 to 10000
 //   {"cmd":"loadSettings"}              read config.json again, without saving. Only the smoke tests send it.
 //   {"cmd":"exit"}

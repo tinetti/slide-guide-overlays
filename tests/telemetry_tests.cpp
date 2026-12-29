@@ -1,5 +1,5 @@
 // Assert-based tests for the team telemetry codec, the management window messages, the rows and their
-// layout, the stacks of panels, the saved layouts, their files and sharing them, the zoom, the clock, reference laps, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
+// layout, the stacks of panels, the saved layouts, their files and sharing them, the zoom, the clock, reference laps, recorded sessions, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -34,6 +34,7 @@
 #include "../PanelMessages.h"
 #include "../ReferenceLap.h"
 #include "../Rows.h"
+#include "../SessionLog.h"
 #include "../StackLayout.h"
 #include "../TeamTelemetry.h"
 #include "../Update.h"
@@ -535,7 +536,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 39 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 40 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -6807,6 +6808,533 @@ static void test_clock()
     CloseHandle( map );
 }
 
+// ---- Recorded sessions ----
+
+static SessionInfo sessionInfo( int session, const std::string& track = "spa gp", const std::string& car = "gt3" )
+{
+    SessionInfo info;
+    info.track = track;
+    info.car = car;
+    info.trackName = "Spa (GP)";
+    info.carName = "J\xc3\xb6rg GT3";
+    info.session = session;
+    info.started = 1766900000;
+    info.geom.cgToFront = 1.1f;
+    info.geom.cgToRear = 1.2f;
+    info.geom.steeringRatio = 13;
+    return info;
+}
+
+// Another one for every i, 1/60 s apart
+static SessionSample sessionSample( int i )
+{
+    SessionSample s;
+    s.t = 100 + i / 60.0;
+    s.pos = makeLapPos( i % 5000 / 5000.0, "spa gp", 0, i % 7 == 0 );
+    s.pos.incidents = i % 5 - 1;
+    s.row.slip.vx = 40 + sinf( (float)i );
+    s.row.slip.vy = 3 * cosf( (float)i );
+    s.row.slip.yawRate = sinf( i * 0.1f );
+    s.row.slip.steer = -2 * sinf( i * 0.2f );
+    s.row.gear = i % 17 == 0 ? GEAR_UNKNOWN : i % 8 - 1;
+    s.row.extra = i % 11 != 0;
+    s.row.throttle = i % 101 / 100.0f;
+    s.row.brake = 1 - s.row.throttle;
+    s.row.lat = 15 * sinf( i * 0.3f );
+    s.row.lon = -12 * cosf( i * 0.3f );
+    s.sessionNum = 2;
+    return s;
+}
+
+static bool sameSample( const SessionSample& a, const SessionSample& b )
+{
+    // Within half a step
+    const auto close = []( float x, float y, float scale ) { return fabsf( x - y ) <= 0.5f / scale + 1e-5f; };
+    return fabs( a.t - b.t ) < 0.00051 && a.pos.valid && b.pos.valid && a.pos.pct == b.pos.pct && a.pos.onPit == b.pos.onPit && a.pos.incidents == b.pos.incidents &&
+           close( a.row.slip.vx, b.row.slip.vx, 250 ) && close( a.row.slip.vy, b.row.slip.vy, 250 ) && close( a.row.slip.yawRate, b.row.slip.yawRate, 2000 ) &&
+           close( a.row.slip.steer, b.row.slip.steer, 2000 ) && close( a.row.throttle, b.row.throttle, 30000 ) && close( a.row.brake, b.row.brake, 30000 ) &&
+           close( a.row.lat, b.row.lat, 250 ) && close( a.row.lon, b.row.lon, 250 ) &&
+           a.row.gear == b.row.gear && a.row.extra == b.row.extra && a.sessionNum == b.sessionNum;
+}
+
+static SessionBatch sessionBatch( const std::wstring& folder, const SessionInfo& info, const std::vector<SessionSample>& samples, int part = 0 )
+{
+    SessionBatch b;
+    b.folder = folder;
+    b.part = part;
+    b.info = info;
+    for( const SessionSample& s : samples )
+        CHECK( sessionRecord( s, b.records ) );
+    return b;
+}
+
+static std::vector<SessionSample> sessionSamples( int from, int n )
+{
+    std::vector<SessionSample> all;
+    for( int i = from; i < from + n; ++i )
+        all.push_back( sessionSample( i ) );
+    return all;
+}
+
+static std::wstring sessionFolder()
+{
+    return testFolder() + L"-sessions";
+}
+
+static std::vector<std::wstring> filesIn( const std::wstring& folder )
+{
+    std::vector<std::wstring> names;
+    WIN32_FIND_DATAW d;
+    const HANDLE h = FindFirstFileW( ( folder + L"\\*" ).c_str(), &d );
+    if( h == INVALID_HANDLE_VALUE )
+        return names;
+    do
+        if( !( d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ) )
+            names.push_back( d.cFileName );
+    while( FindNextFileW( h, &d ) );
+    FindClose( h );
+    std::sort( names.begin(), names.end() );
+    return names;
+}
+
+static void removeFolder( const std::wstring& folder )
+{
+    for( const std::wstring& name : filesIn( folder ) )
+        CHECK( DeleteFileW( ( folder + L"\\" + name ).c_str() ) );
+    CHECK( RemoveDirectoryW( folder.c_str() ) );
+}
+
+// As if it was last written to at this minute
+static void setWritten( const std::wstring& path, int minute )
+{
+    const HANDLE f = CreateFileW( path.c_str(), FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, 0, NULL );
+    CHECK( f != INVALID_HANDLE_VALUE );
+    const uint64_t t = 133500000000000000ull + minute * 600000000ull;
+    const FILETIME written = { (DWORD)t, (DWORD)( t >> 32 ) };
+    CHECK( SetFileTime( f, NULL, NULL, &written ) );
+    CloseHandle( f );
+}
+
+static size_t samplesIn( const std::wstring& path )
+{
+    SessionInfo info;
+    std::vector<SessionSample> samples;
+    return sessionRead( path, info, samples ) ? samples.size() : (size_t)-1;
+}
+
+static void test_session_format()
+{
+    const std::wstring folder = sessionFolder();
+    for( const int n : { 0, 1, 10000 } )
+    {
+        const std::vector<SessionSample> in = sessionSamples( 0, n );
+        SessionWriter w;
+        CHECK( w.write( sessionBatch( folder, sessionInfo( 7 ), in ), 0 ) );
+        w.release();
+        SessionInfo info;
+        std::vector<SessionSample> out( 3 );
+        CHECK( sessionRead( w.path(), info, out ) && out.size() == in.size() );
+        CHECK( info.track == "spa gp" && info.car == "gt3" && info.trackName == "Spa (GP)" && info.carName == "J\xc3\xb6rg GT3" );
+        CHECK( info.session == 7 && info.started == 1766900000 && info.geom.cgToFront == 1.1f && info.geom.cgToRear == 1.2f && info.geom.steeringRatio == 13 );
+        int same = 0;
+        for( size_t i = 0; i < in.size() && i < out.size(); ++i )
+            same += sameSample( in[i], out[i] ) && out[i].pos.track == "spa gp" && out[i].pos.car == "gt3";
+        CHECK( same == n );
+        const std::wstring name = w.path().substr( folder.size() + 1 );  // 2025-12-28_05-33-20__spa_gp__gt3.sgsession, in local time
+        CHECK( name.size() == 42 && name.substr( 19 ) == L"__spa_gp__gt3.sgsession" && name[4] == L'-' && name[10] == L'_' );
+        CHECK( DeleteFileW( w.path().c_str() ) );
+    }
+
+    // Extreme values are cut to what fits, and what isn't known stays unknown
+    SessionSample s = sessionSample( 1 ), back;
+    s.row.slip.vx = 1e9f;
+    s.row.slip.vy = -1e9f;
+    s.row.throttle = 1;
+    s.row.gear = 99;
+    s.pos.incidents = 100000;
+    s.sessionNum = 1000;
+    s.pos.pct = nextafterf( 1, 0 );
+    SessionSample unknown = sessionSample( 2 );
+    unknown.pos.incidents = -5;
+    unknown.sessionNum = -1;
+    std::wstring path;
+    {
+        SessionWriter w;
+        CHECK( w.write( sessionBatch( folder, sessionInfo( 7 ), { s, unknown } ), 0 ) );
+        path = w.path();
+    }
+    SessionInfo info;
+    std::vector<SessionSample> out;
+    CHECK( sessionRead( path, info, out ) && out.size() == 2 );
+    if( out.size() == 2 )
+    {
+        CHECK( fabsf( out[0].row.slip.vx - 131.068f ) < 0.001f && fabsf( out[0].row.slip.vy + 131.068f ) < 0.001f && out[0].row.throttle == 1 );
+        CHECK( out[0].row.gear == GEAR_UNKNOWN && out[0].pos.incidents == 32767 && out[0].sessionNum == 63 && out[0].pos.pct == nextafterf( 1, 0 ) );
+        CHECK( out[1].pos.incidents == -1 && out[1].sessionNum == 0 );
+    }
+    CHECK( DeleteFileW( path.c_str() ) );
+
+    // Nothing is written of a sample without a position, or that isn't numbers
+    std::string record;
+    s = sessionSample( 1 );
+    CHECK( sessionRecord( s, record ) && record.size() == SESSION_RECORD );
+    s.pos.valid = false;
+    CHECK( !sessionRecord( s, record ) );
+    for( const float bad : { (float)NAN, (float)INFINITY } )
+    {
+        s = sessionSample( 1 );
+        s.row.lat = bad;
+        CHECK( !sessionRecord( s, record ) );
+        s = sessionSample( 1 );
+        s.t = bad;
+        CHECK( !sessionRecord( s, record ) );
+    }
+    s = sessionSample( 1 );
+    s.t = -1;
+    CHECK( !sessionRecord( s, record ) && record.size() == SESSION_RECORD );
+
+    // The longest names; the ones to show are cut between two characters
+    SessionInfo longest = sessionInfo( 7, std::string( 64, 't' ), std::string( 128, 'c' ) );
+    longest.trackName = std::string( 127, 'x' ) + "\xc3\xb6";
+    {
+        SessionWriter w;
+        CHECK( w.write( sessionBatch( folder, longest, sessionSamples( 0, 1 ) ), 0 ) );
+        path = w.path();
+    }
+    CHECK( sessionRead( path, info, out ) && info.car == longest.car && info.trackName == std::string( 127, 'x' ) && out.size() == 1 );
+    CHECK( DeleteFileW( path.c_str() ) );
+    removeFolder( folder );
+}
+
+static void test_session_cut()
+{
+    const std::wstring folder = sessionFolder(), path = folder + L"\\cut.sgsession";
+    SessionWriter w;
+    CHECK( w.write( sessionBatch( folder, sessionInfo( 7 ), sessionSamples( 0, 3 ) ), 0 ) );
+    w.release();
+    const std::string good = readBytes( w.path() );
+    const size_t head = good.size() - 3 * SESSION_RECORD;
+    CHECK( DeleteFileW( w.path().c_str() ) );
+
+    SessionInfo info;
+    std::vector<SessionSample> out;
+    for( size_t n = 0; n < head; ++n )
+    {
+        writeBytes( path, good.substr( 0, n ) );
+        CHECK( !sessionRead( path, info, out ) && info.track.empty() && out.empty() );
+        CHECK( sessionsLatest( folder ).empty() );
+    }
+    for( size_t n = head; n <= good.size(); ++n )
+    {
+        writeBytes( path, good.substr( 0, n ) );
+        CHECK( samplesIn( path ) == ( n - head ) / SESSION_RECORD );
+    }
+    // Going on after any cut in the last two samples: everything whole is there, before and after it
+    for( size_t n = head + SESSION_RECORD; n <= good.size(); ++n )
+    {
+        writeBytes( path, good.substr( 0, n ) );
+        SessionWriter next;
+        CHECK( next.write( sessionBatch( folder, sessionInfo( 7 ), sessionSamples( 10, 2 ) ), 0 ) && next.path() == path );
+        next.release();
+        const size_t whole = ( n - head ) / SESSION_RECORD;
+        CHECK( sessionRead( path, info, out ) && out.size() == whole + 2 && sameSample( out[whole], sessionSample( 10 ) ) && sameSample( out[whole + 1], sessionSample( 11 ) ) );
+    }
+
+    // A damaged head, and a damaged sample between good ones
+    for( const size_t at : { 0, 3 } )
+    {
+        std::string bad = good;
+        bad[at] ^= 0x40;
+        writeBytes( path, bad );
+        CHECK( !sessionRead( path, info, out ) );
+    }
+    std::string bad = good;
+    memset( &bad[head + SESSION_RECORD + 4], 0xff, 4 );     // the position isn't a number
+    writeBytes( path, bad );
+    CHECK( samplesIn( path ) == 2 );
+    CHECK( samplesIn( folder + L"\\none.sgsession" ) == (size_t)-1 );
+    removeFolder( folder );
+}
+
+static void test_session_time()
+{
+    const std::wstring folder = sessionFolder();
+    std::vector<SessionSample> in = sessionSamples( 0, 300 );
+    // Active Reset: the position jumps back while the time goes on
+    for( int i = 0; i < 100; ++i )
+        in[200 + i].pos.pct = in[i].pos.pct;
+    SessionWriter w;
+    CHECK( w.write( sessionBatch( folder, sessionInfo( 7 ), in ), 0 ) );
+    SessionInfo info;
+    std::vector<SessionSample> out;
+    CHECK( sessionRead( w.path(), info, out ) && out.size() == 300 );   // also while it is open
+    int same = 0;
+    for( size_t i = 0; i < out.size(); ++i )
+        same += sameSample( in[i], out[i] );
+    CHECK( same == 300 );
+
+    // The next part of the session, with another time that starts again, then the same part with less time, as after a restart
+    std::vector<SessionSample> race = sessionSamples( 0, 10 ), again = sessionSamples( 5, 10 ), later = sessionSamples( 60000, 10 );
+    for( auto* part : { &race, &again } )
+        for( SessionSample& s : *part )
+            s.sessionNum = 3;
+    for( const auto* part : { &race, &again, &later } )     // later: part 2 once more, with more time
+        CHECK( w.write( sessionBatch( folder, sessionInfo( 7 ), *part ), 0 ) );
+    CHECK( sessionRead( w.path(), info, out ) && out.size() == 330 );
+    for( size_t i = 1; i < out.size(); ++i )
+        CHECK( i == 300 || i == 310 || i == 320 ? out[i].t - out[i - 1].t >= 10 - 1e-6 : out[i].t > out[i - 1].t && out[i].t - out[i - 1].t < 0.02 );
+    w.release();
+    removeFolder( folder );
+}
+
+static void test_session_which_file()
+{
+    const std::wstring folder = sessionFolder();
+    CHECK( sessionToContinue( folder, sessionInfo( 7 ) ).empty() && sessionsLatest( folder ).empty() );    // no folder
+    // One file for each of these
+    const SessionInfo infos[] = { sessionInfo( 7 ), sessionInfo( 8 ), sessionInfo( 7, "monza" ), sessionInfo( 7, "spa gp", "gt4" ), sessionInfo( 7, "spa_gp" ) };
+    std::vector<std::wstring> paths;
+    SessionWriter w;
+    for( const SessionInfo& info : infos )
+    {
+        CHECK( w.write( sessionBatch( folder, info, sessionSamples( 0, 2 ) ), 0 ) );
+        paths.push_back( w.path() );
+    }
+    CHECK( filesIn( folder ).size() == 5 );
+    // Back to the first one, then as after a restart of the app
+    CHECK( w.write( sessionBatch( folder, infos[0], sessionSamples( 10, 2 ) ), 0 ) && w.path() == paths[0] );
+    CHECK( sessionsLatest( folder ) == paths[0] );
+    w.release();
+    for( int i = 0; i < 5; ++i )
+    {
+        SessionWriter next;
+        CHECK( next.write( sessionBatch( folder, infos[i], sessionSamples( 20, 2 ) ), 0 ) && next.path() == paths[i] );
+    }
+    CHECK( samplesIn( paths[0] ) == 6 && samplesIn( paths[4] ) == 4 && filesIn( folder ).size() == 5 );
+    for( int i = 0; i < 5; ++i )
+        setWritten( paths[i], i == 1 ? 9 : i );
+    CHECK( sessionsLatest( folder ) == paths[1] );
+
+    // Of two for the same session, the newest. Never a damaged one.
+    const std::wstring copy = folder + L"\\copy.sgsession";
+    CHECK( CopyFileW( paths[0].c_str(), copy.c_str(), TRUE ) );
+    setWritten( copy, 20 );
+    CHECK( sessionToContinue( folder, infos[0] ) == copy );
+    setWritten( paths[0], 21 );
+    CHECK( sessionToContinue( folder, infos[0] ) == paths[0] );
+    writeBytes( copy, "SGS1" );
+    CHECK( sessionToContinue( folder, infos[0] ) == paths[0] && sessionToContinue( folder, sessionInfo( 9 ) ).empty() );
+
+    // Without a number: a new file for every connection and every start of the app, also in the same second
+    const size_t before = filesIn( folder ).size();
+    const SessionInfo offline = sessionInfo( 0 );
+    CHECK( w.write( sessionBatch( folder, offline, sessionSamples( 0, 2 ), 1 ), 0 ) );
+    const std::wstring first = w.path();
+    CHECK( w.write( sessionBatch( folder, offline, sessionSamples( 2, 2 ), 1 ), 0 ) && w.path() == first );
+    w.release();
+    CHECK( w.write( sessionBatch( folder, offline, sessionSamples( 4, 2 ), 1 ), 0 ) && w.path() == first && samplesIn( first ) == 6 );
+    CHECK( w.write( sessionBatch( folder, offline, sessionSamples( 6, 2 ), 2 ), 0 ) && w.path() != first );
+    SessionWriter restarted;
+    CHECK( restarted.write( sessionBatch( folder, offline, sessionSamples( 8, 2 ), 1 ), 0 ) && restarted.path() != first && restarted.path() != w.path() );
+    CHECK( filesIn( folder ).size() == before + 3 && sessionToContinue( folder, offline ).empty() );
+    restarted.release();
+
+    // A file that was deleted meanwhile starts again
+    w.release();
+    CHECK( DeleteFileW( w.path().c_str() ) );
+    CHECK( w.write( sessionBatch( folder, offline, sessionSamples( 0, 3 ), 2 ), 0 ) && samplesIn( w.path() ) == 3 );
+    w.release();
+    removeFolder( folder );
+}
+
+static void test_session_limit()
+{
+    const std::wstring folder = sessionFolder();
+    CHECK( sessionsTrimBytes( folder, 1, L"" ) == 0 );      // no folder
+    std::vector<std::wstring> paths;
+    int64_t size = 0;
+    for( int i = 0; i < 4; ++i )
+    {
+        SessionWriter w;
+        CHECK( w.write( sessionBatch( folder, sessionInfo( 10 + i ), sessionSamples( 0, 100 ) ), 0 ) );
+        paths.push_back( w.path() );
+        w.release();
+        size = (int64_t)readBytes( w.path() ).size();
+    }
+    for( int i = 0; i < 4; ++i )
+        setWritten( paths[i], i );
+    // Not sessions: a foreign one, another extension, a longer one, and one in a folder
+    const std::wstring others[] = { folder + L"\\foreign.sgsession", folder + L"\\notes.txt", folder + L"\\old.sgsession2" };
+    const std::wstring inner = folder + L"\\inner.sgsession", hidden = inner + L"\\a.sgsession";
+    writeBytes( others[0], std::string( 5000, 'x' ) );
+    writeBytes( others[1], std::string( 5000, 'x' ) );
+    CHECK( CopyFileW( paths[0].c_str(), others[2].c_str(), TRUE ) && CreateDirectoryW( inner.c_str(), NULL ) && CopyFileW( paths[0].c_str(), hidden.c_str(), TRUE ) );
+    for( const std::wstring& other : others )
+        setWritten( other, -100 );
+
+    CHECK( sessionsTrimBytes( folder, 0, L"" ) == 4 * size && sessionsTrim( folder, 0, L"" ) == 4 * size && sessionsTrim( folder, 1, L"" ) == 4 * size );
+    CHECK( sessionsTrimBytes( folder, 4 * size, L"" ) == 4 * size && exists( paths[0] ) );      // exactly at the limit
+    CHECK( sessionsTrimBytes( folder, 4 * size - 1, L"" ) == 3 * size && !exists( paths[0] ) && exists( paths[1] ) );
+    CHECK( sessionsTrimBytes( folder, 2 * size, paths[1] ) == 2 * size && exists( paths[1] ) && !exists( paths[2] ) && exists( paths[3] ) );  // the oldest is the current one
+    CHECK( sessionsTrimBytes( folder, 1, paths[1] ) == size && exists( paths[1] ) && !exists( paths[3] ) );     // it alone is over the limit
+    for( const std::wstring& other : others )
+        CHECK( exists( other ) );
+    CHECK( exists( hidden ) );
+    CHECK( sessionsTrimBytes( others[1], 1, L"" ) == 0 && exists( others[1] ) );      // a path that is a file
+    CHECK( DeleteFileW( hidden.c_str() ) && RemoveDirectoryW( inner.c_str() ) );
+    removeFolder( folder );
+}
+
+static bool waitFor( const std::function<bool()>& test, double seconds )
+{
+    for( const ULONGLONG end = GetTickCount64() + (ULONGLONG)( seconds * 1000 ); !test(); Sleep( 10 ) )
+        if( GetTickCount64() > end )
+            return false;
+    return true;
+}
+
+static void test_session_recorder()
+{
+    const std::wstring folder = sessionFolder(), other = folder + L"-2";
+    SessionSettings s;
+    CHECK( !s.on && s.maxGb == 2 );
+    s.folder = folder;
+
+    // Off, which is the default
+    {
+        SessionRecorder r;
+        r.add( sessionInfo( 7 ), sessionSample( 0 ) );
+        r.configure( s );
+        for( const SessionSample& sample : sessionSamples( 0, 10 ) )
+            r.add( sessionInfo( 7 ), sample );
+        CHECK( r.waiting() == 0 && r.error().empty() );
+        r.shutdown( 5000 );
+        CHECK( !exists( folder ) );
+    }
+
+    // On, to another folder, and off
+    s.on = true;
+    SessionRecorder r;
+    r.configure( s );
+    for( int i = 0; i < 10; ++i )
+        r.add( sessionInfo( 7 ), sessionSample( i ) );
+    s.folder = other;
+    r.configure( s );
+    for( int i = 10; i < 30; ++i )
+        r.add( sessionInfo( 7 ), sessionSample( i ) );
+    s.on = false;
+    r.configure( s );
+    for( int i = 30; i < 40; ++i )
+        r.add( sessionInfo( 7 ), sessionSample( i ) );
+    CHECK( waitFor( [&]() { return r.used() > 0; }, 5 ) && r.waiting() == 0 && r.error().empty() );
+    CHECK( samplesIn( sessionsLatest( folder ) ) == 10 && samplesIn( sessionsLatest( other ) ) == 20 );
+    CHECK( r.used() == (int64_t)readBytes( sessionsLatest( other ) ).size() );
+    // Off: it lets go of the file
+    CHECK( waitFor( [&]() { return MoveFileW( sessionsLatest( other ).c_str(), ( other + L"\\a.sgsession" ).c_str() ) != 0; }, 5 ) );
+
+    // The rest is written at the end, to the same file for a session with a number, and to one per connection without
+    s.on = true;
+    r.configure( s );
+    r.add( sessionInfo( 7 ), sessionSample( 50 ) );
+    r.newPart();
+    r.add( sessionInfo( 7 ), sessionSample( 51 ) );
+    r.add( sessionInfo( 0 ), sessionSample( 52 ) );
+    r.newPart();
+    r.add( sessionInfo( 0 ), sessionSample( 53 ) );
+    r.shutdown( 5000 );
+    CHECK( samplesIn( other + L"\\a.sgsession" ) == 22 && filesIn( other ).size() == 3 );
+    removeFolder( folder );
+    removeFolder( other );
+}
+
+static void test_session_no_folder()
+{
+    const std::wstring blocked = sessionFolder(), good = blocked + L"-2";
+    writeBytes( blocked, "a file, not a folder" );
+    SessionSettings s;
+    s.on = true;
+    s.folder = blocked;
+    SessionRecorder r;
+    r.configure( s );
+    for( int i = 0; i < SESSION_QUEUE + 100; ++i )
+        r.add( sessionInfo( 7 ), sessionSample( i ) );
+    CHECK( r.waiting() == SESSION_QUEUE );
+    CHECK( waitFor( [&]() { return !r.error().empty(); }, 5 ) && r.error() == "The folder for sessions can't be written" );
+    CHECK( waitFor( [&]() { return r.waiting() == SESSION_QUEUE; }, 5 ) );
+    r.add( sessionInfo( 7 ), sessionSample( SESSION_QUEUE + 100 ) );
+    CHECK( r.waiting() == SESSION_QUEUE );
+
+    // It is there again: the last five minutes are in the file
+    CHECK( DeleteFileW( blocked.c_str() ) );
+    r.shutdown( 5000 );
+    SessionInfo info;
+    std::vector<SessionSample> out;
+    CHECK( sessionRead( sessionsLatest( blocked ), info, out ) && out.size() == (size_t)SESSION_QUEUE );
+    CHECK( !out.empty() && sameSample( out[0], sessionSample( 101 ) ) && sameSample( out.back(), sessionSample( SESSION_QUEUE + 100 ) ) );
+    removeFolder( blocked );
+
+    // Another folder: the error goes, and nothing meant for the old one ends up in it
+    writeBytes( blocked, "a file, not a folder" );
+    s.folder = blocked;
+    r.configure( s );
+    r.add( sessionInfo( 7 ), sessionSample( 0 ) );
+    CHECK( waitFor( [&]() { return !r.error().empty(); }, 5 ) );
+    s.folder = good;
+    r.configure( s );
+    r.add( sessionInfo( 7 ), sessionSample( 1 ) );
+    CHECK( waitFor( [&]() { return r.error().empty() && r.waiting() == 0; }, 5 ) );
+    r.shutdown( 5000 );
+    CHECK( samplesIn( sessionsLatest( good ) ) == 1 && readBytes( blocked ) == "a file, not a folder" );
+    CHECK( DeleteFileW( blocked.c_str() ) );
+    removeFolder( good );
+}
+
+static void test_session_settings()
+{
+    const auto load = []( const std::string& general )
+    {
+        std::ofstream( "config.json" ) << "{\"General\":{" << general << "}}";
+        CHECK( g_cfg.load() );
+        return sessions_settings();
+    };
+    const SessionSettings none = load( "" );
+    CHECK( !none.on && none.maxGb == 2 && none.folder.size() > 28 && none.folder.substr( none.folder.size() - 28 ) == L"\\SlideGuideOverlays\\sessions" );
+    const SessionSettings all = load( "\"record_sessions\":true,\"sessions_folder\":\"D:\\\\J\xc3\xb6rg\",\"sessions_max_gb\":50" );
+    CHECK( all.on && all.maxGb == 50 && all.folder == L"D:\\J\x00f6rg" );
+    CHECK( load( "\"sessions_max_gb\":0" ).maxGb == 0 && load( "\"sessions_max_gb\":10000" ).maxGb == 10000 );
+    for( const char* bad : { "-1", "10001", "2.5", "\"50\"", "true", "null", "[5]" } )
+        CHECK( load( std::string( "\"sessions_max_gb\":" ) + bad ).maxGb == 2 );
+    const SessionSettings wrong = load( "\"record_sessions\":1,\"sessions_folder\":7" );
+    CHECK( !wrong.on && wrong.folder == none.folder );
+    load( "" );
+}
+
+static void test_session_commands()
+{
+    PanelCommand c;
+    CHECK( parsePanelCommand( "{\"cmd\":\"recordSessions\",\"on\":true}", c ) && c.type == PanelCommand::RecordSessions && c.on );
+    CHECK( parsePanelCommand( "{\"cmd\":\"recordSessions\",\"on\":false}", c ) && c.type == PanelCommand::RecordSessions && !c.on );
+    for( const int gb : { 0, 2, 1000, 10000 } )
+        CHECK( parsePanelCommand( "{\"cmd\":\"sessionsMaxGb\",\"value\":" + std::to_string( gb ) + "}", c ) && c.type == PanelCommand::SessionsMaxGb && c.maxGb == gb );
+    CHECK( parsePanelCommand( "{\"cmd\":\"pickSessionsFolder\"}", c ) && c.type == PanelCommand::PickSessionsFolder );
+    CHECK( parsePanelCommand( "{\"cmd\":\"sessionsFolderDefault\"}", c ) && c.type == PanelCommand::SessionsFolderDefault );
+    for( const char* bad : { "{\"cmd\":\"recordSessions\"}", "{\"cmd\":\"recordSessions\",\"on\":1}", "{\"cmd\":\"sessionsMaxGb\"}", "{\"cmd\":\"sessionsMaxGb\",\"value\":-1}",
+                             "{\"cmd\":\"sessionsMaxGb\",\"value\":10001}", "{\"cmd\":\"sessionsMaxGb\",\"value\":2.5}", "{\"cmd\":\"sessionsMaxGb\",\"value\":\"2\"}" } )
+        CHECK( !parsePanelCommand( bad, c ) );
+
+    PanelState s;
+    s.sessions.on = true;
+    s.sessions.folder = "D:\\J\xc3\xb6rg";
+    s.sessions.maxGb = 0;
+    s.sessions.usedMb = 153;
+    s.sessions.error = "No \"x\"";
+    picojson::value v;
+    CHECK( picojson::parse( v, panelStateJson( s ) ).empty() && v.contains( "sessions" ) );
+    const picojson::value sessions = v.get( "sessions" );
+    CHECK( sessions.get( "on" ).get<bool>() && sessions.get( "folder" ).get<std::string>() == s.sessions.folder && sessions.get( "maxGb" ).get<double>() == 0 );
+    CHECK( sessions.get( "usedMb" ).get<double>() == 153 && sessions.get( "error" ).get<std::string>() == s.sessions.error && sessions.get<picojson::object>().size() == 5 );
+}
+
 int wmain( int argc, wchar_t** argv )
 {
     setvbuf( stdout, NULL, _IONBF, 0 );  // a crash must not hide the failures before it
@@ -7034,6 +7562,19 @@ int wmain( int argc, wchar_t** argv )
     test_outdated_peers();
     if( g_failures == beforeVersions )
         printf( "suite versions: ok\n" );
+
+    const int beforeSessions = g_failures;
+    test_session_format();
+    test_session_cut();
+    test_session_time();
+    test_session_which_file();
+    test_session_limit();
+    test_session_recorder();
+    test_session_no_folder();
+    inScratchFolder( test_session_settings );
+    test_session_commands();
+    if( g_failures == beforeSessions )
+        printf( "suite sessions: ok\n" );
 
     const int beforeClock = g_failures;
     test_clock();

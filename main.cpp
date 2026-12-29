@@ -39,6 +39,7 @@ SOFTWARE.
 #include "Config.h"
 #include "OverlaySlipAngleFrontRear.h"
 #include "ReferenceLap.h"
+#include "SessionLog.h"
 #include "TeamTelemetry.h"
 #include "ControlPanel.h"
 #include "Garage61File.h"
@@ -417,6 +418,7 @@ static void handleConfigChange( std::vector<Overlay*>& overlays, ConnectionStatu
     registerHotkeys();
 
     laps_handleConfigChange();
+    sessions_handleConfigChange();
     team_init();
 
     const bool somewhere = g_cfg.getBool( "OverlaySlipAngleFrontRear", "monitor_enabled", true ) || Overlay::isVrOn( "OverlaySlipAngleFrontRear" );
@@ -502,6 +504,13 @@ static void openLog()
     setvbuf( stdout, NULL, _IONBF, 0 );
 }
 
+static std::string wideToUtf8( const std::wstring& w )
+{
+    std::string s( WideCharToMultiByte( CP_UTF8, 0, w.data(), (int)w.size(), NULL, 0, NULL, NULL ), '\0' );
+    WideCharToMultiByte( CP_UTF8, 0, w.data(), (int)w.size(), &s[0], (int)s.size(), NULL, NULL );
+    return s;
+}
+
 // Names the current session's track and car, for laps that don't say which they are for. Empty without a session: the
 // names in ir_session stay after iRacing closes.
 static std::string lapSession( ConnectionStatus status )
@@ -560,6 +569,12 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
         s.import.sameTrack = garage61SameName( s.import.track, s.import.sessionTrack );
         s.import.sameCar = garage61SameName( s.import.car, s.import.sessionCar );
     }
+    const SessionSettings sessions = sessions_settings();
+    s.sessions.on = sessions.on;
+    s.sessions.folder = wideToUtf8( sessions.folder );
+    s.sessions.maxGb = sessions.maxGb;
+    s.sessions.usedMb = (int)( sessions_used() / ( 1024 * 1024 ) );
+    s.sessions.error = sessions_error();
     s.version = version;
     s.update = updater.state();
     return panelStateJson( s );
@@ -747,6 +762,7 @@ int main()
         clock_latch();
         team_tick( status, updates.version );
         laps_tick( status );
+        sessions_tick( status );
         const bool simRunning = status != ConnectionStatus::DISCONNECTED;
         const bool hadVrLayer = vrLayer.installed();
         vrLayer.tick( simRunning );
@@ -813,13 +829,20 @@ int main()
         for( Overlay* o : overlays )
             o->applySavedPos();
 
-        // A file to import laps or a layout from
+        // A file to import laps or a layout from, or the folder for sessions
         PickedFile picked;
         if( panel_pickedFile( picked ) )
         {
             PortableLayout p;
             std::string note;
-            if( picked.what != PickFor::Layout )
+            if( picked.what == PickFor::SessionsFolder )
+            {
+                g_cfg.setValue( "General", "sessions_folder", picojson::value( wideToUtf8( picked.path ) ) );
+                g_cfg.save();
+                keysUnsaved = false;   // saved too
+                handleConfigChange( overlays, status, uiEdit );
+            }
+            else if( picked.what != PickFor::Layout )
                 lapImport.start( picked.path, readSlipGeom( "OverlaySlipAngleFrontRear" ) );
             else if( !picked.error.empty() )
                 setLayoutNote( picked.error );
@@ -934,6 +957,10 @@ int main()
             {
                 panel_pickFile( cmd.type == PanelCommand::ImportGarage61 ? PickFor::Garage61 : PickFor::Ibt );
             }
+            else if( cmd.type == PanelCommand::PickSessionsFolder )  // changes no setting yet
+            {
+                panel_pickFile( PickFor::SessionsFolder );
+            }
             else if( cmd.type == PanelCommand::UseImported )
             {
                 const bool garage61 = lapImport.state().garage61;
@@ -1019,6 +1046,15 @@ int main()
                     g_cfg.setValue( "General", "reference", picojson::value( cmd.preset ) );
                     if( !cmd.text.empty() )
                         g_cfg.setValue( "General", "reference_mate", picojson::value( cmd.text ) );
+                    break;
+                case PanelCommand::RecordSessions:
+                    g_cfg.setValue( "General", "record_sessions", picojson::value( cmd.on ) );
+                    break;
+                case PanelCommand::SessionsMaxGb:
+                    g_cfg.setValue( "General", "sessions_max_gb", picojson::value( (double)cmd.maxGb ) );
+                    break;
+                case PanelCommand::SessionsFolderDefault:
+                    g_cfg.setValue( "General", "sessions_folder", picojson::value( std::string() ) );
                     break;
                 case PanelCommand::TeamName:
                     g_cfg.setString( "General", "team_name", cmd.text );
@@ -1130,5 +1166,6 @@ int main()
     for( Overlay* o : overlays )
         delete o;
 
+    sessions_shutdown();
     team_shutdown();
 }

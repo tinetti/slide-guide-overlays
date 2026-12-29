@@ -173,6 +173,7 @@
     <ClCompile Include="LapImport.cpp" />
     <ClCompile Include="OptimumLap.cpp" />
     <ClCompile Include="ReferenceLap.cpp" />
+    <ClCompile Include="SessionLog.cpp" />
     <ClCompile Include="TeamTelemetry.cpp" />
     <ClCompile Include="Update.cpp" />
     <!-- Only here, so another version compiles one file -->
@@ -204,6 +205,7 @@
     <ClInclude Include="LapImport.h" />
     <ClInclude Include="OptimumLap.h" />
     <ClInclude Include="ReferenceLap.h" />
+    <ClInclude Include="SessionLog.h" />
     <ClInclude Include="Gear.h" />
     <ClInclude Include="DriverStrip.h" />
     <ClInclude Include="Rows.h" />
