@@ -576,7 +576,7 @@ public sealed class LapPlan
     readonly double start;
     // At the time of At()
     public double Pct, SinceLine;
-    public int Finished, Corner;    // whole laps so far; 1 to 3, up to the middle of a straight
+    public int Finished, Corner;    // whole laps so far; 1 to 3, with the straight after it
     public float Throttle, Brake, Last;
     public int Incidents;
 
@@ -611,7 +611,7 @@ public sealed class LapPlan
         // iRacing's last lap time comes 0.25 s after the line
         double previous = Finished >= 2 ? Parts(Lap(Finished - 2)).Sum() : 0;
         Last = (float)(SinceLine >= 0.25 ? before : previous);
-        Corner = Pct < 0.275 ? 1 : Pct < 0.675 ? 2 : 3;
+        Corner = Pct < 0.3 ? 1 : Pct < 0.7 ? 2 : 3;  // a border is 0.5 s before the end of a straight
         Throttle = Pct >= Ends[0] && Pct < Ends[1] || Pct >= Ends[2] && Pct < Ends[3] ? 1 : 0.5f;
         char lap = Lap(Finished);
         Brake = (lap == 'x' ? 4 : lap - '0') / 5f;
