@@ -61,6 +61,10 @@ class Overlay
         void            configChanged();
         void            sessionChanged();
 
+        // Whether anything can show overlays in VR on this PC. Without it nothing is drawn for that. Takes effect with configChanged().
+        static void     setVrAvailable( bool on ) { vrAvailable() = on; }
+        static bool     isVrOn( const std::string& name );   // available, and switched on in the settings
+
         void            update();
 
         // Buttons drawn by the overlay, in client coordinates. They work in and outside of Move & resize.
@@ -82,6 +86,8 @@ class Overlay
         bool            nudgeVr( float dx, float dy, float dz, float dw, float dh, float dpitch, float dyaw );
 
     protected:
+
+        static bool&    vrAvailable() { static bool on = false; return on; }
 
         virtual void    onEnable();
         virtual void    onDisable();
