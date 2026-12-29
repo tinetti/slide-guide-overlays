@@ -19,8 +19,8 @@
 ## How it works
 
 - **Settings:** `General.text_screen` and `General.text_vr`, whole percents, limited when read, like the zooms. Command: `{"cmd":"textSize","where":"screen","value":120}` or `"vr"`, checked by `parsePanelCommand()`.
-- **VR image:** its own texture, 2500 pixels per meter of the panel as shown (after the VR zoom), so 16 pixels are always 6.4 mm. At most 4096 on a side; above that, resolution and text pixels go down together. It no longer depends on the window's size, so a small zoom on monitors doesn't make VR coarse. The size calculation is pure code with unit tests.
-- **Drawing:** samples are added once per update, then the panels are drawn once for each place that shows: window, VR or both. With monitors off, only the VR image is drawn. Drawing takes its size and text size as parameters; clicks on the menu buttons keep using the window's size.
+- **VR image:** its own texture, 2500 pixels per meter of the panel as shown (after the VR zoom), so 16 pixels are always 6.4 mm. At most 4096 on a side; above that, resolution and text pixels go down together. While a key changes the panel's size step by step, the image keeps its own until half a second after the last step, because a new size means new shared textures. It no longer depends on the window's size, so a small zoom on monitors doesn't make VR coarse. The size calculation is pure code with unit tests.
+- **Drawing:** samples are added once per update, then the panels are drawn once for each place that shows: window, VR or both. With monitors off, only the VR image is drawn. The base class sets the target, its size and the text size before each (`m_renderTarget`, `m_drawWidth`, `m_textPx`...); clicks on the menu buttons keep using the window's size.
 - The shared memory protocol and the VR layer don't change. The layer already handles a texture that changes size.
 
 ## Tests
