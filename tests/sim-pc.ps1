@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory = $true)][ValidateSet('build', 'unit', 'installer', 'scan', 'package', 'smoke')][string]$Command,
     [string]$Case = '',  # smoke cases, with + between them. tests/sim-pc.sh checks the names.
     [string]$Version = '',
-    [switch]$ForceFail
+    [switch]$ForceFail,
+    [int]$LimitSeconds = 0  # for all smoke cases together, without the build; 0 = none
 )
 
 $ErrorActionPreference = 'Stop'
@@ -251,8 +252,15 @@ switch ($Command) {
             try { Invoke-Smoke $c } catch { Write-Host "FAIL: $_"; $how = 'FAIL'; $failed += $c }
             Write-Host "== $how $c ($([Math]::Round($clock.Elapsed.TotalSeconds)) s)"
         }
-        Write-Host "== TOTAL $([int][Math]::Ceiling($total.Elapsed.TotalSeconds)) s"
-        if ($failed) { throw "smoke $failed" }
+        $took = [int][Math]::Ceiling($total.Elapsed.TotalSeconds)
+        Write-Host "== TOTAL $took s$(if ($LimitSeconds) { ", limit $LimitSeconds s" })"
+        $why = @()
+        if ($failed) { $why += "smoke $failed" }
+        if ($LimitSeconds -and $took -gt $LimitSeconds) {
+            Write-Host "== OVER LIMIT: $took s, limit $LimitSeconds s"
+            $why += "the smoke cases took $took s, over the limit of $LimitSeconds s"
+        }
+        if ($why) { throw ($why -join ', and ') }
     }
 }
 Write-Host "PASS: $Command $Case$Version"

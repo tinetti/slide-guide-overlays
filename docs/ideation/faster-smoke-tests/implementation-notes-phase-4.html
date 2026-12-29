@@ -1,0 +1,144 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 4 (phase number, twice), faster-smoke-tests, 2026-12-29, Use the clock and set the limit —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 4</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 4</h1>
+      <p class="doc-meta">faster-smoke-tests · 2026-12-29 · Use the clock and set the limit</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Full run — 266 s, so the limit stays, but the goal of 180 s isn't met</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>One full run with everything converted. The limit stays at 300 s if it takes at most 270 s.</dd>
+          <dt>Decision</dt>
+          <dd>All 24 cases passed in 266 s (477 s after phase 1), only 4 s below that border. Per case: toggles 11, status 10, window 12, settings 7, move 9, palette 17, stacks 15, graphs 12, gear 6, metrics 11, lineup 7, menu 19, choices 13, reference 19 (was about 94), drivers 7 (was about 48), vrlayer 5, vrstacks 9, zoom 9, layouts 17, layoutfile 9, share 10, import 7, update 13, updateinstall 11. What is left is mostly the app, its window, the page and the mouse, which can't be skipped. This is without phase 2, which is in its own pull request.</dd>
+          <dt>Alternative</dt>
+          <dd>More cuts, which the spec rules out. The contract's checks still want three totals under 180 s and name 23 cases, without drivers: they need John's decision.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>graphs — a click on the pedal switch was lost</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>With the clock, graphs failed in two of three runs with 'pedals are shown all the time'. The page gets its state only each 250 ms of real time. The 1.5 s sleep that was replaced had also given it time to catch up, and without it the click sent the value that was already set.</dd>
+          <dt>Decision</dt>
+          <dd>Switch-Pedals waits, in real time, until the page has the new state too. Then 5 of 5 runs passed, and the full run. The assertion is stricter than before.</dd>
+          <dt>Alternative</dt>
+          <dd>Keeping a sleep there, which would only hide the reason.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>reference — Wait-NextLap skips by the position of the car</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The lap must show between 2.4 and 4.5 s after the line, and each try takes about 0.2 s of real time as well.</dd>
+          <dt>Decision</dt>
+          <dd>Steps of 1.9 s until the car is over the line, then to 2.2 s after it, then steps of 0.1 s. It showed at 2.7 to 3.1 s in 12 laps. The limits of 13 and 15 s for the label are gone, because the skip ends right at the line; the label then gets 2 s.</dd>
+          <dt>Alternative</dt>
+          <dd>Steps of 0.25 s for the whole lap, which takes about 40 calls for each lap.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>reference — the lap with an incident</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec expects that Skip-Time may report it as a lap that doesn't count.</dd>
+          <dt>Decision</dt>
+          <dd>It never did: the app logs that only for laps with gaps, not for incidents. There is no exception.</dd>
+          <dt>Alternative</dt>
+          <dd>An exception for that message, which could hide a lost lap.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>metrics — the teammate who leaves</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec's list for metrics doesn't name this wait.</dd>
+          <dt>Decision</dt>
+          <dd>Skip-Time 2.2 before the check, by the spec's general rule: expiry and scrolling out are driving time.</dd>
+          <dt>Alternative</dt>
+          <dd>Leaving it in real time.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>SMOKE_LIMIT — an empty value</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec: a whole number above 0, anything else ends with the usage text.</dd>
+          <dt>Decision</dt>
+          <dd>Empty counts as not set, like SMOKE_FORCE_FAIL. Leading zeros and more than six digits are refused too.</dd>
+          <dt>Alternative</dt>
+          <dd>Refusing an empty value.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Repeated runs, from the logs</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec asks for each converted case three times in a row, one forced failure of each, and four tries of the limit.</dd>
+          <dt>Decision</dt>
+          <dd>Three times in a row: <code>reference</code> 19 s, <code>drivers</code> 7 s, <code>gear</code> 6 s, <code>share</code> 10 s, <code>metrics</code> 11 to 12 s, <code>stacks</code> 15 s, all passed. <code>graphs</code> first failed 2 of 3 (the click before the page knew the new state), then passed 5 of 5 at 11 to 12 s. With <code>SMOKE_FORCE_FAIL=1</code> all seven fail. <code>SMOKE_LIMIT=1</code>: <code>== PASS vrlayer</code> and <code>== OVER LIMIT: 6 s, limit 1 s</code>. <code>SMOKE_LIMIT=100</code> passes, without it there is no limit, and <code>SMOKE_LIMIT=x</code> prints the usage text.</dd>
+          <dt>Alternative</dt>
+          <dd>None.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

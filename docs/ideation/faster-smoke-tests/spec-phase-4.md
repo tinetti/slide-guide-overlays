@@ -9,11 +9,21 @@ Uses `Skip-Time` and `Wait-Skipping` from phase 3 in the other cases that wait f
 
 Only waiting changes. Every assertion, tolerance and threshold stays.
 
+**Main changed after this plan was approved.** Where this section and the rest differ, this section counts:
+
+- There are 24 cases. `reference` was rewritten and takes about 94 s, `drivers` is new and takes about 48 s. A full run took 477 s after phase 1, and `lineup` is 33 s faster since phase 3. So 180 s may be out of reach.
+- **All listed cases are converted**, also `stacks` and `graphs`, and `drivers` right after `reference`. Go by what each wait is for: waiting for driving (laps, history that fills or scrolls out, expiry) skips time; waiting for the app, its window, a file, the mouse or a drawn frame stays real. Waits that prove that nothing happens stay real unless they are about driving time.
+- `reference` drives a lap with an incident on purpose. If `Skip-Time` reports a lap that doesn't count, find out whether it is that one. Allow only that reason, only in that case, never lost laps in general.
+- The checks in `reference` and `drivers` that a lap counts between 2.4 and 4.5 s after the line need short skips (0.25 s or less) near the line. Don't widen them.
+- **No more cuts.** The section "If they aren't under 180 s" is not carried out: phase 2 showed that cuts save little, and John decides about lost checks. If a full run isn't under 180 s with everything converted, that is a result to report with the time of each case, not a failure of this phase and no reason to weaken a check.
+- The limit stays at 300 s if one full run takes at most 270 s. If it takes longer, build the limit anyway, but report it: then the number is John's decision.
+- The builder makes one full run and notes its times. The three full runs in a row come after the review and the commit, outside this phase's build.
+
 ## Decisions Considered and Rejected
 
 - **Keep every case in the full run** — rejected: separate quick and slow sets.
 - **Convert `stacks` and `graphs` last, only if needed** — rejected: convert all at once. They have the shortest waits, and parts of them must stay real.
-- **The held-back cuts are the fallback of this phase** — rejected: list them as stretch. The main goal may need them.
+- **The held-back cuts are the fallback of this phase** — rejected: list them as stretch. The main goal may need them. (Not carried out any more, see above.)
 - **This phase saves the output of the three full runs, and the acceptance check reads it** — rejected: the check runs the suite three times. The verifier stops a command after 120 s.
 - **The output is named after a hash of the tested files** — rejected: after the commit. The runs come before the phase is committed.
 
@@ -97,7 +107,7 @@ If that isn't enough, stop and report the measured times: the user decides then.
 ## Testing Requirements
 
 - [ ] Each converted case passes three times in a row
-- [ ] Three full runs in a row under 180 s, saved as above
+- [ ] One full run passes, with its times in the notes (the three in a row come after the commit)
 - [ ] The four tries of the limit
 
 ## Failure Modes
@@ -115,5 +125,5 @@ If that isn't enough, stop and report the measured times: the user decides then.
 tests/sim-pc.sh unit
 SMOKE_LIMIT=1 tests/sim-pc.sh smoke vrlayer    # must fail, with "== OVER LIMIT"
 bash tests/check-test.sh
-# and the three full runs above
+tests/sim-pc.sh smoke all                      # in the background: it may take longer than 10 minutes with the wait for the PC
 ```
