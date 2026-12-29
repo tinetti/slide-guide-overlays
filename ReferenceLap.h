@@ -57,11 +57,13 @@ public:
     // then in last(), as Unknown.
     bool        interrupt();
     const Lap*  last() const;       // most recent complete lap, or null
+    // Why the last add() dropped a lap that began at the line, for the log. Empty if it didn't, and on pit road.
+    const std::string& dropped() const { return m_dropped; }
     void        clear();            // other track or car
 
 private:
 
-    std::string m_track, m_car;
+    std::string m_track, m_car, m_dropped;
     LapTrace    m_trace;            // the lap in progress, if m_started
     bool        m_started = false;
     double      m_startedAt = 0;    // when it crossed the line, between two samples

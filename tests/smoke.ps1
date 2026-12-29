@@ -706,7 +706,11 @@ public static class LapFile
 // in irsdk/irsdk_defines.h. Other iRacing tools running on this PC may react to it too.
 public sealed class FakeSim : IDisposable
 {
-    const int YamlAt = 256, VarsAt = 1024, RowAt = 4096, Tick = 48;
+    // Like iRacing it writes each row to the next of a few buffers, and only then its tick. With one buffer the app could read
+    // a row that is half written: a new time with an old position makes the next step look too fast, and the lap doesn't count.
+    const int YamlAt = 256, VarsAt = 1024, RowAt = 4096, Tick = 48, RowSize = 68, Buffers = 3;
+    readonly byte[] row = new byte[RowSize];  // the next one
+    int tick = 0;
     readonly MemoryMappedFile map;
     readonly MemoryMappedViewAccessor mem;
     readonly EventWaitHandle ready;
@@ -768,12 +772,26 @@ public sealed class FakeSim : IDisposable
         byte[] yaml = Encoding.GetEncoding(1252).GetBytes("---\nWeekendInfo:\n TrackName: smoke track\n TrackDisplayName: Smoke Track\n TrackConfigName: Full Course\n SubSessionID: " + session + "\nDriverInfo:\n DriverCarIdx: 0\n DriverUserID: 1\n Drivers:\n - CarIdx: 0\n   UserName: Smoke Driver\n   UserID: 1\n   CarPath: smokecar gt3\n   CarScreenName: Smoke C\u00e4r GT3\n...\n");
         mem.WriteArray(YamlAt, yaml, 0, yaml.Length);
 
-        // irsdk_header: ver, status, tickRate, sessionInfo update/length/offset, vars count/offset, buffer count/length, padding, varBuf[0]
-        int[] header = { 2, 1, 60, 1, yaml.Length + 1, YamlAt, vars, VarsAt, 1, 68, 0, 0, 1, RowAt };
+        // irsdk_header: ver, status, tickRate, sessionInfo update/length/offset, vars count/offset, buffer count/length, padding,
+        // then a varBuf for each buffer: tick, offset, padding
+        for (int i = 0; i < Buffers; i++) mem.Write(Tick + 16 * i + 4, RowAt + 128 * i);
+        Publish();
+        int[] header = { 2, 1, 60, 1, yaml.Length + 1, YamlAt, vars, VarsAt, Buffers, RowSize };
         mem.WriteArray(0, header, 0, header.Length);
         timeBeginPeriod(1);
         timer = new Timer(OnTick, null, 0, 16);
     }
+
+    void Publish()
+    {
+        tick++;
+        int buffer = tick % Buffers;
+        mem.WriteArray(RowAt + 128 * buffer, row, 0, RowSize);
+        Thread.MemoryBarrier();
+        mem.Write(Tick + 16 * buffer, tick);
+    }
+
+    void Put(int at, byte[] value) { value.CopyTo(row, at); }
 
     void AddVar(string name, int type, int offset)  // irsdk_bool = 1, irsdk_int = 2, irsdk_float = 4, irsdk_double = 5
     {
@@ -792,11 +810,11 @@ public sealed class FakeSim : IDisposable
         lock (mem)
         {
             int at = offsets[name];
-            if (at < 4) mem.Write(RowAt + at, value != 0); else mem.Write(RowAt + at, value);
+            Put(at, at < 4 ? BitConverter.GetBytes(value != 0) : BitConverter.GetBytes(value));
         }
     }
 
-    void SetInt(string name, int value) { lock (mem) mem.Write(RowAt + offsets[name], value); }
+    void SetInt(string name, int value) { lock (mem) Put(offsets[name], BitConverter.GetBytes(value)); }
 
     public void SetMetric() { SetInt("DisplayUnits", 1); }
 
@@ -813,7 +831,7 @@ public sealed class FakeSim : IDisposable
             if (swinging != null) Set(swinging, middle);
             swinging = name;
             swing = by;
-            middle = mem.ReadSingle(RowAt + offsets[name]);
+            middle = BitConverter.ToSingle(row, offsets[name]);
         }
     }
 
@@ -848,11 +866,10 @@ public sealed class FakeSim : IDisposable
         lock (mem)
         {
             if (ended) return;
-            int tick = mem.ReadInt32(Tick) + 1;
             if (swinging != null) Set(swinging, middle + swing * (float)Math.Sin(tick * 0.2));
             // One reading for the clock, the position and the lap time
             double seconds = Lap.Clock.Elapsed.TotalSeconds;
-            mem.Write(RowAt + offsets["SessionTime"], seconds);
+            Put(offsets["SessionTime"], BitConverter.GetBytes(seconds));
             if (lapping)
             {
                 double pct = Lap.Pct(seconds, 0);
@@ -872,7 +889,7 @@ public sealed class FakeSim : IDisposable
                 Set("Brake", plan.Brake);
                 SetInt("PlayerCarMyIncidentCount", plan.Incidents);
             }
-            mem.Write(Tick, tick);
+            Publish();
             ready.Set();
         }
     }
@@ -880,7 +897,7 @@ public sealed class FakeSim : IDisposable
     // Off track, iRacing is only connected
     public void SetOnTrack(bool on)
     {
-        lock (mem) { mem.Write(RowAt, on); mem.Write(RowAt + 1, on); }
+        lock (mem) { Put(0, BitConverter.GetBytes(on)); Put(1, BitConverter.GetBytes(on)); }
     }
 
     public void Dispose()

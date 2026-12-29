@@ -51,10 +51,10 @@ static const int MAX_INCIDENTS = 100000;    // what a packet can have
 inline LapPos makeLapPos( double pct, const std::string& track, float lastLap, bool onPit )
 {
     LapPos p;
-    if( !( pct >= 0 && pct < 1 ) || (float)pct >= 1.0f || track.empty() || track.size() > 64 )
+    if( !( pct >= 0 && pct <= 1 ) || track.empty() || track.size() > 64 )
         return p;
     p.valid = true;
-    p.pct = (float)pct;
+    p.pct = std::min( (float)pct, nextafterf( 1, 0 ) );  // just before the line can round up to 1
     p.track = track;
     p.lastLap = isfinite( lastLap ) && lastLap > 0 ? lastLap : 0.0f;
     p.onPit = onPit;
