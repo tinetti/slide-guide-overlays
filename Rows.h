@@ -12,9 +12,13 @@
 struct SlipInputs { float vx = 0, vy = 0, yawRate = 0, steer = 0; };                    // VelocityX, VelocityY, YawRate, SteeringWheelAngle
 struct SlipGeom { float cgToFront = 1.3f, cgToRear = 1.4f, steeringRatio = 14.0f; };   // JSON keys = the overlay's config keys
 
+static const int GEAR_UNKNOWN = -128;   // from before there was one, or not in the file
+inline bool validGear( double g ) { return g >= -1 && g <= 15 && g == floor( g ); }     // -1 = reverse, 0 = neutral
+
 struct RowData
 {
     SlipInputs  slip;
+    int         gear = GEAR_UNKNOWN;        // not covered by `extra`: some versions send the others without it
     bool        extra = false;              // the fields below are known (false: a teammate on an older version)
     float       throttle = 0, brake = 0;    // 0..1
     float       lat = 0, lon = 0;           // LatAccel, LongAccel, m/s^2
@@ -58,6 +62,7 @@ static const Graph GRAPHS[] =   // in menu order; ui/panel.html has the same lis
     { "g",        "G-Forces" },
     { "delta",    "Lap Delta" },
     { "yaw",      "Yaw Rate" },
+    { "gear",     "Gear" },
 };
 
 // Null for an unknown id
@@ -78,7 +83,7 @@ inline bool graphNeedsExtra( const std::string& graph )
 // Whether it goes below zero, with zero in the middle. Slip angles are drawn without their sign.
 inline bool graphHasCenter( const std::string& graph )
 {
-    return graph != "slip" && graph != "throttle" && graph != "brake" && graph != "speed";
+    return graph != "slip" && graph != "throttle" && graph != "brake" && graph != "speed" && graph != "gear";
 }
 
 // Position of v between bottom and top, 0 to 1. NAN stays NAN.
@@ -88,7 +93,7 @@ inline float graphScale( float v, float bottom, float top )
 }
 
 // Values 0 (bottom) to 1 (top) of a graph's lines for one sample; NAN where there is no value. Returns how many lines (1 to 3).
-// Not for "slip", which has its own drawing.
+// Not for "slip" and "gear" (Gear.h), which have their own drawing.
 inline int graphValues( const std::string& graph, const RowData& d, float out[3] )
 {
     const float r2d = 180.0f / 3.14159265f;

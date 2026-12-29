@@ -54,7 +54,7 @@ std::string encodePacket( const Packet& p, const std::string& key, std::vector<s
 
 // Verifies the MAC over the body bytes as received, then requires v==1 and a 1..32 character name;
 // telemetry (non-echo) packets also need numeric seq and slip/geom fields. "inputs", "lap" and "app" are optional:
-// malformed ones are left out (RowData::extra and LapPos::valid false, `app` empty). Unknown keys are ignored.
+// malformed ones are left out (RowData::extra and LapPos::valid false, `app` empty), and so is a malformed gear alone. Unknown keys are ignored.
 bool        decodePacket( const uint8_t* buf, size_t len, const std::string& key, Packet& out );
 
 // What teammates send: telemetry (or an echo of my own), a layout, or that they got one.
@@ -125,7 +125,7 @@ RowSource   rowSource( const Peer* p, const LapPos& mine, bool linedUp, RowData&
 // Made-up driving for placing overlays without live data, at `t` seconds: 40 m/s with slowly varying yaw rate,
 // lateral speed and steering, so front and rear slip differ and stay within 10 degrees (default geometry).
 SlipInputs  sampleSlipInputs( double t );
-RowData     sampleRowData( double t );                  // the same, with slowly varying inputs, G-forces and lap delta
+RowData     sampleRowData( double t );                  // the same, with slowly varying inputs, G-forces, lap delta and gear
 
 // Geometry from a slip overlay config section (cg_to_front_axle_m, cg_to_rear_axle_m, steering_ratio)
 SlipGeom    readSlipGeom( const std::string& section );

@@ -27,6 +27,7 @@ SOFTWARE.
 #include "Overlay.h"
 #include "Config.h"
 #include "iracing.h"
+#include "Gear.h"
 #include "ReferenceLap.h"
 #include "Layout.h"
 #include "TeamTelemetry.h"
@@ -164,11 +165,13 @@ protected:
     int windowRowHeight() const { return stackRow( { 0, 0, m_width, m_height }, 0, (int)m_panels.size() - 1, minRowHeight() ).h; }
     int drawnRowHeight() const { return m_drawVr ? m_drawHeight / (int)m_panels.size() : windowRowHeight(); }
 
-    // Lower left corner of a panel. Never over the panel above.
-    static RECT buttonRect( int row, int rowH )
+    // Lower left corner of a panel. Never over the panel above. left: where the rows start.
+    RECT buttonRect( int row, int rowH, int left ) const
     {
-        const LONG top = row * rowH, bottom = top + rowH - 5;
-        return { 5, std::max( top, bottom - 28 ), 33, bottom };
+        const LONG top = row * rowH;
+        LONG bottom = top + rowH - 5;
+        bottom -= std::min( (LONG)stripsHeight( m_panels[row], (float)rowH ), std::max( 0L, bottom - 28 - top ) );   // above the gears, as far as there is room
+        return { left + 5, std::max( top, bottom - 28 ), left + 33, bottom };
     }
 
     // The id of the panel whose button is there, 0 = none
@@ -177,7 +180,7 @@ protected:
         const POINT p = { x, y };
         for( size_t i = 0; i < m_panels.size(); ++i )
         {
-            const RECT r = buttonRect( (int)i, windowRowHeight() );
+            const RECT r = buttonRect( (int)i, windowRowHeight(), m_box.left ? m_box.width : 0 );
             if( PtInRect( &r, p ) )
                 return m_panels[i].id;
         }
@@ -338,6 +341,30 @@ protected:
         // else the stack is gone and this overlay will be too: it stays as it was
     }
 
+    static bool isGear( const Metric& m ) { return m.graph == "gear"; }
+
+    static bool hasGear( const Panel& p )
+    {
+        return std::any_of( p.front.begin(), p.front.end(), isGear ) || std::any_of( p.back.begin(), p.back.end(), isGear );
+    }
+
+    // Of all gear strips of a panel
+    static float stripsHeight( const Panel& p, float rowHeight )
+    {
+        return std::count_if( p.front.begin(), p.front.end(), isGear ) * gearStripHeight( rowHeight, false )
+             + std::count_if( p.back.begin(), p.back.end(), isGear ) * gearStripHeight( rowHeight, true );
+    }
+
+    // For the numbers of the gears, if any panel has one
+    virtual int getSideBox() const
+    {
+        const Layout layout = readLayout();
+        const Stack* stack = findStack( layout, m_stackId );
+        if( !stack )
+            return m_box.width;     // as in getStack()
+        return std::any_of( stack->panels.begin(), stack->panels.end(), hasGear ) ? zoomLength( GEAR_BOX_WIDTH, getZoom( false ) ) : 0;
+    }
+
     virtual OverlayPlacement readPlacement()
     {
         const Layout layout = readLayout();
@@ -369,6 +396,10 @@ protected:
     float4 COLOR_UNDERSTEER = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
     float4 COLOR_OVERSTEER = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
     static constexpr float BALANCE_FILL_OPACITY = 0.75f;
+    float4 COLOR_LOWER_GEAR = float4(1.0f, 1.0f, 1.0f, 1.0f);        // White: the gear behind is lower
+    float4 COLOR_HIGHER_GEAR = D2D1::ColorF(0xff5fc4);               // Pink
+    float4 COLOR_GEAR_BOX = float4(0.0f, 0.0f, 0.0f, 0.75f);
+    static constexpr float GEAR_TINT_OPACITY = 0.2f;
 
     // The lines of a graph other than slip angles, in the order of graphValues()
     static std::array<float4, 3> lineColors(const std::string& graph, bool back)
@@ -420,12 +451,15 @@ protected:
         std::copy(layout.mates, layout.mates + 2, m_mates);
     }
 
+    virtual void onDisable() { m_fade.Reset(); }  // it belongs to the device, which goes now
+
     // The history of one metric in one panel, and its latest values
     struct Trace
     {
         std::vector<float> frontSlip; // Absolute slip angle on the graph's scale, 0 = top, 1 = bottom (0 degrees)
         std::vector<float> rearSlip;
         std::array<std::vector<float>, 3> values; // The lines of the other graphs, like y above; NAN = no value
+        std::vector<int> gears;
         float lastFrontSlip = 0.0f;
         float lastRearSlip = 0.0f;
         float lastForwardSpeed = 0.0f;
@@ -461,6 +495,7 @@ protected:
         std::vector<float> front(n), rear(n);
         std::array<std::vector<float>, 3> values;
         values.fill(std::vector<float>(n, NAN));
+        std::vector<int> gears(n, GEAR_UNKNOWN);
         const int oldN = (int)t.frontSlip.size();
         for (int i = 0; i < n; ++i)
         {
@@ -470,10 +505,13 @@ protected:
             rear[i] = have ? t.rearSlip[src] : 1.0f;
             for (size_t k = 0; have && k < values.size(); ++k)
                 values[k][i] = t.values[k][src];
+            if (have)
+                gears[i] = t.gears[src];
         }
         t.frontSlip.swap(front);
         t.rearSlip.swap(rear);
         t.values.swap(values);
+        t.gears.swap(gears);
     }
 
     virtual void onSample()
@@ -502,6 +540,7 @@ protected:
         if (m_panels.empty())
             return;
         const int rows = (int)m_panels.size();
+        const float left = (float)rowLeft();
         const int rowH = drawnRowHeight();
 
         m_renderTarget->BeginDraw();
@@ -511,7 +550,7 @@ protected:
 
         m_brush->SetColor(g_cfg.getFloat4(m_name, "centerline_col", COLOR_CENTERLINE));
         for (int i = 1; i < rows; ++i)
-            m_renderTarget->DrawLine(float2(0, i * rowH + 0.5f), float2((float)m_drawWidth, i * rowH + 0.5f), m_brush.Get(), 1.0f);
+            m_renderTarget->DrawLine(float2(left, i * rowH + 0.5f), float2(left + rowWidth(), i * rowH + 0.5f), m_brush.Get(), 1.0f);
 
         drawButtons();
 
@@ -526,7 +565,7 @@ protected:
         for (size_t row = 0; row < m_panels.size(); ++row)
         {
             m_brush->SetColor(float4(1, 1, 1, m_panels[row].id == hovered ? 0.9f : 0.35f));
-            const RECT r = buttonRect((int)row, drawnRowHeight());
+            const RECT r = buttonRect((int)row, drawnRowHeight(), rowLeft());
             for (int i = 0; i < 3; ++i)
             {
                 const float y = r.top + 8.0f + i * 6.0f;
@@ -550,15 +589,24 @@ protected:
         const float h = (float)height;
 
         // Everything below draws in row coordinates and can't leave the row
-        m_renderTarget->SetTransform(D2D1::Matrix3x2F::Translation(0, (float)top));
-        m_renderTarget->PushAxisAlignedClip(D2D1::RectF(0, 0, (float)m_drawWidth, h), D2D1_ANTIALIAS_MODE_ALIASED);
+        m_renderTarget->SetTransform(D2D1::Matrix3x2F::Translation((float)rowLeft(), (float)top));
+        m_renderTarget->PushAxisAlignedClip(D2D1::RectF(0, 0, (float)rowWidth(), h), D2D1_ANTIALIAS_MODE_ALIASED);
+
+        // The gears are at the bottom, and everything else gets the height above them. In a very low row there is none left.
+        const std::vector<GearStrip> strips = gearStrips(p, h);
+        const std::vector<GearDifference> differences = gearDifferencesOf(strips);
+        const float graphH = std::max(h - stripsHeight(p, h), lineThickness() + 1.0f);
 
         // The first of each row ends up on top
-        drawGuides(p, h);
+        drawGuides(p, graphH);
+        if (!differences.empty())
+            drawGearTint(differences, strips[0].gears->size(), graphH);
         for (size_t i = p.back.size(); i-- > 0; )
-            drawMetric(p.back[i], m_traces[traceKey(p, p.back[i])], true, h);
+            drawMetric(p.back[i], m_traces[traceKey(p, p.back[i])], true, graphH);
         for (size_t i = p.front.size(); i-- > 0; )
-            drawMetric(p.front[i], m_traces[traceKey(p, p.front[i])], false, h);
+            drawMetric(p.front[i], m_traces[traceKey(p, p.front[i])], false, graphH);
+        for (size_t i = 0; i < strips.size(); ++i)
+            drawGearStrip(strips[i], i == 0, h);
         const PanelView& view = m_views[p.id];
         drawTitle(view.front, view.back, h);
 
@@ -568,6 +616,8 @@ protected:
             drawReadout(m_traces[traceKey(p, *slip)], h);
 
         m_renderTarget->PopAxisAlignedClip();
+        if (!strips.empty())
+            drawGearBox(strips, differences, h);
         m_renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
     }
 
@@ -634,6 +684,9 @@ protected:
             addNote(sourceNote(source));
             if (live && known && source != RowSource::NotHereYet && m.graph == "delta" && std::isnan(data.delta))
                 addNote("no best lap yet");
+            // Without positions sourceNote() has said it already
+            if (live && known && source != RowSource::NotHereYet && source != RowSource::LiveOldVersion && isGear(m) && !validGear(data.gear) && m.who != "me")
+                addNote(slot >= 0 ? "needs the new version" : "no gear in this lap");
         }
 
         const bool showSample = !live && m_uiEditEnabled;
@@ -645,6 +698,8 @@ protected:
         separateSamples(t, showSample);
         if (m.graph == "slip")
             addSlip(t, data.slip, geom);
+        else if (isGear(m))
+            addGears(t.gears, data.gear, m_newSamples);
         else
         {
             float sample[3];
@@ -681,7 +736,7 @@ protected:
     // The lines that the metrics are read against, behind all of them
     void drawGuides(const Panel& p, float h)
     {
-        const float w = (float)m_drawWidth;
+        const float w = (float)rowWidth();
         const bool slip = std::any_of(p.front.begin(), p.front.end(), [](const Metric& m) { return m.graph == "slip"; });
         const auto centered = [](const Metric& m) { return graphHasCenter(m.graph); };
 
@@ -702,9 +757,176 @@ protected:
             m_renderTarget->DrawLine(float2(0, 0.5f * h), float2(w, 0.5f * h), m_brush.Get(), 1.5f);
     }
 
+    // One gear metric of a panel
+    struct GearStrip
+    {
+        const std::vector<int>* gears;
+        std::vector<GearSection> sections;
+        bool back;
+        float top, height;
+    };
+
+    // From the top down: the one in the foreground, then those behind it. The last one is at the bottom of the row.
+    std::vector<GearStrip> gearStrips(const Panel& p, float h)
+    {
+        std::vector<GearStrip> strips;
+        float top = h - stripsHeight(p, h);
+        for (const bool back : { false, true })
+        {
+            for (const Metric& m : back ? p.back : p.front)
+            {
+                if (!isGear(m))
+                    continue;
+                const std::vector<int>& gears = m_traces[traceKey(p, m)].gears;
+                strips.push_back({ &gears, gearSections(gears), back, top, gearStripHeight(h, back) });
+                top += strips.back().height;
+            }
+        }
+        return strips;
+    }
+
+    // Between the gear in the foreground and the first one behind it, whoever they are for
+    static std::vector<GearDifference> gearDifferencesOf(const std::vector<GearStrip>& strips)
+    {
+        return strips.size() > 1 && !strips[0].back ? gearDifferences(*strips[0].gears, *strips[1].gears) : std::vector<GearDifference>();
+    }
+
+    // The left edge of a sample's gear, in whole pixels: sections touch without a seam, and the newest one always shows
+    float gearX(int i, size_t count) const
+    {
+        return i <= 0 ? 0.0f : i >= (int)count ? (float)rowWidth() : floorf(sampleX((float)i, count));
+    }
+
+    // Behind the curves, where the gears differ
+    void drawGearTint(const std::vector<GearDifference>& differences, size_t count, float h)
+    {
+        for (const GearDifference& d : differences)
+        {
+            const float4& color = d.higher ? COLOR_HIGHER_GEAR : COLOR_LOWER_GEAR;
+            m_brush->SetColor(float4(color.r, color.g, color.b, GEAR_TINT_OPACITY));
+            m_renderTarget->FillRectangle(D2D1::RectF(gearX(d.from, count), 0, gearX(d.to + 1, count), h), m_brush.Get());
+        }
+    }
+
+    // h: of the row
+    void drawGearStrip(const GearStrip& s, bool first, float h)
+    {
+        const size_t count = s.gears->size();
+        const float bottom = s.top + s.height;
+        for (size_t i = 0; i < s.sections.size(); ++i)
+        {
+            const GearSection& section = s.sections[i];
+            const float left = gearX(section.from, count), right = gearX(section.to + 1, count);
+            m_brush->SetColor(D2D1::ColorF(gearColor(section.gear)));
+            m_renderTarget->FillRectangle(D2D1::RectF(left, s.top, right, bottom), m_brush.Get());
+            if (s.back)
+                continue;
+
+            // At each change a line, which fades out above the strip
+            if (i > 0 && s.sections[i - 1].to + 1 == section.from)
+            {
+                const float fadeTop = s.top - 0.4f * h;
+                if (ID2D1LinearGradientBrush* fade = fadeBrush())
+                {
+                    fade->SetStartPoint(D2D1::Point2F(0, fadeTop));
+                    fade->SetEndPoint(D2D1::Point2F(0, s.top));
+                    m_renderTarget->FillRectangle(D2D1::RectF(left, fadeTop, left + 1, s.top), fade);
+                }
+                m_brush->SetColor(float4(1, 1, 1, 0.6f));
+                m_renderTarget->FillRectangle(D2D1::RectF(left, s.top, left + 1, bottom), m_brush.Get());
+            }
+
+            if (s.height < 9 || right - left < 5)
+                continue;
+            DWRITE_TEXT_METRICS size;
+            const auto text = gearLayout(section.gear, s.height * 0.85f, right - left, size);
+            if (text && right - left > size.width + 4)
+            {
+                m_brush->SetColor(float4(1, 1, 1, 1));
+                m_renderTarget->DrawTextLayout(float2(left + 3, s.top + (s.height - size.height) / 2), text.Get(), m_brush.Get());
+            }
+        }
+        if (!first)
+        {
+            m_brush->SetColor(D2D1::ColorF(0x14171c));
+            m_renderTarget->FillRectangle(D2D1::RectF(0, s.top, (float)rowWidth(), s.top + 1), m_brush.Get());
+        }
+    }
+
+    // White, from nothing at its start to where the strip begins. The caller sets the two points.
+    ID2D1LinearGradientBrush* fadeBrush()
+    {
+        if (!m_fade)
+        {
+            const D2D1_GRADIENT_STOP stops[2] = { { 0, float4(1, 1, 1, 0) }, { 1, float4(1, 1, 1, 0.45f) } };
+            Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
+            if (SUCCEEDED(m_renderTarget->CreateGradientStopCollection(stops, 2, &collection)))
+                m_renderTarget->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(), D2D1::Point2F()), collection.Get(), &m_fade);
+        }
+        return m_fade.Get();
+    }
+
+    // Beside the panel: the newest gear of each strip, in the same order
+    void drawGearBox(const std::vector<GearStrip>& strips, const std::vector<GearDifference>& differences, float h)
+    {
+        const float w = (float)m_drawBox.width;
+        const float left = m_drawBox.left ? -w : (float)rowWidth();
+        m_brush->SetColor(COLOR_GEAR_BOX);
+        m_renderTarget->FillRectangle(D2D1::RectF(left, 0, left + w, h), m_brush.Get());
+
+        // Half the row and a quarter, but three have to share it
+        const auto part = [&](const GearStrip& s) { return s.back ? 0.25f : 0.5f; };
+        const float gap = 0.06f;
+        float total = gap * (strips.size() - 1);
+        for (const GearStrip& s : strips)
+            total += part(s);
+        const float scale = h * std::min(1.0f, 0.95f / total);
+        float y = (h - total * scale) / 2;
+        for (size_t i = 0; i < strips.size(); ++i)
+        {
+            const GearStrip& s = strips[i];
+            const int count = (int)s.gears->size();
+            const float height = part(s) * scale;
+            const bool differs = i == 1 && !differences.empty() && differences.back().to == count - 1;
+            const int gear = newestGear(s.sections, count);
+            DWRITE_TEXT_METRICS size;
+            if (const auto text = gearLayout(gear, height, w * 0.9f, size))
+            {
+                m_brush->SetColor(differs ? (differences.back().higher ? COLOR_HIGHER_GEAR : COLOR_LOWER_GEAR)
+                                          : float4(1, 1, 1, s.back || gear == GEAR_UNKNOWN ? 0.55f : 1.0f));
+                m_renderTarget->DrawTextLayout(float2(left + (w - size.width) / 2, y + (height - size.height) / 2), text.Get(), m_brush.Get());
+            }
+            y += height + gap * scale;
+        }
+    }
+
+    // A gear's text at this font size, or a smaller one if it would be wider than `width`
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> gearLayout(int gear, float fontSize, float width, DWRITE_TEXT_METRICS& size)
+    {
+        const std::string text = gearText(gear);
+        const std::wstring wide(text.begin(), text.end());
+        const DWRITE_TEXT_RANGE all = { 0, (UINT32)wide.size() };
+        if (!m_gearFormat)
+            HRCHECK(m_dwriteFactory->CreateTextFormat(L"Consolas", NULL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL, 16.0f, L"en-us", &m_gearFormat));
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        if (FAILED(m_dwriteFactory->CreateTextLayout(wide.data(), all.length, m_gearFormat.Get(), 1000, 1000, &layout)))
+            return nullptr;
+        layout->SetFontSize(std::max(1.0f, fontSize), all);
+        layout->GetMetrics(&size);
+        if (size.width > width)
+        {
+            layout->SetFontSize(std::max(1.0f, fontSize * width / size.width), all);
+            layout->GetMetrics(&size);
+        }
+        return layout;
+    }
+
     // First its area, then its lines
     void drawMetric(const Metric& m, const Trace& t, bool back, float h)
     {
+        if (isGear(m))
+            return;  // drawGearStrip()
         if (m.graph == "slip")
         {
             drawSlip(t, back, h);
@@ -817,7 +1039,7 @@ protected:
         const TextStyle& style = textStyle(false, px);
         const float2 pos(15.0f * px / TEXT_PX, 9.0f * px / TEXT_PX);
         Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-        if (FAILED(m_dwriteFactory->CreateTextLayout(text.data(), (UINT32)text.size(), style.format.Get(), std::max(1.0f, m_drawWidth - 10.0f - pos.x), 1.25f * px, &layout)))
+        if (FAILED(m_dwriteFactory->CreateTextLayout(text.data(), (UINT32)text.size(), style.format.Get(), std::max(1.0f, rowWidth() - 10.0f - pos.x), 1.25f * px, &layout)))
             return;
         const DWRITE_TRIMMING trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
         layout->SetTrimming(&trimming, style.ellipsis.Get());
@@ -838,7 +1060,7 @@ protected:
     // Where a sample is, counted from the oldest of `count`, which is at the left edge. The newest is at the right one.
     float sampleX(float i, size_t count) const
     {
-        return 0.5f + i * (m_drawWidth - 1) / (count - 1);
+        return 0.5f + i * (rowWidth() - 1) / (count - 1);
     }
 
     // The line through the values, newest at the right edge and with a gap where there are none, or the area under it
@@ -999,6 +1221,8 @@ protected:
     std::string m_mates[2]; // The same
     std::map<std::string, Trace> m_traces; // By traceKey()
     int m_pressedPanel = 0; // Panel::id whose button the mouse was pressed on, 0 = none
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> m_gearFormat;
+    Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> m_fade; // See fadeBrush()
     TextStyle m_textStyles[2][2]; // [for VR][for the readout]
     std::map<int, PanelView> m_views; // By Panel::id, as of onSample()
     SampleClock m_sampleClock;
@@ -1032,7 +1256,7 @@ protected:
         wchar_t wbuf[256];
         const int len = MultiByteToWideChar(CP_UTF8, 0, str, -1, wbuf, 256);  // with the terminator; 0 if it doesn't fit
         Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-        if (len <= 1 || FAILED(m_dwriteFactory->CreateTextLayout(wbuf, (UINT32)(len - 1), textStyle(true, px).format.Get(), (float)m_drawWidth, 1.25f * px, &layout)))
+        if (len <= 1 || FAILED(m_dwriteFactory->CreateTextLayout(wbuf, (UINT32)(len - 1), textStyle(true, px).format.Get(), (float)rowWidth(), 1.25f * px, &layout)))
             return;
         drawOutline(layout.Get(), pos, px);
         m_brush->SetColor(color);

@@ -173,8 +173,8 @@ IbtLaps garage61ReadLap( const std::wstring& path, const SlipGeom& geom, const s
         return line;
     };
 
-    enum { PCT, VX, VY, YAW_RATE, STEER, THROTTLE, BRAKE, LAT, LON, POSITION_TYPE, COLUMNS };
-    const char* const columns[COLUMNS] = { "LapDistPct", "VelocityX", "VelocityY", "YawRate", "SteeringWheelAngle", "Throttle", "Brake", "LatAccel", "LongAccel", "PositionType" };
+    enum { PCT, VX, VY, YAW_RATE, STEER, THROTTLE, BRAKE, LAT, LON, POSITION_TYPE, GEAR, COLUMNS };
+    const char* const columns[COLUMNS] = { "LapDistPct", "VelocityX", "VelocityY", "YawRate", "SteeringWheelAngle", "Throttle", "Brake", "LatAccel", "LongAccel", "PositionType", "Gear" };
     size_t at[COLUMNS];
     std::vector<std::string_view> cells;
     split( nextLine(), cells );
@@ -182,7 +182,7 @@ IbtLaps garage61ReadLap( const std::wstring& path, const SlipGeom& geom, const s
     for( int i = 0; i < COLUMNS; ++i )
     {
         at[i] = std::find( cells.begin(), cells.end(), columns[i] ) - cells.begin();
-        if( at[i] == width )
+        if( at[i] == width && i != GEAR )  // a lap without gears is still a lap
             return fail( NOT_A_LAP );
     }
 
@@ -199,7 +199,9 @@ IbtLaps garage61ReadLap( const std::wstring& path, const SlipGeom& geom, const s
             return fail( NOT_A_LAP );
         float v[COLUMNS];
         for( int i = 0; i < COLUMNS; ++i )
-            if( !number( cells[at[i]], v[i] ) )
+            if( at[i] == width )
+                v[i] = GEAR_UNKNOWN;
+            else if( !number( cells[at[i]], v[i] ) )
                 return fail( NOT_A_LAP );
 
         pit = pit || v[POSITION_TYPE] == 1 || v[POSITION_TYPE] == 2;  // pit lane, pit stop
@@ -210,6 +212,8 @@ IbtLaps garage61ReadLap( const std::wstring& path, const SlipGeom& geom, const s
         d.brake = std::min( 1.0f, std::max( 0.0f, v[BRAKE] ) );
         d.lat = v[LAT];
         d.lon = v[LON];
+        if( validGear( v[GEAR] ) )
+            d.gear = (int)v[GEAR];
 
         const float pct = v[PCT] == 1 ? nextafterf( 1, 0 ) : v[PCT];  // the last bit before the line can round up to it
         const bool continues = lap.trace.add( pct, d, rows / ROWS_PER_SECOND );
