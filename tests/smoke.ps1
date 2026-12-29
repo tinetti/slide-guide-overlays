@@ -3225,7 +3225,7 @@ function Test-Menu {
 function Test-Choices {
     $relay = New-Object FakeRelay
     try {
-        # Without a valid panel there is my slip angle. Hand edits can leave a section of the wrong type.
+        # Without a valid panel there is my slip angle
         $invalid = '{"stacks":[{"id":1,"panels":[]},{"id":2,"panels":[{"id":1,"graph":"fuel","who":"me"}]},3]}'
         Write-Config "{`"General`":{`"team_key`":`"$($relay.Key)`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port)},`"Layout`":$invalid}"
         $p = Start-App
@@ -3245,6 +3245,7 @@ function Test-Choices {
         Wait-Until { (Get-Choices) -ceq 'Slip Angle' } 5 'without panels in the file my slip angle is back'
         Set-Layout (New-Stack 1 '600 300 200 120' 'speed me')
         Wait-Until { (Get-Choices) -ceq 'Speed' } 5 'another panel is shown'
+        # Hand edits can leave a section of the wrong type
         $c = Get-ConfigJson
         $c.PSObject.Properties.Remove('Layout')
         Write-Config (($c | ConvertTo-Json -Depth 32) -replace '^\{', '{"Layout":[1],')
