@@ -88,7 +88,7 @@
     {
       "criterion": "Everything else still works, and the whole smoke run with the new case stays within its limit of 300 s. Phase 4 runs it on the final code and saves the output in x64/ (ignored by git) under a hash of the tested files",
       "check": {
-        "cmd": "bash -c 'f=\"x64/smoke-full-$(git ls-files -coz --exclude-standard -- . \":!docs\" \":!*.md\" | LC_ALL=C sort -z | xargs -0 shasum 2>/dev/null | shasum | cut -c1-16).txt\"; tr -d \"\\r\" < \"$f\" | awk \"/^== TOTAL [0-9]+ s, limit 300 s\\$/{n++} /^PASS: smoke /{p++} /^== PASS corners \\(/{c++} /^(== )?FAIL/{bad=1} END{exit !(n==1 && p==1 && c==1 && !bad)}\"'",
+        "cmd": "bash -c 'f=\"x64/smoke-full-$(git ls-files -coz --exclude-standard -- . \":!docs\" \":!*.md\" | LC_ALL=C sort -z | xargs -0 shasum 2>/dev/null | shasum | cut -c1-16).txt\"; LC_ALL=C tr -d \"\\r\" < \"$f\" | LC_ALL=C awk \"/^== TOTAL [0-9]+ s, limit 300 s\\$/{n++} /^PASS: smoke /{p++} /^== PASS corners \\(/{c++} /^(== )?FAIL/{bad=1} END{exit !(n==1 && p==1 && c==1 && !bad)}\"'",
         "expect": "exits 0"
       }
     },
