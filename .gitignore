@@ -5,6 +5,8 @@ Debug/
 Release/
 sessionYaml.txt
 config.json
+config.json.tmp
+config.damaged.json
 dist/
 
 relay/target/

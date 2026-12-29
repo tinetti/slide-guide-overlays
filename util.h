@@ -91,16 +91,33 @@ inline bool loadFile( const std::string& fname, std::string& output )
     return true;
 }
 
-inline bool saveFile( const std::string& fname, const std::string& s )
+// Replaces a file. Another program, such as a virus scanner, can have it open for a moment: tries for about 50 ms
+inline bool replaceFile( const std::wstring& from, const std::wstring& to )
 {
-    FILE* fp = fopen( fname.c_str(), "wb" );
+    for( int i = 0; ; ++i )
+    {
+        if( MoveFileExW( from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING ) )
+            return true;
+        const DWORD error = GetLastError();
+        if( i == 5 || ( error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED ) )
+            return false;
+        Sleep( 10 );
+    }
+}
+
+// Writes a file next to it first, so that a crash or a full disk doesn't leave half a file
+inline bool saveFile( const std::wstring& path, const std::string& s )
+{
+    const std::wstring temp = path + L".tmp";
+    FILE* fp = _wfopen( temp.c_str(), L"wb" );
     if( !fp )
         return false;
-
-    fwrite( s.data(), 1, s.length(), fp );
-
-    fclose( fp );
-    return true;
+    const bool written = fwrite( s.data(), 1, s.size(), fp ) == s.size();
+    const bool closed = fclose( fp ) == 0;
+    if( written && closed && replaceFile( temp, path ) )
+        return true;
+    DeleteFileW( temp.c_str() );
+    return false;
 }
 
 inline std::wstring toWide( const std::string& narrow )

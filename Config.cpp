@@ -27,17 +27,24 @@ SOFTWARE.
 
 Config              g_cfg;
 
+static const wchar_t FILE_NAME[] = L"config.json", DAMAGED_NAME[] = L"config.damaged.json";
+
 bool Config::load()
 {
+    m_unread = GetFileAttributesW( FILE_NAME ) != INVALID_FILE_ATTRIBUTES;
+
     std::string json;
-    if( !loadFile(m_filename, json) )
+    if( !loadFile( "config.json", json ) )
     {
-        //printf("Could not load config file\n");
+        if( m_unread )
+            printf("Could not open the config file!\n");
         return false;
     }
 
     picojson::value pjval;
     std::string parseError = picojson::parse( pjval, json );
+    if( parseError.empty() && !pjval.is<picojson::object>() )
+        parseError = "it isn't an object";
     if( !parseError.empty() )
     {
         printf("Config file is not valid JSON!\n%s\n", parseError.c_str() );
@@ -45,14 +52,27 @@ bool Config::load()
     }
 
     m_pj = pjval.get<picojson::object>();
+    m_unread = false;
     return true;
 }
 
 bool Config::save()
 {
+    // Settings that couldn't be read may still be of use: keep them instead of overwriting them
+    if( m_unread && GetFileAttributesW( FILE_NAME ) != INVALID_FILE_ATTRIBUTES )
+    {
+        if( !replaceFile( FILE_NAME, DAMAGED_NAME ) )
+        {
+            printf("Could not save config file! The old one couldn't be read, and couldn't be renamed to config.damaged.json either.\n");
+            return false;
+        }
+        printf("The config file that couldn't be read is now config.damaged.json\n");
+    }
+    m_unread = false;
+
     const picojson::value value = picojson::value( m_pj );
     const std::string json = value.serialize(true);
-    const bool ok = saveFile( m_filename, json );
+    const bool ok = saveFile( FILE_NAME, json );
     if( !ok )
     {
         char s[1024];
@@ -62,12 +82,20 @@ bool Config::save()
     return ok;
 }
 
+template<typename T> static bool isArrayOf( const picojson::value& value )
+{
+    if( !value.is<picojson::array>() )
+        return false;
+    for( const picojson::value& entry : value.get<picojson::array>() )
+        if( !entry.is<T>() )
+            return false;
+    return true;
+}
+
 bool Config::getBool( const std::string& component, const std::string& key, bool defaultVal )
 {
-    bool existed = false;
-    picojson::value& value = getOrInsertValue( component, key, &existed );
-
-    if( !existed )
+    picojson::value& value = getOrInsertValue( component, key );
+    if( !value.is<bool>() )
         value.set<bool>( defaultVal );
 
     return value.get<bool>();
@@ -75,10 +103,8 @@ bool Config::getBool( const std::string& component, const std::string& key, bool
 
 int Config::getInt( const std::string& component, const std::string& key, int defaultVal )
 {
-    bool existed = false;
-    picojson::value& value = getOrInsertValue( component, key, &existed );
-
-    if( !existed )
+    picojson::value& value = getOrInsertValue( component, key );
+    if( !value.is<double>() )
         value.set<double>( defaultVal );
 
     return (int)value.get<double>();
@@ -86,10 +112,8 @@ int Config::getInt( const std::string& component, const std::string& key, int de
 
 float Config::getFloat( const std::string& component, const std::string& key, float defaultVal )
 {
-    bool existed = false;
-    picojson::value& value = getOrInsertValue( component, key, &existed );
-
-    if( !existed )
+    picojson::value& value = getOrInsertValue( component, key );
+    if( !value.is<double>() )
         value.set<double>( defaultVal );
 
     return (float)value.get<double>();
@@ -97,10 +121,8 @@ float Config::getFloat( const std::string& component, const std::string& key, fl
 
 float4 Config::getFloat4( const std::string& component, const std::string& key, const float4& defaultVal )
 {
-    bool existed = false;
-    picojson::value& value = getOrInsertValue( component, key, &existed );
-
-    if( !existed )
+    picojson::value& value = getOrInsertValue( component, key );
+    if( !isArrayOf<double>( value ) || value.get<picojson::array>().size() != 4 )
     {
         picojson::array arr( 4 );
         arr[0].set<double>( defaultVal.x );
@@ -121,10 +143,8 @@ float4 Config::getFloat4( const std::string& component, const std::string& key, 
 
 std::string Config::getString( const std::string& component, const std::string& key, const std::string& defaultVal )
 {
-    bool existed = false;
-    picojson::value& value = getOrInsertValue( component, key, &existed );
-
-    if( !existed )
+    picojson::value& value = getOrInsertValue( component, key );
+    if( !value.is<std::string>() )
         value.set<std::string>( defaultVal );
 
     return value.get<std::string>();
@@ -132,10 +152,8 @@ std::string Config::getString( const std::string& component, const std::string& 
 
 std::vector<std::string> Config::getStringVec( const std::string& component, const std::string& key, const std::vector<std::string>& defaultVal )
 {
-    bool existed = false;
-    picojson::value& value = getOrInsertValue( component, key, &existed );
-
-    if( !existed )
+    picojson::value& value = getOrInsertValue( component, key );
+    if( !isArrayOf<std::string>( value ) )
     {
         picojson::array arr( defaultVal.size() );
         for( int i=0; i<(int)defaultVal.size(); ++i )
@@ -173,21 +191,17 @@ picojson::value Config::getValue( const std::string& component, const std::strin
 
 void Config::setInt( const std::string& component, const std::string& key, int v )
 {
-    picojson::object& pjcomp = m_pj[component].get<picojson::object>();
-    double d = double(v);
-    pjcomp[key].set<double>( d );
+    getOrInsertValue( component, key ).set<double>( double(v) );
 }
 
 void Config::setFloat( const std::string& component, const std::string& key, float v )
 {
-    picojson::object& pjcomp = m_pj[component].get<picojson::object>();
-    pjcomp[key].set<double>( double(v) );
+    getOrInsertValue( component, key ).set<double>( double(v) );
 }
 
 void Config::setBool( const std::string& component, const std::string& key, bool v )
 {
-    picojson::object& pjcomp = m_pj[component].get<picojson::object>();
-    pjcomp[key].set<bool>( v );
+    getOrInsertValue( component, key ).set<bool>( v );
 }
 
 void Config::setString( const std::string& component, const std::string& key, const std::string& v )
@@ -207,28 +221,11 @@ void Config::remove( const std::string& component, const std::string& key )
         it->second.get<picojson::object>().erase( key );
 }
 
-picojson::object& Config::getOrInsertComponent( const std::string& component, bool* existed )
+picojson::value& Config::getOrInsertValue( const std::string& component, const std::string& key )
 {
-    auto it = m_pj.insert(std::make_pair(component,picojson::object()));
-    
-    if( existed )
-        *existed = !it.second;
-
     // The file can be edited by hand: a section that isn't an object holds no settings, and get() would throw
-    if( !it.first->second.is<picojson::object>() )
-        it.first->second = picojson::value( picojson::object() );
-
-    return it.first->second.get<picojson::object>();
-}
-
-picojson::value& Config::getOrInsertValue( const std::string& component, const std::string& key, bool* existed )
-{
-    picojson::object& comp = getOrInsertComponent( component );
-
-    auto it = comp.insert(std::make_pair(key,picojson::value()));
-
-    if( existed )
-        *existed = !it.second;
-
-    return it.first->second;
+    picojson::value& section = m_pj[component];
+    if( !section.is<picojson::object>() )
+        section = picojson::value( picojson::object() );
+    return section.get<picojson::object>()[key];
 }

@@ -17,6 +17,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 #include "../Clock.h"
 #include "../Config.h"
@@ -5232,18 +5233,41 @@ static VrSharedHeader showingSlot( uint64_t heartbeatMs )
     return h;
 }
 
-static void test_config_file()
+// Runs a test in an empty working directory, because the settings file is always in the working directory
+static void inScratchFolder( const std::function<void()>& test )
 {
     char old[MAX_PATH], dir[MAX_PATH];
     GetCurrentDirectoryA( MAX_PATH, old );
     GetTempPathA( MAX_PATH, dir );
     const std::string folder = std::string( dir ) + "slide-guide-config-test-" + std::to_string( GetCurrentProcessId() );
     CreateDirectoryA( folder.c_str(), NULL );
-    CHECK( SetCurrentDirectoryA( folder.c_str() ) );
+    const bool entered = SetCurrentDirectoryA( folder.c_str() ) != 0;
+    CHECK( entered );
+    if( !entered )
+        return;
+    test();
+    for( const char* name : { "config.json", "config.json.tmp", "config.damaged.json", "link.json" } )
+        DeleteFileA( name );
+    SetCurrentDirectoryA( old );
+    CHECK( RemoveDirectoryA( folder.c_str() ) );   // no other files are left
+}
 
+static std::string textOf( const char* name )
+{
+    std::string text;
+    return loadFile( name, text ) ? text : "(no file)";
+}
+
+static bool fileExists( const char* name )
+{
+    return GetFileAttributesA( name ) != INVALID_FILE_ATTRIBUTES;
+}
+
+static void test_config_file()
+{
     Config c;
     CHECK( !c.load() );
-    CHECK( saveFile( "config.json", "{\"A\":{\"x\":1}}" ) );
+    CHECK( saveFile( L"config.json", "{\"A\":{\"x\":1}}" ) );
     CHECK( c.load() );
     CHECK( c.getInt( "A", "x", 0 ) == 1 );
 
@@ -5252,14 +5276,130 @@ static void test_config_file()
     Config saved;
     CHECK( saved.load() );
     CHECK( saved.getInt( "A", "x", 0 ) == 2 );
+    CHECK( !fileExists( "config.damaged.json" ) );
 
-    CHECK( saveFile( "config.json", "{ broken" ) );
+    CHECK( saveFile( L"config.json", "{ broken" ) );
     CHECK( !c.load() );
     CHECK( c.getInt( "A", "x", 0 ) == 2 );  // a damaged file changes nothing
+}
 
-    DeleteFileA( "config.json" );
-    SetCurrentDirectoryA( old );
-    RemoveDirectoryA( folder.c_str() );
+// A new file takes the place of the old one, so a crash during a save can't leave half a file
+static void test_config_save_replaces()
+{
+    const std::string before = "{\"A\":{\"x\":1}}";
+    CHECK( saveFile( L"config.json", before ) );
+    CHECK( CreateHardLinkA( "link.json", "config.json", NULL ) );  // still names the old file afterwards
+    Config c;
+    CHECK( c.load() );
+    c.setInt( "A", "x", 2 );
+    CHECK( c.save() );
+    CHECK( textOf( "link.json" ) == before );
+    CHECK( textOf( "config.json" ) != before );
+    CHECK( !fileExists( "config.json.tmp" ) );
+}
+
+static void test_config_save_fails()
+{
+    const std::string before = "{\"A\":{\"x\":1}}";
+    CHECK( saveFile( L"config.json", before ) );
+    Config c;
+    CHECK( c.load() );
+    c.setInt( "A", "x", 2 );
+    CHECK( CreateDirectoryA( "config.json.tmp", NULL ) );   // the new file can't be written
+    CHECK( !c.save() );
+    CHECK( textOf( "config.json" ) == before );
+    CHECK( RemoveDirectoryA( "config.json.tmp" ) );
+}
+
+// A virus scanner or an editor can have the file open for a moment
+static void test_config_save_waits_for_reader()
+{
+    CHECK( saveFile( L"config.json", "{\"A\":{\"x\":1}}" ) );
+    Config c;
+    CHECK( c.load() );
+    c.setInt( "A", "x", 2 );
+    HANDLE reader = CreateFileA( "config.json", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL );
+    CHECK( reader != INVALID_HANDLE_VALUE );
+    std::thread closes( [reader]() { Sleep( 15 ); CloseHandle( reader ); } );
+    CHECK( c.save() );
+    closes.join();
+    Config saved;
+    CHECK( saved.load() );
+    CHECK( saved.getInt( "A", "x", 0 ) == 2 );
+}
+
+static void test_config_keeps_damaged()
+{
+    for( const std::string damaged : { "{ broken", "", "[1,2]", "7" } )   // the last two are JSON, but not settings
+    {
+        CHECK( saveFile( L"config.json", damaged ) );
+        Config c;
+        CHECK( !c.load() );
+        CHECK( textOf( "config.json" ) == damaged );    // loading alone moves nothing
+        c.setInt( "A", "x", 3 );
+        CHECK( c.save() );
+        CHECK( textOf( "config.damaged.json" ) == damaged );
+
+        c.setInt( "A", "x", 4 );
+        CHECK( c.save() );
+        CHECK( textOf( "config.damaged.json" ) == damaged );    // a good file doesn't replace it
+        Config saved;
+        CHECK( saved.load() );
+        CHECK( saved.getInt( "A", "x", 0 ) == 4 );
+    }
+}
+
+// Settings that couldn't be read must not be overwritten with the defaults
+static void test_config_locked_at_start()
+{
+    const std::string before = "{\"A\":{\"x\":1}}";
+    CHECK( saveFile( L"config.json", before ) );
+    Config c;
+    HANDLE lock = CreateFileA( "config.json", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL );
+    CHECK( lock != INVALID_HANDLE_VALUE );
+    CHECK( !c.load() );
+    c.setInt( "A", "x", 2 );
+    CHECK( !c.save() );
+    CloseHandle( lock );
+    CHECK( textOf( "config.json" ) == before );
+    CHECK( c.save() );
+    CHECK( textOf( "config.damaged.json" ) == before );
+}
+
+// The file can be edited by hand: a value of the wrong type counts as missing
+static void test_config_wrong_types()
+{
+    const std::string text = "{\"A\":{\"bool\":1,\"int\":\"7\",\"float\":null,\"text\":true,"
+        "\"color\":[1,2,3],\"color2\":[1,2,3,\"4\"],\"color3\":{},\"list\":[\"a\",2],\"list2\":\"a\"},\"B\":3}";
+    const auto fresh = [&]() { CHECK( saveFile( L"config.json", text ) ); Config c; CHECK( c.load() ); return c; };
+    const auto isDefault = []( const float4& f ) { return f.x == 5 && f.y == 6 && f.z == 7 && f.w == 8; };
+    try
+    {
+        Config c = fresh();
+        CHECK( c.getBool( "A", "bool", true ) );
+        CHECK( c.getInt( "A", "int", 3 ) == 3 );
+        CHECK( c.getFloat( "A", "float", 1.5f ) == 1.5f );
+        CHECK( c.getString( "A", "text", "abc" ) == "abc" );
+        for( const char* key : { "color", "color2", "color3" } )
+            CHECK( isDefault( c.getFloat4( "A", key, float4( 5, 6, 7, 8 ) ) ) );
+        for( const char* key : { "list", "list2" } )
+            CHECK( c.getStringVec( "A", key, { "x", "y" } ) == std::vector<std::string>( { "x", "y" } ) );
+        CHECK( c.getValue( "A", "int" ) == picojson::value( 3.0 ) );    // the default takes its place
+
+        // Setting works whatever was there, also in a section that is missing or isn't one
+        Config d = fresh();
+        d.setBool( "A", "int", true );
+        CHECK( d.getBool( "A", "int", false ) );
+        d.setInt( "B", "x", 4 );
+        CHECK( d.getInt( "B", "x", 0 ) == 4 );
+        d.setFloat( "New", "x", 2.5f );
+        CHECK( d.getFloat( "New", "x", 0 ) == 2.5f );
+    }
+    catch( const std::exception& e )
+    {
+        printf( "%s\n", e.what() );
+        CHECK( !"a wrong type ended it" );
+    }
 }
 
 // ---- Saved layouts ----
@@ -6849,7 +6989,13 @@ int wmain( int argc, wchar_t** argv )
     test_layout_new_stack();
     test_layout_commands();
     test_config_values();
-    test_config_file();
+    inScratchFolder( test_config_file );
+    inScratchFolder( test_config_save_replaces );
+    inScratchFolder( test_config_save_fails );
+    inScratchFolder( test_config_save_waits_for_reader );
+    inScratchFolder( test_config_keeps_damaged );
+    inScratchFolder( test_config_locked_at_start );
+    inScratchFolder( test_config_wrong_types );
     if( g_failures == beforeLayout )
         printf( "suite layout: ok\n" );
 

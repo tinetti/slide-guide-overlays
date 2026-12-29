@@ -37,6 +37,7 @@ class Config
         bool                        load();
         bool                        save();
 
+        // A missing value, or one of the wrong type, is replaced with the default
         bool                        getBool( const std::string& component, const std::string& key, bool defaultVal );
         int                         getInt( const std::string& component, const std::string& key, int defaultVal );
         float                       getFloat( const std::string& component, const std::string& key, float defaultVal );
@@ -59,11 +60,10 @@ class Config
 
     private:
 
-        picojson::object&           getOrInsertComponent( const std::string& component, bool* existed=nullptr );
-        picojson::value&            getOrInsertValue( const std::string& component, const std::string& key, bool* existed=nullptr );
+        picojson::value&            getOrInsertValue( const std::string& component, const std::string& key );  // null when it's new
 
         picojson::object    m_pj;
-        std::string         m_filename = "config.json";
+        bool                m_unread = false;   // there is a file, but load() couldn't use it
 };
 
 extern Config        g_cfg;

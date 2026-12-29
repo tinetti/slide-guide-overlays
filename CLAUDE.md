@@ -122,6 +122,7 @@ magick $t/{16,20,24,32,40,48,64,128,256}.png icon/app.ico
 
 **Configuration System (`Config.cpp/h`)**
 - JSON-based configuration stored in `config.json` (created on first use)
+- `save()` writes `config.json.tmp` and renames it (`saveFile()` in `util.h`, also for laps and layout files). A file that couldn't be read or parsed is renamed to `config.damaged.json` before the first save. A value of the wrong type counts as missing: the getters replace it with the default
 - Read once, at startup: editing the file while the app runs has no effect, and the next save overwrites the edit. The smoke tests change settings in a running app with the page command `loadSettings` (`Load-Settings`, `Set-Layout`). Code that changes a setting applies it with `handleConfigChange()`. A window that the user moves or resizes is saved by its window procedure (`placedByUser()`: a move saves only the position). When the app places it, nothing is saved (`isPlacing()`). The main loop then calls `applySavedPos()`, which snaps it to whole rows and gives its history the new length
 - Hierarchical structure: component name → key → value
 - Supports bool, int, float, float4 (RGBA colors), string, and string arrays
