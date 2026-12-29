@@ -15,7 +15,6 @@
     <ClCompile Include="Clock.cpp" />
     <ClCompile Include="Config.cpp" />
     <ClCompile Include="Overlay.cpp" />
-    <ClCompile Include="OverlayDebug.cpp" />
     <ClCompile Include="VrLayerSetup.cpp" />
     <ClCompile Include="VrPublisher.cpp" />
     <ClCompile Include="Garage61File.cpp" />
@@ -53,7 +52,6 @@
     <ClInclude Include="Config.h" />
     <ClInclude Include="picojson.h" />
     <ClInclude Include="util.h" />
-    <ClInclude Include="OverlayDebug.h" />
     <ClInclude Include="OverlaySlipAngleFrontRear.h" />
     <ClInclude Include="TeamTelemetry.h" />
     <ClInclude Include="Update.h" />

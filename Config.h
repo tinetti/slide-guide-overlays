@@ -25,8 +25,6 @@ SOFTWARE.
 #pragma once
 
 #include <windows.h>
-#include <map>
-#include <vector>
 #include "picojson.h"
 #include "util.h"
 
@@ -43,10 +41,6 @@ class Config
         float                       getFloat( const std::string& component, const std::string& key, float defaultVal );
         float4                      getFloat4( const std::string& component, const std::string& key, const float4& defaultVal );
         std::string                 getString( const std::string& component, const std::string& key, const std::string& defaultVal );
-        std::vector<std::string>    getStringVec( const std::string& component, const std::string& key, const std::vector<std::string>& defaultVal );
-
-        // String entries of a whole section; anything else in it is skipped. Doesn't add the section when it's missing.
-        std::map<std::string,std::string> getStringMap( const std::string& component );
 
         // Any value, null when it's missing. Doesn't add anything.
         picojson::value             getValue( const std::string& component, const std::string& key );

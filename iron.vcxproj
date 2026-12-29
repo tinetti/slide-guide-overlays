@@ -164,7 +164,6 @@
     <ClCompile Include="Layouts.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="Overlay.cpp" />
-    <ClCompile Include="OverlayDebug.cpp" />
     <ClCompile Include="PanelMessages.cpp" />
     <ClCompile Include="Garage61File.cpp">
       <LanguageStandard>stdcpp17</LanguageStandard>
@@ -186,7 +185,6 @@
     <ClInclude Include="Clock.h" />
     <ClInclude Include="Config.h" />
     <ClInclude Include="ControlPanel.h" />
-    <ClInclude Include="OverlayDebug.h" />
     <ClInclude Include="iracing.h" />
     <ClInclude Include="irsdk\irsdk_client.h" />
     <ClInclude Include="irsdk\irsdk_defines.h" />

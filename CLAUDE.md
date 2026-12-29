@@ -56,7 +56,7 @@ A run with every case, however it was started, fails if the cases take over 300 
 Anything else is verified by building and running the exe against a live iRacing session (most overlays only render while DRIVING).
 
 **Build configurations:**
-- Debug|x64 - Debug build with debug symbols, MultiThreadedDebug runtime; also enables `OverlayDebug` and appends every session YAML string to `sessionYaml.txt` in the working directory (useful for finding YAML paths to parse)
+- Debug|x64 - Debug build with debug symbols, MultiThreadedDebug runtime; also appends every session YAML string to `sessionYaml.txt` in the working directory (useful for finding YAML paths to parse)
 - Release|x64 - Optimized release build with MultiThreaded runtime, profiling enabled
 - Win32 configurations exist in the project but lack `PICOJSON_USE_RVALUE_REFERENCE=0`; use x64
 
@@ -99,8 +99,8 @@ magick $t/{16,20,24,32,40,48,64,128,256}.png icon/app.ico
 - Provides `ir_tick()` function called every frame (~16ms) to refresh telemetry data
 - Manages connection status: UNKNOWN → DISCONNECTED → CONNECTED → DRIVING
 - Exposes all telemetry variables as `irsdkCVar` objects (e.g., `ir_Speed`, `ir_FuelLevel`)
-- Parses YAML session data to build `Session` structure with car/driver information
-- Session types: PRACTICE, QUALIFY, RACE
+- Parses YAML session data to build the `Session` structure: the track, the user's car and name, and the session's number. Nothing about other cars
+- The list of `irsdkCVar`s has every variable, also those that nothing uses, as a reference
 
 **Management window (`ControlPanel.cpp/h`, `PanelMessages.cpp/h`, `ui/panel.html`)**
 - The "Slide Guide" window: a WebView2 page (embedded as `RCDATA` by `app.rc`) with a button to hide or show all panels, the layouts (switch, Undo, Export, Import, and under "⋯" New, Duplicate, Rename, Delete), a palette of metrics to drag onto the panels of each stack (add, move, remove), the two teammates, Move & resize, monitors on/off, VR on/off, installing or removing the VR layer, seconds shown, the two zooms, the two text sizes, the four opacities, the text on/off, team name, iRacing/teammate status and Exit, plus a tray icon. Closing it hides it and shuts the web view down (no `msedgewebview2` processes left); opening it recreates the web view
@@ -125,7 +125,7 @@ magick $t/{16,20,24,32,40,48,64,128,256}.png icon/app.ico
 - `save()` writes `config.json.tmp` and renames it (`saveFile()` in `util.h`, also for laps and layout files). A file that couldn't be read or parsed is renamed to `config.damaged.json` before the first save. A value of the wrong type counts as missing: the getters replace it with the default
 - Read once, at startup: editing the file while the app runs has no effect, and the next save overwrites the edit. The smoke tests change settings in a running app with the page command `loadSettings` (`Load-Settings`, `Set-Layout`). Code that changes a setting applies it with `handleConfigChange()`. A window that the user moves or resizes is saved by its window procedure (`placedByUser()`: a move saves only the position). When the app places it, nothing is saved (`isPlacing()`). The main loop then calls `applySavedPos()`, which snaps it to whole rows and gives its history the new length
 - Hierarchical structure: component name → key → value
-- Supports bool, int, float, float4 (RGBA colors), string, and string arrays
+- Supports bool, int, float, float4 (RGBA colors), string, and any JSON value (`getValue()` / `setValue()`)
 - Global instance: `g_cfg`
 
 **Overlay Base Class (`Overlay.cpp/h`)**
@@ -161,11 +161,10 @@ Each overlay is a class inheriting from `Overlay`:
   - **Reference lap:** a metric with `who` = `reference` shows `laps_reference()` at the user's position, with the geometry of who drove that part (`lapSourceAt()`), also on pit road. The history restarts when `laps_version()` changes, so two laps are never in one curve. It doesn't count for `canEnableWhileNotDriving()`
   - **Who is quickest:** while `laps_shown()` is `teamOptimum` (`showsDrivers()`), panels with a metric for `reference` have a strip with a color per driver at the bottom, below any gears, and the short name in the box beside the panel. There is no setting for it. Names, colors and sections are pure code in `DriverStrip.h`, with one `DriverColors` for the whole app; id 0 is the user. A trace keeps driver ids, not indexes into `Lap::sources`, so what is drawn keeps its driver when a lap changes the optimum. `getSideBox()` depends on it, so the main loop calls `handleConfigChange()` when `showsDrivers()` changes
   - **Menu button:** three lines in the lower left corner of every panel (`isButton()` / `onButton()`; `windowProc` handles the click in and outside of Move & resize). It opens that panel's menu if the mouse is pressed and released on the same button. `showMenu()` builds it with everything the page can do to a panel, plus the reference lap; entries without a command are disabled. The menu has no rules of its own: `dropEntry()` and `mateMenu()` try each choice on a copy of the layout. One that would go to the background instead of the foreground is disabled. It is a snapshot: a command for a panel that is gone by then is ignored. The menu opens on the management window's thread through `panel_showStackMenu()`, because a native menu blocks the thread it runs on and the main loop must keep drawing and sending. Its owner is a hidden window, because an owner comes to the front and the Slide Guide window would cover iRacing. The main thread passes finished `MenuEntry` trees, each choice with its own command (`dropMetricJson()` and the other builders in `PanelMessages.h`), which that thread queues as an opaque string. The people who can be a teammate, in the menu and on the page, come from `peopleEntries()`
-- **OverlayDebug.h/.cpp** - Debug overlay (only instantiated in Debug builds); also defines `dbg()`, so it must stay in the build
 
 Overlays use Direct2D for rendering.
 
-Besides `onUpdate()`, overlays can override `onSample`, `onEnable`/`onDisable`, `onConfigChanged` (re-read `g_cfg` values here, not every frame), `onSessionChanged`, `getDefaultSize`, `hasCustomBackground`, and the `canEnableWhile*` predicates.
+Besides `onUpdate()`, overlays can override `onSample`, `onDisable`, `onConfigChanged` (re-read `g_cfg` values here, not every frame), `getDefaultSize`, `hasCustomBackground`, and `canEnableWhileNotDriving`.
 
 The math behind the slip angle overlay is documented in `SLIP_ANGLE_FRONT_REAR.md`.
 
@@ -230,7 +229,6 @@ Sends this PC's slip inputs to a UDP relay (`relay/`, Rust; wire format in `docs
 - `General.team_name` (default empty): name sent to teammates; empty = the local user's iRacing name (the `DriverInfo:Drivers` entry whose `UserID` is `DriverUserID`, converted from CP-1252 to UTF-8), then `iracing_name`, then `User <id>`. Cut to 32 characters
 - `General.iracing_name`: written by `team_tick()`, the last iRacing name seen. iRacing gives the name only while the user is listed as a driver, and teammates' rows find people by name, so it must not change to `User <id>` in between. Not written while `config.json` has changes that aren't loaded
 - `General.relay_host` / `General.relay_port` (default `slideguide.tinetti.net` / `47800`; LAN clients need split DNS for that name, since the owner's router has no NAT hairpinning)
-- `General.team_vars` (string array, default empty): extra irsdk vars to send (`Name` or `Name[i]`); unknown ones and ones that don't fit in 1200 bytes are reported once in the log
 - Every 30 s while DRIVING: `team: hz=... sent=... echoes=... p95_ms=... peers=...` in the log, also appended to `telemetry-latency.log` (working directory) when there were echoes. p95 is the relay echo round trip
 - Packets have two optional objects, only while driving: `inputs` (`throttle`, `brake`, `lat`, `lon`, `delta` when iRacing has a valid one, and `gear` when it is known: -1 = reverse, 0 = neutral) and `lap` (`pct`, `track`, `last`, `pit`, `car` with 1 to 64 printable ASCII characters, and `inc`, the incident count from 0 to 100000). An unknown or malformed `car` or `inc` is left out alone, and laps without them don't count in the team presets. Older versions don't send them: `RowData::extra` and `LapPos::valid` are then false. A malformed one is ignored and the packet stays valid. A malformed gear counts as not sent and doesn't change `extra`, which doesn't cover the gear. `lap` is what teammates' rows are lined up by
 - Versions up to 2026.12.29 also sent packets with `share` and `got`, and `"shares":true` in telemetry: such packets are dropped and the flag is ignored, so never use these names for something else
@@ -301,8 +299,8 @@ int carPosition = ir_CarIdxPosition.getInt(carIdx);
 
 Session-level data is in the `ir_session` global struct:
 ```cpp
-int driverCarIdx = ir_session.driverCarIdx;
-const Car& myCar = ir_session.cars[driverCarIdx];
+std::string track = ir_session.trackName;   // empty while unknown
+std::string car = ir_session.carPath;       // the user's
 ```
 
 ### Configuration
@@ -351,11 +349,11 @@ The process runs at normal priority. `General.high_priority` (default false, rea
 ### Connection States
 
 Overlays behave differently based on connection status:
-- DISCONNECTED - Most overlays disabled, waiting for iRacing
+- DISCONNECTED - Overlays disabled, waiting for iRacing
 - CONNECTED - iRacing running but not in car
 - DRIVING - In car with physics running
 
-Check `canEnableWhileNotDriving()` and `canEnableWhileDisconnected()` in overlay implementations.
+Check `canEnableWhileNotDriving()` in overlay implementations.
 
 ### UI Edit Mode
 

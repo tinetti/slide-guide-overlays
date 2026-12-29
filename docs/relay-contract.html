@@ -48,8 +48,7 @@ svg text{font:13px system-ui}.mono{font-family:ui-monospace,Menlo,monospace}
  "slip":{"VelocityX":41.2,"VelocityY":-0.8,
          "YawRate":0.12,"SteeringWheelAngle":0.31},
  "geom":{"cg_to_front_axle_m":1.3,
-         "cg_to_rear_axle_m":1.4,"steering_ratio":14.0},
- "vars":{"Throttle":0.98}}</pre></div>
+         "cg_to_rear_axle_m":1.4,"steering_ratio":14.0}}</pre></div>
 <div class="card"><b>Echo</b> &nbsp;relay → sender only (signed by relay)
 <pre>{"v":1, "echo":true,
  "name":"Jane Doe", "seq":42, "ts":123456789}</pre>
@@ -61,7 +60,7 @@ svg text{font:13px system-ui}.mono{font-family:ui-monospace,Menlo,monospace}
 <tr><td><code>name</code></td><td>relay + clients</td><td>1–32 chars; identity <i>and</i> replay key (team_name or iRacing name)</td></tr>
 <tr><td><code>seq</code></td><td>relay + clients</td><td>u64 &lt; 2<sup>53</sup>, seeded from wall-clock ms at startup, +1 per packet</td></tr>
 <tr><td><code>ts</code></td><td>sender only</td><td>sender clock µs, opaque to everyone else</td></tr>
-<tr><td><code>slip</code>, <code>geom</code>, <code>driving</code>, <code>vars</code></td><td>clients only</td><td>relay ignores; <code>vars</code> = extra <code>General.team_vars</code></td></tr>
+<tr><td><code>slip</code>, <code>geom</code>, <code>driving</code></td><td>clients only</td><td>relay ignores. Older versions also send <code>vars</code>, which nothing reads</td></tr>
 </table>
 
 <h2>4. What the relay does with each packet</h2>
@@ -99,7 +98,6 @@ svg text{font:13px system-ui}.mono{font-family:ui-monospace,Menlo,monospace}
 <tr><td><code>team_key</code></td><td>empty = module off, no socket</td></tr>
 <tr><td><code>team_name</code></td><td>empty = your iRacing name</td></tr>
 <tr><td><code>relay_host</code> / <code>relay_port</code></td><td><code>slideguide.tinetti.net</code> / <code>47800</code></td></tr>
-<tr><td><code>team_vars</code></td><td>extra irsdk vars (<code>Name</code> or <code>Name[i]</code>), dropped if they'd exceed 1200 B</td></tr>
 </table>
 <p class="sub">Security model in one line: authenticity, not secrecy. Data travels in clear text; anyone with the key can send and read.</p>
 </body></html>
