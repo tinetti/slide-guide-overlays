@@ -9,6 +9,14 @@ The app gets one clock for everything that depends on driving time: real time pl
 
 Build the handshake first and prove it on `lineup`, which has the longest waits and the strictest columns. The other cases follow in phase 4. If `lineup` can't be made reliable, stop and report that instead of loosening its checks.
 
+**Main changed after this plan was approved.** What that means here:
+
+- `FakeSim` writes each row to the next of three buffers with `Publish()` (#53), or the app can read a half-written row and drop a lap. Each step of `Skip` must go through `Publish()` too.
+- `LapPlan` (`SetPlan`, `Plan`, `CheckDrivers`, `DrivePlan`) uses `Lap.Clock` as well, so it moves to `Lap.Now` with the rest. After this phase `Lap.Clock` is read only by `Lap.Now`.
+- A new case, `drivers`, has a simulator too. The cases themselves use the clock only from phase 4 on, apart from `lineup`.
+- The log line `laps: a lap doesn't count: <why>` says why a lap was lost. A run with one of these during a skip is a failure of the clock, also if the case passes.
+- `ShowWindow()` is called a second time in some cases (#55). Don't change that.
+
 ## Decisions Considered and Rejected
 
 - **A clock that tests advance in steps of 1/60 s** — rejected: run everything 10 times faster. The gaps between samples would break the lap rules, a short stall would drop a lap, and gear changes would get too few samples.
@@ -151,13 +159,13 @@ The step must be visible before the event wakes the app. If the app happened to 
 ### Smoke
 
 - `lineup` as above, and `SMOKE_FORCE_FAIL=1`
-- Then once, unchanged, all cases with a simulator: `stacks graphs gear metrics menu reference layouts share import`
+- Then once, unchanged, all cases with a simulator: `stacks graphs gear metrics menu reference drivers layouts share import`
 
 ## Failure Modes
 
 | Component | Failure Mode | Trigger | Impact | Mitigation |
 | --- | --- | --- | --- | --- |
-| Clock | Active in a release | The variable is set on a user's PC | Wrong graphs | `testClockName()` and its unit test |
+| Clock | Active in a release | The variable is set on a user's PC | Wrong graphs | `testClockName()` and its unit test. `main.cpp` must pass `appVersion()`, never a version that a test variable can change (`SLIDE_GUIDE_TEST_VERSION`), and nothing else may call `clock_open()` |
 | Skip | Hangs | The app ended or shows a message | The case runs into its 120 s limit | 2 s for each step, then a clear error |
 | Skip | Steps take 16 ms | Event or latch in the wrong order | Skipping is as slow as waiting | Log the real time for each skip; aim for 1 to 3 ms a step |
 | Relay | Teammate's lap breaks | Packets late or lost in the socket | Not lined up | One relay pass for every 3 steps, never a burst |
@@ -170,5 +178,5 @@ The step must be visible before the event wakes the app. If the app happened to 
 tests/sim-pc.sh unit        # with "suite test-clock: ok"
 tests/sim-pc.sh smoke lineup
 SMOKE_FORCE_FAIL=1 tests/sim-pc.sh smoke lineup   # must fail, with "(forced to fail)"
-tests/sim-pc.sh smoke stacks graphs gear metrics menu reference layouts share import
+tests/sim-pc.sh smoke stacks graphs gear metrics menu reference drivers layouts share import
 ```
