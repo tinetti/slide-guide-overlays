@@ -32,6 +32,7 @@ SOFTWARE.
 #include "Corners.h"
 #include "DriverStrip.h"
 #include "Gear.h"
+#include "Incidents.h"
 #include "Opacity.h"
 #include "OptimumLap.h"
 #include "ReferenceLap.h"
@@ -459,6 +460,7 @@ protected:
     float4 COLOR_OVERSTEER = float4(0.2f, 0.5f, 1.0f, 0.9f);     // Blue
     float4 COLOR_LOWER_GEAR = float4(1.0f, 1.0f, 1.0f, 1.0f);        // White: the gear behind is lower
     float4 COLOR_HIGHER_GEAR = D2D1::ColorF(0xff5fc4);               // Pink
+    float4 COLOR_INCIDENT = D2D1::ColorF(0xff2a2a);                  // Red, but not the brake's
     float4 COLOR_GEAR_BOX = float4(0.0f, 0.0f, 0.0f, 1.0f);
 
     // The lines of a graph other than slip angles, in the order of graphValues()
@@ -534,6 +536,8 @@ protected:
         std::vector<int> gears;
         std::vector<int> passes; // Of corners, by their numbers in CornerBoard: their differences are looked up when drawing
         std::vector<int> drivers; // Ids of driverColors(), only for the team optimum. What is drawn keeps its driver when the optimum changes.
+        std::vector<int> incidents; // Points that iRacing counted at each sample, mostly 0
+        IncidentCounter incidentCounter; // For the user and for live teammates
         float lastFrontSlip = 0.0f;
         float lastRearSlip = 0.0f;
         float lastForwardSpeed = 0.0f;
@@ -554,6 +558,7 @@ protected:
         RowData data;
         SlipGeom geom;
         LapPos spot;
+        float movedFrom = NAN; // Where the user was before, if they drove from there to the spot in this frame
     };
 
     // For a panel's title
@@ -569,7 +574,7 @@ protected:
         std::vector<float> front(n), rear(n);
         std::array<std::vector<float>, 3> values;
         values.fill(std::vector<float>(n, NAN));
-        std::vector<int> gears(n, GEAR_UNKNOWN), passes(n, NO_PASS), drivers(n, NO_DRIVER);
+        std::vector<int> gears(n, GEAR_UNKNOWN), passes(n, NO_PASS), drivers(n, NO_DRIVER), incidents(n, 0);
         const int oldN = (int)t.frontSlip.size();
         for (int i = 0; i < n; ++i)
         {
@@ -584,6 +589,7 @@ protected:
                 gears[i] = t.gears[src];
                 passes[i] = t.passes[src];
                 drivers[i] = t.drivers[src];
+                incidents[i] = t.incidents[src];
             }
         }
         t.frontSlip.swap(front);
@@ -592,6 +598,7 @@ protected:
         t.gears.swap(gears);
         t.passes.swap(passes);
         t.drivers.swap(drivers);
+        t.incidents.swap(incidents);
     }
 
     virtual void onSample()
@@ -602,6 +609,7 @@ protected:
         Own own;
         own.onTrack = localRowData(own.data);
         own.spot = own.onTrack ? team_myLapPos() : LapPos();
+        own.movedFrom = movedFrom(own.spot);
         own.geom = readSlipGeom(m_name);  // can be tuned per car for accuracy
         driverColors().setUser(team_myName());
         for (const Panel& p : m_panels)
@@ -613,6 +621,19 @@ protected:
             for (const Metric& m : p.back)
                 view.back.push_back(sampleMetric(m, m_traces[traceKey(p, m)], own, alone));
         }
+    }
+
+    // The position before this one, or NAN if the car didn't drive from there or iRacing has nothing new
+    float movedFrom(const LapPos& spot)
+    {
+        const double now = ir_SessionTime.getDouble();
+        if (spot.valid && m_lastSpot.valid && now == m_lastSpotTime)
+            return NAN;
+        const bool drove = spot.valid && m_lastSpot.valid && spot.track == m_lastSpot.track && droveOn(m_lastSpot.pct, spot.pct, now - m_lastSpotTime);
+        const float from = drove ? m_lastSpot.pct : NAN;
+        m_lastSpot = spot;
+        m_lastSpotTime = now;
+        return from;
     }
 
     virtual void onUpdate()
@@ -700,6 +721,7 @@ protected:
             drawMetric(p.back[i], m_traces[traceKey(p, p.back[i])], true, graphH);
         for (size_t i = p.front.size(); i-- > 0; )
             drawMetric(p.front[i], m_traces[traceKey(p, p.front[i])], false, graphH);
+        drawIncidents(p, graphH, h - cornerH);
         m_renderTarget->SetTransform(inside);
         for (size_t i = 0; i < strips.size(); ++i)
             drawGearStrip(strips[i], i == 0, h);
@@ -846,6 +868,14 @@ protected:
         }
         separateSamples(t, showSample);
         addGears(t.drivers, driver, m_newSamples);
+
+        // The reference has none: hardly any of its laps can, and they don't say where
+        int points = 0;
+        if (source == RowSource::LinedUp)
+            points = std::isnan(own.movedFrom) ? 0 : team_incidentsBetween(m_mates[slot], own.movedFrom, own.spot.pct);
+        else if (m.who != "reference" && source != RowSource::NotHereYet)
+            points = t.incidentCounter.add(!live ? -1 : slot >= 0 ? team_incidentCount(m_mates[slot]) : own.spot.incidents);
+        addIncident(t.incidents, points, m_newSamples);
         if (m.graph == "slip")
             addSlip(t, data.slip, geom);
         else if (isGear(m))
@@ -893,6 +923,51 @@ protected:
             const float top = guideTop(line.at, h, lineThickness());
             m_brush->SetColor(float4(COLOR_GUIDE.r, COLOR_GUIDE.g, COLOR_GUIDE.b, line.opacity));
             m_renderTarget->FillRectangle(D2D1::RectF(0, top, (float)m_innerWidth, top + 1), m_brush.Get());
+        }
+    }
+
+    // A line where iRacing counted incidents, with the points in a tag below the title. Once for each driver, however many
+    // metrics of theirs the panel has. Fainter for a driver who is only in the background. titleH: the height for drawTitle()
+    void drawIncidents(const Panel& p, float h, float titleH)
+    {
+        for (const char* who : { "mate2", "mate1", "me" })  // mine on top
+        {
+            std::vector<int> history;
+            bool front = false;
+            for (const std::vector<Metric>* metrics : { &p.back, &p.front })
+            {
+                for (const Metric& m : *metrics)
+                {
+                    if (m.who != who)
+                        continue;
+                    // They agree, but one that was just added has a shorter history
+                    const std::vector<int>& more = m_traces[traceKey(p, m)].incidents;
+                    history.resize(more.size(), 0);
+                    for (size_t i = 0; i < history.size(); ++i)
+                        history[i] = std::max(history[i], more[i]);
+                    front = front || metrics == &p.front;
+                }
+            }
+
+            const int slot = mateSlot(who);
+            const float opacity = front ? 1.0f : 0.5f;
+            const float titlePx = fitTextPx(m_textPx, titleH);
+            for (const IncidentMark& mark : incidentMarks(history))
+            {
+                const float x = std::min(gearX(mark.sample, history.size()), m_innerWidth - 2.0f);
+                m_brush->SetColor(float4(COLOR_INCIDENT.r, COLOR_INCIDENT.g, COLOR_INCIDENT.b, opacity));
+                m_renderTarget->FillRectangle(D2D1::RectF(x, 0, x + 2, h), m_brush.Get());
+
+                DWRITE_TEXT_METRICS size;
+                const auto text = stripLayout(incidentLabel(mark.points, slot < 0 ? std::string() : m_mates[slot]), 0.8f * titlePx, 1000, size);
+                const float top = m_showText ? TITLE_PX * titlePx / TEXT_PX : 0.0f;  // below the title
+                if (!text || top + size.height > h)
+                    continue;
+                const float left = std::max(0.0f, std::min(x, m_innerWidth - size.width - 6));  // a new one is at the right edge
+                m_renderTarget->FillRectangle(D2D1::RectF(left, top, left + size.width + 6, top + size.height), m_brush.Get());
+                m_brush->SetColor(float4(1, 1, 1, opacity));
+                m_renderTarget->DrawTextLayout(float2(left + 3, top), text.Get(), m_brush.Get());
+            }
         }
     }
 
@@ -1423,6 +1498,8 @@ protected:
     int m_innerWidth = 1; // Inside the border of the panel that is drawn now
     std::map<int, PanelView> m_views; // By Panel::id, as of onSample()
     SampleClock m_sampleClock;
+    LapPos m_lastSpot; // Of the user, see movedFrom()
+    double m_lastSpotTime = 0; // SessionTime
     int m_newSamples = 1; // To add to each history in this update
     bool m_onlyChangingPedals = true; // Throttle and brake graphs have a gap where the pedal is released or fully pressed
 

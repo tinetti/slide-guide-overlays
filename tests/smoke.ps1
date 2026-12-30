@@ -218,6 +218,18 @@ public static class Win
         // Cut off at an edge. The round corners hide a few columns there.
         return first < 8 || last > width - 9 ? -1 : (first + last) / 2;
     }
+    // The newest column with an incident's line, which goes from top to bottom, or -1. Not its tag, which is lower.
+    public static int IncidentAt(int[] px, int width)
+    {
+        int height = px.Length / width;
+        for (int x = width - 8; x >= 8; x--)
+        {
+            int n = 0;
+            for (int y = 4; y < height - 4; y++) { int p = px[y * width + x], g = p >> 8 & 255, b = p & 255; if ((p >> 16 & 255) > 230 && g > 25 && g < 70 && b > 25 && b < 70) n++; }
+            if (n > (height - 8) * 0.7) return x;
+        }
+        return -1;
+    }
     // The newest value of a row's brake line, in fifths: 0 to 5
     public static int BrakeLevel(int[] px, int width)
     {
@@ -1146,6 +1158,8 @@ public sealed class FakeSim : IDisposable
         }
     }
 
+    public void SetIncidents(int count) { SetInt("PlayerCarMyIncidentCount", count); }
+
     // Off track, iRacing is only connected
     public void SetOnTrack(bool on)
     {
@@ -1177,7 +1191,7 @@ public sealed class FakeRelay : IDisposable
     public readonly int Port;
     readonly UdpClient udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
     readonly HMACSHA256 hmac;
-    sealed class Driver { public bool Data; public string Channel, Version; public double Swing; public double? Offset; public double Shift, Since; public bool Gears; public LapPlan Plan; public string Car; }
+    sealed class Driver { public bool Data; public string Channel, Version; public double Swing; public double? Offset; public double Shift, Since; public bool Gears; public LapPlan Plan; public string Car; public int? Incidents; }
     readonly Dictionary<string, Driver> drivers = new Dictionary<string, Driver>();
     readonly Timer timer;
     long seq = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -1209,6 +1223,8 @@ public sealed class FakeRelay : IDisposable
     public void DriveGears(string name, double offset) { lock (drivers) drivers[name] = new Driver { Data = true, Offset = offset, Gears = true, Since = Lap.Now }; }
     // The laps of a LapPlan in this car, from just before the line. Sends the car and the incidents, as only the newest versions do.
     public void DrivePlan(string name, string laps, string car) { lock (drivers) drivers[name] = new Driver { Data = true, Channel = "", Plan = new LapPlan(laps, Lap.Now), Car = car }; }
+    // For DriveLap(), from now on
+    public void SetIncidents(string name, int count) { lock (drivers) drivers[name].Incidents = count; }
     public void Stop(string name) { lock (drivers) drivers.Remove(name); }
 
     // Why packets from the app were refused, or empty
@@ -1299,7 +1315,7 @@ public sealed class FakeRelay : IDisposable
                     bool laps = d.Value.Offset.HasValue;
                     double pct = laps ? Lap.Pct(seconds, d.Value.Offset.Value) : 0;
                     double marks = laps ? Lap.Pct(seconds, d.Value.Offset.Value - d.Value.Shift) : 0;
-                    string lap = !laps ? "" : "\"lap\":{\"pct\":" + pct.ToString("F6", CultureInfo.InvariantCulture) + ",\"track\":\"smoke track\",\"last\":" + Lap.Last(seconds, d.Value.Since, d.Value.Offset.Value).ToString("F1", CultureInfo.InvariantCulture) + ",\"pit\":false},";
+                    string lap = !laps ? "" : "\"lap\":{\"pct\":" + pct.ToString("F6", CultureInfo.InvariantCulture) + ",\"track\":\"smoke track\",\"last\":" + Lap.Last(seconds, d.Value.Since, d.Value.Offset.Value).ToString("F1", CultureInfo.InvariantCulture) + ",\"pit\":false" + (d.Value.Incidents.HasValue ? ",\"inc\":" + d.Value.Incidents : "") + "},";
                     LapPlan plan = d.Value.Plan;
                     if (plan != null)
                     {
@@ -3253,6 +3269,32 @@ function Test-LineUp {
         Wait-Centers 'the marked stretch is in every row again'
         foreach ($i in 0..4) { Assert ([Math]::Abs($c[$i + 1] - $c[0]) -le 8) "$($names[$i]) is lined up again (columns $c)" }
         Log 'suite lineup-metrics: ok'
+
+        # Incidents: mine at once in the rows with a metric of mine, the teammate's when I get there, half a lap (4 s) later
+        function Get-Incidents {
+            $mine, $other = [Win]::CaptureBoth((Get-Overlay $p $MyRect), (Get-Overlay $p $all))
+            $found = @([Win]::IncidentAt($mine, 400)) + @(0..4 | ForEach-Object { [Win]::IncidentAt([Win]::Row($other, 5, $_), 400) })
+            return ($found | ForEach-Object { if ($_ -ge 0) { 'x' } else { '-' } }) -join ''
+        }
+        $relay.SetIncidents('B', 3)
+        Skip-Time 1
+        $found = Get-Incidents
+        Assert ($found -ceq '------') "there are no marks before an incident ($found)"
+        $sim.SetIncidents(4)
+        Skip-Time 1
+        Wait-Until { (Get-Incidents) -ceq 'x--xxx' } 3 'my incident is marked in all rows with a metric of mine'
+        Skip-Time 7
+        Wait-Until { (Get-Incidents) -ceq '------' } 3 'and scrolls out'
+        $relay.SetIncidents('B', 5)
+        Skip-Time 2
+        Start-Sleep -Milliseconds 300
+        $found = Get-Incidents
+        Assert ($found -ceq '------') "the teammate's isn't marked before I get there ($found)"
+        Skip-Time 3
+        Wait-Until { (Get-Incidents) -ceq '-x----' } 3 'then it is, and only fainter where they are in the background'
+        Skip-Time 7
+        Wait-Until { (Get-Incidents) -ceq '------' } 3 'and scrolls out too'
+        Log 'suite lineup-incidents: ok'
 
         $sim.SetOnTrack($false)
         Wait-Rects $p $all "off track only the teammate's stack stays"
