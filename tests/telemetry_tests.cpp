@@ -8203,10 +8203,13 @@ static void test_corner_sections()
     CHECK( sampleCornerPass( 0 ) == 0 && sampleCornerPass( 2.9 ) == 0 && sampleCornerPass( 3.1 ) == 1 && sampleCornerPass( 1e7 ) > 0 );
 }
 
-// "1 5.00 4.75 4.80 -0.20", with a * before the corner the car is in
+// "1 5.00 4.75 4.77 4.80", with a * before the corner the car is in: the number, the reference, then the columns
 static std::string listText( const CornerListRow& r )
 {
-    return ( r.current ? "*" : "" ) + r.number + " " + r.ref + " " + r.best + " " + r.last + " " + r.delta;
+    std::string text = ( r.current ? "*" : "" ) + r.number + " " + r.ref;
+    for( const CornerListCell& c : r.cells )
+        text += " " + c.text;
+    return text;
 }
 
 static std::string listText( const std::vector<CornerListRow>& rows )
@@ -8217,13 +8220,65 @@ static std::string listText( const std::vector<CornerListRow>& rows )
     return text;
 }
 
+// "+100 -50 =12 none": red, green or gray, and how much of the cell in percent
+static std::string barText( const std::vector<CornerBar>& bars )
+{
+    std::string text;
+    for( const CornerBar& b : bars )
+    {
+        const int red = b.color >> 16 & 255, green = b.color >> 8 & 255;
+        text += ( text.empty() ? "" : " " ) + ( b.length <= 0 ? std::string( "none" ) : ( b.color == CORNER_BAR_EQUAL ? "=" : red > green ? "+" : "-" ) + std::to_string( lroundf( b.length * 100 ) ) );
+    }
+    return text;
+}
+
+static std::string barText( const std::vector<CornerListRow>& rows, int column )
+{
+    std::vector<CornerBar> bars;
+    for( const CornerListRow& r : rows )
+        bars.push_back( r.cells[column].bar );
+    return barText( bars );
+}
+
+static void test_corner_bars()
+{
+    CHECK( cornerBars( {} ).empty() );
+    // The worst is full, the others follow by rank and not by size, and faster ones have a ranking of their own
+    CHECK( barText( cornerBars( { 0.1f, 0.2f, 9, 0.3f } ) ) == "+25 +50 +100 +75" );
+    CHECK( barText( cornerBars( { -0.1f, 0.2f, -0.4f, 0.1f } ) ) == "-50 +100 -100 +50" );
+    CHECK( barText( cornerBars( { 0.06f } ) ) == "+100" && barText( cornerBars( { -0.06f } ) ) == "-100" );
+    // As fast as the reference, and not known: neither counts for the others
+    CHECK( barText( cornerBars( { 0.05f, 0, -0.05f, NAN, 0.3f } ) ) == "=12 =12 =12 none +100" );
+    // Equal ones are equal, also if they were calculated in different ways
+    CHECK( barText( cornerBars( { 4.1f - 3.5f, 0.6f, 5.6f - 5, 0.2f } ) ) == "+100 +100 +100 +25" );
+    // None is too short to see
+    const std::vector<CornerBar> many = cornerBars( std::vector<float>( { 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1, 1.1f, 1.2f } ) );
+    CHECK( barText( { many[0], many[11] } ) == "+12 +100" );
+    CHECK( many[11].color == 0xc72121 && many[0].color != many[11].color && cornerBars( { -1 } )[0].color == 0x14843c );
+
+    // The times are white on all of them, and on the cell
+    std::vector<float> deltas = { 0 };
+    for( int i = 1; i <= 40; ++i )
+    {
+        deltas.push_back( i * 0.1f );
+        deltas.push_back( i * -0.1f );
+    }
+    for( const CornerBar& b : cornerBars( deltas ) )
+        CHECK( colorContrast( b.color, 0xffffff ) >= 4.5f );
+    CHECK( colorContrast( CORNER_CELL, 0xffffff ) >= 4.5f );
+
+    // The size of the text in the default window is what it was with the differences in a column of their own
+    CHECK( CORNER_LIST_CHARS == 36 && fabsf( cornerListFit( 316, 256, 3, 12 ).px - 316 / ( 36 * 0.55f ) ) < 0.001f );
+}
+
 static void test_corner_list_rows()
 {
     // The reference takes 16 s: three corners of 5, 5 and 6 s
     const Lap lap = sectionLap( threeSections() );
     CornerBoard b;
     CHECK( listText( cornerListRows( b, 0, 0, 0 ) ) == "LAP - - - - | " );
-    CHECK( listText( cornerListRows( b, 0, 107.234f, 119.999f ) ) == "LAP - 1:47.23 2:00.00 - | " );
+    CHECK( listText( cornerListRows( b, 0, 107.234f, 119.999f ) ) == "LAP - 1:47.23 - 2:00.00 | " );
+    CHECK( cornerListRows( b, 0, 107.234f, 119.999f )[0].cells[0].color == 0xffffff );
     CHECK( isnan( b.running() ) );
 
     const Lap* shown = &lap;
@@ -8235,41 +8290,51 @@ static void test_corner_list_rows()
     car.sample();
     std::vector<CornerListRow> rows = cornerListRows( b, 16, 0, 0 );
     CHECK( listText( rows ) == "1 5.00 - - - | 2 5.00 - - - | *3 6.00 - - - | LAP 16.00 - - - | " );
-    CHECK( rows.size() == 4 && rows[0].color == cornerColor( NAN ) && rows[2].color == cornerColor( NAN ) );
+    for( int column = 0; column < CORNER_LIST_COLUMN_COUNT; ++column )
+        CHECK( barText( rows, column ) == "none none none none" );
 
-    // The first corner live, a quarter slower: 2 s of the reference take 2.5 s
+    // The first corner live, a quarter slower: 2 s of the reference take 2.5 s. It has no bar until it is finished.
     car.driveTo( 0.25 / 16 + 1 );
     car.lap = 20;
     car.driveTo( 2.25 / 16 + 1 );
     CHECK( fabs( b.running() - 2.5 ) < 0.02 );
     rows = cornerListRows( b, 16, 0, 0 );
-    CHECK( rows[0].current && !rows[2].current && fabs( atof( rows[0].last.c_str() ) - 2.5 ) < 0.02 && fabs( atof( rows[0].delta.c_str() ) - 0.5 ) < 0.02 );
-    CHECK( rows[0].ref == "5.00" && rows[0].best == "-" && rows[0].color == 0xff3030 );
+    CHECK( rows[0].current && !rows[2].current && fabs( atof( rows[0].cells[CORNER_LIST_LAST].text.c_str() ) - 2.5 ) < 0.02 );
+    CHECK( rows[0].ref == "5.00" && rows[0].cells[0].text == "-" && barText( rows, CORNER_LIST_LAST ) == "none none none none" );
 
-    // Its time stays when the next one has begun
     car.driveTo( 1.4 );
     rows = cornerListRows( b, 16, 0, 0 );
-    CHECK( !rows[0].current && rows[1].current && rows[0].last == "6.25" && rows[0].delta == "+1.25" && rows[0].color == 0xff3030 );
+    CHECK( !rows[0].current && rows[1].current && rows[0].cells[CORNER_LIST_LAST].text == "6.25" && barText( rows, CORNER_LIST_LAST ) == "+100 none none none" );
     car.driveTo( 2.15 );
-    CHECK( listText( cornerListRows( b, 16, 0, 0 )[1] ) == "2 5.00 6.25 6.25 +1.25" );
+    // The third is 1.5 s slower and the others 1.25 s. The first runs, without a bar, but keeps its place in the ranking.
+    rows = cornerListRows( b, 16, 0, 0 );
+    CHECK( listText( rows[1] ) == "2 5.00 6.25 6.25 6.25" && rows[0].current );
+    CHECK( barText( rows, CORNER_LIST_LAST ) == "none +67 +100 none" && barText( rows, 0 ) == "+67 +67 +100 none" );
+    const float before = rows[1].cells[CORNER_LIST_LAST].bar.length;
+    car.driveTo( 2.3 );
+    CHECK( cornerListRows( b, 16, 0, 0 )[1].cells[CORNER_LIST_LAST].bar.length == before );
 
-    // Reset into the second corner: without its start there is nothing live, so it shows its last whole pass
+    // Reset into the second corner: without its start there is nothing live, so it shows its last whole pass and its bar
     car.reset( 2.4 );
     CHECK( b.current() == 1 && isnan( b.running() ) );
-    CHECK( listText( cornerListRows( b, 16, 0, 0 )[1] ) == "*2 5.00 6.25 6.25 +1.25" );
-    // Reset to before it, and faster: only its own times change
-    const std::string third = listText( cornerListRows( b, 16, 0, 0 )[2] );
+    rows = cornerListRows( b, 16, 0, 0 );
+    CHECK( listText( rows[1] ) == "*2 5.00 6.25 6.25 6.25" && rows[1].cells[CORNER_LIST_LAST].bar.length == before );
+    // Reset to before it, and faster than the reference
     car.reset( 2.3 );
     car.lap = 15.2;
     car.driveTo( 2.65 );
     rows = cornerListRows( b, 16, 0, 0 );
-    CHECK( rows[1].last == "4.75" && rows[1].delta == "-0.25" && rows[1].color == cornerColor( -0.25f ) );
-    CHECK( rows[2].current && listText( rows[2] ) != third && atof( rows[2].last.c_str() ) < 1 );
+    CHECK( rows[1].cells[CORNER_LIST_LAST].text == "4.75" && rows[2].current && atof( rows[2].cells[CORNER_LIST_LAST].text.c_str() ) < 1 );
+    CHECK( barText( rows, CORNER_LIST_LAST ) == "+50 -100 none none" );
 
-    // The lap has times of its own
+    // The lap has times of its own, and only colored text
     rows = cornerListRows( b, 107.2f, 106.95f, 107.35f );
-    CHECK( listText( rows.back() ) == "LAP 1:47.20 1:46.95 1:47.35 +0.15" && rows.back().color == cornerColor( 0.15f ) && !rows.back().current );
-    CHECK( listText( cornerListRows( b, 107.2f, 0, 107.2f ).back() ) == "LAP 1:47.20 - 1:47.20 0.00" );
+    const CornerListRow& last = rows.back();
+    CHECK( last.ref == "1:47.20" && last.cells[0].text == "1:46.95" && last.cells[CORNER_LIST_LAST].text == "1:47.35" && !last.current );
+    CHECK( last.cells[0].color == 0x22e04a && last.cells[CORNER_LIST_LAST].color == 0xff5050 && rows[1].cells[0].color == 0xffffff );
+    for( const CornerListCell& c : last.cells )
+        CHECK( c.bar.length == 0 );
+    CHECK( cornerListRows( b, 107.2f, 0, 107.2f ).back().cells[CORNER_LIST_LAST].color == 0xaab2bd );
 
     // Without times by position the reference has only a lap time
     const Lap old = withoutTimes( lap );
@@ -8277,18 +8342,83 @@ static void test_corner_list_rows()
     version = 2;
     car.driveTo( 2.7 );
     rows = cornerListRows( b, 16, 0, 0 );
-    CHECK( rows.size() == 4 && listText( rows[1] ) == "2 - 6.25 4.75 -" && rows[1].color == cornerColor( NAN ) && rows[3].ref == "16.00" );
+    CHECK( rows.size() == 4 && rows[1].ref == "-" && rows[1].cells[CORNER_LIST_LAST].text == "4.75" && barText( rows, CORNER_LIST_LAST ) == "none none none none" && rows[3].ref == "16.00" );
 
     CHECK( std::string( cornerListNote( false, 0, false ) ) == "No reference lap" );
     CHECK( std::string( cornerListNote( true, 0, true ) ) == "No corners found" && std::string( cornerListNote( true, 0, false ) ) == "No corners found" );
     CHECK( std::string( cornerListNote( true, 3, false ) ) == "Import or save the reference again" );
     CHECK( std::string( cornerListNote( true, 3, true ) ).empty() );
 
-    // The made-up ones show what the list can show
+    // The made-up ones show what the list can show: a full red bar, green and gray ones, and a corner that runs
     const std::vector<CornerListRow> made = sampleCornerListRows();
     CHECK( made.size() > 4 && made.back().number == "LAP" && std::count_if( made.begin(), made.end(), []( const CornerListRow& r ) { return r.current; } ) == 1 );
-    for( const unsigned kind : { 0u, 1u, 2u } )
-        CHECK( made[kind].color == cornerColor( SAMPLE_CORNER_DELTAS[kind] ) && made[kind].delta == cornerDeltaText( SAMPLE_CORNER_DELTAS[kind] ) );
+    for( int column = 0; column < CORNER_LIST_COLUMN_COUNT; ++column )
+    {
+        const std::string bars = barText( made, column );
+        CHECK( bars.find( "+100" ) != std::string::npos && bars.find( '-' ) != std::string::npos && bars.find( '=' ) != std::string::npos );
+    }
+}
+
+static void test_corner_average()
+{
+    CHECK( isnan( cornerAverage( {} ) ) && cornerAverage( { 5 } ) == 5 && cornerAverage( { 5, 7 } ) == 6 );
+    CHECK( cornerAverage( { 9, 5, 7, 6, 8 } ) == 6 );
+
+    const Lap lap = sectionLap( threeSections() );
+    CornerBoard b;
+    TestDriver car;
+    car.lap = 16;
+    car.place = 0.9;
+    car.add = [&]( const LapPos& p, double t ) { b.setReference( &lap, 1, CornerRules() ); b.add( p, t ); };
+    car.sample();
+    CHECK( isnan( b.times( 1 ).avg ) && isnan( b.lapAverage() ) );
+
+    // The second corner again and again with Active Reset, in 5 s times `pace`. Then 3 s more, until it counts as clean.
+    const auto pass = [&]( double pace, bool incident = false )
+    {
+        car.reset( 1.3 );
+        car.lap = 16 * pace;
+        car.driveTo( 1.5 );
+        car.incidents += incident;
+        car.driveTo( 1.66 );
+        car.lap = 16;
+        car.drive( 3 );
+    };
+    pass( 1.2 );
+    CHECK( isTime( b.times( 1 ).avg, 6 ) );
+    pass( 1 );
+    CHECK( isTime( b.times( 1 ).avg, 5.5 ) );
+    pass( 1.4 );
+    CHECK( isTime( b.times( 1 ).avg, 6 ) );         // 6, 5 and 7
+    pass( 0.8, true );
+    CHECK( isTime( b.times( 1 ).avg, 6 ) && isTime( b.times( 1 ).last, 4 ) );      // an incident doesn't count, nor take a place
+    pass( 1.4 );
+    pass( 1.4 );
+    CHECK( isTime( b.times( 1 ).avg, 6 ) );         // the best three of five
+    pass( 1.4 );
+    CHECK( isTime( b.times( 1 ).avg, 19 / 3.0 ) );  // the first is too long ago: 5, 7 and 7
+    pass( 1.4 );
+    CHECK( isTime( b.times( 1 ).avg, 7 ) && isTime( b.times( 1 ).best, 5 ) );
+    CHECK( isnan( b.lapAverage() ) );               // none of that was a lap
+
+    // Whole laps, from the line
+    b.clear();
+    CHECK( isnan( b.times( 1 ).avg ) );
+    car.reset( 1.9 );
+    car.driveTo( 2 );
+    for( int i = 0; i < 2; ++i )
+    {
+        car.lap = 16 + 2 * i;
+        car.driveTo( 3 + i );
+    }
+    car.lap = 16;
+    car.drive( 1 );
+    CHECK( isTime( b.lapAverage(), 16 ) );          // the second isn't clean yet
+    car.drive( 2 );
+    CHECK( fabs( b.lapAverage() - 17 ) < 0.02 );
+    CHECK( fabs( atof( cornerListRows( b, 16, 0, 0 ).back().cells[CORNER_LIST_LAST - 1].text.c_str() ) - 17 ) < 0.03 );
+    b.clear();
+    CHECK( isnan( b.lapAverage() ) );
 }
 
 static void test_corner_list_room()
@@ -8888,7 +9018,6 @@ int wmain( int argc, wchar_t** argv )
     test_corner_texts();
     test_corner_sections();
     test_corner_metric();
-    test_corner_list_rows();
     test_corner_list_room();
     test_corner_flashes();
     test_marker_timer();
@@ -8896,6 +9025,17 @@ int wmain( int argc, wchar_t** argv )
     test_marker_commands();
     if( g_failures == beforeCornerDisplay )
         printf( "suite corner-display: ok\n" );  // and here
+
+    const int beforeCornerBars = g_failures;
+    test_corner_bars();
+    test_corner_list_rows();
+    if( g_failures == beforeCornerBars )
+        printf( "suite corner-list-bars: ok\n" );  // and here
+
+    const int beforeCornerAverage = g_failures;
+    test_corner_average();
+    if( g_failures == beforeCornerAverage )
+        printf( "suite corner-average: ok\n" );  // and here
 
     const int beforeMarkerGear = g_failures;
     test_marker_marks();

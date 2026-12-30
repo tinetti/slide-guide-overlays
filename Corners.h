@@ -95,7 +95,12 @@ private:
     int     m_incidents = -1;                   // the last known count
 };
 
-struct CornerTimes { float ref = NAN, best = NAN, last = NAN; };    // seconds, NAN = none. best: only clean passes
+struct CornerTimes { float ref = NAN, best = NAN, avg = NAN, last = NAN; };    // seconds, NAN = none. best and avg: only clean passes
+
+static const int AVERAGE_OF = 5, AVERAGE_BEST = 3;      // `avg` is of the best 3 of the last 5
+
+// The average of the best 3 of these, or of all if there are fewer. NAN = none.
+float cornerAverage( std::vector<float> times );
 
 // The times of the user and the reference in each corner. Corners are positions in corners().
 class CornerBoard
@@ -113,6 +118,7 @@ public:
     const std::vector<Corner>& corners() const { return m_corners; }
     const std::vector<CornerMark>& marks() const { return m_marks; }    // one for each of corners(), always of the reference as it is now
     CornerTimes times( int corner ) const { return m_times[corner]; }
+    float   lapAverage() const { return m_lapAverage; }     // like CornerTimes::avg, of whole laps from the line
     bool    hasTimes() const { return m_hasTimes; } // the reference has times by position. Without them there are only corners.
     const std::vector<double>& refTimes() const { return m_refAt; }     // binTimes() of the reference, so estimated if it has none. Empty without a reference.
     int     current() const { return m_current; }   // the corner the car is in, -1 = not known, as on pit road
@@ -147,6 +153,7 @@ private:
     std::vector<Corner> m_corners;
     std::vector<CornerMark> m_marks;
     std::vector<CornerTimes> m_times;               // for each corner
+    float       m_lapAverage = NAN;
 
     float       m_pct = -1;                         // where the car is, -1 = not known
     double      m_time = NAN;

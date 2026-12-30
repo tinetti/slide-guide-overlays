@@ -1,0 +1,58 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Corner list mockups</title><style>
+:root{--bg:#f7f7f3;--surface:#fcfcfa;--line:#dededf;--ink:#191b1d;--muted:#50555a;--accent:#2b46c7}
+@media(prefers-color-scheme:dark){:root{--bg:#131417;--surface:#1a1c20;--line:#2d3036;--ink:#e9e9e4;--muted:#a8aaa6;--accent:#93a7ff}}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+header,main{max-width:1120px;margin:auto;padding:20px 24px}header{padding-bottom:0}
+h1,h2{font-family:"Iowan Old Style",Palatino,Georgia,serif;margin:0 0 6px}h1{font-size:28px}h2{font-size:19px}
+p{margin:0 0 10px;color:var(--muted)}header p{max-width:70ch}
+.controls{display:flex;flex-wrap:wrap;gap:10px 28px;margin-top:12px}label{color:var(--muted)}select{font:inherit;margin-left:6px}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:18px}
+section{border:1px solid var(--line);border-radius:3px;background:var(--surface);padding:16px}section.rec{border-color:var(--accent)}
+.tag{color:var(--accent);font:13px system-ui}svg{display:block;margin:0 0 12px;max-width:100%}
+svg text{font-family:Consolas,Menlo,monospace;font-weight:700;dominant-baseline:central}
+</style></head><body><header><h1>Corner list: every column shows how it compares</h1>
+<p>Each time is compared with REF, and colored by how it ranks against the other corners in its column. Drawn at the default size, 320 × 260 px. All times are made up, and AVG is only a placeholder.</p>
+<div class="controls"><label>Lap<select id="lap"><option value="mixed">Some faster, some slower</option><option value="slow">Slower than the reference everywhere</option><option value="mistake">One big mistake in LAST</option><option value="many">14 corners</option></select></label>
+<label>Color<select id="mode"><option value="sign">Rank, green only if faster than REF</option><option value="rank">Rank, best is always green</option><option value="size">Size of the difference, not rank</option></select></label></div></header><main id="main"></main><script>
+// per corner: difference to REF of BEST, AVG, LAST
+const LAPS={mixed:[[-.24,-.09,-.21],[-.07,.08,.02],[.06,.29,.34],[-.03,.15,.12],[-.15,-.02,-.08],[.02,.11,.19]],
+slow:[[.08,.21,.12],[.11,.3,.24],[.22,.48,.61],[.06,.19,.09],[.15,.27,.33],[.09,.4,.18]],
+mistake:[[-.05,.09,.08],[-.19,-.06,-.12],[.04,.31,2.35],[.07,.2,.17],[-.1,.07,.04],[-.13,.02,-.06]],
+many:[.05,-.1,.22,.41,-.03,.08,.15,-.18,.02,.3,.11,-.06,.09,.13].map((d,i)=>[d-.07-(i*3%5)*.05,d*.7+.04-(i*2%3)*.04,d])};
+const V=[['A','A. Colored cells','The whole cell is colored: the brightest red is the biggest loss, darker reds come after it. Fastest to read, and every column added later works the same way.',1],
+['B','B. Bars in the cells','The worst corner fills its cell, the second worst a bit less, and so on. Length says the same as brightness, so it does not depend on color alone. Slightly busier.'],
+['C','C. Strips under the times','The same bars as thin strips, with all times in white on black. Calmest, but harder to see while driving.']];
+const lum=c=>c.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4}).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
+const mix=(a,b,t)=>a.map((x,i)=>Math.round(x+t*(b[i]-x))),css=c=>`rgb(${c})`;
+const GRAY=[62,68,78];
+const color=(good,t)=>good?mix([18,58,30],[34,224,74],t):mix([72,20,22],[255,42,42],t);
+const ink=c=>{const l=lum(c);return(l+.05)/(lum([20,23,28])+.05)>1.05/(l+.05)?'#14171c':'#fff'};
+// -> for each corner {c:color,t:strength 0..1}
+function shade(ds,mode){const n=ds.length;
+if(mode=='rank'){const o=[...ds].sort((a,b)=>a-b);return ds.map(d=>{const p=n>1?o.indexOf(d)/(n-1)*2-1:0,t=Math.abs(p);return{c:color(p<0,t),t:Math.max(.12,t)}})}
+const eq=d=>Math.abs(d)<.0501,big=Math.max(.3,...ds.map(Math.abs));
+return ds.map(d=>{if(eq(d))return{c:GRAY,t:.12};if(mode=='size'){const t=Math.abs(d)/big;return{c:color(d<0,t),t:Math.max(.12,t)}}
+const same=ds.filter(x=>!eq(x)&&(x<0)==(d<0)).map(Math.abs).sort((a,b)=>a-b),t=(same.indexOf(Math.abs(d))+1)/same.length;return{c:color(d<0,t),t}})}
+const lt=t=>t>=60?Math.floor(t/60)+':'+(t%60).toFixed(2).padStart(5,'0'):t.toFixed(2);
+function draw(v){const L=LAPS[lap.value],W=320,H=260,w=W-6,h=H-6,u=w/36.5,n=Math.min(L.length,Math.floor(h/(12*1.3))-2);
+let rh=h/(n+2);const px=Math.min(rh/1.3,w/(36*.55));rh=Math.min(rh,1.8*px);const fs=px*.55/.602,cur=Math.min(3,n-1);let s='';
+const T=(t,y,b,f)=>s+=`<text x="${3+b*u}" y="${3+(y+.5)*rh}" font-size="${fs}" text-anchor="end" fill="${f}">${t}</text>`;
+const R=(x,y,ww,hh,f)=>s+=`<rect x="${x}" y="${y}" width="${ww}" height="${hh}" fill="${f}"/>`;
+const end=k=>12+8*k;
+const cell=(k,y,t,q)=>{const x=3+(end(k)-7.5)*u,cw=8*u-2,top=3+y*rh+1,ch=rh-2;let f='#fff';
+if(v=='A'){R(x,top,cw,ch,css(q.c));f=ink(q.c)}
+if(v=='B'){R(x,top,cw,ch,'#171a1f');R(x,top,cw*q.t,ch,css(mix([0,0,0],q.c,q.c==GRAY?1:.78)))}
+if(v=='C')R(x,top+ch-3,cw*q.t,3,css(q.c==GRAY?q.c:mix(q.c,[255,255,255],.1)));T(t,y,end(k),f)};
+['REF','BEST','AVG','LAST'].forEach((t,k)=>T(t,0,end(k),'#aab2bd'));
+const sh=[0,1,2].map(k=>shade(L.map(r=>r[k]),mode.value));let ref=0;
+L.forEach((r,i)=>{const b=5.62+(i*5%7)*1.37;ref+=b;if(i>=n)return;const y=i+1;
+if(i==cur){R(3,3+y*rh,12.4*u,rh,'#292929');R(3,3+y*rh,.4*u,rh,'#fff')}
+T(i+1,y,3.6,'#fff');T(lt(b),y,12,'#fff');r.forEach((d,k)=>cell(k+1,y,lt(b+d),sh[k][i]))});
+const y=n+1;T('LAP',y,3.9,'#fff');T(lt(ref),y,12,'#fff');
+[0,1,2].forEach(k=>{const d=L.reduce((a,r)=>a+r[k],0);T(lt(ref+d),y,end(k+1),Math.abs(d)<.0501?'#aab2bd':d<0?'#22e04a':'#ff5050')});
+s+=`<line x1="3" x2="${3+w}" y1="${3+y*rh}" y2="${3+y*rh}" stroke="#aab2bd"/>`;
+return`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Corner list, version ${v}"><rect x="1" y="1" width="${W-2}" height="${H-2}" rx="7" fill="#000" stroke="#ebf0f5" stroke-opacity=".9" stroke-width="2"/>${s}</svg>`}
+const lap=document.getElementById('lap'),mode=document.getElementById('mode');
+function all(){document.getElementById('main').innerHTML=V.map(v=>`<section class="${v[3]?'rec':''}"><h2>${v[1]}${v[3]?' <span class="tag">recommended</span>':''}</h2>${draw(v[0])}<p>${v[2]}</p></section>`).join('')}
+const q=new URLSearchParams(location.search);if(q.get('lap'))lap.value=q.get('lap');if(q.get('mode'))mode.value=q.get('mode');
+lap.onchange=mode.onchange=all;all();</script></body></html>

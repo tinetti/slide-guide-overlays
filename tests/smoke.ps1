@@ -3981,14 +3981,15 @@ function Test-Corners {
             $near
         } 1 "and they start at $starts %"
     }
-    # What the list shows, from the log, which has each row when it changes: the reference, best, last and difference
+    # What the list shows, from the log, which has each row when it changes: the reference, best, average and last
     function Get-ListLine([string]$pattern) { return (Select-String -Path $AppLog -Pattern "^corner list: $pattern" | Select-Object -Last 1).Line }
-    function Wait-ListRow([string]$row, [string]$want) {
+    # * = any time: the average depends on how many laps were driven meanwhile
+    function Wait-ListRow([string]$row, [string]$want, [double]$seconds = 1) {
         $values = $want -split ' '
         Wait-Until {
             $got = ((Get-ListLine "${row}: ") -replace '^.*: ') -split ' '
-            $got.Count -eq 4 -and $got -notcontains '-' -and -not (0..3 | Where-Object { [Math]::Abs([double]$got[$_] - [double]$values[$_]) -gt 0.021 })
-        } 1 "the list has $want in row $row"
+            $got.Count -eq 4 -and $got -notcontains '-' -and -not (0..3 | Where-Object { $values[$_] -ne '*' -and [Math]::Abs([double]$got[$_] - [double]$values[$_]) -gt 0.021 })
+        } $seconds "the list has $want in row $row"
     }
     function Get-Slots { return "$([VrSlot]::Showing() | ForEach-Object { $_.Index })" }
     function Wait-Slots([string]$want, [string]$text) { Wait-Until { (Get-Slots) -ceq $want } 3 "$text ($want)" }
@@ -4071,14 +4072,19 @@ function Test-Corners {
         Assert ($is -clike 'green red gray, *4 5 3 4 5*') "a low row has it too, also behind a gear ($is)"
 
         # Their times, with the 0.75 s before the lift
-        Wait-ListRow '1' '3.50 3.00 3.00 -0.50'
-        Wait-ListRow '2' '3.50 3.50 4.10 0.60'
-        Wait-ListRow '3' '4.00 4.00 4.00 0.00'
-        Wait-ListRow 'LAP' '11.00 11.00 11.10 0.10'
-        # The cells with the differences, left of their text. The car is in the third corner.
+        Wait-ListRow '1' '3.50 3.00 3.17 3.00'
+        Wait-ListRow '3' '4.00 4.00 4.00 4.00'
+        Wait-ListRow 'LAP' '11.00 11.00 11.05 11.10'
+        # Bars: at the left and right end of a column, above the text. The car is in the third corner, which has none in LAST
+        # until it is finished.
         $px = [Win]::Capture((Get-Overlay $p $list))
-        $is = @(45, 74, 102 | ForEach-Object { '{0:x6}' -f ($px[$_ * 320 + 255] -band 0xFFFFFF) }) -join ' '
-        Assert ($is -ceq '22e04a ff3030 7d8591') "and their colors ($is)"
+        function Get-Bars([int]$left, [int]$right) {
+            return @(34, 63, 92 | ForEach-Object { $y = $_; $left, $right | ForEach-Object { '{0:x6}' -f ($px[$y * 320 + $_] -band 0xFFFFFF) } }) -join ' '
+        }
+        $is = Get-Bars 252 312
+        Assert ($is -ceq '14843c 14843c c72121 c72121 171a1f 171a1f') "list bars: LAST has a full one for the best and the worst corner, and none for the current one ($is)"
+        $is = Get-Bars 111 171
+        Assert ($is -ceq '14843c 14843c 3e444e 171a1f 3e444e 171a1f') "list bars: BEST has short ones where it is as fast as the reference ($is)"
         $marked = @(45, 74, 102 | ForEach-Object { ($px[$_ * 320 + 4] -band 255) -gt 200 }) -join ' '
         Assert ($marked -ceq 'False False True') "with a mark at the current one ($marked)"
 
@@ -4128,15 +4134,15 @@ function Test-Corners {
         Set-Control 'cornerOff' '300'
         Set-Control 'cornerBorder' '30'
         Wait-Corners '3 corners in the reference lap' 2.3, 34.1, 65.9
-        Wait-ListRow '2' '3.50 3.50 4.10 0.60'
+        Wait-ListRow '2' '3.50 3.50 3.90 4.10' 3     # a pass is clean 2.5 s after its end
         $sim.Reset(0.3, '1')
         Wait-Until { Get-DroppedLaps } 3 'a lap with an Active Reset does not count'
         Assert ([Math]::Abs($sim.Corners().Pct - 0.3) -lt 0.2) 'and the car drives on from there'
         Wait-Until { (Get-Strip) -clike '*none' } 1 'a corner without its start has no time'
         Wait-Skipping { $sim.Corners().Pct -gt 0.68 } 6 'through the second corner' 0.5
-        Wait-ListRow '2' '3.50 3.50 3.50 0.00'
-        Wait-ListRow '1' '3.50 3.00 3.00 -0.50'
-        Wait-ListRow 'LAP' '11.00 11.00 11.10 0.10'
+        Wait-ListRow '2' '3.50 3.50 * 3.50'
+        Wait-ListRow '1' '3.50 3.00 * 3.00'
+        Wait-ListRow 'LAP' '11.00 11.00 * 11.10'
 
         # The marker: in a lap of 11 s the lifts are at 1, 4.5 and 8 s, and the first two corners brake 0.4 s later
         Click-Control 'cornerMarker'
