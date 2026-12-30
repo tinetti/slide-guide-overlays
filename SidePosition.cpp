@@ -181,7 +181,8 @@ void SidePosition::add( const LapPos& pos, const RowData& d, double t )
     }
     else
     {
-        const Sample* same = speed < LEAST_SPEED ? NULL : drivenBefore( pos.pct, speed, d.heading );
+        // Only after a jump while driving (Active Reset): out of the pits, the same place, speed and heading can be another line
+        const Sample* same = m_driving && speed >= LEAST_SPEED ? drivenBefore( pos.pct, speed, d.heading ) : NULL;
         const double error = same ? RESET_ERROR : START_ERROR;
         m_start = same ? m_runs[same->run].start + Vec2{ same->driven.x, same->driven.y } : reference;
         m_driven = {};

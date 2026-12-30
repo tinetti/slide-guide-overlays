@@ -4496,13 +4496,12 @@ static void test_side_unknown()
     // No heading: nothing, and then it starts again
     car.withoutHeading = 1;
     car.pct = 0.0103;
-    car.seconds = 21;   // or it is a spot that was driven
     drive( 0.25 );
     CHECK( !known && headings == n - 1 );
     drive( 0.5 );
     CHECK( side.now().known );
 
-    // Pit road, and out of the car
+    // Pit road, and out of the car. The way back on was driven before at the same speed, maybe on another line.
     for( const bool pit : { true, false } )
     {
         car.pct = 0.7;
@@ -4513,7 +4512,6 @@ static void test_side_unknown()
         side.add( pit ? pos : LapPos(), car.d, car.t + 0.01 );
         CHECK( !side.now().known && !side.now().headingKnown );
         car.pct = 0.0103;
-        car.seconds++;
         drive( 0.2 );
         CHECK( !known && headings == n );
     }

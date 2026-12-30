@@ -892,8 +892,8 @@ public sealed class CornerPlan
     }
 }
 
-// Laps around a circle to the left, of 10 s unless told otherwise, where speed, heading and position agree. The line with a radius of 100 m is the
-// middle, and the car can drive beside it and point elsewhere than it goes.
+// Laps around a circle to the left, of 10 s unless told otherwise, where speed, heading and position agree.
+// The line with a radius of 100 m is the middle, and the car can drive beside it and point elsewhere than it goes.
 public sealed class SidePlan
 {
     const double Radius = 100, Change = 2;    // Change: seconds for going to another line
@@ -4392,7 +4392,6 @@ function Test-Corners {
     finally { if ($sim) { $sim.Dispose() }; if ($old) { $old.Dispose() }; if ($below) { $below.Dispose() } }
 }
 
-# The open file dialogs, and the question whether to replace a file
 # The side of the reference, driven around a circle to the left: left of its line, the reference is on the right
 function Test-Side {
     $sim = $null; $relay = New-Object FakeRelay
@@ -4470,6 +4469,7 @@ function Test-Side {
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
+# The open file dialogs, and the question whether to replace a file
 function Get-Pickers($p) { return @([Win]::Find($p.Id, '#32770') | Where-Object { [Win]::IsWindowVisible($_) }) }
 
 # Opens a file dialog with a button of the page
