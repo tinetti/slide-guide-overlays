@@ -1,0 +1,133 @@
+<!doctype html>
+<!--
+  Implementation-notes shell — copied VERBATIM by execute-spec on the first logged entry.
+  This file is the single owner of the implementation-notes format. Do not restate its
+  structure or styles elsewhere; change the format here and every future phase inherits it.
+  Copier substitutes: 1 (phase number, twice), Reference Side, 2026-12-30, Position estimate and laps with heading —
+  then deletes the example entry and appends real ones inside <main class="doc-content">.
+-->
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 1</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 1</h1>
+      <p class="doc-meta">Reference Side · 2026-12-30 · Position estimate and laps with heading</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>SidePosition — joins are found by their jump, not by Lap::source</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec says to mix the reference's position and direction only within one source of an optimum (<code>Lap::source</code>). Two laps of the same driver and geometry share one source, so the joins of the user's own optimum would be missed.</dd>
+          <dt>Decision</dt>
+          <dd><code>directionAt()</code> calls a bin unknown where the step to the next bin differs by over 30% from the one before. At a join the estimate uses the nearer bin, keeps the last direction and skips the measurement. It covers joins between sources too, and <code>alignPath()</code> uses the same function.</dd>
+          <dt>Alternative</dt>
+          <dd>Checking <code>Lap::source</code> (misses own laps), or a new field per bin that names the lap (more data in every file).</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Lap::path — the middle of each bin</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec says to fill the path "as <code>m_at</code>", which is the start of each bin, but reads it at the middle, <code>( i + 0.5 ) / LAP_BINS</code>.</dd>
+          <dt>Decision</dt>
+          <dd>The path is filled at the middle of each bin, so it is read where it was written.</dd>
+          <dt>Alternative</dt>
+          <dd>Starts of bins everywhere; the formulas in the spec use the middle.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>alignPath — a lap that is straight</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>On a path that never turns, nothing says how far to move sideways, and the equations have no solution.</dd>
+          <dt>Decision</dt>
+          <dd>0.001 on the diagonal for the constant part, so such a path stays where it is sideways. On real tracks it makes no difference.</dd>
+          <dt>Alternative</dt>
+          <dd>Leaving the path alone when it can't be solved: another branch for the same result.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>--side — another reference for one Monza pair, and more laps for one optimum</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd><code>bmwm4gt3_monza full 2026-12-19 18-33-26</code> has no complete lap by the app's rules, but was listed as a reference. <code>mercedesamgevogt3_roadamerica 2026 full 2026-12-28 13-12-20</code> has only one, too few for an optimum.</dd>
+          <dt>Decision</dt>
+          <dd>The Monza pair uses <code>bmwm4gt3_monza full 2026-12-19 19-06-54</code> as its reference: same car, same evening. For the Road America optimum the driven recording's two complete laps are added, and driving during them doesn't count, as the spec allows. No limit was changed.</dd>
+          <dt>Alternative</dt>
+          <dd>Looser rules for laps, which the spec forbids.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>--side — one origin per track for true positions</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>iRacing writes 0 for latitude and longitude in the first rows, also after <code>LapDistPct</code> is valid.</dd>
+          <dt>Decision</dt>
+          <dd>The first row with a real position of any recording of a track is the origin for all of them. With 0 as the origin the true positions were stretched by 40% from west to east, which had doubled the measured errors.</dd>
+          <dt>Alternative</dt>
+          <dd>A fixed origin per track in the list.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>FakeSim — YawNorth already in this phase</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec puts it in phase 2, but optimums without a path aren't read, and the smoke case <code>reference</code> expects them after a restart.</dd>
+          <dt>Decision</dt>
+          <dd><code>AddVar("YawNorth")</code> with the constant 0 now. <code>SidePlan</code> stays in phase 2.</dd>
+          <dt>Alternative</dt>
+          <dd>Changing what the case expects.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>
