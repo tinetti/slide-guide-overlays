@@ -36,6 +36,7 @@ SOFTWARE.
 #include "Opacity.h"
 #include "OptimumLap.h"
 #include "ReferenceLap.h"
+#include "SideDisplay.h"
 #include "Layout.h"
 #include "TeamTelemetry.h"
 #include "PanelMessages.h"
@@ -161,6 +162,19 @@ public:
     static void writeCornerSize( int percent )
     {
         g_cfg.setValue( "General", "corner_delta_size", picojson::value( (double)percent ) );
+    }
+
+    // The same for the strip with the side of the reference
+    static int readSideSize()
+    {
+        const picojson::value v = g_cfg.getValue( "General", "reference_side_size" );
+        return v.is<double>() ? limitCornerSize( v.get<double>() ) : DEFAULT_SIDE_SIZE;
+    }
+
+    // In memory only: callers save
+    static void writeSideSize( int percent )
+    {
+        g_cfg.setValue( "General", "reference_side_size", picojson::value( (double)percent ) );
     }
 
     // In memory only: callers save
@@ -401,6 +415,13 @@ protected:
 
     static bool isCornerDelta( const Metric& m ) { return m.graph == "cornerDelta"; }
 
+    static bool isReferenceSide( const Metric& m ) { return m.graph == "referenceSide"; }
+
+    static bool hasReferenceSide( const Panel& p )
+    {
+        return std::any_of( p.front.begin(), p.front.end(), isReferenceSide ) || std::any_of( p.back.begin(), p.back.end(), isReferenceSide );
+    }
+
     // The metric whose strip is at the top of a panel, null without one. There is never a second one.
     static const Metric* cornerDeltaOf( const Panel& p )
     {
@@ -491,6 +512,7 @@ protected:
         m_slipFill = readSlipFill() / 100.0f;
         m_border = readBorder() / 100.0f;
         m_cornerSize = readCornerSize();
+        m_sideSize = readSideSize();
 
         const int n = durationSamples(readDuration());
 
@@ -611,6 +633,7 @@ protected:
         own.spot = own.onTrack ? team_myLapPos() : LapPos();
         own.movedFrom = movedFrom(own.spot);
         own.geom = readSlipGeom(m_name);  // can be tuned per car for accuracy
+        m_side = own.onTrack ? side_now() : m_uiEditEnabled ? sampleSide(clock_sec()) : Side();
         driverColors().setUser(team_myName());
         for (const Panel& p : m_panels)
         {
@@ -703,17 +726,19 @@ protected:
         m_renderTarget->SetTransform(inside);
         m_renderTarget->PushLayer(D2D1::LayerParameters(D2D1::RectF(0, 0, (float)in.w, h), insideShape(in)), nullptr);
 
-        // The strip for the corners is at the top and the others are at the bottom. Everything else gets the height between
-        // them. In a very low row there is none left.
+        // The strips for the side of the reference and for the corners are at the top and the others are at the bottom.
+        // Everything else gets the height between them. In a very low row there is none left.
         const Metric* cornerDelta = cornerDeltaOf(p);
-        const float cornerH = cornerDelta ? cornerStripHeight(h, m_cornerSize) : 0.0f;
-        const auto belowCorners = inside * D2D1::Matrix3x2F::Translation(0, cornerH);
+        const float least = lineThickness() + 1.0f;
+        const TopStrips tops = limitTopStrips(hasReferenceSide(p) ? cornerStripHeight(h, m_sideSize) : 0.0f, cornerDelta ? cornerStripHeight(h, m_cornerSize) : 0.0f, h - stripsHeight(p, h) - least);
+        const float topH = tops.side + tops.corners;
+        const auto belowTops = inside * D2D1::Matrix3x2F::Translation(0, topH);
         const std::vector<GearStrip> strips = gearStrips(p, h);
         const std::vector<GearDifference> differences = gearDifferencesOf(strips);
-        const float graphH = std::max(h - cornerH - stripsHeight(p, h), lineThickness() + 1.0f);
+        const float graphH = std::max(h - topH - stripsHeight(p, h), least);
 
         // The first of each row ends up on top
-        m_renderTarget->SetTransform(belowCorners);
+        m_renderTarget->SetTransform(belowTops);
         drawGuides(graphH);
         if (!differences.empty())
             drawGearTint(differences, strips[0].gears->size(), graphH);
@@ -721,7 +746,7 @@ protected:
             drawMetric(p.back[i], m_traces[traceKey(p, p.back[i])], true, graphH);
         for (size_t i = p.front.size(); i-- > 0; )
             drawMetric(p.front[i], m_traces[traceKey(p, p.front[i])], false, graphH);
-        drawIncidents(p, graphH, h - cornerH);
+        drawIncidents(p, graphH, h - topH);
         m_renderTarget->SetTransform(inside);
         for (size_t i = 0; i < strips.size(); ++i)
             drawGearStrip(strips[i], i == 0, h);
@@ -729,17 +754,22 @@ protected:
         const std::vector<int> driverIds = drivers ? driversOf(p) : std::vector<int>();
         if (drivers)
             drawDriverStrip(driverIds, strips.empty(), h);
+        if (tops.side > 0)
+            drawSideStrip(tops.side);
         if (cornerDelta)
-            drawCornerStrip(m_traces[traceKey(p, *cornerDelta)], cornerH, cornerStripHeight(h, DEFAULT_CORNER_SIZE));
-        m_renderTarget->SetTransform(belowCorners);
+        {
+            m_renderTarget->SetTransform(inside * D2D1::Matrix3x2F::Translation(0, tops.side));
+            drawCornerStrip(m_traces[traceKey(p, *cornerDelta)], tops.corners, cornerStripHeight(h, DEFAULT_CORNER_SIZE));
+        }
+        m_renderTarget->SetTransform(belowTops);
         const PanelView& view = m_views[p.id];
         if (m_showText)
-            drawTitle(view.front, view.back, h - cornerH);
+            drawTitle(view.front, view.back, h - topH);
 
         // Not the old "show_current_values" key: existing config.json files have its former default (true) saved.
         const auto slip = std::find_if(p.front.begin(), p.front.end(), [](const Metric& m) { return m.graph == "slip"; });
         if (m_showText && slip != p.front.end() && g_cfg.getBool(m_name, "show_readout", false))
-            drawReadout(m_traces[traceKey(p, *slip)], h - cornerH);
+            drawReadout(m_traces[traceKey(p, *slip)], h - topH);
 
         m_renderTarget->SetTransform(inside);
         m_renderTarget->PopLayer();
@@ -777,6 +807,18 @@ protected:
         return !laps_reference()       ? "no reference lap"
              : board.corners().empty() ? "no corners found"
              : !board.hasTimes()       ? "import the reference again"
+             : "";
+    }
+
+    // Why the side of the reference isn't shown
+    static const char* sideNote(const LapPos& spot)
+    {
+        const Lap* lap = laps_reference();
+        const std::string shown = laps_shown();
+        const bool team = shown == PRESETS[PRESET_TEAM_BEST] || shown == PRESETS[PRESET_TEAM_OPTIMUM] || shown == PRESETS[PRESET_MATE_OPTIMUM];
+        return !lap                                               ? "no reference lap"
+             : lap->path.empty()                                  ? team ? "needs the new version" : "save or import a newer lap"
+             : !side_now().known && spot.valid && !spot.onPit     ? "finding the position"
              : "";
     }
 
@@ -859,6 +901,14 @@ protected:
 
         if (live && isCornerDelta(m))
             addNote(cornerNote());
+        if (live && isReferenceSide(m))
+        {
+            const std::string why = sideNote(own.spot);
+            if (why != m_sideNote)
+                printf("reference side: %s\n", why.empty() ? "ok" : why.c_str());
+            m_sideNote = why;
+            addNote(why);
+        }
 
         const bool showSample = !live && m_uiEditEnabled;
         if (!live)
@@ -882,7 +932,7 @@ protected:
             addGears(t.gears, data.gear, m_newSamples);
         else if (isCornerDelta(m))
             addGears(t.passes, showSample ? sampleCornerPass(clock_sec()) : live ? corners_board().pass() : NO_PASS, m_newSamples);
-        else
+        else if (!isReferenceSide(m))  // it has no history
         {
             float sample[3];
             const int lines = graphValues(m.graph, data, sample);
@@ -1156,6 +1206,47 @@ protected:
         }
     }
 
+    // At the very top of the row, as it is now
+    void drawSideStrip(float height)
+    {
+        const float middle = floorf(m_innerWidth / 2.0f);
+        const auto fill = [&](float left, float right, unsigned color, float opacity) {
+            m_brush->SetColor(D2D1::ColorF(color, opacity));
+            m_renderTarget->FillRectangle(D2D1::RectF(left, 0, right, height), m_brush.Get());
+        };
+        fill(0, (float)m_innerWidth, SIDE_BACKGROUND, 1);
+        const float bar = roundf(sideBar(m_side, middle));
+        if (bar != 0)
+            fill(middle + std::min(bar, 0.0f), middle + std::max(bar, 0.0f), sideColor(m_side), 1);
+        fill(middle - 1, middle + 1, SIDE_MIDDLE, m_side.headingKnown ? 1.0f : 0.4f);
+        if (!m_side.headingKnown)
+            return;
+
+        const std::vector<std::vector<IconPoint>> chevrons = sideChevrons(m_side.heading, middle, height);
+        if (chevrons.empty())
+        {
+            fill(middle - 3, middle + 3, SIDE_BACKGROUND, 1);
+            fill(middle - 2, middle + 2, 0xffffff, 1);
+            return;
+        }
+        Microsoft::WRL::ComPtr<ID2D1PathGeometry1> path;
+        Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+        HRCHECK(m_d2dFactory->CreatePathGeometry(&path));
+        HRCHECK(path->Open(&sink));
+        for (const std::vector<IconPoint>& points : chevrons)
+        {
+            sink->BeginFigure(float2(middle + points[0].x, points[0].y), D2D1_FIGURE_BEGIN_FILLED);
+            for (size_t i = 1; i < points.size(); ++i)
+                sink->AddLine(float2(middle + points[i].x, points[i].y));
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        }
+        HRCHECK(sink->Close());
+        m_brush->SetColor(D2D1::ColorF(SIDE_BACKGROUND));
+        m_renderTarget->DrawGeometry(path.Get(), m_brush.Get(), 2 * sideOutline(height));
+        m_brush->SetColor(float4(1, 1, 1, 1));
+        m_renderTarget->FillGeometry(path.Get(), m_brush.Get());
+    }
+
     // White, from nothing at its start to where the strip begins. The caller sets the two points.
     ID2D1LinearGradientBrush* fadeBrush()
     {
@@ -1252,6 +1343,8 @@ protected:
             return;  // drawGearStrip()
         if (isCornerDelta(m))
             return;  // drawCornerStrip()
+        if (isReferenceSide(m))
+            return;  // drawSideStrip()
         if (m.graph == "slip")
         {
             drawSlip(t, back, h);
@@ -1507,6 +1600,9 @@ protected:
     float m_opacity = 1; // Of everything but the marks of Move & resize
     float m_gearTint = DEFAULT_GEAR_TINT / 100.0f;
     int m_cornerSize = DEFAULT_CORNER_SIZE;
+    int m_sideSize = DEFAULT_SIDE_SIZE;
+    Side m_side; // To draw, as of onSample()
+    std::string m_sideNote; // The last one in the log
     float m_slipFill = DEFAULT_SLIP_FILL / 100.0f;
     float m_border = DEFAULT_BORDER / 100.0f;
 

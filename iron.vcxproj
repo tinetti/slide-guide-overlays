@@ -173,6 +173,7 @@
     <ClCompile Include="Bell.cpp" />
     <ClCompile Include="Corners.cpp" />
     <ClCompile Include="OptimumLap.cpp" />
+    <ClCompile Include="SidePosition.cpp" />
     <ClCompile Include="ReferenceLap.cpp" />
     <ClCompile Include="SessionLog.cpp" />
     <ClCompile Include="TeamTelemetry.cpp" />
@@ -207,12 +208,14 @@
     <ClInclude Include="LapImport.h" />
     <ClInclude Include="Corners.h" />
     <ClInclude Include="OptimumLap.h" />
+    <ClInclude Include="SidePosition.h" />
     <ClInclude Include="ReferenceLap.h" />
     <ClInclude Include="SessionLog.h" />
     <ClInclude Include="Gear.h" />
     <ClInclude Include="Incidents.h" />
     <ClInclude Include="Bell.h" />
     <ClInclude Include="CornerDisplay.h" />
+    <ClInclude Include="SideDisplay.h" />
     <ClInclude Include="DriverStrip.h" />
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />

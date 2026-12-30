@@ -112,10 +112,11 @@ private:
         d.lat = mix( a.lat, b.lat );
         d.lon = mix( a.lon, b.lon );
         d.delta = mix( a.delta, b.delta );
+        d.heading = mixHeading( a.heading, b.heading, f );
         return d;
     }
 
-    std::vector<RowData> m_data;    // LAP_BINS, allocated by the first value: about 350 KB
+    std::vector<RowData> m_data;    // LAP_BINS, allocated by the first value: about 380 KB
     std::vector<bool>    m_known;
     RowData              m_prev;
     float                m_prevPct = 0;

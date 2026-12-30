@@ -68,7 +68,7 @@ static std::string plain( std::string text )
     return text;
 }
 
-IbtLaps ibtReadLaps( const std::wstring& path, const SlipGeom& geom, const std::function<bool(int percent)>& progress )
+static IbtLaps readFile( const std::wstring& path, const SlipGeom& geom, const std::function<bool(int percent)>& progress, const std::function<void(const IbtRow&)>& everyRow )
 {
     IbtLaps out;
     const auto fail = [&out]( const char* error )
@@ -110,8 +110,8 @@ IbtLaps ibtReadLaps( const std::wstring& path, const SlipGeom& geom, const std::
         onTrack = { "IsOnTrack", true }, onTrackCar = { "IsOnTrackCar", true }, vx = { "VelocityX", true }, vy = { "VelocityY", true },
         yawRate = { "YawRate", true }, steer = { "SteeringWheelAngle", true }, throttle = { "Throttle", true }, brake = { "Brake", true },
         lat = { "LatAccel", true }, lon = { "LongAccel", true }, delta = { "LapDeltaToBestLap", false }, deltaOk = { "LapDeltaToBestLap_OK", false },
-        gear = { "Gear", false };
-    for( Var* v : { &time, &pct, &lastLap, &onPit, &onTrack, &onTrackCar, &vx, &vy, &yawRate, &steer, &throttle, &brake, &lat, &lon, &delta, &deltaOk, &gear } )
+        gear = { "Gear", false }, heading = { "YawNorth", false }, latitude = { "Lat", false }, longitude = { "Lon", false }, surface = { "PlayerTrackSurface", false };
+    for( Var* v : { &time, &pct, &lastLap, &onPit, &onTrack, &onTrackCar, &vx, &vy, &yawRate, &steer, &throttle, &brake, &lat, &lon, &delta, &deltaOk, &gear, &heading, &latitude, &longitude, &surface } )
     {
         for( const irsdk_varHeader& h : heads )
         {
@@ -153,17 +153,30 @@ IbtLaps ibtReadLaps( const std::wstring& path, const SlipGeom& geom, const std::
                 d.delta = (float)delta.get( r );
             if( gear.offset >= 0 && validGear( gear.get( r ) ) )
                 d.gear = (int)gear.get( r );
+            if( heading.offset >= 0 && isfinite( heading.get( r ) ) )
+                d.heading = (float)heading.get( r );
 
             // One value that isn't finite makes the lap's file unreadable
             bool usable = onTrack.get( r ) && onTrackCar.get( r ) && isfinite( time.get( r ) );
             for( const float v : { d.slip.vx, d.slip.vy, d.slip.yawRate, d.slip.steer, d.throttle, d.brake, d.lat, d.lon } )
                 usable = usable && isfinite( v );
+            const LapPos pos = usable ? makeLapPos( pct.get( r ), out.track, (float)lastLap.get( r ), onPit.get( r ) != 0 ) : LapPos();
+            if( everyRow )
+            {
+                IbtRow all;
+                all.pos = pos;
+                all.d = usable ? d : RowData();
+                all.t = time.get( r );
+                all.latitude = latitude.offset >= 0 ? latitude.get( r ) : NAN;
+                all.longitude = longitude.offset >= 0 ? longitude.get( r ) : NAN;
+                all.onTrack = surface.get( r ) == irsdk_OnTrack;
+                everyRow( all );
+            }
             if( !usable )
             {
                 recorder.interrupt();
                 continue;
             }
-            const LapPos pos = makeLapPos( pct.get( r ), out.track, (float)lastLap.get( r ), onPit.get( r ) != 0 );
             if( recorder.add( pos, d, geom, time.get( r ) ) )
             {
                 out.laps.push_back( *recorder.last() );
@@ -178,4 +191,14 @@ IbtLaps ibtReadLaps( const std::wstring& path, const SlipGeom& geom, const std::
     if( out.laps.empty() )
         return fail( "There is no complete lap with a time in this file" );
     return out;
+}
+
+IbtLaps ibtReadLaps( const std::wstring& path, const SlipGeom& geom, const std::function<bool(int percent)>& progress )
+{
+    return readFile( path, geom, progress, nullptr );
+}
+
+IbtLaps ibtReadRows( const std::wstring& path, const SlipGeom& geom, const std::function<void(const IbtRow&)>& row )
+{
+    return readFile( path, geom, []( int ) { return true; }, row );
 }

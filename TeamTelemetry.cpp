@@ -42,6 +42,8 @@ static picojson::value num( double d )
     return picojson::value( std::isfinite( d ) ? d : 0.0 );  // picojson throws on NaN/inf
 }
 
+static bool validHeading( double h ) { return h >= -7 && h <= 7; }     // rad; false for NAN
+
 static std::string encodeBody( const Packet& p )
 {
     picojson::object o;
@@ -79,6 +81,8 @@ static std::string encodeBody( const Packet& p )
             inputs["delta"] = num( p.data.delta );
         if( validGear( p.data.gear ) )
             inputs["gear"] = num( p.data.gear );
+        if( validHeading( p.data.heading ) )
+            inputs["heading"] = num( p.data.heading );
         o["inputs"] = picojson::value( inputs );
     }
     if( p.driving && p.lap.valid )
@@ -245,6 +249,8 @@ static bool readTelemetry( const picojson::object& o, Packet& p )
             getFinite( *inputs, "delta", p.data.delta );
             if( getNum( *inputs, "gear", d ) && validGear( d ) )
                 p.data.gear = (int)d;
+            if( getNum( *inputs, "heading", d ) && validHeading( d ) )
+                p.data.heading = (float)d;
         }
 
         if( const picojson::object* lap = getObj( o, "lap" ) )
@@ -679,6 +685,7 @@ bool localRowData( RowData& out )
     out.lon = ir_LongAccel.getFloat();
     out.delta = ir_LapDeltaToBestLap_OK.getBool() ? ir_LapDeltaToBestLap.getFloat() : NAN;
     out.gear = ir_Gear.isValid() && validGear( ir_Gear.getInt() ) ? ir_Gear.getInt() : GEAR_UNKNOWN;  // without the variable it reads 0, neutral
+    out.heading = ir_YawNorth.isValid() ? ir_YawNorth.getFloat() : NAN;
     return true;
 }
 

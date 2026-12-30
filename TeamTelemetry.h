@@ -53,8 +53,8 @@ std::string encodePacket( const Packet& p, const std::string& key );
 
 // Verifies the MAC over the body bytes as received, then requires v==1 and a 1..32 character name;
 // telemetry (non-echo) packets also need numeric seq and slip/geom fields. "inputs", "lap" and "app" are optional:
-// malformed ones are left out (RowData::extra and LapPos::valid false, `app` empty), and so is a malformed gear, car or
-// incident count alone. Unknown keys are ignored, like the "vars" of older versions.
+// malformed ones are left out (RowData::extra and LapPos::valid false, `app` empty), and so is a malformed gear, heading,
+// car or incident count alone. Unknown keys are ignored, like the "vars" of older versions.
 // `out` changes only if the packet is valid.
 bool        decodeDatagram( const uint8_t* buf, size_t len, const std::string& key, Packet& out );
 

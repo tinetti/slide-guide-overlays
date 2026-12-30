@@ -1,7 +1,7 @@
 # Windows side of tests/sim-pc.sh, which copies this script and slide-guide-ci.tgz (the working
 # tree) to the user's home folder. Every command syncs and builds first, so a stale exe can't pass.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('build', 'unit', 'installer', 'scan', 'package', 'smoke')][string]$Command,
+    [Parameter(Mandatory = $true)][ValidateSet('build', 'unit', 'side', 'installer', 'scan', 'package', 'smoke')][string]$Command,
     [string]$Case = '',  # smoke cases, with + between them. tests/sim-pc.sh checks the names.
     [string]$Version = '',
     [switch]$ForceFail,
@@ -173,6 +173,13 @@ function Test-Unit {
     if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed.' }
 }
 
+# How often the app has the side of the reference right, on real recordings. iRacing writes true positions only there.
+function Test-Side {
+    $folder = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'iRacing\telemetry'
+    & (Join-Path $Bin 'telemetry-tests.exe') --side (Join-Path $Root 'testdata\side_recordings.txt') $folder
+    if ($LASTEXITCODE -ne 0) { throw 'The side of the reference is not right often enough.' }
+}
+
 # Only reports: a finding must fail the check, not disappear
 function Invoke-DefenderScan([string]$file) {
     $scanner = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
@@ -240,6 +247,7 @@ Sync-Tree
 Invoke-Build $Version
 switch ($Command) {
     'unit'      { Test-Unit }
+    'side'      { Test-Side }
     'installer' { Test-Installer }
     'scan'      { Test-Scan }
     'package'   { Invoke-Package }

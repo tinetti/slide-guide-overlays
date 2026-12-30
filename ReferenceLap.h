@@ -21,6 +21,8 @@ enum class LapMark { Unknown, Clean, Incident };
 // Who drove a part of an optimum, with which car geometry
 struct LapSource { std::string driver; SlipGeom geom; };
 
+struct PathPoint { float x = 0, y = 0; };   // meters, x = east, y = north
+
 struct Lap
 {
     std::string driver;     // UTF-8; empty = the user
@@ -35,6 +37,8 @@ struct Lap
     std::vector<float>     at;              // LAP_BINS: seconds from the line to the start of each bin; empty = not known
     std::vector<LapSource> sources;         // only for an optimum (OptimumLap.h), at most 255; empty = `driver` and `geom` for the whole lap
     std::vector<uint8_t>   source;          // LAP_BINS indexes into `sources`
+    std::vector<PathPoint> path;            // LAP_BINS: where the car was in the middle of each bin, from where it crossed the line; empty = not known.
+                                            // The end is another spot than the start, up to 3 m sideways.
 };
 
 // Whether enough of the track is known (95%)
@@ -68,6 +72,9 @@ private:
     bool        m_started = false;
     double      m_startedAt = 0;    // when it crossed the line, between two samples
     std::vector<float> m_at;        // its Lap::at so far, by `t`
+    std::vector<PathPoint> m_path;  // its Lap::path so far
+    Vec2        m_driven;           // where it is now, from the line. Stays NAN after a sample without a heading.
+    Vec2        m_prevVelocity;
     LapMark     m_mark = LapMark::Unknown;
     int         m_incidents = -1;   // the last known count
     float       m_prevPct = 0;

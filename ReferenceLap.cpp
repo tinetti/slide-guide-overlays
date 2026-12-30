@@ -49,14 +49,22 @@ bool LapRecorder::add( const LapPos& pos, const RowData& d, const SlipGeom& geom
 
     const bool continues = m_trace.add( pos.pct, d, t );
     const bool line = continues && pos.pct < m_prevPct;
-    // When the car was at `place` laps, between the previous sample and this one
-    const auto passedAt = [&]( double place ) { return m_prevTime + ( place - m_prevPct ) / ( pos.pct + ( line ? 1.0 : 0.0 ) - m_prevPct ) * ( t - m_prevTime ); };
+    // When the car was at `place` laps, between the previous sample and this one, and how far from the previous one
+    const auto partTo = [&]( double place ) { return ( place - m_prevPct ) / ( pos.pct + ( line ? 1.0 : 0.0 ) - m_prevPct ); };
+    const auto passedAt = [&]( double place ) { return m_prevTime + partTo( place ) * ( t - m_prevTime ); };
+    const Vec2 velocity = groundVelocity( d ), step = ( m_prevVelocity + velocity ) * ( 0.5 * ( t - m_prevTime ) );
+    const auto wayTo = [&]( double place ) { return step * partTo( place ); };
+    const auto point = []( const Vec2& v ) { return PathPoint{ (float)v.x, (float)v.y }; };
     if( pos.car != m_car )
         m_started = false;
     m_car = pos.car;
     if( m_started && continues )
+    {
         for( int i = (int)( (double)m_prevPct * LAP_BINS ) + 1; i < LAP_BINS && ( line || i <= (double)pos.pct * LAP_BINS ); ++i )
             m_at[i] = (float)( passedAt( (double)i / LAP_BINS ) - m_startedAt );
+        for( int i = (int)( (double)m_prevPct * LAP_BINS + 0.5 ); i < LAP_BINS && ( line || i + 0.5 <= (double)pos.pct * LAP_BINS ); ++i )
+            m_path[i] = point( m_driven + wayTo( ( i + 0.5 ) / LAP_BINS ) );
+    }
 
     if( m_started && !continues && !pos.onPit )
         drop( "the car went from %.2f%% to %.2f%% in %.3f s", m_prevPct * 100.0, pos.pct * 100.0, t - m_prevTime );
@@ -82,6 +90,8 @@ bool LapRecorder::add( const LapPos& pos, const RowData& d, const SlipGeom& geom
             m_finished.geom = geom;
             m_finished.trace = std::move( m_trace );
             m_finished.at = std::move( m_at );
+            if( isfinite( ( m_driven + step ).x ) )
+                m_finished.path = std::move( m_path );
             m_finished.mark = m_mark;
             m_waiting = true;
             m_finishedAt = t;
@@ -95,7 +105,14 @@ bool LapRecorder::add( const LapPos& pos, const RowData& d, const SlipGeom& geom
         m_at.assign( LAP_BINS, 0.0f );
         for( int i = 1; i <= (double)pos.pct * LAP_BINS; ++i )
             m_at[i] = (float)( passedAt( 1 + (double)i / LAP_BINS ) - lineAt );
+        m_path.assign( LAP_BINS, PathPoint() );
+        for( int i = 0; i + 0.5 <= (double)pos.pct * LAP_BINS; ++i )
+            m_path[i] = point( wayTo( 1 + ( i + 0.5 ) / LAP_BINS ) - wayTo( 1 ) );
+        m_driven = step - wayTo( 1 );
     }
+    else
+        m_driven = m_driven + step;
+    m_prevVelocity = velocity;
     m_prevPct = pos.pct;
     m_prevTime = t;
     m_prevLastLap = pos.lastLap;
@@ -165,17 +182,19 @@ void LapRecorder::clear()
 }
 
 // ---------------------------------------------------------------------------------------------
-// Files: "SGL3", LAP_BINS, time, geometry, driver, track and car (a length byte, then the text), session, mark, whether
+// Files: "SGL4", LAP_BINS, time, geometry, driver, track and car (a length byte, then the text), session, mark, whether
 // the times are known, the number of sources, each with driver and geometry, one byte of flags per bin, then the source
-// per bin, then ten floats per bin (the last is the time), then the gear as one signed byte per bin.
-// "SGL2" has nothing between car and flags, no source per bin and nine floats. "SGL1" also has no gears.
+// per bin, then ten floats per bin (the last is the time), then the gear as one signed byte per bin,
+// then whether the path is known, then three floats per bin: heading and path, all 0 without a path.
+// "SGL3" ends after the gears. "SGL2" has nothing between car and flags, no source per bin and nine floats. "SGL1" also has no gears.
 // ---------------------------------------------------------------------------------------------
 
 static const char   MAGIC[3] = { 'S', 'G', 'L' };   // then the version
 static const size_t MAX_TEXT = 128;
 static const size_t MAX_SOURCES = 255;
 static const int    VALUES = 10;
-static const size_t MAX_FILE = 4 + 4 + 4 * 4 + 3 * ( 1 + MAX_TEXT ) + 4 + 3 + MAX_SOURCES * ( 1 + MAX_TEXT + 3 * 4 ) + LAP_BINS * ( 1 + 1 + VALUES * 4 + 1 );
+static const size_t PATH_SIZE = 1 + LAP_BINS * 3 * 4;
+static const size_t MAX_FILE = 4 + 4 + 4 * 4 + 3 * ( 1 + MAX_TEXT ) + 4 + 3 + MAX_SOURCES * ( 1 + MAX_TEXT + 3 * 4 ) + LAP_BINS * ( 1 + 1 + VALUES * 4 + 1 ) + PATH_SIZE;
 enum { FILLED = 1, EXTRA = 2, DELTA = 4 };
 
 static void put( std::string& out, const void* data, size_t len )
@@ -192,15 +211,15 @@ static bool putText( std::string& out, const std::string& text )
     return true;
 }
 
-bool lapWrite( const std::wstring& path, const Lap& lap )
+bool lapWrite( const std::wstring& to, const Lap& lap )
 {
-    const bool times = !lap.at.empty();
+    const bool times = !lap.at.empty(), hasPath = !lap.path.empty();
     if( lap.sources.size() > MAX_SOURCES )
         return false;
     std::string out;
     out.reserve( MAX_FILE );
     put( out, MAGIC, 3 );
-    out += '3';
+    out += '4';
     const int bins = LAP_BINS;
     put( out, &bins, 4 );
     const float head[4] = { lap.time, lap.geom.cgToFront, lap.geom.cgToRear, lap.geom.steeringRatio };
@@ -222,10 +241,12 @@ bool lapWrite( const std::wstring& path, const Lap& lap )
         put( out, geom, sizeof(geom) );
     }
 
-    std::string sources, values, gears;
+    std::string sources, values, gears, path;
     sources.reserve( LAP_BINS );
     values.reserve( LAP_BINS * VALUES * 4 );
     gears.reserve( LAP_BINS );
+    path.reserve( PATH_SIZE );
+    path += (char)hasPath;
     for( int i = 0; i < LAP_BINS; ++i )
     {
         RowData d;
@@ -236,12 +257,16 @@ bool lapWrite( const std::wstring& path, const Lap& lap )
         const float v[VALUES] = { d.slip.vx, d.slip.vy, d.slip.yawRate, d.slip.steer, d.throttle, d.brake, d.lat, d.lon, delta ? d.delta : 0.0f, times ? lap.at[i] : 0.0f };
         put( values, v, sizeof(v) );
         gears += (char)d.gear;
+        const PathPoint p = hasPath ? lap.path[i] : PathPoint();
+        const float way[3] = { hasPath && filled ? d.heading : 0.0f, p.x, p.y };
+        put( path, way, sizeof(way) );
     }
     out += sources;
     out += values;
     out += gears;
+    out += path;
 
-    return saveFile( path, out );
+    return saveFile( to, out );
 }
 
 static bool parseLap( const std::string& file, Lap& out )
@@ -280,7 +305,7 @@ static bool parseLap( const std::string& file, Lap& out )
     if( !get( magic, 4 ) )
         return false;
     const int version = magic[3] - '0';
-    if( memcmp( magic, MAGIC, 3 ) != 0 || version < 1 || version > 3 || !get( &bins, 4 ) || bins != LAP_BINS )
+    if( memcmp( magic, MAGIC, 3 ) != 0 || version < 1 || version > 4 || !get( &bins, 4 ) || bins != LAP_BINS )
         return false;
     const bool hasGear = version >= 2;
     const int values = version >= 3 ? VALUES : VALUES - 1;
@@ -315,7 +340,7 @@ static bool parseLap( const std::string& file, Lap& out )
         }
     }
 
-    if( file.size() - at != (size_t)LAP_BINS * ( 1 + ( version >= 3 ? 1 : 0 ) + values * 4 + ( hasGear ? 1 : 0 ) ) )
+    if( file.size() - at != (size_t)LAP_BINS * ( 1 + ( version >= 3 ? 1 : 0 ) + values * 4 + ( hasGear ? 1 : 0 ) ) + ( version >= 4 ? PATH_SIZE : 0 ) )
         return false;
     std::string flags( LAP_BINS, '\0' );
     get( &flags[0], flags.size() );
@@ -331,11 +356,17 @@ static bool parseLap( const std::string& file, Lap& out )
     }
     if( times )
         lap.at.resize( LAP_BINS );
+    const char* const more = file.data() + file.size() - ( version >= 4 ? PATH_SIZE : 0 );  // after the gears
+    if( version >= 4 && (unsigned char)*more > 1 )
+        return false;
+    const bool hasPath = version >= 4 && *more;
+    if( hasPath )
+        lap.path.resize( LAP_BINS );
     for( int i = 0; i < LAP_BINS; ++i )
     {
         float v[VALUES];
         get( v, values * sizeof(float) );
-        const int gear = hasGear ? (signed char)file[file.size() - LAP_BINS + i] : GEAR_UNKNOWN;
+        const int gear = hasGear ? (signed char)more[i - LAP_BINS] : GEAR_UNKNOWN;
         if( !finite( v, values ) || gear != GEAR_UNKNOWN && !validGear( gear ) )
             return false;
         if( times )
@@ -344,6 +375,13 @@ static bool parseLap( const std::string& file, Lap& out )
                 return false;
             lap.at[i] = v[9];
         }
+        float way[3] = {};
+        if( version >= 4 )
+            memcpy( way, more + 1 + i * sizeof(way), sizeof(way) );
+        if( !finite( way, 3 ) )
+            return false;
+        if( hasPath )
+            lap.path[i] = { way[1], way[2] };
         if( !( flags[i] & FILLED ) )
             continue;
         RowData d;
@@ -353,6 +391,8 @@ static bool parseLap( const std::string& file, Lap& out )
         d.throttle = v[4]; d.brake = v[5]; d.lat = v[6]; d.lon = v[7];
         if( flags[i] & DELTA )
             d.delta = v[8];
+        if( hasPath )
+            d.heading = way[0];
         lap.trace.setBin( i, d );
     }
     out = std::move( lap );
@@ -461,8 +501,14 @@ void LapStore::read( int preset )
     if( !lapRead( lapPath( m_folder, m_track, m_car, EXTENSIONS[preset] ), lap ) )
         return;
     // Different names can become the same file name, and the session's files can be from an earlier one
-    if( lap.track == m_track && lap.car == m_car && ( !ofSession( preset ) || lap.session == m_session ) && ( !isOptimum( preset ) || !lap.sources.empty() ) )
-        put( preset, std::move( lap ) );
+    if( lap.track != m_track || lap.car != m_car || ( ofSession( preset ) && lap.session != m_session ) || ( isOptimum( preset ) && lap.sources.empty() ) )
+        return;
+    if( isOptimum( preset ) && lap.path.empty() )
+    {
+        printf( "laps: the %s starts again, because it has no path\n", presetName( PRESETS[preset] ).c_str() );
+        return;
+    }
+    put( preset, std::move( lap ) );
 }
 
 void LapStore::put( int preset, Lap lap )
