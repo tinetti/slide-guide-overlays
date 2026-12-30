@@ -24,7 +24,7 @@ These win over the rest of this spec.
 - Suite `corner-display` (`test_corner_metric`) expects `cornerDelta` in front or back, and changes.
 - Smoke: `choices` sets `gear` and `cornerDelta` as a panel's only metric, which becomes `Invalid`. `New-Stack`, `Get-Layout` and `Get-Choices` know only front and back. `corners` finds the corner strip in `.plot path`. `side` needs the path of Reference Side to stay in `.plot`. Run `choices` and `side` in the validation too.
 
-**Runs on the Sim PC** take turns through the lock in `tests/sim-pc.sh`, so a run can wait a long time before it starts. Start each one in the background and wait for it to end; a foreground command is stopped after 10 minutes at most. Waiting isn't a failure. Never go around the lock, never stop another run, and leave `C:\Users\john\slide-guide-check` alone.
+**Runs on the Sim PC** take turns through the lock in `tests/sim-pc.sh`, so a run can wait a long time before it starts. Start each one in the background and wait for it to end; a foreground command is stopped after 10 minutes at most. Waiting isn't a failure. Never go around the lock, never stop another run, and leave `C:\Users\john\slide-guide-check` and `slide-guide-v2` alone. Use the PC only through `tests/sim-pc.sh`, and install nothing there. If a smoke run refuses to start because iRacing or an app is running, don't close it: report that as the reason for the failure. Another project's VR layer (`C:\Program Files\Slide Guide\vr-layer`) can be registered there. Leave it, but consider it if a VR case fails unexpectedly.
 
 ## Technical Approach
 
