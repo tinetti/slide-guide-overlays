@@ -892,11 +892,12 @@ public sealed class CornerPlan
     }
 }
 
-// Laps of 10 s around a circle to the left, where speed, heading and position agree. The line with a radius of 100 m is the
+// Laps around a circle to the left, of 10 s unless told otherwise, where speed, heading and position agree. The line with a radius of 100 m is the
 // middle, and the car can drive beside it and point elsewhere than it goes.
 public sealed class SidePlan
 {
-    const double LapTime = 10, Radius = 100, Change = 2;    // Change: seconds for going to another line
+    const double Radius = 100, Change = 2;    // Change: seconds for going to another line
+    readonly double LapTime;
     // At the time of At()
     public double Pct, Vx, Vy, YawNorth;
     public int Finished;            // whole laps so far
@@ -907,7 +908,8 @@ public sealed class SidePlan
     bool keep = false, reset = false;
     int rows = 0;
 
-    public SidePlan(double start) { shift = start + 0.5; }
+    // `meters` left of the middle from the start
+    public SidePlan(double start, double lapTime, double meters) { shift = start + 0.5; LapTime = lapTime; leftBefore = left = meters; }
 
     double Part(double t) { return Math.Max(0, Math.Min(1, (t - since) / Change)); }
 
@@ -1173,7 +1175,7 @@ public sealed class FakeSim : IDisposable
     public CornerPlan Corners() { lock (mem) return cornerPlan.At(Lap.Now); }
 
     // And of a SidePlan
-    public void SetSidePlan() { lock (mem) sidePlan = new SidePlan(Lap.Now); }
+    public void SetSidePlan() { lock (mem) sidePlan = new SidePlan(Lap.Now, 10, 0); }
     public SidePlan Side() { lock (mem) return sidePlan.At(Lap.Now); }
     // For an Active Reset: where the car is now, and back to there. Both happen while time is skipped.
     public void KeepSide() { lock (mem) sidePlan.Keep(); }
@@ -1290,7 +1292,7 @@ public sealed class FakeRelay : IDisposable
     public readonly int Port;
     readonly UdpClient udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
     readonly HMACSHA256 hmac;
-    sealed class Driver { public bool Data; public string Channel, Version; public double Swing; public double? Offset; public double Shift, Since; public bool Gears; public LapPlan Plan; public string Car; }
+    sealed class Driver { public bool Data; public string Channel, Version; public double Swing; public double? Offset; public double Shift, Since; public bool Gears; public LapPlan Plan; public SidePlan Side; public string Car; }
     readonly Dictionary<string, Driver> drivers = new Dictionary<string, Driver>();
     readonly Timer timer;
     long seq = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -1322,6 +1324,8 @@ public sealed class FakeRelay : IDisposable
     public void DriveGears(string name, double offset) { lock (drivers) drivers[name] = new Driver { Data = true, Offset = offset, Gears = true, Since = Lap.Now }; }
     // The laps of a LapPlan in this car, from just before the line. Sends the car and the incidents, as only the newest versions do.
     public void DrivePlan(string name, string laps, string car) { lock (drivers) drivers[name] = new Driver { Data = true, Channel = "", Plan = new LapPlan(laps, Lap.Now), Car = car }; }
+    // Laps of 9.5 s of a SidePlan, this far left of the middle. Only here the heading is sent, and agrees with speed and position.
+    public void DriveSide(string name, double meters, string car) { lock (drivers) drivers[name] = new Driver { Data = true, Channel = "", Side = new SidePlan(Lap.Now, 9.5, meters), Car = car }; }
     public void Stop(string name) { lock (drivers) drivers.Remove(name); }
 
     // Why packets from the app were refused, or empty
@@ -1420,11 +1424,18 @@ public sealed class FakeRelay : IDisposable
                         lap = "\"lap\":{\"pct\":" + Math.Min(plan.Pct, 0.999999).ToString("F6", CultureInfo.InvariantCulture) + ",\"track\":\"smoke track\",\"last\":" + plan.Last.ToString("F1", CultureInfo.InvariantCulture) +
                             ",\"pit\":false,\"car\":" + Quoted(d.Value.Car) + ",\"inc\":" + plan.Incidents + "},";
                     }
+                    SidePlan side = d.Value.Side;
+                    if (side != null)
+                    {
+                        side.At(seconds);
+                        lap = "\"lap\":{\"pct\":" + Math.Min(side.Pct, 0.999999).ToString("F6", CultureInfo.InvariantCulture) + ",\"track\":\"smoke track\",\"last\":" + side.Last.ToString("F1", CultureInfo.InvariantCulture) +
+                            ",\"pit\":false,\"car\":" + Quoted(d.Value.Car) + ",\"inc\":0},";
+                    }
                     Func<string, double, string> field = (key, middle) => "\"" + key + "\":" +
                         (middle + (key == d.Value.Channel ? d.Value.Swing * Math.Sin(seq * 0.3) : 0)).ToString("F4", CultureInfo.InvariantCulture);
                     Send("{\"v\":1,\"name\":" + Quoted(d.Key) + ",\"driving\":true,\"seq\":" + seq + ",\"ts\":" + (long)(seconds * 1e6) + "," + (d.Value.Version == null ? "" : "\"app\":\"" + d.Value.Version + "\",") + lap +
-                        "\"slip\":{" + field("VelocityX", 40) + "," + field("VelocityY", laps ? Lap.Slide(marks) : 3) + "," + field("YawRate", 0.1) + "," + field("SteeringWheelAngle", laps ? Lap.Steer(marks) : 0.2) + "}," +
-                        (d.Value.Data ? "\"inputs\":{" + field("throttle", plan != null ? plan.Throttle : 0.5) + "," + field("brake", plan != null ? plan.Brake : laps ? Lap.Brake(marks) : 0.5) + "," + field("lat", 5) + "," + field("lon", 5) + "," + field("delta", 0.5) + (d.Value.Gears ? ",\"gear\":" + Lap.Gear(pct, false) : "") + "}," : "") +
+                        "\"slip\":{" + field("VelocityX", side != null ? side.Vx : 40) + "," + field("VelocityY", side != null ? side.Vy : laps ? Lap.Slide(marks) : 3) + "," + field("YawRate", 0.1) + "," + field("SteeringWheelAngle", laps ? Lap.Steer(marks) : 0.2) + "}," +
+                        (d.Value.Data ? "\"inputs\":{" + field("throttle", plan != null ? plan.Throttle : 0.5) + "," + field("brake", plan != null ? plan.Brake : laps ? Lap.Brake(marks) : 0.5) + "," + field("lat", 5) + "," + field("lon", 5) + "," + field("delta", 0.5) + (d.Value.Gears ? ",\"gear\":" + Lap.Gear(pct, false) : "") + (side != null ? ",\"heading\":" + side.YawNorth.ToString("F6", CultureInfo.InvariantCulture) : "") + "}," : "") +
                         "\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}}");
                 }
             }
@@ -4384,7 +4395,7 @@ function Test-Corners {
 # The open file dialogs, and the question whether to replace a file
 # The side of the reference, driven around a circle to the left: left of its line, the reference is on the right
 function Test-Side {
-    $sim = $null; $relay = $null
+    $sim = $null; $relay = New-Object FakeRelay
     function Get-Notes { return @(Select-String -Path $AppLog -Pattern '^reference side: (.*)$' | ForEach-Object { $_.Matches[0].Groups[1].Value }) }
     function Get-Side { return [Win]::Side([Win]::Capture($top), 400, 120) }
     # want: the bar and the chevrons, as [Win]::Side() has them. The bar's length can be off by the error of the estimate.
@@ -4396,13 +4407,14 @@ function Test-Side {
         New-Item -ItemType Directory -Path $Laps | Out-Null
         [LapFile]::Write((Join-Path $Laps 'smoke_track__smokecar_gt3.saved.lap'), 12, 3)
         $rect = '600 300 400 120'
-        Write-Config "{`"General`":{`"reference`":`"saved`",$LapsSetting},`"$Mine`":{`"enabled`":true,`"duration_s`":2,`"only_changing_pedals`":false},`"Layout`":$(Get-LayoutJson (New-Stack 1 $rect 'referenceSide me + throttle me'))}"
+        Write-Config "{`"General`":{`"reference`":`"saved`",`"team_key`":`"$($relay.Key)`",`"team_name`":`"Smoke Driver`",`"relay_host`":`"127.0.0.1`",`"relay_port`":$($relay.Port),$LapsSetting},`"$Mine`":{`"enabled`":true,`"duration_s`":2,`"only_changing_pedals`":false},`"Layout`":$(Get-LayoutJson (New-Stack 1 $rect 'referenceSide me + throttle me'))}"
         $sim = New-Object FakeSim
         $sim.SetSidePlan()
         $p = Start-App
         Wait-Text 'status' 'On track' 20
         Wait-Rects $p $rect 'the stack'
         $top = Get-Overlay $p $rect
+        $relay.DriveSide('B', 4, 'smokecar gt3')
         $script:flip = [bool]$ForceFail
 
         # 24 pixels: 14% of the 116 inside the border, one and a half times
@@ -4436,9 +4448,14 @@ function Test-Side {
         # Back to where the reference was on the right. Skip-Time would complain about the lap.
         $notes = @(Get-Notes).Count; $dropped = @(Get-DroppedLaps).Count
         $sim.ResetSide()
-        Log ([TestClock]::Skip($sim, $null, 0.15))
+        Log ([TestClock]::Skip($sim, $relay, 0.15))
         Assert-Side 'right red' 89 'left 7' 'side reset: after an Active Reset the bar is right at once'
         Assert (@(Get-DroppedLaps).Count -gt $dropped -and @(Get-Notes).Count -eq $notes) 'and the position was never unknown'
+
+        # B's lap is 4 m left of the middle and I am 2 m left of it. My own lap would be on the right.
+        [void](Invoke-Page "send({ cmd: 'reference', preset: 'teamBest' })")
+        Wait-Text 'reference' 'Reference lap: Team best lap (B) 9.5' 3
+        Assert-Side 'left green' 89 'left 7' "side team: with a teammate's lap, the bar goes to where they drove"
 
         # Three times as high as the corner delta's usual height
         Assert ((Get-Value 'sideSize') -eq '150' -and (Get-Preview) -ceq 'M0 0H512V13.5H0Z') 'the preview has a strip of 150%'
@@ -4447,9 +4464,10 @@ function Test-Side {
         Wait-Until { (Get-Preview) -ceq 'M0 0H512V27H0Z' } 3 'side preview: it has the same size'
         Set-Control 'sideSizeValue' '1'
         Wait-Until { (Get-Setting 'General' 'reference_side_size') -eq 100 -and (Get-Side) -clike '16, *' } 3 'a typed one that is too small becomes 100%'
+        Assert-Relay $relay
         Exit-App $p
     }
-    finally { if ($sim) { $sim.Dispose() } }
+    finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
 function Get-Pickers($p) { return @([Win]::Find($p.Id, '#32770') | Where-Object { [Win]::IsWindowVisible($_) }) }

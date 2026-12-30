@@ -809,6 +809,7 @@ static void test_largest_packet()
     in.data.slip.vx = in.data.slip.vy = in.data.slip.yawRate = in.data.slip.steer = worst;
     in.geom.cgToFront = in.geom.cgToRear = in.geom.steeringRatio = worst;
     in.data.throttle = in.data.brake = in.data.lat = in.data.lon = in.data.delta = worst;
+    in.data.heading = worst;
     in.data.gear = -1;
     in.lap.pct = 1.23456789e-30f; in.lap.lastLap = 1.23456789e+30f; in.lap.onPit = false;
     in.lap.track = in.lap.car = std::string( 64, '"' );  // each takes two bytes
@@ -818,7 +819,7 @@ static void test_largest_packet()
     Packet out;
     const std::string d = encodePacket( in, KEY );
     CHECK( d.size() <= TEAM_MAX_DATAGRAM );
-    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.data.gear == -1 && out.lap.valid && out.lap.car == in.lap.car && out.lap.incidents == MAX_INCIDENTS && out.name == in.name && out.lap.track == in.lap.track && out.app == in.app );
+    CHECK( decodeStr( d, KEY, out ) && out.data.extra && out.data.gear == -1 && out.data.heading == worst && out.lap.valid && out.lap.car == in.lap.car && out.lap.incidents == MAX_INCIDENTS && out.name == in.name && out.lap.track == in.lap.track && out.app == in.app );
 }
 
 // Expected values are worked out by hand, not with the app's formula. Left is positive, like in iRacing.
@@ -2813,6 +2814,41 @@ static void test_gear_packets()
     CHECK( with( "" ) && out.data.gear == GEAR_UNKNOWN );
     for( const char* bad : { "2.5", "99", "-2", "16", "-128", "\"3\"", "null", "true", "[3]", "1e300" } )
         CHECK( with( std::string( ",\"gear\":" ) + bad ) && out.data.gear == GEAR_UNKNOWN );
+}
+
+static void test_heading_packets()
+{
+    Packet in = fullSample(), out;
+    in.data.gear = 3;
+    for( const float heading : { 0.0f, (float)-PI, 6.2f, -7.0f, 7.0f } )
+    {
+        in.data.heading = heading;
+        CHECK( decodeStr( encodePacket( in, KEY ), KEY, out ) && out.data.heading == heading && out.data.extra && out.data.gear == 3 );
+    }
+    in.driving = false;
+    CHECK( decodeStr( encodePacket( in, KEY ), KEY, out ) && isnan( out.data.heading ) );
+    in.driving = true;
+    for( const float unknown : { (float)NAN, (float)INFINITY, 7.01f, -1e30f } )
+    {
+        in.data.heading = unknown;
+        const std::string without = encodePacket( in, KEY );
+        CHECK( without.find( "heading" ) == std::string::npos );   // not 0, which is north
+        CHECK( decodeStr( without, KEY, out ) && isnan( out.data.heading ) && out.data.extra && out.data.gear == 3 );
+    }
+
+    const auto with = [&]( const std::string& heading )
+    {
+        return decodeStr( signedBody( "{\"v\":1,\"name\":\"A\",\"seq\":1,\"driving\":true,\"slip\":{\"VelocityX\":7,\"VelocityY\":0,\"YawRate\":0,\"SteeringWheelAngle\":0}"
+                                      ",\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14},\"lap\":{\"pct\":0.5,\"track\":\"spa\"}"
+                                      ",\"inputs\":{\"throttle\":0.5,\"brake\":0,\"lat\":1,\"lon\":2,\"delta\":0.5,\"gear\":3" + heading + "}}" ), KEY, out ) &&
+               out.data.extra && out.data.throttle == 0.5f && out.data.delta == 0.5f && out.data.gear == 3 && out.lap.valid;
+    };
+    CHECK( with( ",\"heading\":0" ) && out.data.heading == 0 );
+    CHECK( with( ",\"heading\":-1.5" ) && out.data.heading == -1.5f );
+    CHECK( with( "" ) && isnan( out.data.heading ) );
+    for( const char* bad : { "7.0001", "-7.0001", "1e300", "\"1\"", "null", "true", "[1]", "{}" } )
+        CHECK( with( std::string( ",\"heading\":" ) + bad ) && isnan( out.data.heading ) );
+    CHECK( !with( ",\"heading\":1e999" ) );   // picojson can't read it at all
 }
 
 static void test_gear_imports()
@@ -4919,6 +4955,48 @@ static void test_side_ibt()
     CHECK( DeleteFileW( path.c_str() ) && RemoveDirectoryW( folder.c_str() ) );
 }
 
+// A teammate's laps at 20 Hz, of which a sixth is lost
+static void test_side_packets()
+{
+    PeerTable peers;
+    SideCar car( { { 200 * PI, 0.01 } }, 0.9003 );   // a circle: no turn starts while packets are lost
+    car.hz = 20;
+    car.left = 2;
+    std::vector<Lap> laps;
+    const int lap = 20 * 20;
+    for( int i = 0; i < 40 + 3 * lap + 60; ++i )
+    {
+        car.withoutHeading = i == 40 + lap + lap / 2 + 1;   // one in the second lap
+        car.drive( 1.0 / lap, 2, [&]()
+        {
+            if( i % 7 == 0 || i % 100 < 2 )
+                return;
+            Packet p = sample(), out;
+            p.seq = i + 1;
+            p.ts = (uint64_t)llround( car.t * 1e6 );
+            p.data = car.d;
+            p.lap = car.pos;
+            p.lap.car = "gt3";
+            CHECK( decodeStr( encodePacket( p, KEY ), KEY, out ) && peerAccept( peers, out, car.t ) );
+            for( const auto& l : takeNewLaps( peers, "" ) )
+                laps.push_back( *l.second );
+        } );
+    }
+    CHECK( laps.size() == 3 );
+    if( laps.size() != 3 )
+        return;
+    CHECK( laps[1].path.empty() && laps[1].mark == LapMark::Clean );
+    for( const int n : { 0, 2 } )
+    {
+        CHECK( laps[n].path.size() == LAP_BINS && laps[n].mark == LapMark::Clean );
+        for( int i = 0; i < (int)laps[n].path.size(); i += 100 )
+        {
+            const Vec2 want = car.where( ( i + 0.5 ) / LAP_BINS, 2 ) - car.where( 0, 2 );
+            CHECK( hypot( laps[n].path[i].x - want.x, laps[n].path[i].y - want.y ) < 0.05 );
+        }
+    }
+}
+
 // ---- --side: the estimate on real recordings, which have the true position ----
 
 // WGS84. iRacing gives 0 in the first rows.
@@ -4942,11 +5020,13 @@ struct SideRecording
     std::string error, track;
     IbtRow      origin;     // the same for all recordings of a track
     std::vector<IbtRow>    rows;
-    std::vector<DrivenLap> laps, sent;  // sent: as teammates get them, each third row and 5% of those lost
+    std::vector<DrivenLap> laps, sent;  // sent: as teammates get them, in packets, each third row and 5% of those lost
 };
 
+// `sent` only on the main thread: encodePacket() changes how picojson writes numbers, for all threads
 static std::vector<DrivenLap> drivenLaps( const std::vector<IbtRow>& rows, bool sent )
 {
+    PeerTable peers;
     std::vector<DrivenLap> laps;
     std::mt19937 random( 1 );
     const std::unique_ptr<LapRecorder> rec( new LapRecorder );
@@ -4963,7 +5043,20 @@ static std::vector<DrivenLap> drivenLaps( const std::vector<IbtRow>& rows, bool 
             line = { prev, i };
         }
         prev = i;
-        if( row.pos.valid ? rec->add( row.pos, row.d, SlipGeom(), row.t ) : rec->interrupt() )
+        if( sent )
+        {
+            Packet p, out;
+            p.name = "B";
+            p.seq = i + 1;
+            p.ts = (uint64_t)llround( row.t * 1e6 );
+            p.driving = row.pos.valid;
+            p.data = row.d;
+            p.lap = row.pos;
+            CHECK( decodeStr( encodePacket( p, KEY ), KEY, out ) && peerAccept( peers, out, row.t ) );
+            for( const auto& lap : takeNewLaps( peers, "" ) )
+                laps.push_back( { *lap.second, lineBefore.first, line.second } );
+        }
+        else if( row.pos.valid ? rec->add( row.pos, row.d, SlipGeom(), row.t ) : rec->interrupt() )
             laps.push_back( { *rec->last(), lineBefore.first, line.second } );
     }
     return laps;
@@ -5113,8 +5206,9 @@ static int measureSides( const wchar_t* list, const std::wstring& folder )
         }
         to.track = read.track;
         to.laps = drivenLaps( to.rows, false );
-        to.sent = drivenLaps( to.rows, true );
     } );
+    for( auto& r : recordings )
+        r.second.sent = drivenLaps( r.second.rows, true );
     std::map<std::string, IbtRow> origins;
     for( auto& r : recordings )
         for( const IbtRow& row : r.second.rows )
@@ -5203,7 +5297,7 @@ static int measureSides( const wchar_t* list, const std::wstring& folder )
         printf( "  %s: right side %.1f%% of %.0f s over 1 m, shown %.1f%% of %.0f s, error typically %.2f m, 95%% under %.2f m\n",
             ok ? "ok" : "FAILED", right, c.apart, shown, c.seconds, c.errors[c.errors.size() / 2], c.errors[c.errors.size() * 95 / 100] );
     }
-    if( failed || pairs < 5 || optimums < 3 )
+    if( failed || g_failures || pairs < 5 || optimums < 3 )
     {
         printf( "FAIL: side, %d of %d cases, with %d pairs and %d optimums (at least 5 and 3)\n", failed, (int)cases.size(), pairs, optimums );
         return 1;
@@ -10041,7 +10135,12 @@ int wmain( int argc, wchar_t** argv )
     test_graph_values();
     test_packet_of_older_version();
     test_packet_rows();
+    const int beforeSidePackets = g_failures;
+    test_heading_packets();
     test_largest_packet();
+    test_side_packets();
+    if( g_failures == beforeSidePackets )
+        printf( "suite side-packets: ok\n" );
 
     const int beforeLineup = g_failures;
     test_lap_trace();
