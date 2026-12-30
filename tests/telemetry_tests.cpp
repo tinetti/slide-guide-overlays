@@ -8626,11 +8626,16 @@ static void test_marker_number()
     CHECK( places( 0, 0.1, true, 500, 2900, 5400 ) );       // the first one brakes 0.4 s after the lift, so its flashes come after the place
     CHECK( numberPlaces( {}, {} ).empty() );
 
+    // From its place up to the third flash, which then shows it itself. Nothing between corners.
     const std::vector<int> p = { 7750, 2250, 4750 };
-    const auto shows = [&]( int bin ) { return numberAt( p, ( bin + 0.5f ) / LAP_BINS ); };
-    CHECK( shows( 7749 ) == 2 && shows( 7750 ) == 0 && shows( 7751 ) == 0 && shows( 7999 ) == 0 && shows( 0 ) == 0 );
-    CHECK( shows( 2249 ) == 0 && shows( 2250 ) == 1 && shows( 4749 ) == 1 && shows( 4750 ) == 2 );
-    CHECK( numberAt( {}, 0.5f ) == -1 && numberAt( { 100 }, 0 ) == 0 && numberAt( { 100 }, 0.9f ) == 0 );
+    const std::vector<Flash> flashes = { { 300, 0, 1 }, { 400, 0, 2 }, { 500, 0, 3 }, { 2900, 1, 2 }, { 3000, 1, 3 }, { 5500, 2, 3 } };
+    const auto shows = [&]( int bin ) { return numberAt( p, flashes, ( bin + 0.5f ) / LAP_BINS ); };
+    CHECK( shows( 7749 ) == -1 && shows( 7750 ) == 0 && shows( 7999 ) == 0 && shows( 0 ) == 0 && shows( 450 ) == 0 && shows( 499 ) == 0 );
+    CHECK( shows( 500 ) == -1 && shows( 2249 ) == -1 && shows( 2250 ) == 1 && shows( 2999 ) == 1 && shows( 3000 ) == -1 );
+    CHECK( shows( 4749 ) == -1 && shows( 4750 ) == 2 && shows( 5499 ) == 2 && shows( 5500 ) == -1 );
+    CHECK( numberAt( {}, {}, 0.5f ) == -1 );
+    CHECK( numberAt( { 100 }, { { 200, 0, 3 } }, 0 ) == -1 && numberAt( { 100 }, { { 200, 0, 3 } }, 150.5f / LAP_BINS ) == 0 );
+    CHECK( numberAt( { 100 }, { { 100, 0, 3 } }, 100.5f / LAP_BINS ) == -1 );     // only the flash itself
 
     CHECK( gearFlashesOn( 1, true ) && !gearFlashesOn( 1, false ) && !gearFlashesOn( -1, true ) && gearFlashesOn( -1, false ) );
     CHECK( gearFlashesOn( 0, true ) && gearFlashesOn( 0, false ) );
@@ -8645,18 +8650,56 @@ static void test_marker_room()
     CHECK( near2( markerTextPx( 212, 132, 40, 60, 6 ), 200 ) && near2( markerTextPx( 52, 500, 40, 60, 6 ), 100 ) );
     for( const float size : { 0.0f, 1.0f, 5.0f, 8.0f, 12.0f, 12.1f } )
         CHECK( markerTextPx( 375, size, 40, 60, 6 ) >= 1 && markerTextPx( size, 375, 40, 60, 6 ) == 1 && markerTextPx( size, size, 40, 60, 6 ) >= 1 );
-    // Number and gear in windows of several shapes: both can be read, fit with their outlines, and the number is the small one
+    // Corner and gear in windows of several shapes: both can be read, and fit with their icons and outlines
     const float shapes[][2] = { { 220, 220 }, { 400, 40 }, { 40, 400 } };
     for( const auto& s : shapes )
     {
-        const float top = s[1] * NUMBER_SHARE, number = markerTextPx( s[0], top, 40, 60, 6 ), gear = markerTextPx( s[0], s[1] - top, 40, 60, 6 );
-        CHECK( number > 10 && gear >= number );
-        for( const auto& is : { std::make_pair( number, top ), std::make_pair( gear, s[1] - top ) } )
-        {
-            const float outline = std::min( 6.0f, std::max( 1.0f, is.first / 16 ) );
-            CHECK( is.first * 0.6f + 2 * outline <= is.second + 0.1f && is.first * 0.4f + 2 * outline <= s[0] + 0.1f );
-        }
+        const float bottom = s[1] * NUMBER_SHARE, top = s[1] - bottom;
+        const float number = markerTextPx( s[0], bottom, 40 + 60 * ( 1 + ICON_GAP ), 60, 6 );
+        const float outline = std::min( 6.0f, std::max( 1.0f, number / 16 ) );
+        CHECK( number > 10 && number * 0.6f + 2 * outline <= bottom + 0.1f );
+        CHECK( number * ( 0.4f + 0.6f * ( 1 + ICON_GAP ) ) + 2 * outline <= s[0] + 0.1f );
+        const float radius = cogRadius( s[0], top, 6 ), gear = cogTextPx( radius, 40, 60 );
+        CHECK( radius > 10 && 2 * radius < std::min( s[0], top ) && gear >= number * 0.9f );
+        CHECK( hypotf( gear * 0.2f, gear * 0.3f ) < COG_HOLE * radius );     // its corners stay inside the ring
     }
+    CHECK( cogRadius( 0, 0, 6 ) >= 1 && cogRadius( 300, 1, 6 ) >= 1 && cogTextPx( 1, 40, 60 ) >= 1 );
+}
+
+static void test_marker_icons()
+{
+    // Around 0, between the hole and 1, with eight teeth
+    const std::vector<IconPoint> cog = cogOutline();
+    int teeth = 0;
+    for( size_t i = 0; i < cog.size(); ++i )
+    {
+        const float r = hypotf( cog[i].x, cog[i].y ), next = hypotf( cog[( i + 1 ) % cog.size()].x, cog[( i + 1 ) % cog.size()].y );
+        CHECK( r > COG_HOLE + 0.05f && r < 1.001f );
+        teeth += r < 0.9f && next > 0.9f;
+    }
+    CHECK( teeth == 8 );
+
+    // An arrow to the side the corner goes, in a square of 1 x 1. Without a direction it has no side.
+    const auto middle = []( const std::vector<IconPoint>& icon )
+    {
+        float top = 0;      // where the point of the arrow is
+        for( const IconPoint& p : icon )
+        {
+            CHECK( p.x >= -0.001f && p.x <= 1.001f && p.y >= -0.001f && p.y <= 1.001f );
+            if( p.y < 0.5f && fabsf( p.x - 0.5f ) > fabsf( top ) )
+                top = p.x - 0.5f;
+        }
+        return top;
+    };
+    const std::vector<IconPoint> left = cornerIcon( 1 ), right = cornerIcon( -1 ), none = cornerIcon( 0 );
+    CHECK( near2( middle( left ) * 100, -50 ) && near2( middle( right ) * 100, 50 ) && left.size() == right.size() );
+    for( size_t i = 0; i < left.size() && i < right.size(); ++i )
+        CHECK( fabsf( left[i].x + right[i].x - 1 ) < 0.001f && left[i].y == right[i].y );
+    float sum = 0;
+    for( const IconPoint& p : none )
+        sum += p.x - 0.5f;
+    CHECK( none.size() > 8 && fabsf( sum ) < 0.01f );
+    middle( none );
 }
 
 static void test_bell()
@@ -8858,6 +8901,7 @@ int wmain( int argc, wchar_t** argv )
     test_marker_marks();
     test_marker_number();
     test_marker_room();
+    test_marker_icons();
     if( g_failures == beforeMarkerGear )
         printf( "suite marker-gear: ok\n" );  // and here
 

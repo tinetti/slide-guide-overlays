@@ -301,8 +301,9 @@ inline std::vector<int> numberPlaces( const std::vector<CornerMark>& marks, cons
     return places;
 }
 
-// The corner whose number shows here: the one whose place the car passed last. -1 without corners.
-inline int numberAt( const std::vector<int>& places, float pct )
+// The corner whose number shows here, from its place up to its third flash, -1 = none: nothing shows between corners. While
+// that flash shows, MarkerTimer has the corner. places: numberPlaces()
+inline int numberAt( const std::vector<int>& places, const std::vector<Flash>& flashes, float pct )
 {
     int best = -1, distance = LAP_BINS;
     for( int i = 0; i < (int)places.size(); ++i )
@@ -314,7 +315,10 @@ inline int numberAt( const std::vector<int>& places, float pct )
             best = i;
         }
     }
-    return best;
+    for( const Flash& f : flashes )
+        if( f.corner == best && f.count == 3 && distance < ( f.bin - places[best] + LAP_BINS ) % LAP_BINS )
+            return best;
+    return -1;
 }
 
 // Only where the corner goes. turn: as in Corner; without a direction on both sides
@@ -329,7 +333,8 @@ inline unsigned numberColor( int turn, bool left )
     return turn != 0 && gearFlashesOn( turn, left ) ? 0x22e04a : 0xaab2bd;
 }
 
-static const float NUMBER_SHARE = 0.25f;    // of the height, at the top. The gear has the rest.
+static const float NUMBER_SHARE = 0.25f;    // of the height, at the bottom. The gear has the rest.
+static const float ICON_GAP = 0.3f;         // between the corner's icon and its number, in heights of the number
 
 // The font size for a text of inkW x inkH at 100, to fill w x h with an outline around it. outline: the widest there is; in a
 // low area it is less, as in Overlay::drawOutline(). At least 1, because DirectWrite refuses less, which would close the app:
@@ -338,4 +343,64 @@ inline float markerTextPx( float w, float h, float inkW, float inkH, float outli
 {
     outline = std::min( outline, h / 8 );
     return std::max( 1.0f, 100 * std::min( ( w - 2 * outline ) / inkW, ( h - 2 * outline ) / inkH ) );
+}
+
+struct IconPoint { float x, y; };
+
+static const float COG_HOLE = 0.72f;        // the radius of the hole in the cog, where the gear's number is
+
+// The outside of a cog with eight teeth and a radius of 1 around 0
+inline std::vector<IconPoint> cogOutline()
+{
+    const float body = 0.84f, step = 3.14159265f / 4;
+    std::vector<IconPoint> points;
+    for( int i = 0; i < 8; ++i )
+        for( const IconPoint& p : { IconPoint{ -0.32f, body }, IconPoint{ -0.2f, 1 }, IconPoint{ 0.2f, 1 }, IconPoint{ 0.32f, body }, IconPoint{ 0.5f, body } } )
+            points.push_back( { p.y * sinf( ( i + p.x ) * step ), -p.y * cosf( ( i + p.x ) * step ) } );
+    return points;
+}
+
+// The largest cog in w x h with an outline around it, as in markerTextPx(), and the font size for a text in its hole
+inline float cogRadius( float w, float h, float outline )
+{
+    return std::max( 1.0f, std::min( w, h ) / 2 - std::min( outline, h / 8 ) );
+}
+inline float cogTextPx( float radius, float inkW, float inkH )
+{
+    return std::max( 1.0f, 100 * 0.86f * COG_HOLE * radius / ( hypotf( inkW, inkH ) / 2 ) );
+}
+
+// The icon beside the corner's number, in a square of 1 x 1: a road that bends to the side the corner goes, with the head of
+// an arrow, or without a direction one that turns back. turn: as in Corner
+inline std::vector<IconPoint> cornerIcon( int turn )
+{
+    std::vector<IconPoint> points;
+    const auto arc = [&]( float x, float y, float r, float from, float to )      // in quarters, clockwise from the left
+    {
+        for( int i = 0; i <= 8; ++i )
+        {
+            const float a = ( from + ( to - from ) * i / 8 ) * 3.14159265f / 2;
+            points.push_back( { x - r * cosf( a ), y - r * sinf( a ) } );
+        }
+    };
+    if( turn == 0 )
+    {
+        points.push_back( { 0, 1 } );
+        arc( 0.5f, 0.5f, 0.5f, 0, 2 );
+        points.push_back( { 1, 1 } );
+        points.push_back( { 0.78f, 1 } );
+        arc( 0.5f, 0.5f, 0.28f, 2, 0 );
+        points.push_back( { 0.22f, 1 } );
+        return points;
+    }
+    points.push_back( { 0, 1 } );
+    arc( 0.46f, 0.64f, 0.46f, 0, 1 );
+    for( const IconPoint& p : { IconPoint{ 0.58f, 0.18f }, IconPoint{ 0.58f, 0 }, IconPoint{ 1, 0.29f }, IconPoint{ 0.58f, 0.58f }, IconPoint{ 0.58f, 0.4f } } )
+        points.push_back( p );
+    arc( 0.46f, 0.64f, 0.24f, 1, 0 );
+    points.push_back( { 0.22f, 1 } );
+    if( turn > 0 )
+        for( IconPoint& p : points )
+            p.x = 1 - p.x;
+    return points;
 }

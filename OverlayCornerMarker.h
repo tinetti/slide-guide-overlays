@@ -15,9 +15,10 @@
 #include "Version.h"
 #include "iracing.h"
 
-// One side of the corner marker: a small number that says which corner it is, and below it the lowest gear that the reference
-// uses there. The gear flashes three times, the last time where the reference lifts or brakes, only on the side the corner
-// turns to. Each side has a place of its own, and both have one switch. What shows when is in CornerDisplay.h.
+// One side of the corner marker: the lowest gear that the reference uses in the next corner, in a cog, and below it a small
+// number that says which corner it is, beside an arrow. The gear flashes three times, the last time where the reference lifts
+// or brakes, only on the side the corner turns to. The number comes a little earlier and goes with the last flash. Each side
+// has a place of its own, and both have one switch. What shows when is in CornerDisplay.h.
 class OverlayCornerMarker : public Overlay
 {
 public:
@@ -108,7 +109,7 @@ protected:
         if( flashing >= (int)corners.size() )   // they can change during a flash
             flashing = -1;
         // The third flash can last until after the place of the next number, which waits: number and gear are always of one corner
-        const int corner = flashing >= 0 ? flashing : pct >= 0 ? numberAt( numberPlaces( marks, flashes ), pct ) : -1;
+        const int corner = flashing >= 0 ? flashing : pct >= 0 ? numberAt( numberPlaces( marks, flashes ), flashes, pct ) : -1;
         const int before = m_number;
         m_number = 0;
         m_gear.clear();
@@ -141,10 +142,10 @@ protected:
         {
             if( m_opacity < 1 )
                 m_renderTarget->PushLayer( D2D1::LayerParameters( D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::Matrix3x2F::Identity(), m_opacity ), nullptr );
-            const float h = (float)m_drawHeight, top = h * NUMBER_SHARE;
-            drawText( std::to_string( m_number ), 0, top, m_color );
+            const float h = (float)m_drawHeight, bottom = h * NUMBER_SHARE;
             if( !m_gear.empty() )
-                drawText( m_gear, top, h - top, 0xffffff );
+                drawGear( h - bottom );
+            drawNumber( h - bottom, bottom );
             if( m_opacity < 1 )
                 m_renderTarget->PopLayer();
         }
@@ -155,23 +156,80 @@ protected:
     void show( int corner, int turn, int gear, bool flashes )
     {
         m_number = corner + 1;
-        m_color = numberColor( turn, m_left );
+        m_turn = turn;
         if( flashes && gearFlashesOn( turn, m_left ) )
             m_gear = gearText( gear );
     }
 
-    // In the middle of the area from y on, as large as as many eights fit with their outline. A "-" of its own would be huge.
-    void drawText( const std::string& text, float y, float h, unsigned color )
+    // The arrow and the number, together in the middle of the area from y on, as large as as many eights fit with their outline
+    void drawNumber( float y, float h )
     {
+        const std::string text = std::to_string( m_number );
         const float w = (float)m_drawWidth;
+        const D2D1_RECT_F ink = eights( text, 100 );
+        const float inkW = ink.right - ink.left, inkH = ink.bottom - ink.top, icon = inkH * ( 1 + ICON_GAP );
+        const float px = markerTextPx( w, h, icon + inkW, inkH, MAX_OUTLINE ), scale = px / 100;
+        const float left = ( w - ( icon + inkW ) * scale ) / 2, size = inkH * scale;
+        const unsigned color = numberColor( m_turn, m_left );
+        drawIcon( { cornerIcon( m_turn ) }, float2( left, y + ( h - size ) / 2 ), size, px, color );
+        drawText( text, float2( left + ( icon + inkW / 2 ) * scale, y + h / 2 ), px, color );
+    }
+
+    // The gear in a cog, in the upper h pixels
+    void drawGear( float h )
+    {
+        const float2 middle( m_drawWidth / 2.0f, h / 2 );
+        const float radius = cogRadius( (float)m_drawWidth, h, MAX_OUTLINE );
+        const D2D1_RECT_F ink = eights( m_gear, 100 );
+        const float px = cogTextPx( radius, ink.right - ink.left, ink.bottom - ink.top );
+        std::vector<IconPoint> hole;
+        for( int i = 0; i < 64; ++i )
+            hole.push_back( { COG_HOLE * cosf( i * 3.14159265f / 32 ), COG_HOLE * sinf( i * 3.14159265f / 32 ) } );
+        drawIcon( { cogOutline(), hole }, middle, radius, px, 0xffffff );
+        drawText( m_gear, middle, px, 0xffffff );
+    }
+
+    // The second figure is a hole in the first. px: of the text beside it, for the same outline as in drawOutline()
+    void drawIcon( const std::vector<std::vector<IconPoint>>& figures, float2 pos, float scale, float px, unsigned color )
+    {
+        Microsoft::WRL::ComPtr<ID2D1PathGeometry1> path;
+        Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+        HRCHECK( m_d2dFactory->CreatePathGeometry( &path ) );
+        HRCHECK( path->Open( &sink ) );
+        for( const std::vector<IconPoint>& points : figures )
+        {
+            for( size_t i = 0; i < points.size(); ++i )
+            {
+                const float2 p( pos.x + points[i].x * scale, pos.y + points[i].y * scale );
+                if( i == 0 )
+                    sink->BeginFigure( p, D2D1_FIGURE_BEGIN_FILLED );
+                else
+                    sink->AddLine( p );
+            }
+            sink->EndFigure( D2D1_FIGURE_END_CLOSED );
+        }
+        HRCHECK( sink->Close() );
+        m_brush->SetColor( float4( 0, 0, 0, 0.9f ) );
+        m_renderTarget->DrawGeometry( path.Get(), m_brush.Get(), 2 * std::min( MAX_OUTLINE, std::max( 1.0f, px / 16 ) ) );
+        m_brush->SetColor( D2D1::ColorF( color ) );
+        m_renderTarget->FillGeometry( path.Get(), m_brush.Get() );
+    }
+
+    void drawText( const std::string& text, float2 middle, float px, unsigned color )
+    {
         Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-        D2D1_RECT_F ink = digits( std::wstring( text.size(), L'8' ), 100, layout );
-        const float px = markerTextPx( w, h, ink.right - ink.left, ink.bottom - ink.top, MAX_OUTLINE );
-        ink = digits( std::wstring( text.begin(), text.end() ), px, layout );     // only ASCII
-        const float2 pos( ( w - ink.left - ink.right ) / 2, y + ( h - ink.top - ink.bottom ) / 2 );
+        const D2D1_RECT_F ink = digits( std::wstring( text.begin(), text.end() ), px, layout );     // only ASCII
+        const float2 pos( middle.x - ( ink.left + ink.right ) / 2, middle.y - ( ink.top + ink.bottom ) / 2 );
         drawOutline( layout.Get(), pos, px );
         m_brush->SetColor( D2D1::ColorF( color ) );
         m_renderTarget->DrawTextLayout( pos, layout.Get(), m_brush.Get() );
+    }
+
+    // The room for as many eights, so that every number has the same size. A "-" of its own would be huge.
+    D2D1_RECT_F eights( const std::string& text, float px )
+    {
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        return digits( std::wstring( text.size(), L'8' ), px, layout );
     }
 
     // Returns where the digits themselves are in the layout: a line has room above and below them
@@ -189,7 +247,7 @@ protected:
     const bool  m_left;
     MarkerTimer m_timer;
     int         m_number = 0;       // that shows, 0 = none
-    unsigned    m_color = 0;        // numberColor()
+    int         m_turn = 0;         // of that corner, as in Corner
     std::string m_gear;             // that shows, empty = none
     float       m_opacity = 1;
     double      m_interval = DEFAULT_FLASH_MS / 1000.0;

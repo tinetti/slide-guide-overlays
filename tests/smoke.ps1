@@ -132,7 +132,7 @@ public static class Win
         return px;
     }
     // What both sides of the corner marker show in the middle, inside the frame of Move & resize: the color of the number in
-    // the upper quarter and the height of the white gear below it, like "green 140 gray 0". "none" and 0 if nothing
+    // the lowest quarter and the height of the white gear in its cog above it, like "green 140 gray 0". "none" and 0 if nothing
     public static string Marker(IntPtr a, IntPtr b)
     {
         int width = Rect(a)[2];
@@ -146,7 +146,7 @@ public static class Win
                 for (int x = width / 4; x < width * 3 / 4; x++)
                 {
                     int p = px[y * width + x], r = p >> 16 & 255, g = p >> 8 & 255, b_ = p & 255;
-                    if (y >= height / 4) white |= Math.Min(r, Math.Min(g, b_)) > 200;
+                    if (y < height * 3 / 4) white |= Math.Min(r, Math.Min(g, b_)) > 200;
                     else if (g > 200 && r < 60 && b_ < 100) green++;
                     else if (Math.Abs(r - 0xaa) < 8 && Math.Abs(g - 0xb2) < 8 && Math.Abs(b_ - 0xbd) < 8) gray++;
                 }
@@ -4147,7 +4147,7 @@ function Test-Corners {
         Skip-Time 11.2
         Assert-Flashes 3.0, 6.1, 9.1, 34.9, 37.9, 40.9, 66.7, 69.7, 72.7 'the gear flashes three times, the last time at the lift'
         # 60 m are 1.5 s
-        Assert-Numbers 95.5, 27.3, 59.1 'the number changes at twice the distance before the lift'
+        Assert-Numbers 95.5, 27.3, 59.1 'the number appears at twice the distance before the lift'
         function Get-Strikes { return @(Select-String -Path $AppLog -Pattern '^bell: (low|high), 50%$' | ForEach-Object { $_.Matches[0].Groups[1].Value }) }
         $strikes = Get-Strikes
         Assert ("$($strikes | Select-Object -Last 9 | Sort-Object)" -ceq 'high high high low low low low low low' -and "$($strikes -join ' ')" -clike '*low low high low low high*') "a bell rings with each, higher the last time ($strikes)"
@@ -4178,10 +4178,16 @@ function Test-Corners {
             $high = [int]($is -split ' ')[$(if ($turn[0] -eq 'left') { 1 } else { 3 })]
             Assert ($high -gt 120 -and $is -ceq ($want -replace '(?<=green )0', $high)) "marker side: the gear flashes only on the side of the turn ($is)"
         }
+        # The last flash was at 72.7%, and the next corner's number comes at 90.9% with its first one
+        Wait-Skipping { $at = $sim.Corners().Pct; $at -gt 0.83 -and $at -lt 0.87 } 14 'the car is between two corners' 0.2
+        Wait-Until { [Win]::Marker($left, $right) -ceq 'none 0 none 0' } 1 'marker between corners: nothing shows after the last flash'
+        Assert ($sim.Corners().Pct -lt 0.9) 'before the next number'
+        Wait-Skipping { $at = $sim.Corners().Pct; $at -gt 0.3 -and $at -lt 0.34 } 14 'the car is before the next corner' 0.2
+        Wait-Until { [Win]::Marker($left, $right) -clike 'g* g*' } 1 'and there its number shows'
         $sim.Set('OnPitRoad', 1)
-        Wait-Until { [Win]::Marker($left, $right) -ceq 'none 0 none 0' } 2 'marker hidden: nothing shows on pit road'
+        Wait-Until { [Win]::Marker($left, $right) -ceq 'none 0 none 0' } 1 'marker hidden: nothing shows on pit road'
+        Assert ($sim.Corners().Pct -lt 0.5) 'also where a number would show'
         $sim.Set('OnPitRoad', 0)
-        Wait-Until { [Win]::Marker($left, $right) -clike 'g* g*' } 2 'and the number is back after it'
 
         # The switches for the panels are for the list and the marker too
         Click-Control 'mine'
