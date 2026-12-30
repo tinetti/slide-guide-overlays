@@ -303,10 +303,16 @@ bool peerAccept( PeerTable& peers, const Packet& p, double now )
     if( p.driving && p.lap.valid )
     {
         if( peer.traceTrack != p.lap.track )
+        {
             peer.trace.clear();
+            peer.incidents.clear();
+        }
         peer.traceTrack = p.lap.track;
         peer.trace.add( p.lap.pct, p.data, p.ts / 1e6 );
+        peer.incidents.add( p.lap.pct, p.lap.incidents, p.ts / 1e6 );
     }
+    else
+        peer.incidents.interrupt();
     if( p.driving ? peer.recorder.add( p.lap, p.data, p.geom, p.ts / 1e6 ) : peer.recorder.interrupt() )
         peer.finished++;
     return true;
@@ -810,6 +816,18 @@ RowSource team_row( const std::string& name, const LapPos& mine, RowData& data, 
     if( name.empty() )  // also while my own name is unknown
         return RowSource::None;
     return rowSource( peerByName( g_peers, g_self, g_myName, name, nowSec() ), mine, name != g_myName, data, geom );
+}
+
+int team_incidentCount( const std::string& name )
+{
+    const Peer* p = name.empty() ? NULL : peerByName( g_peers, g_self, g_myName, name, nowSec() );
+    return p && p->last.lap.valid ? p->last.lap.incidents : -1;
+}
+
+int team_incidentsBetween( const std::string& name, float from, float to )
+{
+    const PeerTable::const_iterator it = g_peers.find( name );
+    return it == g_peers.end() ? 0 : it->second.incidents.between( from, to );
 }
 
 std::vector<std::pair<std::string,const Lap*>> team_lastLaps( const std::string& track )

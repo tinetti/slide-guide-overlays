@@ -118,6 +118,7 @@
     <ClInclude Include="..\SessionLog.h" />
     <ClInclude Include="..\SidePosition.h" />
     <ClInclude Include="..\Gear.h" />
+    <ClInclude Include="..\Incidents.h" />
     <ClInclude Include="..\Bell.h" />
     <ClInclude Include="..\CornerDisplay.h" />
     <ClInclude Include="..\SideDisplay.h" />

@@ -31,6 +31,7 @@
 #include "../Garage61File.h"
 #include "../Gear.h"
 #include "../IbtFile.h"
+#include "../Incidents.h"
 #include "../LapImport.h"
 #include "../LapTrace.h"
 #include "../Layout.h"
@@ -1660,6 +1661,142 @@ static void test_peer_trace()
     CHECK( peerAccept( peers, idle, 13.4 ) );
     CHECK( peerAccept( peers, lapPacket( 6, 0.2f, "spa endurance" ), 13.5 ) );  // another track, also after a break
     CHECK( !peer.trace.at( 0.501f, d ) && !peer.trace.at( 0.1f, d ) && peer.trace.at( 0.2f, d ) );
+}
+
+// ---- Incident marks ----
+
+static void test_incident_counter()
+{
+    IncidentCounter c;
+    CHECK( c.add( 3 ) == 0 );       // from before
+    CHECK( c.add( 3 ) == 0 && c.add( 7 ) == 4 && c.add( 7 ) == 0 );
+    CHECK( c.add( 2 ) == 0 && c.add( 3 ) == 1 );    // another session
+    CHECK( c.add( -1 ) == 0 && c.add( 9 ) == 0 && c.add( 10 ) == 1 );   // what happened while it wasn't known has no place
+}
+
+static void test_incident_history()
+{
+    std::vector<int> h( 5, 0 );
+    addIncident( h, 2, 1 );
+    CHECK( h == std::vector<int>( { 0, 0, 0, 0, 2 } ) );
+    addIncident( h, 0, 2 );
+    CHECK( h == std::vector<int>( { 0, 0, 2, 0, 0 } ) );
+    addIncident( h, 1, 0 );         // an update without a new sample loses none
+    CHECK( h == std::vector<int>( { 0, 0, 2, 0, 1 } ) );
+    addIncident( h, 4, 3 );         // one mark, not three
+    CHECK( h == std::vector<int>( { 0, 1, 0, 0, 4 } ) );
+    addIncident( h, 1, 99 );
+    CHECK( h == std::vector<int>( { 0, 0, 0, 0, 1 } ) );
+    std::vector<int> none;
+    addIncident( none, 1, 1 );
+    CHECK( none.empty() );
+
+    // 2x that becomes 4x is one incident
+    std::vector<int> longer( 400, 0 );
+    CHECK( incidentMarks( longer ).empty() );
+    longer[10] = 2;
+    longer[10 + INCIDENT_MERGE] = 2;
+    longer[11 + INCIDENT_MERGE] = 1;
+    longer[399] = 4;
+    const std::vector<IncidentMark> marks = incidentMarks( longer );
+    CHECK( marks.size() == 3 );
+    CHECK( marks.size() == 3 && marks[0].sample == 10 && marks[0].points == 4 && marks[1].sample == 11 + INCIDENT_MERGE && marks[1].points == 1 && marks[2].sample == 399 && marks[2].points == 4 );
+
+    CHECK( incidentLabel( 4, "" ) == "4x" );
+    CHECK( incidentLabel( 2, "Austin Smith" ) == "2x Austin" && incidentLabel( 1, "Bert" ) == "1x Bert" );
+}
+
+static void test_incident_trace()
+{
+    // A car at 0.01 laps/s with 20 samples per second
+    IncidentTrace trace;
+    double t = 100, pct = 0.5;
+    int count = 5;
+    const auto drive = [&]( double seconds, double speed = 0.01 )
+    {
+        for( int i = 0; i < (int)lround( seconds * 20 ); ++i )
+        {
+            t += 0.05;
+            pct += speed * 0.05;
+            pct -= floor( pct );
+            trace.add( (float)pct, count, t );
+        }
+    };
+    drive( 5 );
+    CHECK( trace.between( 0, 0.99f ) == 0 );    // the 5 are from before
+    count = 7;
+    drive( 0.05 );
+    const float at = (float)pct;
+    drive( 5 );
+    CHECK( trace.between( at - 0.001f, at + 0.001f ) == 2 );
+    CHECK( trace.between( at - 0.001f, at ) == 2 && trace.between( at, at + 0.001f ) == 0 );     // never in two steps
+    CHECK( trace.between( at, at ) == 0 );
+    CHECK( trace.between( 0.99f, 0.01f ) == 0 && trace.between( 0.99f, at ) == 2 );              // over the line
+
+    // Rolling back after a spin and driving on doesn't remove it
+    drive( 6, -0.01 );
+    drive( 6 );
+    CHECK( trace.between( at - 0.001f, at + 0.001f ) == 2 );
+
+    // The next pass does, and only what was passed
+    drive( 98 );
+    CHECK( trace.between( at - 0.001f, at + 0.001f ) == 0 );
+
+    // A jump passes nothing
+    count = 8;
+    drive( 0.05 );
+    const float second = (float)pct;
+    drive( 60 );
+    pct = second - 0.005;
+    trace.add( (float)pct, count, t += 0.05 );
+    pct = second + 0.005;
+    trace.add( (float)pct, count, t += 0.05 );
+    CHECK( trace.between( second - 0.001f, second + 0.001f ) == 1 );
+
+    trace.interrupt();
+    count = 20;
+    drive( 1 );
+    CHECK( trace.between( 0, 0.9999f ) == 1 );  // counted while nobody knew where
+    trace.clear();
+    CHECK( trace.between( 0, 0.9999f ) == 0 );
+
+    // The same with laps of 8 s
+    drive( 1, 0.125 );
+    count++;
+    drive( 0.05, 0.125 );
+    CHECK( trace.between( 0, 0.9999f ) == 1 );
+    drive( 7, 0.125 );
+    CHECK( trace.between( 0, 0.9999f ) == 1 );
+    drive( 2, 0.125 );
+    CHECK( trace.between( 0, 0.9999f ) == 0 );
+}
+
+static void test_peer_incidents()
+{
+    PeerTable peers;
+    const auto accept = [&]( uint64_t seq, float pct, int incidents, const char* track = "spa" )
+    {
+        Packet p = lapPacket( seq, pct, track );
+        p.lap.incidents = incidents;
+        CHECK( peerAccept( peers, p, 10 ) );
+    };
+    accept( 1, 0.5f, 3 );
+    accept( 2, 0.501f, 7 );
+    accept( 3, 0.502f, 7 );
+    const Peer& peer = peers["Jane Doe"];
+    CHECK( peer.incidents.between( 0.5005f, 0.5015f ) == 4 && peer.incidents.between( 0.5015f, 0.51f ) == 0 );
+
+    Packet idle = sample();
+    idle.driving = false;
+    idle.seq = 4;
+    CHECK( peerAccept( peers, idle, 10 ) && peer.incidents.between( 0.5f, 0.51f ) == 4 );
+    accept( 5, 0.503f, 9 );
+    CHECK( peer.incidents.between( 0.5f, 0.51f ) == 4 );
+    accept( 6, 0.504f, -1 );        // an older version
+    accept( 7, 0.505f, 9 );
+    CHECK( peer.incidents.between( 0.5f, 0.51f ) == 4 );
+    accept( 8, 0.6f, 9, "spa endurance" );
+    CHECK( peer.incidents.between( 0.5f, 0.51f ) == 0 );
 }
 
 static void test_row_source()
@@ -10144,6 +10281,10 @@ int wmain( int argc, wchar_t** argv )
     test_lap_trace();
     test_peer_trace();
     test_row_source();
+    test_incident_counter();
+    test_incident_history();
+    test_incident_trace();
+    test_peer_incidents();
     if( g_failures == beforeLineup )
         printf( "suite lineup: ok\n" );  // the acceptance check looks for this text
 
