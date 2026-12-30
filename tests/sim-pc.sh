@@ -9,7 +9,7 @@
 # A smoke run with every case fails if the cases take over 300 s together. SMOKE_LIMIT=<seconds> sets the limit of any smoke run.
 set -euo pipefail
 
-smoke_cases=(toggles status window settings move palette stacks graphs gear metrics lineup menu choices reference drivers corners vrlayer vrstacks zoom layouts layoutfile import coach update updateinstall)
+smoke_cases=(toggles status window settings move palette stacks graphs gear metrics lineup menu choices reference drivers corners side vrlayer vrstacks zoom layouts layoutfile import coach update updateinstall)
 
 usage() { echo "usage: tests/sim-pc.sh build | unit | side | installer | scan | package <version> | cases | smoke all | smoke <case>..., of: ${smoke_cases[*]}" >&2; exit 2; }
 

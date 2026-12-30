@@ -25,6 +25,7 @@
 #include "../Config.h"
 #include "../Bell.h"
 #include "../CornerDisplay.h"
+#include "../SideDisplay.h"
 #include "../Corners.h"
 #include "../DriverStrip.h"
 #include "../Garage61File.h"
@@ -468,6 +469,7 @@ static void test_panel_state()
     s.slipFill = 40;
     s.border = 25;
     s.cornerSize = 250;
+    s.sideSize = 175;
     s.showText = false;
     s.cornerRules.offMs = 450;
     s.corners = 17;
@@ -511,6 +513,7 @@ static void test_panel_state()
     CHECK( v.get( "textScreen" ).get<double>() == 150 && v.get( "textVr" ).get<double>() == 50 );
     CHECK( v.get( "opacity" ).get<double>() == 60 && v.get( "gearTint" ).get<double>() == 0 && v.get( "slipFill" ).get<double>() == 40 && v.get( "border" ).get<double>() == 25 );
     CHECK( v.contains( "cornerSize" ) && v.get( "cornerSize" ).get<double>() == 250 );
+    CHECK( v.contains( "sideSize" ) && v.get( "sideSize" ).get<double>() == 175 );
     CHECK( v.contains( "showText" ) && !v.get( "showText" ).get<bool>() );
     CHECK( v.contains( "cornerRules" ) && v.get( "cornerRules" ).serialize() == R"({"border":30,"full":1000,"off":450})" );
     CHECK( v.contains( "corners" ) && v.get( "corners" ).serialize() == "17" );
@@ -561,7 +564,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 47 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 48 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -650,7 +653,7 @@ static void test_graph_values()
     d.throttle = 0.25f; d.brake = 0.75f; d.slip.steer = 90 * rad;
     CHECK( graphValues( "inputs", d, v ) == 3 && near1( v[0], 0.25f ) && near1( v[1], 0.75f ) && near1( v[2], 0.75f ) );
 
-    CHECK( graphNeedsExtra( "brake" ) && graphNeedsExtra( "delta" ) && !graphNeedsExtra( "slip" ) && !graphNeedsExtra( "speed" ) && !graphNeedsExtra( "steering" ) && !graphNeedsExtra( "yaw" ) && !graphNeedsExtra( "cornerDelta" ) );
+    CHECK( graphNeedsExtra( "brake" ) && graphNeedsExtra( "delta" ) && !graphNeedsExtra( "slip" ) && !graphNeedsExtra( "speed" ) && !graphNeedsExtra( "steering" ) && !graphNeedsExtra( "yaw" ) && !graphNeedsExtra( "cornerDelta" ) && !graphNeedsExtra( "referenceSide" ) );
 
     for( const float shown : { 0.02f, 0.021f, 0.5f, 0.979f, 0.98f } )
         CHECK( pedalIsChanging( shown ) );
@@ -660,7 +663,7 @@ static void test_graph_values()
     // The made-up driving moves every graph and stays on it
     for( const Graph& g : GRAPHS )
     {
-        if( std::string( g.id ) == "slip" || std::string( g.id ) == "gear" || std::string( g.id ) == "cornerDelta" )
+        if( std::string( g.id ) == "slip" || std::string( g.id ) == "gear" || std::string( g.id ) == "cornerDelta" || std::string( g.id ) == "referenceSide" )
             continue;
         float a[3], b[3];
         const int n = graphValues( g.id, sampleRowData( 1.0 ), a );
@@ -9870,6 +9873,134 @@ static void test_corner_metric()
     CHECK( parseLayoutFile( layoutFileText( portable( l ) ), file, error ) && isRead( file.stacks ) );
 }
 
+static bool near1( float a, float b )
+{
+    return fabsf( a - b ) < 1e-3f;
+}
+
+static Side sideOf( float offset, float heading )
+{
+    Side s;
+    s.known = s.headingKnown = true;
+    s.offset = offset;
+    s.heading = heading;
+    return s;
+}
+
+static void test_side_bar()
+{
+    // 70% of the half at 3 m and beyond, nothing under 0.2 m
+    const float half = 200;
+    for( const float way : { -1.0f, 1.0f } )
+    {
+        const auto bar = [&]( float offset ) { return way * sideBar( sideOf( way * offset, 1 ), half ); };
+        CHECK( bar( 0 ) == 0 && bar( 0.19f ) == 0 && near1( bar( 0.2f ), 0.2f / 3 * 140 ) );
+        CHECK( near1( bar( 1.5f ), 70 ) && near1( bar( 3 ), 140 ) && near1( bar( 10 ), 140 ) );
+    }
+    Side s = sideOf( 2, 5 );
+    s.known = false;
+    CHECK( sideBar( s, half ) == 0 );
+    s.known = true;
+    s.headingKnown = false;
+    CHECK( sideBar( s, half ) == 0 && sideBar( Side(), half ) == 0 );
+
+    // Green when the user points toward the reference, red when away from it
+    for( const float way : { -1.0f, 1.0f } )
+    {
+        for( const float heading : { 0.0f, 0.2f, 0.4f, -0.4f } )
+            CHECK( sideColor( sideOf( way, heading ) ) == 0xffa033 );
+        for( const float heading : { 2.0f, 12.0f, 40.0f } )
+        {
+            CHECK( sideColor( sideOf( way, way * heading ) ) == 0x22e04a );
+            CHECK( sideColor( sideOf( way, -way * heading ) ) == 0xff3030 );
+        }
+        CHECK( sideColor( sideOf( way, way * 1.21f ) ) == mixColor( 0xffa033, 0x22e04a, 0.81f / 1.6f ) );
+        CHECK( sideColor( sideOf( way, -way * 1.21f ) ) == mixColor( 0xffa033, 0xff3030, 0.81f / 1.6f ) );
+    }
+}
+
+static void test_side_chevrons()
+{
+    // 0.8 of the height, and up to the whole half at 12 degrees: one for each 0.62 of the height
+    CHECK( sideChevrons( 0, 200, 24 ).empty() && sideChevrons( 0.39f, 200, 24 ).empty() && sideChevrons( -0.39f, 200, 24 ).empty() );
+    CHECK( sideChevrons( 0.4f, 200, 24 ).size() == 1 && sideChevrons( 2, 200, 24 ).size() == 3 );
+    CHECK( sideChevrons( 6, 200, 24 ).size() == 7 && sideChevrons( 12, 200, 24 ).size() == 13 && sideChevrons( 40, 200, 24 ).size() == 13 );
+
+    // Inside the strip with their outline, whatever its size: of the window and of VR, narrow and wide
+    for( const float half : { 10.0f, 49.0f, 198.0f, 700.0f, 2040.0f } )
+        for( const float row : { 8.0f, 26.0f, 116.0f, 400.0f } )
+            for( const int percent : { 100, 150, 300 } )
+                for( const float degrees : { 0.4f, 2.0f, 12.0f, 40.0f } )
+                {
+                    const float h = cornerStripHeight( row, percent ), edge = sideOutline( h );
+                    const auto right = sideChevrons( degrees, half, h ), left = sideChevrons( -degrees, half, h );
+                    CHECK( !right.empty() && right.size() == left.size() );
+                    for( size_t i = 0; i < right.size(); ++i )
+                    {
+                        float from = INFINITY, to = -INFINITY;
+                        for( size_t k = 0; k < right[i].size(); ++k )
+                        {
+                            const IconPoint p = right[i][k];
+                            CHECK( p.x - edge >= -0.01f && p.x + edge <= half + 0.01f && p.y - edge >= -0.01f && p.y + edge <= h + 0.01f );
+                            CHECK( left[i][k].x == -p.x && left[i][k].y == p.y );
+                            from = std::min( from, p.x );
+                            to = std::max( to, p.x );
+                        }
+                        CHECK( to > from );
+                        // The tip is where it points, halfway down
+                        CHECK( std::any_of( right[i].begin(), right[i].end(), [&]( const IconPoint& p ) { return p.x == to && near1( p.y, h / 2 ); } ) );
+                    }
+                }
+}
+
+static void test_side_size()
+{
+    CHECK( PanelState().sideSize == DEFAULT_SIDE_SIZE && DEFAULT_SIDE_SIZE == 150 );
+    PanelCommand c;
+    for( const int size : { 100, 150, 300 } )
+        CHECK( parsePanelCommand( R"({"cmd":"sideSize","value":)" + std::to_string( size ) + "}", c ) && c.type == PanelCommand::SideSize && c.sideSize == size );
+    for( const char* bad : { R"("value":99)", R"("value":301)", R"("value":150.5)", R"("value":"150")", R"("where":"screen")" } )
+        CHECK( !parsePanelCommand( std::string( R"({"cmd":"sideSize",)" ) + bad + "}", c ) );
+
+    // Both strips at the top as they are, while there is room
+    CHECK( limitTopStrips( 24, 16, 100 ).side == 24 && limitTopStrips( 24, 16, 100 ).corners == 16 );
+    CHECK( limitTopStrips( 49, 0, 49 ).side == 49 && limitTopStrips( 0, 49, 60 ).corners == 49 && limitTopStrips( 0, 0, 60 ).side == 0 );
+    // Then both get lower, in whole pixels
+    CHECK( limitTopStrips( 49, 49, 81 ).side == 40 && limitTopStrips( 49, 49, 81 ).corners == 41 );
+    for( int h = 1; h <= 600; ++h )
+        for( const int percent : { 100, 150, 300 } )
+            for( const int gears : { 0, 1, 2 } )
+            {
+                const float top = cornerStripHeight( (float)h, percent ), room = h - gears * gearStripHeight( (float)h, false ) - 3;
+                const TopStrips s = limitTopStrips( top, top, room );
+                CHECK( s.side >= 4 && s.corners >= 4 && s.side <= top && s.corners <= top && s.side == floorf( s.side ) && s.corners == floorf( s.corners ) );
+                CHECK( s.side + s.corners <= std::max( room, 8.0f ) );
+            }
+}
+
+static void test_side_metric()
+{
+    CHECK( validMetric( { "referenceSide", "me" } ) && std::string( graphLabel( "referenceSide" ) ) == "Reference Side" );
+    for( const char* who : { "reference", "mate1", "mate2", "" } )
+        CHECK( !validMetric( { "referenceSide", who } ) );
+    CHECK( !metricsClash( { "referenceSide", "me" }, { "cornerDelta", "me" } ) );
+    float v[3];
+    CHECK( graphValues( "referenceSide", RowData(), v ) == 1 && std::isnan( v[0] ) );
+
+    // Made up for Move & resize: it is on both sides, and the user points toward it while it gets closer
+    bool left = false, right = false;
+    for( double t = 0; t < 20; t += 0.1 )
+    {
+        const Side s = sampleSide( t ), next = sampleSide( t + 0.01 );
+        CHECK( s.known && s.headingKnown && fabsf( s.offset ) <= 3 && fabsf( s.heading ) <= 12 );
+        left |= s.offset < -2;
+        right |= s.offset > 2;
+        if( fabsf( s.offset ) > 0.2f && fabsf( s.heading ) > 0.4f )
+            CHECK( ( s.offset > 0 ) == ( s.heading > 0 ) == ( fabsf( next.offset ) < fabsf( s.offset ) ) );
+    }
+    CHECK( left && right );
+}
+
 int wmain( int argc, wchar_t** argv )
 {
     setvbuf( stdout, NULL, _IONBF, 0 );  // a crash must not hide the failures before it
@@ -9970,6 +10101,14 @@ int wmain( int argc, wchar_t** argv )
     test_side_ibt();
     if( g_failures == beforeSideLaps )
         printf( "suite side-laps: ok\n" );
+
+    const int beforeSideStrip = g_failures;
+    test_side_bar();
+    test_side_chevrons();
+    test_side_size();
+    test_side_metric();
+    if( g_failures == beforeSideStrip )
+        printf( "suite side-strip: ok\n" );
 
     const int beforeCorners = g_failures;
     test_full_throttle_stretches();

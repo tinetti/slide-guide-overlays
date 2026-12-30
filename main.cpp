@@ -585,6 +585,7 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.slipFill = OverlaySlipAngleFrontRear::readSlipFill();
     s.border = OverlaySlipAngleFrontRear::readBorder();
     s.cornerSize = OverlaySlipAngleFrontRear::readCornerSize();
+    s.sideSize = OverlaySlipAngleFrontRear::readSideSize();
     s.showText = g_cfg.getBool( "OverlaySlipAngleFrontRear", "show_text", true );
     s.cornerRules = corners_readRules();
     s.corners = (int)corners_board().corners().size();
@@ -1070,6 +1071,9 @@ int main()
                     break;
                 case PanelCommand::CornerSize:
                     OverlaySlipAngleFrontRear::writeCornerSize( cmd.cornerSize );
+                    break;
+                case PanelCommand::SideSize:
+                    OverlaySlipAngleFrontRear::writeSideSize( cmd.sideSize );
                     break;
                 case PanelCommand::ShowText:
                     g_cfg.getBool( "OverlaySlipAngleFrontRear", "show_text", true );

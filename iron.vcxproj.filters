@@ -79,6 +79,7 @@
     <ClInclude Include="Gear.h" />
     <ClInclude Include="Bell.h" />
     <ClInclude Include="CornerDisplay.h" />
+    <ClInclude Include="SideDisplay.h" />
     <ClInclude Include="DriverStrip.h" />
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />
