@@ -304,6 +304,7 @@ void CornerBoard::add( const LapPos& pos, double t )
     m_pct = known ? pos.pct : -1;
     m_time = known ? t : NAN;
     bool changed = t >= m_settles || !drove && m_settles < INFINITY;    // a break ends the wait for incidents
+    changed |= drove && binOf( pos.pct ) < binOf( pctBefore );          // over the line: a lap can have ended
 
     if( !drove || m_current < 0 )
     {
@@ -387,8 +388,30 @@ void CornerBoard::updateDelta()
     m_passes[m_pass].delta = since - ( place == start ? 0 : refTime( start, place ) );
 }
 
+float cornerAverage( std::vector<float> times )
+{
+    if( times.empty() )
+        return NAN;
+    std::sort( times.begin(), times.end() );
+    times.resize( std::min( times.size(), (size_t)AVERAGE_BEST ) );
+    float sum = 0;
+    for( const float t : times )
+        sum += t;
+    return sum / times.size();
+}
+
 void CornerBoard::calculate()
 {
+    const auto average = [this]( const std::vector<Pass>& passes )
+    {
+        std::vector<float> clean;
+        for( const Pass& p : passes )
+            if( p.clean && clean.size() < (size_t)AVERAGE_OF )
+                clean.push_back( p.time );
+            else if( !p.clean && m_time - p.end < INCIDENT_DELAY )
+                m_settles = std::min( m_settles, p.end + INCIDENT_DELAY );
+        return cornerAverage( clean );
+    };
     m_settles = INFINITY;
     m_times.assign( m_corners.size(), CornerTimes() );
     for( size_t c = 0; c < m_corners.size(); ++c )
@@ -403,9 +426,9 @@ void CornerBoard::calculate()
         for( const Pass& p : passes )
             if( p.clean )
                 times.best = fminf( times.best, p.time );   // of a number and NAN it is the number
-            else if( m_time - p.end < INCIDENT_DELAY )
-                m_settles = std::min( m_settles, p.end + INCIDENT_DELAY );
+        times.avg = average( passes );
     }
+    m_lapAverage = average( m_history.passes( 0, 0 ) );
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string>
 #include <vector>
 #include "Corners.h"
@@ -16,6 +17,18 @@
 static const int NO_PASS = -1;          // in a history of passes, as from CornerBoard::pass()
 
 static const float CORNER_EQUAL = 0.05f, CORNER_FULL = 0.3f;    // seconds: up to the first it is gray, from the second on the full color
+
+// From one 0xRRGGBB (t = 0) to another (1)
+inline unsigned mixColor( unsigned a, unsigned b, float t )
+{
+    unsigned color = 0;
+    for( const int shift : { 16, 8, 0 } )
+    {
+        const float from = (float)( a >> shift & 255 ), to = (float)( b >> shift & 255 );
+        color |= (unsigned)lroundf( from + t * ( to - from ) ) << shift;
+    }
+    return color;
+}
 
 // 0xRRGGBB for this much more time than the reference: green for less, red for more. NAN = not known, a darker gray than for equal.
 inline unsigned cornerColor( float delta )
@@ -26,14 +39,7 @@ inline unsigned cornerColor( float delta )
     if( size <= CORNER_EQUAL )
         return 0x7d8591;
     const unsigned weak = delta < 0 ? 0x4c9a5a : 0xb85c5c, full = delta < 0 ? 0x22e04a : 0xff3030;
-    const float t = std::min( 1.0f, ( size - CORNER_EQUAL ) / ( CORNER_FULL - CORNER_EQUAL ) );
-    unsigned color = 0;
-    for( const int shift : { 16, 8, 0 } )
-    {
-        const float from = (float)( weak >> shift & 255 ), to = (float)( full >> shift & 255 );
-        color |= (unsigned)lroundf( from + t * ( to - from ) ) << shift;
-    }
-    return color;
+    return mixColor( weak, full, std::min( 1.0f, ( size - CORNER_EQUAL ) / ( CORNER_FULL - CORNER_EQUAL ) ) );
 }
 
 // From 1 (none) to 21, as in WCAG
@@ -101,35 +107,110 @@ inline int sampleCornerPass( double seconds )
     return (int)( seconds / 3 );
 }
 
+// ---- The list (OverlayCornerList.h) ----
+
+// The columns with times after the reference's. Another one needs its name here and its time in cornerListRows() and
+// sampleCornerListRows(); the bars and the width follow.
+static const char* const CORNER_LIST_COLUMNS[] = { "BEST", "AVG", "LAST" };
+static const int CORNER_LIST_COLUMN_COUNT = (int)( sizeof(CORNER_LIST_COLUMNS) / sizeof(CORNER_LIST_COLUMNS[0]) );
+static const int CORNER_LIST_LAST = CORNER_LIST_COLUMN_COUNT - 1;       // runs live in the corner the car is in
+
+// The bar behind a time: green if it is less than the reference's, red if it is more. White text is easy to read on all of them.
+struct CornerBar { unsigned color; float length; };     // length: share of the cell, 0 = no bar
+static const unsigned CORNER_CELL = 0x171a1f, CORNER_BAR_EQUAL = 0x3e444e;
+static const float CORNER_BAR_LEAST = 0.12f;            // or it would be hard to see
+
+// For the differences to the reference in one column, NAN = not known. The corner that loses the most has a full, bright bar,
+// the next one a shorter and darker one, and so on, by rank: one big mistake doesn't make the others look alike. The same
+// for those that gain.
+inline std::vector<CornerBar> cornerBars( const std::vector<float>& deltas )
+{
+    // In hundredths, as the times are shown: the same difference can be calculated in ways that round differently
+    const auto hundredths = []( float d ) { return lroundf( d * 100 ); };
+    const long equal = hundredths( CORNER_EQUAL );
+    std::vector<CornerBar> bars;
+    for( const float delta : deltas )
+    {
+        if( isnan( delta ) )
+        {
+            bars.push_back( { 0, 0 } );
+            continue;
+        }
+        const long size = labs( hundredths( delta ) );
+        if( size <= equal )
+        {
+            bars.push_back( { CORNER_BAR_EQUAL, CORNER_BAR_LEAST } );
+            continue;
+        }
+        int all = 0, upTo = 0;
+        for( const float other : deltas )
+            if( !isnan( other ) && ( other < 0 ) == ( delta < 0 ) && labs( hundredths( other ) ) > equal )
+            {
+                ++all;
+                upTo += labs( hundredths( other ) ) <= size;
+            }
+        const float rank = (float)upTo / all;
+        bars.push_back( { delta < 0 ? mixColor( 0x0e2d17, 0x14843c, rank ) : mixColor( 0x381011, 0xc72121, rank ), std::max( CORNER_BAR_LEAST, rank ) } );
+    }
+    return bars;
+}
+
+struct CornerListCell { std::string text; CornerBar bar; unsigned color; };     // color: of the text
+struct CornerListTimes { float ref; float columns[CORNER_LIST_COLUMN_COUNT]; }; // seconds, NAN = none
+
 // A row of the list: a corner, or the lap. "-" where there is no time.
 struct CornerListRow
 {
-    std::string number, ref, best, last, delta;
-    unsigned    color;          // of the difference
-    bool        current;        // the car is in this corner
+    std::string    number, ref;
+    CornerListCell cells[CORNER_LIST_COLUMN_COUNT];
+    bool           current;     // the car is in this corner
 };
 
-// Seconds, NAN = none
-inline CornerListRow cornerListRow( const std::string& number, float ref, float best, float last, float delta, bool current )
+// One for each corner, then the lap, which can't be ranked among them: the color of its text says how it compares.
+// running: the live time in the corner `current`, NAN = none. It has no bar until it is finished, but its last whole pass
+// keeps its place in the ranking, so the other bars stay as they are.
+inline std::vector<CornerListRow> cornerListTable( const std::vector<CornerListTimes>& corners, const CornerListTimes& lap, int current, float running )
 {
     const auto text = []( float t ) { return isnan( t ) ? std::string( "-" ) : lapTimeText( t, 2 ); };
-    return { number, text( ref ), text( best ), text( last ), isnan( delta ) ? "-" : cornerDeltaText( delta ), cornerColor( delta ), current };
+    std::vector<CornerListRow> rows( corners.size() + 1 );
+    for( int i = 0; i < (int)corners.size(); ++i )
+    {
+        rows[i].number = std::to_string( i + 1 );
+        rows[i].ref = text( corners[i].ref );
+        rows[i].current = i == current;
+    }
+    rows.back().number = "LAP";
+    rows.back().ref = text( lap.ref );
+    rows.back().current = false;
+    for( int column = 0; column < CORNER_LIST_COLUMN_COUNT; ++column )
+    {
+        std::vector<float> deltas;
+        for( const CornerListTimes& t : corners )
+            deltas.push_back( t.columns[column] - t.ref );
+        const std::vector<CornerBar> bars = cornerBars( deltas );
+        for( int i = 0; i < (int)corners.size(); ++i )
+        {
+            const bool live = i == current && column == CORNER_LIST_LAST && !isnan( running );
+            rows[i].cells[column] = { text( live ? running : corners[i].columns[column] ), live ? CornerBar{ 0, 0 } : bars[i], 0xffffff };
+        }
+        const float delta = lap.columns[column] - lap.ref;
+        const unsigned color = isnan( delta ) ? 0xffffff : lroundf( fabsf( delta ) * 100 ) <= lroundf( CORNER_EQUAL * 100 ) ? 0xaab2bd : delta < 0 ? 0x22e04a : 0xff5050;
+        rows.back().cells[column] = { text( lap.columns[column] ), { 0, 0 }, color };
+    }
+    return rows;
 }
 
-// One for each corner, then the lap, whose times are 0 if there are none. In the corner the car is in, the last time and the
-// difference run live; the others show their last whole pass.
+// The times of laps are 0 if there are none. The others show their last whole pass while the current one runs.
 inline std::vector<CornerListRow> cornerListRows( const CornerBoard& board, float refLap, float bestLap, float lastLap )
 {
-    std::vector<CornerListRow> rows;
+    std::vector<CornerListTimes> corners;
     for( int i = 0; i < (int)board.corners().size(); ++i )
     {
         const CornerTimes t = board.times( i );
-        const bool current = i == board.current(), live = current && !isnan( board.running() );
-        rows.push_back( cornerListRow( std::to_string( i + 1 ), t.ref, t.best, live ? board.running() : t.last, live ? board.delta( board.pass() ) : t.last - t.ref, current ) );
+        corners.push_back( { t.ref, { t.best, t.avg, t.last } } );
     }
     const auto lap = []( float t ) { return t > 0 ? t : NAN; };
-    rows.push_back( cornerListRow( "LAP", lap( refLap ), lap( bestLap ), lap( lastLap ), lap( lastLap ) - lap( refLap ), false ) );
-    return rows;
+    return cornerListTable( corners, { lap( refLap ), { lap( bestLap ), board.lapAverage(), lap( lastLap ) } }, board.current(), board.running() );
 }
 
 // Why the list can't show the corners, empty if it can
@@ -144,14 +225,21 @@ inline const char* cornerListNote( bool hasReference, int corners, bool hasTimes
 // Made up for Move & resize, with the car in the fourth corner
 inline std::vector<CornerListRow> sampleCornerListRows()
 {
-    std::vector<CornerListRow> rows;
+    static const float DELTAS[6][CORNER_LIST_COLUMN_COUNT] = { { -0.24f, -0.09f, -0.21f }, { -0.07f, 0.08f, 0.02f }, { 0.06f, 0.29f, 0.34f }, { -0.03f, 0.15f, 0.12f }, { -0.15f, -0.02f, -0.08f }, { 0.02f, 0.11f, 0.19f } };
+    std::vector<CornerListTimes> corners;
+    CornerListTimes lap = {};
     for( int i = 0; i < 6; ++i )
     {
-        const float ref = 5.62f + ( i * 5 % 7 ) * 1.37f, delta = SAMPLE_CORNER_DELTAS[i % 3];
-        rows.push_back( cornerListRow( std::to_string( i + 1 ), ref, ref - 0.25f, ref + delta, delta, i == 3 ) );
+        CornerListTimes t = { 5.62f + ( i * 5 % 7 ) * 1.37f };
+        lap.ref += t.ref;
+        for( int column = 0; column < CORNER_LIST_COLUMN_COUNT; ++column )
+        {
+            t.columns[column] = t.ref + DELTAS[i][column];
+            lap.columns[column] += t.columns[column];
+        }
+        corners.push_back( t );
     }
-    rows.push_back( cornerListRow( "LAP", 107.2f, 106.95f, 107.35f, 0.15f, false ) );
-    return rows;
+    return cornerListTable( corners, lap, 3, 4.2f );
 }
 
 // The first corner to show when there is only room for some: the current one stays in view, in the middle if possible
@@ -160,8 +248,9 @@ inline int firstShownCorner( int corners, int room, int current )
     return std::max( 0, std::min( corners - room, current - room / 2 ) );
 }
 
-// In characters: a margin, the number, three times, a gap, the difference, a margin
-static const float CORNER_LIST_CHARS = 36;
+// In characters: the number and the reference, then each column. The text ends half of one before the right edge of its column.
+static const float CORNER_LIST_FIRST = 12, CORNER_LIST_COLUMN = 8;
+static const float CORNER_LIST_CHARS = CORNER_LIST_FIRST + CORNER_LIST_COLUMN * CORNER_LIST_COLUMN_COUNT;
 static const float CORNER_LIST_CHAR = 0.55f;    // width of one in Consolas, times the size of the text
 
 struct CornerListFit { int corners; float rowH, px; };  // how many corners show between the header and the lap, and the size of the text

@@ -1,0 +1,196 @@
+{
+  "projectName": "Corner List Bars",
+  "slug": "corner-list-bars",
+  "date": "2026-12-29",
+  "status": "Approved",
+  "gates": {
+    "dimensions": [
+      {
+        "key": "problem",
+        "label": "Problem Clarity",
+        "status": "ready",
+        "evidence": "John: every box in the +/- column has the same size (OverlayCornerList.h), so the list doesn't show at a glance which corners cost the most."
+      },
+      {
+        "key": "goals",
+        "label": "Goal Definition",
+        "status": "ready",
+        "evidence": "John chose mockup B with 'green only if faster than ref', no +/- column, and AVG as the best 3 of the last 5."
+      },
+      {
+        "key": "criteria",
+        "label": "Success Criteria",
+        "status": "ready",
+        "evidence": "Ranking, colors, AVG and rows are pure code in CornerDisplay.h and Corners.cpp, covered by the unit suites and the corners smoke case; only the look needs a person."
+      },
+      {
+        "key": "scope",
+        "label": "Scope Boundaries",
+        "status": "ready",
+        "evidence": "John: columns are added in code, not in Settings; only the corner list changes."
+      },
+      {
+        "key": "consistency",
+        "label": "Consistency",
+        "status": "ready",
+        "evidence": "'The best is green' and 'compared to the reference' conflicted when all corners are slower; John settled it: green only if faster than REF."
+      }
+    ]
+  },
+  "problem": [
+    "The corner list shows how much longer the last pass of each corner took than the reference, in a column of boxes that all have the same size. While driving, the numbers have to be read one by one to find the corner that costs the most. BEST has no comparison at all, and one last pass says little about the usual pace."
+  ],
+  "goals": [
+    "In each of the columns BEST, AVG and LAST, the corner that loses the most to REF has a full, bright red bar, and the others have shorter and darker ones in order. Corners faster than REF have green bars, ranked the same way.",
+    "A new column AVG shows the average of the best 3 of the last 5 clean passes of each corner.",
+    "The +/- column is gone, and the list keeps its size and its text size.",
+    "Another time column gets its bars from the same ranking function, without new code for ranking or colors."
+  ],
+  "successCriteria": [
+    {
+      "criterion": "Both projects build",
+      "check": {
+        "cmd": "tests/sim-pc.sh build",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Bars: ranked within the column and by direction, equal differences get equal bars, 0.05 s or less is gray, no time means no bar. While a corner runs it has no bar and no other bar changes. The LAP row has no bar, and its text is green, red or gray. White text has a contrast of at least 4.5 on every bar. The text size in the default window is the same as before",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite corner-list-bars: ok'",
+        "expect": "the suite passes"
+      }
+    },
+    {
+      "criterion": "AVG: best 3 of the last 5 clean passes, the average of fewer if there are only 1 or 2, a dash without any, passes with an incident skipped, Active Reset repeats counted; the LAP row uses full laps",
+      "check": {
+        "cmd": "out=$(tests/sim-pc.sh unit) && printf '%s\\n' \"$out\" | grep -q 'suite corner-average: ok'",
+        "expect": "the suite passes"
+      }
+    },
+    {
+      "criterion": "In the running app the list logs REF, BEST, AVG and LAST in that order with the right times, with a row where AVG differs from both BEST and LAST, and gives its reason when no corners are found. Captured pixels show a full red bar on the worst corner, a shorter one on another, a green one on a faster corner and none on the current corner",
+      "check": {
+        "cmd": "tests/sim-pc.sh smoke corners",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The list looks like mockup B in Move & resize, on screen and in the headset, and the worst corner is found at a glance",
+      "check": {
+        "judgment": "John compares it with version B in mockup/corner-list.html (green is darker on purpose) on the Sim PC, and uses it while driving"
+      }
+    }
+  ],
+  "scope": {
+    "mvp": [
+      {
+        "item": "Ranked bars behind the times in BEST, AVG and LAST",
+        "reason": "The request"
+      },
+      {
+        "item": "AVG column: best 3 of the last 5 clean passes of a corner, and in the LAP row of the last 5 clean full laps",
+        "reason": "Asked for by John, takes the space of +/-"
+      },
+      {
+        "item": "Remove the +/- column",
+        "reason": "The bars replace it"
+      },
+      {
+        "item": "In the LAP row, green, red or gray text instead of bars",
+        "reason": "One lap can't be ranked against corners; the color keeps the comparison that +/- gave this row"
+      },
+      {
+        "item": "The corner in progress runs its time without a bar until it is finished, and the other bars stay still",
+        "reason": "Less movement while driving"
+      },
+      {
+        "item": "New made-up rows for Move & resize, with different differences in each column",
+        "reason": "Today's would show every BEST bar the same"
+      },
+      {
+        "item": "Unit tests, smoke test, README and CLAUDE.md updated",
+        "reason": "They describe the +/- column today"
+      }
+    ],
+    "outOfScope": [
+      {
+        "item": "Choosing columns in Settings",
+        "reason": "John: we add them in code"
+      },
+      {
+        "item": "Settings for how AVG is calculated",
+        "reason": "One fixed rule, easy to change in code"
+      },
+      {
+        "item": "The corner delta strip and the corner marker",
+        "reason": "They keep their colors and numbers"
+      }
+    ],
+    "full": [],
+    "stretch": [],
+    "future": []
+  },
+  "decisions": [
+    {
+      "decision": "Bars inside each time's cell",
+      "rejected": "Fully colored cells, or strips under the times",
+      "reason": "John chose B from the mockups"
+    },
+    {
+      "decision": "Color and rank in every time column",
+      "rejected": "One bar column in place of +/-",
+      "reason": "John wants every column, also later ones, to show how it compares"
+    },
+    {
+      "decision": "Green only if faster than REF",
+      "rejected": "The best of the column is always green",
+      "reason": "Green would otherwise also show on corners that lose time"
+    },
+    {
+      "decision": "Bar length and brightness follow the rank",
+      "rejected": "They follow the size of the difference",
+      "reason": "One big mistake would flatten all other bars"
+    },
+    {
+      "decision": "Best 3 of the last 5 clean passes of the corner",
+      "rejected": "The last 5 passes including incidents, or only full laps",
+      "reason": "A bad pass doesn't cost a place, and Active Reset practice counts"
+    },
+    {
+      "decision": "With 1 or 2 clean passes AVG is the average of those",
+      "rejected": "A dash until there are 3",
+      "reason": "John wants to see something from the first pass"
+    },
+    {
+      "decision": "The current corner keeps its place in the ranking by its last whole pass, but its bar is hidden while it runs",
+      "rejected": "Rank it live, or leave it out",
+      "reason": "Both would make the other bars jump"
+    },
+    {
+      "decision": "The bars have their own colors, all dark enough for white text; only green differs from the mockup",
+      "rejected": "The mockup's bright green, or the colors of the corner delta strip",
+      "reason": "White times on those would be hard to read, and the strip keeps its colors"
+    },
+    {
+      "decision": "The LAP row's AVG comes from whole laps in the drive history",
+      "rejected": "A new list of iRacing's lap times",
+      "reason": "The history already has them with clean marks; its times can differ from iRacing's by about a hundredth of a second"
+    }
+  ],
+  "execution": {
+    "strategy": "Sequential",
+    "phases": [
+      {
+        "title": "Bars and AVG in the corner list",
+        "risk": "low",
+        "blocking": true,
+        "specPath": "docs/ideation/corner-list-bars/spec.md",
+        "notes": "One phase: pure code first, then the drawing, then the smoke test and docs. The corners smoke case checks 4 values per row and the pixels of the +/- boxes today; both are rewritten for the bars, not dropped."
+      }
+    ]
+  },
+  "approvalMode": "express",
+  "branch": "feat/corner-list-bars",
+  "approvedOn": "2026-12-29"
+}
