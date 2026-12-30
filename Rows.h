@@ -38,7 +38,29 @@ struct RowData
     float       throttle = 0, brake = 0;    // 0..1
     float       lat = 0, lon = 0;           // LatAccel, LongAccel, m/s^2
     float       delta = NAN;                // LapDeltaToBestLap in s; NAN = iRacing has no valid one
+    float       heading = NAN;              // YawNorth in rad, clockwise from north; NAN = not known. Not covered by `extra`.
 };
+
+static const double PI = 3.14159265358979323846;
+
+struct Vec2 { double x = 0, y = 0; };       // x = east, y = north
+inline Vec2 operator+( const Vec2& a, const Vec2& b ) { return { a.x + b.x, a.y + b.y }; }
+inline Vec2 operator-( const Vec2& a, const Vec2& b ) { return { a.x - b.x, a.y - b.y }; }
+inline Vec2 operator*( const Vec2& a, double f ) { return { a.x * f, a.y * f }; }
+inline double dot( const Vec2& a, const Vec2& b ) { return a.x * b.x + a.y * b.y; }
+
+// Over the ground, in m/s. NAN without a heading.
+inline Vec2 groundVelocity( const RowData& d )
+{
+    const double speed = hypot( (double)d.slip.vx, (double)d.slip.vy ), course = PI / 2 - d.heading + atan2( (double)d.slip.vy, (double)d.slip.vx );
+    return { speed * cos( course ), speed * sin( course ) };
+}
+
+// From one heading (f = 0) to another (1), the short way around. NAN if one isn't known.
+inline float mixHeading( float a, float b, float f )
+{
+    return a + f * (float)remainder( (double)b - a, 2 * PI );
+}
 
 // Where a car is on which track. Invalid when iRacing gives no position, or the sender's version doesn't send one.
 struct LapPos

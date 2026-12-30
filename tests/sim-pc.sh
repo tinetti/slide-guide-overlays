@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds and tests this working tree on the Sim PC (Windows) over SSH.
-#   tests/sim-pc.sh build | unit | installer | scan | package <version> | smoke all | smoke <case>... | cases
+#   tests/sim-pc.sh build | unit | side | installer | scan | package <version> | smoke all | smoke <case>... | cases
+# side measures the estimated position on John's recordings there (testdata/side_recordings.txt).
 # package builds that version's installer, without tests, and copies it to x64/ here. scan has Defender scan a
 # dev installer and what is in it. cases lists the smoke cases.
 # Runs from any worktree on this Mac take turns, because they share one folder and one desktop there.
@@ -10,12 +11,12 @@ set -euo pipefail
 
 smoke_cases=(toggles status window settings move palette stacks graphs gear metrics lineup menu choices reference drivers corners vrlayer vrstacks zoom layouts layoutfile import coach update updateinstall)
 
-usage() { echo "usage: tests/sim-pc.sh build | unit | installer | scan | package <version> | cases | smoke all | smoke <case>..., of: ${smoke_cases[*]}" >&2; exit 2; }
+usage() { echo "usage: tests/sim-pc.sh build | unit | side | installer | scan | package <version> | cases | smoke all | smoke <case>..., of: ${smoke_cases[*]}" >&2; exit 2; }
 
 cmd="${1:-}"
 args=("$cmd")
 case "$cmd" in
-    build|unit|installer|scan) [ $# -eq 1 ] || usage ;;
+    build|unit|side|installer|scan) [ $# -eq 1 ] || usage ;;
     cases) printf '%s\n' "${smoke_cases[@]}"; exit ;;
     package)
         [ $# -eq 2 ] || usage

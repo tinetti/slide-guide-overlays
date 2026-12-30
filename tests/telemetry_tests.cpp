@@ -1,5 +1,5 @@
 // Assert-based tests for the team telemetry codec, the management window messages, the rows and their
-// layout, the stacks of panels, the saved layouts and their files, the zoom, the clock, reference laps, recorded sessions, corners, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
+// layout, the stacks of panels, the saved layouts and their files, the zoom, the clock, reference laps, recorded sessions, corners, the side of the reference, the VR slots and layer setup, updates, and the config lists. Exit code 0 = all passed.
 
 #include <stdio.h>
 #include <string.h>
@@ -14,6 +14,8 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <memory>
+#include <random>
 #include <set>
 #include <sstream>
 #include <string>
@@ -38,6 +40,7 @@
 #include "../ReferenceLap.h"
 #include "../Rows.h"
 #include "../SessionLog.h"
+#include "../SidePosition.h"
 #include "../StackLayout.h"
 #include "../TeamTelemetry.h"
 #include "../Update.h"
@@ -1905,6 +1908,8 @@ static Lap testLap( float time, const char* driver = "", const char* track = "sp
             d.delta = NAN;
         d.extra = i % 5 != 0;
         d.gear = i % 11 == 10 ? GEAR_UNKNOWN : i % 11 - 1;  // R, N, 1 to 8, unknown
+        d.heading = i % 63 / 10.0f - 3.1f;
+        lap.path.push_back( { i / 10.0f, i / -20.0f } );
         if( i % 50 )
             lap.trace.setBin( i, d );
     }
@@ -1914,7 +1919,8 @@ static Lap testLap( float time, const char* driver = "", const char* track = "sp
 static bool sameRow( const RowData& a, const RowData& b )
 {
     return a.slip.vx == b.slip.vx && a.slip.vy == b.slip.vy && a.slip.yawRate == b.slip.yawRate && a.slip.steer == b.slip.steer && a.gear == b.gear && a.extra == b.extra &&
-           a.throttle == b.throttle && a.brake == b.brake && a.lat == b.lat && a.lon == b.lon && ( a.delta == b.delta || ( isnan( a.delta ) && isnan( b.delta ) ) );
+           a.throttle == b.throttle && a.brake == b.brake && a.lat == b.lat && a.lon == b.lon && ( a.delta == b.delta || ( isnan( a.delta ) && isnan( b.delta ) ) ) &&
+           ( a.heading == b.heading || ( isnan( a.heading ) && isnan( b.heading ) ) );
 }
 
 static std::string readBytes( const std::wstring& path )
@@ -1979,16 +1985,16 @@ static void test_lap_files()
         const bool rejected = !lapRead( path, lap ) && lap.time == 7 && lap.track.empty();
         return rejected && readBytes( path ) == bytes;  // the file is left as it was
     };
-    // magic 4, bins 4, time 4, geometry 12, "Jo" 3, "spa" 4, "gt3" 4, session 4, mark, times, sources, flags, source per bin, values, gears
-    const size_t flags = 42, values = flags + 2 * LAP_BINS, gears = values + LAP_BINS * 40;
-    CHECK( good.size() == gears + LAP_BINS );
+    // magic 4, bins 4, time 4, geometry 12, "Jo" 3, "spa" 4, "gt3" 4, session 4, mark, times, sources, flags, source per bin, values, gears, whether the path is known, headings and path
+    const size_t flags = 42, values = flags + 2 * LAP_BINS, gears = values + LAP_BINS * 40, path4 = gears + LAP_BINS;
+    CHECK( good.size() == path4 + 1 + LAP_BINS * 12 );
     for( const size_t size : { (size_t)0, (size_t)2, (size_t)4, (size_t)6, (size_t)8, (size_t)10, (size_t)12, (size_t)20, (size_t)24, (size_t)25, (size_t)26,
-                               (size_t)27, (size_t)30, (size_t)31, (size_t)33, (size_t)35, (size_t)38, (size_t)40, (size_t)41, flags, flags + 9, flags + LAP_BINS + 9, values, values + 5, gears, good.size() - 1 } )
+                               (size_t)27, (size_t)30, (size_t)31, (size_t)33, (size_t)35, (size_t)38, (size_t)40, (size_t)41, flags, flags + 9, flags + LAP_BINS + 9, values, values + 5, gears, path4, path4 + 1, good.size() - 1 } )
         CHECK( bad( good.substr( 0, size ) ) );
     CHECK( bad( good + "x" ) );
     CHECK( bad( good + std::string( 100000, '\0' ) ) );
     const auto with = [&]( size_t at, const void* data, size_t len ) { std::string s = good; s.replace( at, len, (const char*)data, len ); return s; };
-    CHECK( bad( with( 3, "4", 1 ) ) && bad( with( 3, "0", 1 ) ) );
+    CHECK( bad( with( 3, "5", 1 ) ) && bad( with( 3, "0", 1 ) ) );
     const int bins = LAP_BINS - 1;
     CHECK( bad( with( 4, &bins, 4 ) ) );
     for( const float f : { 0.0f, -1.0f, (float)NAN, (float)INFINITY } )
@@ -2140,6 +2146,7 @@ struct TestIbt
     std::vector<double> laps = { 20, 19, 21 };  // after half a lap. The last one counts too, a second is driven after it.
     std::string leaveOut;       // this variable
     double nanAt = -1;          // seconds
+    double noHeadingAt = -1;    // too
     bool onTrack = true;
     int badOffset = 0;          // added to the offset of VelocityX
     int gear = 3;               // one more in the second half of the lap
@@ -2156,7 +2163,7 @@ struct TestIbt
         const std::vector<Var> all = { { "SessionTime", irsdk_double, 8 }, { "LapDistPct", irsdk_float, 4 }, { "LapLastLapTime", irsdk_float, 4 },
             { "VelocityX", irsdk_float, 4 }, { "VelocityY", irsdk_float, 4 }, { "YawRate", irsdk_float, 4 }, { "SteeringWheelAngle", irsdk_float, 4 },
             { "Throttle", irsdk_float, 4 }, { "Brake", irsdk_float, 4 }, { "LatAccel", irsdk_float, 4 }, { "LongAccel", irsdk_float, 4 },
-            { "LapDeltaToBestLap", irsdk_float, 4 }, { "Gear", irsdk_int, 4 }, { "LapDeltaToBestLap_OK", irsdk_bool, 1 }, { "OnPitRoad", irsdk_bool, 1 }, { "IsOnTrack", irsdk_bool, 1 }, { "IsOnTrackCar", irsdk_bool, 1 } };
+            { "LapDeltaToBestLap", irsdk_float, 4 }, { "Gear", irsdk_int, 4 }, { "YawNorth", irsdk_float, 4 }, { "LapDeltaToBestLap_OK", irsdk_bool, 1 }, { "OnPitRoad", irsdk_bool, 1 }, { "IsOnTrack", irsdk_bool, 1 }, { "IsOnTrackCar", irsdk_bool, 1 } };
         std::string heads;
         int rowSize = 0, count = 0;
         for( const Var& v : all )
@@ -2208,7 +2215,7 @@ struct TestIbt
             put( t ); put( (float)pct ); put( (float)last );
             put( bad ? (float)NAN : 40.0f ); put( (float)lap ); put( 0.1f ); put( 0.2f );
             put( (float)pct ); put( 1 - (float)pct ); put( 5.0f ); put( -5.0f );
-            put( 0.25f ); put( pct > 0.5 ? gear + 1 : gear ); put( pct > 0.5 ); put( false ); put( onTrack ); put( onTrack );
+            put( 0.25f ); put( pct > 0.5 ? gear + 1 : gear ); put( noHeadingAt >= 0 && fabs( t - 100 - noHeadingAt ) < 0.01 ? (float)NAN : (float)( -2 * PI * pct ) ); put( pct > 0.5 ); put( false ); put( onTrack ); put( onTrack );
             t += 1 / 60.0;
             const double time = lap < todo.size() ? todo[lap] : 20;
             pct += 1 / 60.0 / time;
@@ -2728,7 +2735,7 @@ static void test_gear_files()
     CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
     const Lap in = testLap( 99, "Jo" );
     Lap out;
-    const auto same = [&]( bool gears )
+    const auto same = [&]( bool gears, bool headings = false )
     {
         for( int i = 0; i < LAP_BINS; ++i )
         {
@@ -2736,13 +2743,15 @@ static void test_gear_files()
             const bool hadIt = in.trace.getBin( i, a );
             if( !gears )
                 a.gear = GEAR_UNKNOWN;
+            if( !headings )
+                a.heading = NAN;
             if( out.trace.getBin( i, b ) != hadIt || !sameRow( a, b ) )
                 return false;
         }
         return true;
     };
-    CHECK( lapWrite( path, in ) && lapRead( path, out ) && same( true ) );
-    CHECK( readBytes( path ).substr( 0, 4 ) == "SGL3" );
+    CHECK( lapWrite( path, in ) && lapRead( path, out ) && same( true, true ) );
+    CHECK( readBytes( path ).substr( 0, 4 ) == "SGL4" );
     const std::string good = oldLapBytes( in, true ), old = oldLapBytes( in );
 
     const auto reads = [&]( const std::string& bytes ) { writeBytes( path, bytes ); out = Lap(); return lapRead( path, out ); };
@@ -2886,6 +2895,10 @@ static Lap pieceLap( const std::vector<Piece>& pieces, int marker = 0, const cha
         d.slip.steer = (float)marker;
         d.gear = marker % 8;
         d.delta = 0.5f;
+        // Around a circle
+        const double angle = 2 * PI * ( i + 0.5 ) / LAP_BINS;
+        d.heading = (float)-angle;
+        lap.path.push_back( { (float)( 100 * cos( angle ) - 100 ), (float)( 100 * sin( angle ) ) } );
         lap.trace.setBin( i, d );
     }
     for( size_t i = p; i < pieces.size(); ++i )
@@ -4099,7 +4112,7 @@ static void test_clean_files()
     CHECK( lapWrite( path, in ) );
     const std::string good = readBytes( path );
     const size_t mark = 37, sources = 39, flags = 55, source = flags + LAP_BINS, values = source + LAP_BINS;
-    CHECK( good.size() == values + LAP_BINS * 41 && reads( good ) && out.sources.size() == 1 && out.sources[0].driver == "Jo" && out.source == in.source );
+    CHECK( good.size() == values + LAP_BINS * 41 + 1 + LAP_BINS * 12 && reads( good ) && out.sources.size() == 1 && out.sources[0].driver == "Jo" && out.source == in.source );
     const auto with = [&]( size_t at, const void* data, size_t len ) { std::string s = good; s.replace( at, len, (const char*)data, len ); return s; };
     for( const size_t size : { mark, mark + 1, sources, sources + 1, sources + 3, flags - 1, flags, source + 1, values, good.size() - 1 } )
         CHECK( !reads( good.substr( 0, size ) ) );
@@ -4254,6 +4267,946 @@ static int listIbt( int argc, wchar_t** argv )
         failed += !r.error.empty();
     }
     return failed;
+}
+
+// ---- The side of the reference ----
+
+struct Arc { double length, curvature; };   // meters, 1 / m; left is positive
+
+static const std::vector<Arc> CIRCLE = { { 200 * PI, 0.01 } };
+static const std::vector<Arc> EIGHT = { { 200 * PI, 0.01 }, { 200 * PI, -0.01 } };
+static const std::vector<Arc> OVAL = { { 400, 0 }, { 100 * PI, 0.01 }, { 400, 0 }, { 100 * PI, 0.01 } };
+
+// A car on a made-up track, where all that iRacing gives is exact
+struct SideCar
+{
+    std::vector<Arc> track;
+    double seconds = 20;    // for a lap
+    int    hz = 60;
+    double pct = 0.5, t = 1000;
+    double left = 0;        // meters from the middle line
+    double slide = 0;       // rad that it points further right than it goes
+    int    withoutHeading = 0;  // this many samples
+    LapPos pos;             // the last sample
+    RowData d;
+
+    SideCar( const std::vector<Arc>& track_, double pct_ = 0.5003 ) : track( track_ ), pct( pct_ ) {}
+
+    double length() const
+    {
+        double all = 0;
+        for( const Arc& a : track )
+            all += a.length;
+        return all;
+    }
+
+    // Of the middle line
+    void at( double where, Vec2& point, double& course, double& curvature ) const
+    {
+        double todo = where * length();
+        point = {};
+        course = 0.5;   // the first straight goes neither north nor east
+        for( const Arc& a : track )
+        {
+            const double part = std::min( todo, a.length ), turned = course + part * a.curvature;
+            curvature = a.curvature;
+            point = point + ( a.curvature ? Vec2{ sin( turned ) - sin( course ), cos( course ) - cos( turned ) } * ( 1 / a.curvature ) : Vec2{ cos( course ), sin( course ) } * part );
+            course = turned;
+            todo -= part;
+            if( todo <= 0 )
+                break;
+        }
+    }
+
+    Vec2 where( double place, double left_ ) const
+    {
+        Vec2 point;
+        double course, curvature;
+        at( place, point, course, curvature );
+        return point + Vec2{ -sin( course ), cos( course ) } * left_;
+    }
+
+    // Calls f() after each sample, while the car moves evenly to `to` meters left
+    template<class F> void drive( double laps, double to, F f )
+    {
+        const int n = (int)lround( laps * seconds * hz );
+        const double from = left;
+        for( int i = 1; i <= n; ++i )
+        {
+            t += 1.0 / hz;
+            pct += 1 / ( seconds * hz );
+            if( pct >= 1 )
+                pct -= 1;
+            left = from + ( to - from ) * i / n;
+            sample( ( to - from ) / ( n / (double)hz ) );
+            f();
+        }
+    }
+
+    void sample( double sideways = 0 )
+    {
+        Vec2 point;
+        double course, curvature;
+        at( pct, point, course, curvature );
+        const double forward = length() / seconds * ( 1 - curvature * left ), speed = hypot( forward, sideways );
+        course += atan2( sideways, forward );
+        d = RowData();
+        d.extra = true;
+        d.slip.vx = (float)( speed * cos( slide ) );
+        d.slip.vy = (float)( speed * sin( slide ) );
+        d.heading = withoutHeading > 0 ? NAN : (float)remainder( PI / 2 - course + slide, 2 * PI );
+        withoutHeading--;
+        pos = makeLapPos( pct, "spa", (float)seconds, false );
+        pos.incidents = 0;
+    }
+};
+
+// A lap that stays this far left of the middle line, exact
+static Lap sideLap( const std::vector<Arc>& track, double left, double seconds = 20 )
+{
+    SideCar car( track );
+    car.left = left;
+    Lap lap;
+    lap.track = "spa";
+    lap.car = "gt3";
+    lap.time = (float)seconds;
+    lap.mark = LapMark::Clean;
+    const Vec2 start = car.where( 0, left );
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        car.pct = ( i + 0.5 ) / LAP_BINS;
+        car.sample();
+        lap.trace.setBin( i, car.d );
+        lap.at.push_back( (float)( seconds * i / LAP_BINS ) );
+        const Vec2 p = car.where( car.pct, left ) - start;
+        lap.path.push_back( { (float)p.x, (float)p.y } );
+    }
+    return lap;
+}
+
+static void test_side_offset()
+{
+    for( const auto& track : { CIRCLE, EIGHT, OVAL } )
+        for( const int hz : { 20, 60 } )
+            for( const double left : { 2.0, -2.0, 0.0 } )
+            {
+                const Lap lap = sideLap( track, 0 );
+                SidePosition side;
+                side.setReference( &lap, 1 );
+                SideCar car( track, 0.0003 );
+                car.hz = hz;
+                car.left = left;
+                car.slide = 0.05;
+                bool shown = false, stays = true, headings = true;
+                double worst = 0;
+                int n = 0, atFirst = 0;
+                const auto check = [&]()
+                {
+                    side.add( car.pos, car.d, car.t );
+                    const Side s = side.now();
+                    side.add( car.pos, RowData(), car.t );   // the same data again changes nothing
+                    stays = stays && side.now().known == s.known && side.now().offset == s.offset && side.now().heading == s.heading;
+                    headings = headings && s.headingKnown && fabs( s.heading - 0.05 * 180 / PI ) < 1.5;
+                    stays = stays && ( s.known || !shown );
+                    shown = shown || s.known;
+                    atFirst += !shown;
+                    if( n++ > hz * 20 )
+                        worst = std::max( worst, fabs( s.offset - car.left ) );
+                };
+                car.drive( 4, left, check );
+                CHECK( shown && stays && headings && worst < 0.15 && atFirst > hz && atFirst < hz * 12 );
+                if( worst >= 0.15 )
+                    printf( "  %.0f m left at %d Hz: off by %.2f m\n", left, hz, worst );
+                // To the other side, also over the line
+                car.drive( 0.3, -left, check );
+                car.drive( 0.7, left, check );
+                CHECK( stays && worst < 0.25 );
+            }
+}
+
+static void test_side_unknown()
+{
+    const Lap lap = sideLap( OVAL, 0 );
+    SidePosition side;
+    SideCar car( OVAL, 0.0103 );
+    car.left = 3;
+    int known = 0, headings = 0, n = 0;
+    const auto drive = [&]( double laps )
+    {
+        known = headings = n = 0;
+        car.drive( laps, car.left, [&]() { side.add( car.pos, car.d, car.t ); known += side.now().known; headings += side.now().headingKnown; ++n; } );
+    };
+
+    // Nothing to compare with
+    drive( 0.2 );
+    CHECK( !known && !headings );
+    Lap old = lap;
+    old.path.clear();
+    side.setReference( &old, 1 );
+    drive( 1 );
+    CHECK( !known && !headings );
+
+    // Before any corner only the heading is known. The first straight ends at 28%.
+    side.setReference( &lap, 2 );
+    car.pct = 0.0103;
+    drive( 0.25 );
+    CHECK( !known && headings == n );
+    drive( 0.35 );
+    CHECK( known > 0 && side.now().known && fabs( side.now().offset - 3 ) < 0.2 );
+
+    // No heading: nothing, and then it starts again
+    car.withoutHeading = 1;
+    car.pct = 0.0103;
+    car.seconds = 21;   // or it is a spot that was driven
+    drive( 0.25 );
+    CHECK( !known && headings == n - 1 );
+    drive( 0.5 );
+    CHECK( side.now().known );
+
+    // Pit road, and out of the car
+    for( const bool pit : { true, false } )
+    {
+        car.pct = 0.7;
+        drive( 0.9 );
+        CHECK( side.now().known );
+        LapPos pos = car.pos;
+        pos.onPit = true;
+        side.add( pit ? pos : LapPos(), car.d, car.t + 0.01 );
+        CHECK( !side.now().known && !side.now().headingKnown );
+        car.pct = 0.0103;
+        car.seconds++;
+        drive( 0.2 );
+        CHECK( !known && headings == n );
+    }
+
+    // A reference that is gone
+    drive( 1 );
+    CHECK( side.now().known );
+    side.setReference( NULL, 3 );
+    drive( 0.1 );
+    CHECK( !known && !headings );
+
+    // Standing still
+    side.setReference( &lap, 4 );
+    car.pct = 0.2;
+    car.sample();
+    car.d.slip = SlipInputs();
+    for( int i = 0; i < 600; ++i )
+        side.add( car.pos, car.d, car.t += 1.0 / 60 );
+    CHECK( !side.now().known && side.now().headingKnown && isfinite( side.now().offset ) );
+    drive( 1 );
+    CHECK( side.now().known && fabs( side.now().offset - 3 ) < 0.2 );
+}
+
+static void test_side_reset()
+{
+    const Lap lap = sideLap( EIGHT, 0 );
+    SidePosition side;
+    side.setSession( "spa", "gt3", 5 );
+    side.setReference( &lap, 1 );
+    SideCar car( EIGHT, 0.0003 );
+    const auto feed = [&]() { side.add( car.pos, car.d, car.t ); };
+    // Active Reset: the car is somewhere else at once, with its speed
+    const auto reset = [&]( SideCar to )
+    {
+        to.t = car.t + 1.0 / 60;
+        car = to;
+        feed();
+        return side.now().known;
+    };
+    car.left = 1.5;
+    car.drive( 0.4, 1.5, feed );
+    const SideCar before = car;
+    car.drive( 0.4, -1, feed );
+    CHECK( side.now().known && fabs( side.now().offset + 1 ) < 0.2 );
+
+    CHECK( reset( before ) && fabs( side.now().offset - 1.5 ) < 0.2 );
+    car.drive( 0.3, 1.5, feed );    // it goes on from there
+    CHECK( side.now().known && fabs( side.now().offset - 1.5 ) < 0.2 );
+    CHECK( reset( before ) );       // also from there
+    // Never driven: another place, speed or heading
+    SideCar other = before;
+    other.pct = 0.95;
+    other.sample();
+    CHECK( !reset( other ) && side.now().headingKnown );
+    for( const int what : { 0, 1 } )
+    {
+        other = before;
+        if( what )
+            other.d.slip.vx += 0.5f;
+        else
+            other.d.heading += 0.01f;
+        CHECK( !reset( other ) );
+    }
+    // What follows such a jump was driven without a known position
+    other = before;
+    other.pct = 0.9;
+    other.left = 1;
+    other.sample();
+    CHECK( !reset( other ) );
+    car.drive( 0.01, 1, feed );
+    const SideCar unknown = car;
+    car.drive( 0.01, 1, feed );
+    CHECK( !reset( unknown ) );
+    CHECK( reset( before ) );
+
+    // Slower than 5 m/s
+    SideCar slow( EIGHT, 0.0003 );
+    slow.seconds = 300;
+    slow.t = car.t + 1;
+    car = slow;
+    car.drive( 1.1, 0, feed );
+    CHECK( side.now().known );
+    const SideCar crawling = car;
+    car.drive( 0.01, 0, feed );
+    CHECK( !reset( crawling ) );
+
+    // Older than an hour
+    CHECK( reset( before ) );
+    car.seconds = 30;
+    car.drive( 3700.0 / 30, 0, feed );
+    CHECK( side.now().known && !reset( before ) );
+    car.drive( 1, 1.5, feed );
+
+    // The spots are for this session, track and car
+    CHECK( reset( before ) );
+    side.setSession( "spa", "gt3", 5 );
+    CHECK( reset( before ) );
+    side.setSession( "spa", "gt3", 6 );
+    CHECK( !reset( before ) );
+}
+
+static void test_side_references()
+{
+    // Another lap, and an optimum that gets better: the bar goes on. Each has its own start.
+    Lap lap = sideLap( EIGHT, 0 ), other = sideLap( EIGHT, -2 );
+    SidePosition side;
+    side.setReference( &lap, 1 );
+    SideCar car( EIGHT, 0.0003 );
+    car.left = 1;
+    const auto feed = [&]() { side.add( car.pos, car.d, car.t ); };
+    car.drive( 1.3, 1, feed );
+    CHECK( side.now().known && fabs( side.now().offset - 1 ) < 0.2 );
+    side.setReference( &other, 2 );
+    car.drive( 0.001, 1, feed );
+    CHECK( side.now().known && fabs( side.now().offset - 3 ) < 0.3 );
+    lap.time -= 1;
+    side.setReference( &lap, 2 );
+    car.drive( 0.001, 1, feed );
+    CHECK( side.now().known && fabs( side.now().offset - 1 ) < 0.3 );
+    // The same one again changes nothing
+    side.setReference( &lap, 2 );
+    car.drive( 0.001, 1, feed );
+    CHECK( side.now().known );
+    // One of another track, or after one without a path, starts again
+    lap.track = "monza";
+    side.setReference( &lap, 3 );
+    car.drive( 0.001, 1, feed );
+    CHECK( !side.now().known );
+    car.drive( 1, 1, feed );
+    CHECK( side.now().known );
+    Lap old = lap;
+    old.path.clear();
+    side.setReference( &old, 4 );
+    side.setReference( &lap, 5 );
+    car.drive( 0.001, 1, feed );
+    CHECK( !side.now().known );
+}
+
+// Two laps, 3 m apart, that each win every other corner
+static Lap joinedLap( const std::vector<Arc>& track, const std::vector<int>& borders, const char* secondDriver )
+{
+    const Lap a = sideLap( track, 1.5 );
+    Lap b = sideLap( track, -1.5 ), joined;
+    b.driver = secondDriver;
+    float at = 0;
+    for( size_t c = 0; c < borders.size(); ++c )
+        for( int i = borders[c]; i < ( c + 1 < borders.size() ? borders[c + 1] : LAP_BINS ); ++i )
+        {
+            b.at[i] = at;
+            at += 20.0f / LAP_BINS * ( c % 2 ? 0.9f : 1.1f );
+        }
+    b.time = at;
+    CHECK( improveOptimum( joined, a, borders ) && improveOptimum( joined, b, borders ) );
+    return joined;
+}
+
+static void test_side_optimum()
+{
+    const std::vector<int> borders = { 0, 1000, 2500, 4100, 5200, 7000 };
+    for( const char* driver : { "", "Pauly" } )     // two laps of the user have one source
+    {
+        const Lap lap = joinedLap( EIGHT, borders, driver );
+        CHECK( lap.path.size() == LAP_BINS && lap.sources.size() == ( *driver ? 2u : 1u ) );
+        SidePosition side;
+        side.setReference( &lap, 1 );
+        SideCar car( EIGHT, 0.0003 );
+        double worst = 0;
+        int n = 0;
+        car.drive( 3, 0, [&]()
+        {
+            side.add( car.pos, car.d, car.t );
+            const size_t part = std::upper_bound( borders.begin(), borders.end(), LapTrace::bin( car.pos.pct ) ) - borders.begin() - 1;
+            if( n++ > 1200 )
+                worst = std::max( worst, fabs( side.now().offset - ( part % 2 ? 1.5 : -1.5 ) ) );
+        } );
+        CHECK( worst < 0.3 );
+        if( worst >= 0.3 )
+            printf( "  off by %.2f m\n", worst );
+    }
+}
+
+static void test_align_path()
+{
+    const auto worst = []( const std::vector<PathPoint>& a, const std::vector<PathPoint>& b )
+    {
+        double most = 0;
+        for( int i = 0; i < LAP_BINS; ++i )
+            most = std::max( most, hypot( (double)a[i].x - b[i].x, (double)a[i].y - b[i].y ) );
+        return most;
+    };
+    const std::vector<PathPoint> base = sideLap( EIGHT, 0 ).path;
+    std::vector<PathPoint> path = base;
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        path[i].x += 3 - 0.5f * i / LAP_BINS;
+        path[i].y += -2 + 0.8f * i / LAP_BINS;
+    }
+    alignPath( path, base );
+    CHECK( worst( path, base ) < 0.2 );     // of 1.5 m at most: it holds a little against a drift
+    // A line beside it stays there
+    path = sideLap( EIGHT, 2 ).path;
+    alignPath( path, base );
+    const SideCar car( EIGHT );
+    for( const int i : { 5, 2000, 3990, 4010, 7990 } )
+    {
+        const Vec2 want = car.where( ( i + 0.5 ) / LAP_BINS, 2 ) - car.where( 0, 0 );
+        CHECK( hypot( path[i].x - want.x, path[i].y - want.y ) < 0.2 );
+    }
+
+    // Always straight ahead: nothing says how far they are apart sideways, so that stays
+    std::vector<PathPoint> straight( LAP_BINS ), beside( LAP_BINS ), still( LAP_BINS );
+    for( int i = 0; i < LAP_BINS; ++i )
+    {
+        straight[i] = { 0, (float)i };
+        beside[i] = { 2, i + 5.0f };
+    }
+    alignPath( beside, straight );
+    CHECK( fabs( beside[0].x - 2 ) < 0.01 && fabs( beside[LAP_BINS - 1].x - 2 ) < 0.01 && fabs( beside[0].y ) < 0.1 && fabs( beside[LAP_BINS - 1].y - ( LAP_BINS - 1 ) ) < 0.1 );
+    alignPath( beside, still );     // no direction at all
+    CHECK( fabs( beside[0].x - 2 ) < 0.01 && isfinite( beside[LAP_BINS - 1].y ) );
+}
+
+static void test_side_recorder()
+{
+    for( const int hz : { 20, 60 } )
+    {
+        LapRecorder rec;
+        SideCar car( EIGHT );
+        car.hz = hz;
+        car.left = 2;
+        std::vector<Lap> laps;
+        const auto feed = [&]() { if( rec.add( car.pos, car.d, SlipGeom(), car.t ) ) laps.push_back( *rec.last() ); };
+        car.drive( 0.6, 2, feed );      // over the line 2 m left
+        car.drive( 0.4, 2, feed );
+        car.drive( 0.3, -1, feed );
+        car.drive( 0.4, -1, feed );     // and then 1 m right
+        car.drive( 1, -1, feed );
+        CHECK( laps.size() == 2 );
+        if( laps.size() != 2 )
+            continue;
+        const auto off = [&]( const Lap& lap, int bin, double left, double leftAtLine )
+        {
+            const Vec2 want = car.where( ( bin + 0.5 ) / LAP_BINS, left ) - car.where( 0, leftAtLine );
+            return lap.path.size() == LAP_BINS ? hypot( lap.path[bin].x - want.x, lap.path[bin].y - want.y ) : 99;
+        };
+        for( const int i : { 0, 1, 2, 500, 3000 } )
+            CHECK( off( laps[0], i, 2, 2 ) < 0.05 );
+        for( const int i : { 6500, 7997, 7998, 7999 } )
+            CHECK( off( laps[0], i, -1, 2 ) < ( hz == 20 ? 0.12 : 0.05 ) );     // the track and the car turn at once
+        for( const int i : { 0, 1, 2, 4000, 7998, 7999 } )
+            CHECK( off( laps[1], i, -1, -1 ) < 0.05 );
+
+        // One sample without a heading: the laps that it is a part of have no path
+        for( const int what : { 0, 1, 2, 3 } )
+        {
+            LapRecorder r;
+            SideCar c( EIGHT, 0.9003 );
+            c.hz = hz;
+            std::vector<bool> paths;
+            const auto next = [&]() { if( r.add( c.pos, c.d, SlipGeom(), c.t ) ) paths.push_back( !r.last()->path.empty() ); };
+            // Near the middle of the second lap, the last before the line, the first after it, and the second
+            const int samples = 20 * hz, line = samples / 10;     // sample `line` - 1 is the first after the first line
+            const int gap = what == 0 ? line + samples + samples / 2 : line + samples - 3 + what;
+            const int all = line + 3 * samples + 4 * hz;
+            for( int i = 0; i < all; ++i )
+            {
+                c.withoutHeading = i == gap;
+                c.drive( 1.0 / samples, 0, next );
+            }
+            CHECK( paths.size() == 3 );
+            CHECK( paths == ( what == 0 || what == 3 ? std::vector<bool>{ true, false, true } : std::vector<bool>{ false, false, true } ) );
+        }
+    }
+}
+
+static void test_side_heading_mixed()
+{
+    const auto isNear = []( float a, double b ) { return fabs( remainder( a - b, 2 * PI ) ) < 1e-5; };
+    CHECK( isNear( mixHeading( 1, 2, 0.25f ), 1.25 ) && isNear( mixHeading( 3.1f, -3.1f, 0.5f ), PI ) && isNear( mixHeading( -3.1f, 3.1f, 0.5f ), PI ) );
+    CHECK( isNear( mixHeading( 6.2f, 0.1f, 1 ), 0.1 ) && isnan( mixHeading( NAN, 1, 0.5f ) ) && isnan( mixHeading( 1, NAN, 0.5f ) ) );
+    LapTrace trace;
+    RowData a, b, d;
+    a.heading = 3.1f;
+    b.heading = -3.1f;
+    trace.add( 0.5f, a, 50 );
+    CHECK( trace.add( 0.505f, b, 50.05 ) && trace.at( 0.5025f, d ) && isNear( d.heading, PI ) );
+    CHECK( trace.at( 0.501f, d ) && isNear( d.heading, 3.1 + 0.2 * ( 2 * PI - 6.2 ) ) );
+    CHECK( trace.add( 0.51f, RowData(), 50.1 ) && trace.at( 0.507f, d ) && isnan( d.heading ) );
+}
+
+static const size_t SGL4_MORE = 1 + LAP_BINS * 12;     // at the end of a file: whether the path is known, then heading, x and y per bin
+
+static std::string sgl3Bytes( const std::string& sgl4 )
+{
+    return "SGL3" + sgl4.substr( 4, sgl4.size() - 4 - SGL4_MORE );
+}
+
+static void test_side_files()
+{
+    const std::wstring folder = testFolder(), path = folder + L"\\a.lap";
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    const Lap in = sideLap( EIGHT, 1 );
+    Lap out;
+    const auto same = [&]( bool known )
+    {
+        for( int i = 0; i < LAP_BINS; ++i )
+        {
+            RowData a, b;
+            if( !in.trace.getBin( i, a ) || !out.trace.getBin( i, b ) || ( known ? a.heading != b.heading : !isnan( b.heading ) ) || a.slip.vx != b.slip.vx )
+                return false;
+            if( known && ( out.path.size() != LAP_BINS || in.path[i].x != out.path[i].x || in.path[i].y != out.path[i].y ) )
+                return false;
+        }
+        return known || out.path.empty();
+    };
+    CHECK( lapWrite( path, in ) && lapRead( path, out ) && same( true ) );
+    const std::string good = readBytes( path );
+    CHECK( good.substr( 0, 4 ) == "SGL4" );
+    const auto reads = [&]( const std::string& bytes ) { writeBytes( path, bytes ); out = Lap(); return lapRead( path, out ); };
+
+    // Older versions
+    CHECK( reads( sgl3Bytes( good ) ) && same( false ) && out.at == in.at && out.mark == LapMark::Clean );
+    for( const bool gears : { false, true } )
+        CHECK( reads( oldLapBytes( in, gears ) ) && same( false ) );
+    CHECK( !reads( "SGL4" + sgl3Bytes( good ).substr( 4 ) ) && !reads( "SGL3" + good.substr( 4 ) ) );
+
+    // Without a path the headings aren't kept either, and one that isn't known does no harm
+    Lap none = in;
+    none.path.clear();
+    none.trace.setBin( 7, RowData() );
+    CHECK( lapWrite( path, none ) && readBytes( path ).size() == good.size() && lapRead( path, out ) && out.path.empty() && out.trace.filled() == LAP_BINS );
+
+    // Damaged
+    const size_t more = good.size() - SGL4_MORE;
+    const auto with = [&]( size_t at, const void* data, size_t len ) { std::string s = good; s.replace( at, len, (const char*)data, len ); return s; };
+    const float nan = NAN, inf = INFINITY;
+    for( const size_t at : { more + 1, more + 5, more + 9, good.size() - 12, good.size() - 4 } )
+        CHECK( !reads( with( at, &nan, 4 ) ) && !reads( with( at, &inf, 4 ) ) );
+    CHECK( !reads( with( more, "\x02", 1 ) ) && !reads( good.substr( 0, more ) ) && !reads( good.substr( 0, more + 1 ) ) && !reads( good.substr( 0, good.size() - 1 ) ) );
+    CHECK( reads( good ) );
+    CHECK( DeleteFileW( path.c_str() ) && RemoveDirectoryW( folder.c_str() ) );
+}
+
+static void test_side_presets()
+{
+    const std::wstring folder = testFolder(), stem = folder + L"\\spa__gt3";
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    // What the version before left
+    Lap old = sideLap( EIGHT, 0, 19 ), optimum;
+    CHECK( improveOptimum( optimum, old, { 0 } ) );
+    optimum.session = old.session = 7;
+    const auto writeOld = [&]( const wchar_t* extension, const Lap& lap )
+    {
+        CHECK( lapWrite( stem + extension, lap ) );
+        writeBytes( stem + extension, sgl3Bytes( readBytes( stem + extension ) ) );
+    };
+    for( const wchar_t* extension : { L".best.lap", L".saved.lap", L".session-best.lap" } )
+        writeOld( extension, old );
+    for( const wchar_t* extension : { L".optimum.lap", L".session-optimum.lap" } )
+        writeOld( extension, optimum );
+
+    LapStore s;
+    s.load( folder, "spa", "gt3", 7 );
+    CHECK( presetTime( s, "best" ) == 19 && presetTime( s, "saved" ) == 19 && presetTime( s, "sessionBest" ) == 19 );
+    CHECK( !s.preset( "optimum" ) && !s.preset( "sessionOptimum" ) );
+    // A slower lap with a path starts the optimums, and changes nothing else
+    CHECK( s.offer( sideLap( EIGHT, 1, 20 ) ) );
+    CHECK( presetTime( s, "best" ) == 19 && s.preset( "best" )->path.empty() && presetTime( s, "sessionBest" ) == 19 );
+    for( const char* id : { "optimum", "sessionOptimum" } )
+        CHECK( presetTime( s, id ) == 20 && s.preset( id )->path.size() == LAP_BINS );
+    // It is read again
+    LapStore again;
+    again.load( folder, "spa", "gt3", 7 );
+    CHECK( presetTime( again, "optimum" ) == 20 && presetTime( again, "sessionOptimum" ) == 20 && again.preset( "optimum" )->path.size() == LAP_BINS );
+    // Also not when the session's files are read later
+    writeOld( L".session-optimum.lap", optimum );
+    again.setSession( 0 );
+    again.setSession( 7 );
+    CHECK( !again.preset( "sessionOptimum" ) && again.preset( "sessionBest" ) );
+    CHECK( removeLaps( folder ) );
+}
+
+static void test_side_joined()
+{
+    const std::vector<int> borders = { 0, 1000, 2500, 4100, 5200, 7000 };
+    const Lap joined = joinedLap( EIGHT, borders, "" );
+    // Everything is in the coordinates of the first lap, which began 1.5 m left
+    const SideCar car( EIGHT );
+    double worst = 0;
+    for( size_t c = 0; c < borders.size(); ++c )
+        for( int i = borders[c]; i < ( c + 1 < borders.size() ? borders[c + 1] : LAP_BINS ); ++i )
+        {
+            const Vec2 want = car.where( ( i + 0.5 ) / LAP_BINS, c % 2 ? -1.5 : 1.5 ) - car.where( 0, 1.5 );
+            worst = std::max( worst, hypot( joined.path[i].x - want.x, joined.path[i].y - want.y ) );
+        }
+    CHECK( worst < 0.15 );
+
+    // A lap that wins nothing changes nothing. One without a path makes it quicker, but takes the path away.
+    Lap optimum = joined, slow = sideLap( EIGHT, 0, 30 ), quick = sideLap( EIGHT, 0, 17 );
+    slow.path.clear();
+    quick.path.clear();
+    CHECK( !improveOptimum( optimum, slow, borders ) && optimum.path.size() == LAP_BINS );
+    CHECK( improveOptimum( optimum, quick, borders ) && optimum.time < joined.time && optimum.path.empty() );
+    CHECK( improveOptimum( optimum, sideLap( EIGHT, 0, 15 ), borders ) && optimum.path.empty() );
+}
+
+static void test_side_ibt()
+{
+    const std::wstring folder = testFolder(), path = folder + L"\\a.ibt";
+    CHECK( CreateDirectoryW( folder.c_str(), NULL ) );
+    const auto paths = [&]( const TestIbt& t )
+    {
+        writeBytes( path, t.bytes() );
+        std::string s;
+        for( const Lap& lap : ibtReadLaps( path, SlipGeom(), always ).laps )
+            s += lap.path.empty() ? '-' : 'x';
+        return s;
+    };
+    TestIbt t;
+    CHECK( paths( t ) == "xxx" );
+    const IbtLaps r = ibtReadLaps( path, SlipGeom(), always );
+    double driven = 0;
+    for( int i = 1; r.laps.size() == 3 && i < LAP_BINS; ++i )
+        driven += hypot( r.laps[0].path[i].x - r.laps[0].path[i - 1].x, r.laps[0].path[i].y - r.laps[0].path[i - 1].y );
+    CHECK( fabs( driven - 20 * hypot( 40, 1 ) ) < 2 );
+    RowData d;
+    CHECK( r.laps.size() == 3 && r.laps[0].trace.at( 0.25f, d ) && fabs( remainder( d.heading + PI / 2, 2 * PI ) ) < 0.01 );
+
+    // The rows for --side
+    int rows = 0, known = 0;
+    const IbtLaps all = ibtReadRows( path, SlipGeom(), [&]( const IbtRow& row ) { rows++; known += row.pos.valid && !isnan( row.d.heading ) && isnan( row.latitude ) && !row.onTrack; } );
+    CHECK( all.laps.size() == 3 && all.laps[2].time == r.laps[2].time && rows > 60 * 70 && known == rows );
+
+    t.noHeadingAt = 15;     // in the first whole lap, which still counts
+    CHECK( paths( t ) == "-xx" );
+    t = TestIbt();
+    t.leaveOut = "YawNorth";
+    CHECK( paths( t ) == "---" );
+    CHECK( DeleteFileW( path.c_str() ) && RemoveDirectoryW( folder.c_str() ) );
+}
+
+// ---- --side: the estimate on real recordings, which have the true position ----
+
+// WGS84. iRacing gives 0 in the first rows.
+static Vec2 metersFrom( const IbtRow& origin, const IbtRow& row )
+{
+    const double rad = PI / 180, squash = 6.69437999014e-3, s = sin( origin.latitude * rad ), w = 1 - squash * s * s, across = 6378137 / sqrt( w );
+    return { ( row.longitude - origin.longitude ) * rad * across * cos( origin.latitude * rad ), ( row.latitude - origin.latitude ) * rad * across * ( 1 - squash ) / w };
+}
+
+struct TrueSpot { Vec2 at, direction; };
+
+struct DrivenLap
+{
+    Lap    lap;
+    size_t first, last;             // rows: the last one before it and the first one after it
+    std::vector<TrueSpot> truth;    // in the middle of each bin
+};
+
+struct SideRecording
+{
+    std::string error, track;
+    IbtRow      origin;     // the same for all recordings of a track
+    std::vector<IbtRow>    rows;
+    std::vector<DrivenLap> laps, sent;  // sent: as teammates get them, each third row and 5% of those lost
+};
+
+static std::vector<DrivenLap> drivenLaps( const std::vector<IbtRow>& rows, bool sent )
+{
+    std::vector<DrivenLap> laps;
+    std::mt19937 random( 1 );
+    const std::unique_ptr<LapRecorder> rec( new LapRecorder );
+    std::pair<size_t, size_t> line, lineBefore;     // the rows before and after it
+    size_t prev = 0;
+    for( size_t i = 0; i < rows.size(); ++i )
+    {
+        const IbtRow& row = rows[i];
+        if( sent && ( i % 3 || random() % 100 < 5 ) )
+            continue;
+        if( row.pos.valid && rows[prev].pos.valid && row.pos.pct < rows[prev].pos.pct && droveOn( rows[prev].pos.pct, row.pos.pct, row.t - rows[prev].t ) )
+        {
+            lineBefore = line;
+            line = { prev, i };
+        }
+        prev = i;
+        if( row.pos.valid ? rec->add( row.pos, row.d, SlipGeom(), row.t ) : rec->interrupt() )
+            laps.push_back( { *rec->last(), lineBefore.first, line.second } );
+    }
+    return laps;
+}
+
+static void findTruth( DrivenLap& lap, const std::vector<IbtRow>& rows, const IbtRow& origin )
+{
+    std::vector<Vec2> at( LAP_BINS );
+    int turns = -1;
+    for( size_t i = lap.first; i < lap.last; ++i )
+    {
+        const Vec2 a = metersFrom( origin, rows[i] ), b = metersFrom( origin, rows[i + 1] );
+        const double from = turns + (double)rows[i].pos.pct;
+        turns += rows[i + 1].pos.pct < rows[i].pos.pct;
+        const double to = turns + (double)rows[i + 1].pos.pct;
+        for( int bin = std::max( 0, (int)floor( from * LAP_BINS + 0.5 ) ); bin < LAP_BINS && bin + 0.5 <= to * LAP_BINS; ++bin )
+            at[bin] = a + ( b - a ) * ( ( ( bin + 0.5 ) / LAP_BINS - from ) / ( to - from ) );
+    }
+    for( int bin = 0; bin < LAP_BINS; ++bin )
+    {
+        const Vec2 way = at[std::min( LAP_BINS - 1, bin + 3 )] - at[std::max( 0, bin - 3 )];
+        lap.truth.push_back( { at[bin], way * ( 1 / sqrt( dot( way, way ) ) ) } );
+    }
+}
+
+struct SideCase
+{
+    std::string kind, name, error;
+    const SideRecording* driven = NULL;
+    Lap         reference;
+    std::vector<TrueSpot> truth;
+    std::vector<const DrivenLap*> leftOut;  // of `driven`: they are in the reference
+    double      seconds = 0, shown = 0, apart = 0, right = 0;   // apart: over 1 m, while the side is shown
+    std::vector<float> errors;
+};
+
+// As side_tick() does it
+static void measureSide( SideCase& c )
+{
+    const std::unique_ptr<SidePosition> side( new SidePosition );
+    side->setReference( &c.reference, 1 );
+    const std::vector<IbtRow>& rows = c.driven->rows;
+    for( size_t i = 0; i < rows.size(); ++i )
+    {
+        const IbtRow& row = rows[i];
+        side->add( row.pos, row.d, row.t );
+        const double dt = i ? row.t - rows[i - 1].t : 0;
+        if( !row.pos.valid || row.pos.onPit || !row.onTrack || hypot( row.d.slip.vx, row.d.slip.vy ) <= 10 || dt <= 0 || dt > 0.25 ||
+            std::any_of( c.leftOut.begin(), c.leftOut.end(), [&]( const DrivenLap* lap ) { return i > lap->first && i < lap->last; } ) )
+            continue;
+        const TrueSpot& theirs = c.truth[LapTrace::bin( row.pos.pct )];
+        const double offset = dot( metersFrom( c.driven->origin, row ) - theirs.at, Vec2{ -theirs.direction.y, theirs.direction.x } );
+        c.seconds += dt;
+        if( !side->now().known )
+            continue;
+        c.shown += dt;
+        c.errors.push_back( (float)fabs( side->now().offset - offset ) );
+        if( fabs( offset ) <= 1 )
+            continue;
+        c.apart += dt;
+        if( ( side->now().offset > 0 ) == ( offset > 0 ) )
+            c.right += dt;
+    }
+}
+
+// All laps joined into one, each with other corners
+static void joinLaps( SideCase& c, const std::vector<const DrivenLap*>& laps )
+{
+    const std::vector<int> borders = cornerBorders( laps[0]->lap );
+    const std::vector<double> base = binTimes( laps[0]->lap );
+    for( size_t n = 0; n < laps.size(); ++n )
+    {
+        // As recorded they are Unknown, and one lap could be the fastest everywhere
+        Lap lap = laps[n]->lap;
+        lap.mark = LapMark::Clean;
+        lap.driver = std::to_string( n );
+        const std::vector<double> at = binTimes( lap );
+        double start = 0;
+        for( size_t corner = 0; corner < borders.size(); ++corner )
+        {
+            const int first = borders[corner], end = corner + 1 < borders.size() ? borders[corner + 1] : LAP_BINS;
+            const double time = ( base[end] - base[first] ) * ( corner % laps.size() == n ? 0.9 : 1.1 );
+            for( int i = first; i < end; ++i )
+                lap.at[i] = (float)( start + ( at[i] - at[first] ) / ( at[end] - at[first] ) * time );
+            start += time;
+        }
+        lap.time = (float)start;
+        improveOptimum( c.reference, lap, borders );
+    }
+    if( c.reference.sources.size() < 2 )
+        c.error = "the optimum has only one lap";
+    for( int i = 0; i < LAP_BINS; ++i )
+        c.truth.push_back( laps[atoi( c.reference.sources[c.reference.source[i]].driver.c_str() )]->truth[i] );
+}
+
+static const DrivenLap* fastest( const std::vector<DrivenLap>& laps )
+{
+    const auto lap = std::min_element( laps.begin(), laps.end(), []( const DrivenLap& a, const DrivenLap& b ) { return a.lap.time < b.lap.time; } );
+    return lap == laps.end() ? NULL : &*lap;
+}
+
+template<class Items, class F> static void inThreads( Items& items, F f )
+{
+    std::vector<std::thread> threads;
+    for( auto& item : items )
+        threads.emplace_back( [&f, &item]() { f( item ); } );
+    for( std::thread& thread : threads )
+        thread.join();
+}
+
+// telemetry-tests.exe --side <list> <folder>: how often the side of the reference is right. Each line of the list is
+// "pair|driven|reference" or "optimum|driven|reference|...", file names without .ibt. With the driven one among the
+// references of an optimum, the driving during its complete laps doesn't count.
+static int measureSides( const wchar_t* list, const std::wstring& folder )
+{
+    std::vector<std::vector<std::string>> lines;
+    std::map<std::string, SideRecording> recordings;
+    std::ifstream f( list );
+    for( std::string line; std::getline( f, line ); )
+    {
+        while( !line.empty() && isspace( (unsigned char)line.back() ) )
+            line.pop_back();
+        if( line.empty() || line[0] == '#' )
+            continue;
+        std::vector<std::string> parts;
+        std::istringstream text( line );
+        for( std::string part; std::getline( text, part, '|' ); )
+            parts.push_back( part );
+        if( parts.size() < 3 || ( parts[0] != "optimum" && ( parts[0] != "pair" || parts.size() > 3 ) ) )
+        {
+            printf( "FAIL: side, not a case: %s\n", line.c_str() );
+            return 1;
+        }
+        for( size_t i = 1; i < parts.size(); ++i )
+            recordings[parts[i]];
+        lines.push_back( parts );
+    }
+
+    inThreads( recordings, [&]( std::pair<const std::string, SideRecording>& r )
+    {
+        SideRecording& to = r.second;
+        const IbtLaps read = ibtReadRows( folder + L"\\" + std::wstring( r.first.begin(), r.first.end() ) + L".ibt", SlipGeom(), [&]( const IbtRow& row ) { to.rows.push_back( row ); } );
+        if( to.rows.empty() )   // without a complete lap it can still be driven
+        {
+            to.error = read.error;
+            return;
+        }
+        to.track = read.track;
+        to.laps = drivenLaps( to.rows, false );
+        to.sent = drivenLaps( to.rows, true );
+    } );
+    std::map<std::string, IbtRow> origins;
+    for( auto& r : recordings )
+        for( const IbtRow& row : r.second.rows )
+            if( row.pos.valid && row.latitude != 0 )
+            {
+                r.second.origin = origins.emplace( r.second.track, row ).first->second;
+                break;
+            }
+    inThreads( recordings, []( std::pair<const std::string, SideRecording>& r )
+    {
+        for( std::vector<DrivenLap>* laps : { &r.second.laps, &r.second.sent } )
+            for( DrivenLap& lap : *laps )
+                findTruth( lap, r.second.rows, r.second.origin );
+    } );
+
+    std::vector<SideCase> cases;
+    for( const auto& line : lines )
+        for( const char* kind : { "pair", "optimum", "teammate" } )
+        {
+            const bool optimum = line[0] == "optimum";
+            if( optimum != ( strcmp( kind, "optimum" ) == 0 ) )
+                continue;
+            cases.emplace_back();
+            SideCase& c = cases.back();
+            c.kind = kind;
+            c.driven = &recordings[line[1]];
+            std::vector<const DrivenLap*> laps;
+            for( size_t i = 1; i < line.size(); ++i )
+            {
+                const SideRecording& r = recordings[line[i]];
+                if( !r.error.empty() )
+                    c.error = line[i] + ": " + r.error;
+                else if( isnan( r.origin.latitude ) )
+                    c.error = line[i] + " has no positions";
+                c.name += ( i == 1 ? "" : i == 2 ? " < " : " + " ) + line[i];
+                if( i == 1 )
+                    continue;
+                for( const DrivenLap& lap : r.laps )
+                    laps.push_back( &lap );
+                if( line[i] == line[1] )
+                    for( const DrivenLap& lap : r.laps )
+                        c.leftOut.push_back( &lap );
+            }
+            if( laps.empty() && c.error.empty() )
+                c.error = "no complete lap for the reference";
+            if( !c.error.empty() )
+                continue;
+            if( optimum )
+            {
+                joinLaps( c, laps );
+                continue;
+            }
+            const SideRecording& r = recordings[line[2]];
+            const DrivenLap* lap = fastest( strcmp( kind, "teammate" ) == 0 ? r.sent : r.laps );
+            if( !lap )
+            {
+                c.error = "no complete lap as teammates get it";
+                continue;
+            }
+            c.reference = lap->lap;
+            c.truth = lap->truth;
+        }
+    inThreads( cases, [&]( SideCase& c )
+    {
+        if( !c.error.empty() )
+            return;
+        measureSide( c );
+        std::sort( c.errors.begin(), c.errors.end() );
+    } );
+
+    int pairs = 0, optimums = 0, failed = 0;
+    for( const SideCase& c : cases )
+    {
+        printf( "%s: %s\n", c.kind.c_str(), c.name.c_str() );
+        pairs += c.kind == "pair";
+        optimums += c.kind == "optimum";
+        if( !c.error.empty() || c.errors.empty() )
+        {
+            printf( "  FAILED: %s\n", c.error.empty() ? "never shown" : c.error.c_str() );
+            failed++;
+            continue;
+        }
+        const double right = c.apart > 0 ? 100 * c.right / c.apart : 0, shown = 100 * c.shown / c.seconds;
+        const bool ok = right >= 95 && shown >= 75 && c.apart >= 30;
+        failed += !ok;
+        printf( "  %s: right side %.1f%% of %.0f s over 1 m, shown %.1f%% of %.0f s, error typically %.2f m, 95%% under %.2f m\n",
+            ok ? "ok" : "FAILED", right, c.apart, shown, c.seconds, c.errors[c.errors.size() / 2], c.errors[c.errors.size() * 95 / 100] );
+    }
+    if( failed || pairs < 5 || optimums < 3 )
+    {
+        printf( "FAIL: side, %d of %d cases, with %d pairs and %d optimums (at least 5 and 3)\n", failed, (int)cases.size(), pairs, optimums );
+        return 1;
+    }
+    printf( "PASS: side, %d pairs, %d optimums, %d teammates\n", pairs, optimums, pairs );
+    return 0;
 }
 
 static void test_vr_layer_entry()
@@ -8924,6 +9877,8 @@ int wmain( int argc, wchar_t** argv )
         return listIbt( argc, argv );
     if( argc > 2 && wcscmp( argv[1], L"--csv" ) == 0 )
         return listCsv( argc, argv );
+    if( argc == 4 && wcscmp( argv[1], L"--side" ) == 0 )
+        return measureSides( argv[2], argv[3] );
     test_hmac_vector();
     test_roundtrip();
     test_reject();
@@ -8995,6 +9950,26 @@ int wmain( int argc, wchar_t** argv )
     test_optimum_files();
     if( g_failures == beforeOptimum )
         printf( "suite optimum: ok\n" );  // and here
+
+    const int beforeSide = g_failures;
+    test_side_offset();
+    test_side_unknown();
+    test_side_reset();
+    test_side_references();
+    test_side_optimum();
+    if( g_failures == beforeSide )
+        printf( "suite side-estimate: ok\n" );
+
+    const int beforeSideLaps = g_failures;
+    test_align_path();
+    test_side_recorder();
+    test_side_heading_mixed();
+    test_side_files();
+    test_side_presets();
+    test_side_joined();
+    test_side_ibt();
+    if( g_failures == beforeSideLaps )
+        printf( "suite side-laps: ok\n" );
 
     const int beforeCorners = g_failures;
     test_full_throttle_stretches();

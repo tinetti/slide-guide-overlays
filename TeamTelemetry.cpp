@@ -673,6 +673,7 @@ bool localRowData( RowData& out )
     out.lon = ir_LongAccel.getFloat();
     out.delta = ir_LapDeltaToBestLap_OK.getBool() ? ir_LapDeltaToBestLap.getFloat() : NAN;
     out.gear = ir_Gear.isValid() && validGear( ir_Gear.getInt() ) ? ir_Gear.getInt() : GEAR_UNKNOWN;  // without the variable it reads 0, neutral
+    out.heading = ir_YawNorth.isValid() ? ir_YawNorth.getFloat() : NAN;
     return true;
 }
 

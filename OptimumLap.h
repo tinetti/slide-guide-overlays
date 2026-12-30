@@ -17,7 +17,8 @@ std::vector<int> cornerBorders( const Lap& best );
 
 // Takes over each corner in which `lap` is faster. An empty optimum becomes the whole lap. Returns whether it changed.
 // Does nothing for a lap that isn't clean, has no times, is for another track or is an optimum itself.
-// `optimum` is empty or made by this function.
+// `optimum` is empty or made by this function. Its path stays in the coordinates of its first lap, with jumps where the lines
+// of two laps meet. It becomes empty with the first corner from a lap without one.
 // `borders` as from cornerBorders(). They can be others each time: the total time never goes up.
 bool improveOptimum( Lap& optimum, const Lap& lap, const std::vector<int>& borders );
 

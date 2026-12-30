@@ -42,6 +42,7 @@ SOFTWARE.
 #include "OverlayCornerMarker.h"
 #include "ReferenceLap.h"
 #include "SessionLog.h"
+#include "SidePosition.h"
 #include "TeamTelemetry.h"
 #include "ControlPanel.h"
 #include "Garage61File.h"
@@ -803,6 +804,7 @@ int main()
         clock_latch();
         team_tick( status, updates.version );
         laps_tick( status );
+        side_tick( status );
         corners_tick( status );
         sessions_tick( status );
         const bool simRunning = status != ConnectionStatus::DISCONNECTED;

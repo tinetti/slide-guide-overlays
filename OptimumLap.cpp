@@ -1,6 +1,7 @@
 #include <math.h>
 #include <algorithm>
 #include "OptimumLap.h"
+#include "SidePosition.h"
 
 static const double SHORTEST_LIFT = 0.3;        // seconds; shorter ones are gear changes and small corrections
 static const double SHORTEST_STRAIGHT = 1;      // seconds at full throttle; shorter ones are blips within a corner
@@ -184,6 +185,16 @@ bool improveOptimum( Lap& optimum, const Lap& lap, const std::vector<int>& borde
         return false;
 
     optimum.trace = joinedTrace( [&]( int i ) -> const Lap& { return faster[i] ? lap : optimum; } );
+    std::vector<PathPoint> path = lap.path;
+    if( path.empty() || optimum.path.empty() )
+        optimum.path.clear();
+    else
+    {
+        alignPath( path, optimum.path );
+        for( int i = 0; i < LAP_BINS; ++i )
+            if( faster[i] )
+                optimum.path[i] = path[i];
+    }
     optimum.at = std::move( at );
     optimum.time = (float)total;
     optimum.mark = LapMark::Clean;

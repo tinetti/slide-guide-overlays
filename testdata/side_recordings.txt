@@ -1,0 +1,9 @@
+# The cases for telemetry-tests.exe --side, on John's recordings on the Sim PC
+pair|ferrari296gt3_paulricard gp 2026-12-29 17-25-16|mercedesamgevogt3_paulricard gp 2026-12-29 14-10-02
+pair|mercedesamgevogt3_roadamerica 2026 full 2026-12-24 23-17-48|mercedesamgevogt3_roadamerica 2026 full 2026-12-28 13-12-20
+pair|mercedesamgevogt3_roadamerica 2026 full 2026-12-28 13-12-20|mercedesamgevogt3_roadamerica 2026 full 2026-12-24 23-17-48
+pair|bmwm4gt3_monza full 2026-12-20 10-44-27|bmwm4gt3_monza full 2026-12-19 19-06-54
+pair|bmwm4gt3_monza full 2026-12-19 18-33-26|bmwm4gt3_monza full 2026-12-20 10-44-27
+optimum|ferrari296gt3_paulricard gp 2026-12-29 17-25-16|mercedesamgevogt3_paulricard gp 2026-12-29 14-10-02
+optimum|mercedesamgevogt3_roadamerica 2026 full 2026-12-24 23-17-48|mercedesamgevogt3_roadamerica 2026 full 2026-12-28 13-12-20|mercedesamgevogt3_roadamerica 2026 full 2026-12-24 23-17-48
+optimum|bmwm4gt3_monza full 2026-12-19 18-33-26|bmwm4gt3_monza full 2026-12-20 10-44-27

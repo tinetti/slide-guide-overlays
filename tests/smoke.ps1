@@ -939,7 +939,7 @@ public sealed class FakeSim : IDisposable
 {
     // Like iRacing it writes each row to the next of a few buffers, and only then its tick. With one buffer the app could read
     // a row that is half written: a new time with an old position makes the next step look too fast, and the lap doesn't count.
-    const int YamlAt = 256, VarsAt = 1024, RowAt = 4096, Tick = 48, RowSize = 68, Buffers = 3;
+    const int YamlAt = 256, VarsAt = 1024, RowAt = 4096, Tick = 48, RowSize = 72, Buffers = 3;
     readonly byte[] row = new byte[RowSize];  // the next one
     int tick = 0;
     readonly MemoryMappedFile map;
@@ -987,6 +987,7 @@ public sealed class FakeSim : IDisposable
         AddVar("DisplayUnits", 2, 56);  // 0, imperial
         AddVar("Gear", 2, 60);
         AddVar("PlayerCarMyIncidentCount", 2, 64);  // 0, or no lap would count
+        AddVar("YawNorth", 4, 68);  // 0, or an optimum would be dropped at the next start
         SetGear(3);
         Set("VelocityX", 40);
         Set("VelocityY", 1);
