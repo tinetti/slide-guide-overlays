@@ -9,6 +9,17 @@ Both are new parts on what phase 2 built. Reference Side moves: its drawing (bar
 
 This phase ends with the full smoke run that the contract's checks read.
 
+## Corrections after Reference Side (checked at 1c672ad)
+
+These win over the rest of this spec.
+
+- The size of Reference Side is 150 by default, also when the setting is missing. Read it with `readSideSize()`, and test missing, 100, 150 and 300. A height of 24 is what 150% looks like today: the height at 100% is 16 for a row of 120, so don't multiply 24 by the size.
+- `limitTopStrips()` and `DEFAULT_SIDE_SIZE` are in `SideDisplay.h`, which changes too, like the suite `side-strip`.
+- The steps `size` and `preview` of the case `side` test the slider and the plot, which go. Drop them; the others keep their names. The log line `reference side: ...` stays, because the case waits for it.
+- The full smoke run took 292 s before this project, not 284 s.
+
+**Runs on the Sim PC** take turns through the lock in `tests/sim-pc.sh`, so a run can wait a long time before it starts. Start each one in the background and wait for it to end; a foreground command is stopped after 10 minutes at most. Waiting isn't a failure. Never go around the lock, never stop another run, and leave `C:\Users\john\slide-guide-check` alone.
+
 ## Rules for every phase
 
 - Work on branch `ideation/stack-widgets` in its worktree. Nothing is released until all three phases are done.

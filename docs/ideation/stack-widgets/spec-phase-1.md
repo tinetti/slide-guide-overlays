@@ -8,7 +8,23 @@
 The gate "Reference Side is merged" must be open: all three phases of that project and the incident marks (#74) are on `main`, and this branch is rebased on it. Then:
 
 1. Compare this spec with the code. Reference Side added a second strip at the top of a panel (`limitTopStrips()`, `SideDisplay.h`). It **stays untouched inside the panel** until phase 3.
-2. Run `tests/sim-pc.sh smoke all` and note the total. The new case `widgets` gets at most 20 s over all phases.
+2. The full smoke run on 1c672ad passed in 292 s (limit 300 s), so it needs no repeat. The new case `widgets` gets at most 20 s over all phases.
+
+## Corrections after Reference Side (checked at 1c672ad)
+
+These win over the rest of this spec.
+
+- `belowCorners` is now `belowTops`. `stripsHeight()` is also used by `buttonRect()` and for `limitTopStrips()`, which now gets 0 for the corners. `drawPlot()` in the page has its own copy of that fit, which stays for Reference Side only.
+- `isStrip()` is false for `referenceSide`. In this phase it counts as a curve, so a panel with only that and a gear strip stays a panel.
+- All four lists must also be read in `onSample()`, `drawIncidents()`, `driversOf()` and the page's `showsPerson()`.
+- The names and notes of strips stay in the panel's title.
+- `prepareVrImage()`, `vrImageSize()` and `VrImageSettle` assume equal rows. `TextSize.h` and its tests change too.
+- `convertOldLayout()` uses `p.front[0]`. Move strips out of `front` only after the teammates are resolved, or an old panel with only a gear reads past the end.
+- Only 5 different strips exist, so a sixth in one place can't happen. No test for it.
+- Suite `corner-display` (`test_corner_metric`) expects `cornerDelta` in front or back, and changes.
+- Smoke: `choices` sets `gear` and `cornerDelta` as a panel's only metric, which becomes `Invalid`. `New-Stack`, `Get-Layout` and `Get-Choices` know only front and back. `corners` finds the corner strip in `.plot path`. `side` needs the path of Reference Side to stay in `.plot`. Run `choices` and `side` in the validation too.
+
+**Runs on the Sim PC** take turns through the lock in `tests/sim-pc.sh`, so a run can wait a long time before it starts. Start each one in the background and wait for it to end; a foreground command is stopped after 10 minutes at most. Waiting isn't a failure. Never go around the lock, never stop another run, and leave `C:\Users\john\slide-guide-check` alone.
 
 ## Technical Approach
 

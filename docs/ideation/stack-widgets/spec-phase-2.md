@@ -11,6 +11,16 @@ First change the model and its operations, all pure. Then split the drawing in `
 
 The class `OverlaySlipAngleFrontRear`, its section in the config and its static functions for settings keep their names, because old settings depend on the section.
 
+## Corrections after Reference Side (checked at 1c672ad)
+
+These win over the rest of this spec.
+
+- The minimum height of a widget depends on its kind, because Reference Side is 24 high in phase 3. `MIN_ROW_HEIGHT` stays for panels. It is also used in `Layout.cpp`, `StackLayout.h`, `Zoom.h` and `Overlay.cpp`.
+- `GraphPart` also takes `drawSideStrip()`, `m_side`, `m_sideNote` and `sideNote()`. Check the split with the cases `side` and `drivers` too, also in the validation.
+- The step "marker between corners" of the case `corners` fails at times, also in older versions. Find the cause and fix it when the marker's steps move.
+
+**Runs on the Sim PC** take turns through the lock in `tests/sim-pc.sh`, so a run can wait a long time before it starts. Start each one in the background and wait for it to end; a foreground command is stopped after 10 minutes at most. Waiting isn't a failure. Never go around the lock, never stop another run, and leave `C:\Users\john\slide-guide-check` alone.
+
 ## Rules for every phase
 
 - Work on branch `ideation/stack-widgets` in its worktree. Nothing is released until all three phases are done.
