@@ -14,6 +14,8 @@ static const double RESET_ERROR = 0.3;          // meters, at a spot that was dr
 static const double MOST_ERROR = 1;             // meters: the offset shows below this
 static const float  SAME_PCT = 0.0002f, SAME_SPEED = 0.3f, SAME_HEADING = 0.15f * 3.14159265f / 180;    // laps, m/s, rad
 static const float  LEAST_SPEED = 5;            // m/s: slower ones are too much alike to find a spot by them
+static const double CATCH_UP = 0.5;             // seconds in which the turn asked for would take away a wrong heading
+static const double SMOOTHING = 0.1;            // seconds, for the turn: yaw rates shake over curbs
 static const size_t MAX_SAMPLES = 60 * 60 * 60; // an hour
 
 static Vec2 pointAt( const std::vector<PathPoint>& path, int bin )
@@ -103,11 +105,11 @@ void SidePosition::setReference( const Lap* lap, unsigned version )
         alignPath( path, m_path );
     m_path = std::move( path );
     m_lapTrack = lap ? lap->track : std::string();
-    m_headings.assign( LAP_BINS, NAN );
+    m_turning.assign( LAP_BINS, Turning() );
     RowData d;
     for( int i = 0; lap && i < LAP_BINS; ++i )
         if( lap->trace.getBin( i, d ) )
-            m_headings[i] = d.heading;
+            m_turning[i] = { d.heading, d.slip.yawRate, hypotf( d.slip.vx, d.slip.vy ) };
 }
 
 Vec2 SidePosition::spreadAlong( const Vec2& v ) const
@@ -161,7 +163,8 @@ void SidePosition::add( const LapPos& pos, const RowData& d, double t )
 
     const float speed = hypotf( d.slip.vx, d.slip.vy );
     const double dt = t - m_prevTime;
-    if( m_driving && droveOn( m_prevPct, pos.pct, dt ) )
+    const bool drove = m_driving && droveOn( m_prevPct, pos.pct, dt );
+    if( drove )
     {
         m_driven = m_driven + ( m_prevVelocity + velocity ) * ( 0.5 * dt );
         // At the line the reference goes back to its start, which is another spot than its end. m_start stays as it is.
@@ -196,9 +199,16 @@ void SidePosition::add( const LapPos& pos, const RowData& d, double t )
     const Vec2 left = { -m_direction.y, m_direction.x };
     m_side.known = dot( left, left ) > 0 && dot( left, spreadAlong( left ) ) < MOST_ERROR * MOST_ERROR;
     m_side.offset = (float)dot( m_driven + m_start - reference, left );
-    const float theirs = mixHeading( m_headings[bin], m_headings[bin + 1], (float)part );
+    const float theirs = mixHeading( m_turning[bin].heading, m_turning[bin + 1].heading, (float)part );
+    const bool turnKnown = drove && m_side.headingKnown;     // the one before, for the smoothing
     m_side.headingKnown = !isnan( theirs );
     m_side.heading = m_side.headingKnown ? (float)( remainder( (double)d.heading - theirs, 2 * PI ) * 180 / PI ) : 0.0f;
+
+    // The same arc at another speed needs another yaw rate. Those are positive to the left.
+    const Turning& ref = m_turning[part < 0.5 ? bin : bin + 1];
+    const double ratio = ref.speed >= LEAST_SPEED ? std::min( 2.0, (double)speed / ref.speed ) : 1;
+    const double turn = m_side.headingKnown ? ( d.slip.yawRate - ref.yawRate * ratio ) * 180 / PI - m_side.heading / CATCH_UP : 0;
+    m_side.turn = (float)( turnKnown ? m_side.turn + ( turn - m_side.turn ) * ( 1 - exp( -dt / SMOOTHING ) ) : turn );
 
     m_runs.back() = { m_start, m_side.known };
     m_samples.push_back( { (int)m_runs.size() - 1, pos.pct, speed, d.heading, { (float)m_driven.x, (float)m_driven.y } } );

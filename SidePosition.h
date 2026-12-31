@@ -22,6 +22,8 @@ struct Side
     float offset = 0;           // meters to the reference, right is positive
     bool  headingKnown = false; // needs no position, only a reference with a path
     float heading = 0;          // degrees that the user points further right than the reference
+    float turn = 0;             // degrees per second that the user has to turn more to the right (negative: left) to match the
+                                // reference's yaw rate and get back to its heading. Known with the heading.
 };
 
 // Large: don't copy. Main thread only.
@@ -52,7 +54,8 @@ private:
     unsigned    m_version = 0;
     float       m_lapTime = 0;          // 0 = no reference
     std::vector<PathPoint> m_path;      // the reference's, aligned to the ones before it, so m_start stays right
-    std::vector<float>     m_headings;  // its headings by bin
+    struct Turning { float heading = NAN, yawRate = 0, speed = 0; };
+    std::vector<Turning>   m_turning;   // the reference's by bin
 
     bool        m_driving = false;
     float       m_prevPct = 0;
