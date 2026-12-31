@@ -25,7 +25,9 @@ Do these before the widgets, the tests first.
 
 1. **Panels jump** when a widget comes or goes while no item is in the anchor row (`insertItem()` and `eraseItem()` in `Layout.cpp`): `top` changes by a row, although a widget has a height of its own. Example: with `top` 1 and only panel 2 left, the corner list placed above it moves panel 2 down by 140 (rows of 120, list of 260), also in VR. The item next to which something is added or removed must stay put on screen and in VR, for example by first making a neighbor the anchor (`keepInPlace()`). Unit tests: `top` 1, and `top` equal to minus the number of items; place a widget above and below each panel, remove it again, and compare `itemSpots()` of the panel beside it.
 2. **Slots when a stack changes its kind** have no live test: with a second stack present, remove the only panel beside a widget, and its slot becomes the widget's; place a panel on it, and it gets one from 0 to 3 again. Add this to `vrstacks` or `widgets`.
-3. In the first run of `widgets` in phase 2, a click on a panel's button opened no menu. It never came back in about 15 runs, and the cause is unknown. If it happens again, find the cause instead of repeating the run.
+3. In the first run of `widgets` in phase 2, a click on a panel's button opened no menu. It never came back in about 15 runs, and the cause is unknown. If it happens again, copy the whole output of that run and the app's log from it, if there is one, to a file in `x64/` before anything else runs there. Report it in the summary with the file's name, even if a later run passes, and look for the cause.
+
+Don't install or register the changed VR layer. Don't push, open a pull request or release.
 
 **The smoke limit** is 360 s, John's decision of 2026-12-30, which wins over what is said below about 300 s. Don't raise it further, don't set `SMOKE_LIMIT` for a full run, and don't remove checks from other cases to save time, except where this spec moves them. Phases 1 and 2 took 291 s. If a full run is over the limit, say so in the summary with the time of each case. That is not a pass.
 
