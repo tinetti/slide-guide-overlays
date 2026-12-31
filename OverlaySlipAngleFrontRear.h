@@ -38,6 +38,7 @@ SOFTWARE.
 #include "ReferenceLap.h"
 #include "SideDisplay.h"
 #include "Layout.h"
+#include "StackShape.h"
 #include "TeamTelemetry.h"
 #include "PanelMessages.h"
 #include "ControlPanel.h"
@@ -46,7 +47,7 @@ SOFTWARE.
 #include <array>
 #include <map>
 
-// One stack of the layout (Layout.h): its panels as equally large rows. main.cpp creates and deletes one
+// One stack of the layout (Layout.h): its panels as equally large rows, with their strips above and below them. main.cpp creates and deletes one
 // instance for each stack. They share the config section for everything but position, size and VR placement.
 class OverlaySlipAngleFrontRear : public Overlay
 {
@@ -194,7 +195,8 @@ public:
         const auto isPerson = [&]( const Metric& m ) { return mateSlot( m.who ) >= 0 && !layout.mates[mateSlot( m.who )].empty(); };
         return stack && std::any_of( stack->panels.begin(), stack->panels.end(), [&]( const Panel& p )
         {
-            return std::any_of( p.front.begin(), p.front.end(), isPerson ) || std::any_of( p.back.begin(), p.back.end(), isPerson );
+            const std::vector<Metric> all = metricsOf( p );
+            return std::any_of( all.begin(), all.end(), isPerson );
         } );
     }
 
@@ -220,17 +222,28 @@ public:
 
 protected:
 
-    // Of the rows in the window, or in what is drawn now
-    int windowRowHeight() const { return stackRow( { 0, 0, m_width, m_height }, 0, (int)m_panels.size() - 1, minRowHeight() ).h; }
-    int drawnRowHeight() const { return m_drawVr ? m_drawHeight / (int)m_panels.size() : windowRowHeight(); }
+    // A panel's row without its strips, from the top of the window or of what is drawn now
+    struct RowPlace { int top, height; };
 
-    // Lower left corner of a panel, inside its border. Never over the panel above. left: where the rows start.
-    RECT buttonRect( int row, int rowH, int left ) const
+    // One for each panel. rowH: as stackShape() takes it, scale: from its pixels to those of the result
+    std::vector<RowPlace> rowPlaces( int rowH, float scale ) const
     {
-        const RowRect in = insidePanel( m_width, rowH );
-        const LONG top = row * rowH + in.y;
-        LONG bottom = top + in.h - 5;
-        bottom -= std::min( (LONG)stripsHeight( m_panels[row], (float)in.h ), std::max( 0L, bottom - 28 - top ) );   // above the strips, as far as there is room
+        std::vector<RowPlace> places;
+        int top = 0;
+        for( const ItemShape& item : stackShape( m_shown, rowH, m_cornerSize, m_drivers ) )
+        {
+            const int from = (int)lround( ( top + item.above ) * scale );
+            places.push_back( { from, (int)lround( ( top + item.above + item.body ) * scale ) - from } );
+            top += item.height();
+        }
+        return places;
+    }
+
+    // Lower left corner of a panel, inside its border and never outside it. left: where the rows start.
+    static RECT buttonRect( const RowPlace& row, int left )
+    {
+        const RowRect in = insidePanel( 1000, row.height );
+        const LONG top = row.top + in.y, bottom = top + in.h - 5;
         left += in.x;
         return { left + 5, std::max( top, bottom - 28 ), left + 33, bottom };
     }
@@ -239,11 +252,12 @@ protected:
     int buttonAt( int x, int y ) const
     {
         const POINT p = { x, y };
-        for( size_t i = 0; i < m_panels.size(); ++i )
+        const std::vector<RowPlace> rows = rowPlaces( windowRowHeight(), 1 );
+        for( size_t i = 0; i < rows.size(); ++i )
         {
-            const RECT r = buttonRect( (int)i, windowRowHeight(), m_box.left ? m_box.width : 0 );
+            const RECT r = buttonRect( rows[i], m_box.left ? m_box.width : 0 );
             if( PtInRect( &r, p ) )
-                return m_panels[i].id;
+                return m_shown.panels[i].id;
         }
         return 0;
     }
@@ -270,29 +284,38 @@ protected:
     // the metric goes to the background instead would be a surprise in a menu.
     static MenuEntry dropEntry( const std::string& label, Layout layout, const Metric& m, int from, const std::string& at, int panelId )
     {
-        const DropAt dropAt = at == "front" ? DropAt::Front : at == "back" ? DropAt::Back : DropAt::Remove;
+        DropAt dropAt = DropAt::Remove;
+        getDropAt( at, dropAt );
         const DropResult r = dropMetric( layout, m, from, dropAt, panelId, 0, 0 );
         return entry( label, r == DropResult::Done || r == DropResult::Promoted ? dropMetricJson( m, from, at, panelId ) : "" );
     }
 
-    // One of the panel's own metrics
-    static MenuEntry metricMenu( const Layout& layout, const Metric& m, bool back, int panelId )
+    // One of the panel's own metrics. at: where it is, as in the command
+    static MenuEntry metricMenu( const Layout& layout, const Metric& m, const std::string& at, int panelId )
     {
-        MenuEntry menu = entry( metricName( m, layout.mates ) + ( back ? ", background" : "" ), "" );
-        menu.children.push_back( dropEntry( back ? "Move to foreground" : "Move to background", layout, m, panelId, back ? "front" : "back", panelId ) );
+        struct Place { const char* at; const char* note; const char* moveTo; const char* moveLabel; };
+        static const Place PLACES[] =
+        {
+            { "front", "", "back", "Move to background" }, { "back", ", background", "front", "Move to foreground" },
+            { "stripAbove", ", above", "stripBelow", "Move below the graph" }, { "stripBelow", ", below", "stripAbove", "Move above the graph" }
+        };
+        const Place& place = *std::find_if( std::begin( PLACES ), std::end( PLACES ), [&]( const Place& p ) { return at == p.at; } );
+        MenuEntry menu = entry( metricName( m, layout.mates ) + place.note, "" );
+        menu.children.push_back( dropEntry( place.moveLabel, layout, m, panelId, place.moveTo, panelId ) );
         menu.children.push_back( dropEntry( "Remove", layout, m, panelId, "remove", panelId ) );
         return menu;
     }
 
-    // Every graph for every driver who can have it
+    // Every graph that can go there, for every driver who can have it
     static MenuEntry addMenu( const std::string& label, const Layout& layout, const std::string& at, int panelId )
     {
+        const bool strips = at == "stripAbove" || at == "stripBelow";
         MenuEntry menu = entry( label, "" );
         for( const char* who : { "me", "reference", "mate1", "mate2" } )
         {
             MenuEntry driver = entry( driverLabel( layout, who ), "" );
             for( const Graph& g : GRAPHS )
-                if( validMetric( { g.id, who } ) )
+                if( validMetric( { g.id, who } ) && isStrip( g.id ) == strips )
                     driver.children.push_back( dropEntry( g.label, layout, { g.id, who }, 0, at, panelId ) );
             menu.children.push_back( driver );
         }
@@ -336,11 +359,17 @@ protected:
 
         std::vector<MenuEntry> menu;
         for( const Metric& m : panel->front )
-            menu.push_back( metricMenu( layout, m, false, panelId ) );
+            menu.push_back( metricMenu( layout, m, "front", panelId ) );
         for( const Metric& m : panel->back )
-            menu.push_back( metricMenu( layout, m, true, panelId ) );
+            menu.push_back( metricMenu( layout, m, "back", panelId ) );
+        for( const Metric& m : panel->above )
+            menu.push_back( metricMenu( layout, m, "stripAbove", panelId ) );
+        for( const Metric& m : panel->below )
+            menu.push_back( metricMenu( layout, m, "stripBelow", panelId ) );
         menu.push_back( addMenu( "Add to foreground", layout, "front", panelId ) );
         menu.push_back( addMenu( "Add to background", layout, "back", panelId ) );
+        menu.push_back( addMenu( "Above the graph", layout, "stripAbove", panelId ) );
+        menu.push_back( addMenu( "Below the graph", layout, "stripBelow", panelId ) );
         menu.push_back( mateMenu( layout, 0 ) );
         menu.back().separatorBefore = true;
         menu.push_back( mateMenu( layout, 1 ) );
@@ -389,28 +418,46 @@ protected:
 
     virtual int getTextSize( bool vr ) const { return readTextSize( vr ); }
 
-    virtual void getStack( int& above, int& below ) const
+    virtual std::function<StackSpan( int )> getStack() const
     {
         const Layout layout = readLayout();
-        if( const Stack* stack = findStack( layout, m_stackId ) )
+        const Stack* found = findStack( layout, m_stackId );
+        if( !found )
+            return m_stack;     // the stack is gone and this overlay will be too: it stays as it was
+        return [stack = *found, cornerSize = readCornerSize(), drivers = driversIn( *found )]( int rowH )
         {
-            above = stack->above();
-            below = stack->below();
-        }
-        // else the stack is gone and this overlay will be too: it stays as it was
+            return stackSpan( stackShape( stack, rowH, cornerSize, drivers ), stack.top, rowH );
+        };
+    }
+
+    virtual int getPartCount() const
+    {
+        int count = 0;
+        for( const Panel& p : m_shown.panels )
+            count += 1 + (int)( p.above.size() + p.below.size() );
+        return count + (int)std::count( m_drivers.begin(), m_drivers.end(), true );
     }
 
     static bool isGear( const Metric& m ) { return m.graph == "gear"; }
 
     static bool hasGear( const Panel& p )
     {
-        return std::any_of( p.front.begin(), p.front.end(), isGear ) || std::any_of( p.back.begin(), p.back.end(), isGear );
+        return std::any_of( p.above.begin(), p.above.end(), isGear ) || std::any_of( p.below.begin(), p.below.end(), isGear );
     }
 
     static bool hasDrivers( const Panel& p )
     {
-        const auto isReference = []( const Metric& m ) { return m.who == "reference"; };
-        return showsDrivers() && ( std::any_of( p.front.begin(), p.front.end(), isReference ) || std::any_of( p.back.begin(), p.back.end(), isReference ) );
+        const std::vector<Metric> all = metricsOf( p );
+        return showsDrivers() && std::any_of( all.begin(), all.end(), []( const Metric& m ) { return m.who == "reference"; } );
+    }
+
+    // For stackShape()
+    static std::vector<bool> driversIn( const Stack& s )
+    {
+        std::vector<bool> drivers;
+        for( const Panel& p : s.panels )
+            drivers.push_back( hasDrivers( p ) );
+        return drivers;
     }
 
     static bool isCornerDelta( const Metric& m ) { return m.graph == "cornerDelta"; }
@@ -420,24 +467,6 @@ protected:
     static bool hasReferenceSide( const Panel& p )
     {
         return std::any_of( p.front.begin(), p.front.end(), isReferenceSide ) || std::any_of( p.back.begin(), p.back.end(), isReferenceSide );
-    }
-
-    // The metric whose strip is at the top of a panel, null without one. There is never a second one.
-    static const Metric* cornerDeltaOf( const Panel& p )
-    {
-        for( const std::vector<Metric>* metrics : { &p.front, &p.back } )
-            for( const Metric& m : *metrics )
-                if( isCornerDelta( m ) )
-                    return &m;
-        return nullptr;
-    }
-
-    // Of the strips at the bottom of a panel: all gears and the drivers
-    static float stripsHeight( const Panel& p, float rowHeight )
-    {
-        return std::count_if( p.front.begin(), p.front.end(), isGear ) * gearStripHeight( rowHeight, false )
-             + std::count_if( p.back.begin(), p.back.end(), isGear ) * gearStripHeight( rowHeight, true )
-             + ( hasDrivers( p ) ? gearStripHeight( rowHeight, false ) : 0 );
     }
 
     // For the numbers of the gears and the drivers' names, if any panel has one
@@ -519,25 +548,23 @@ protected:
         // Metrics that stay in their panel keep their curves, wherever they are in it and in the stack now
         const Layout layout = readLayout();
         const Stack* stack = findStack(layout, m_stackId);
-        const std::vector<Panel> panels = stack ? stack->panels : std::vector<Panel>();
+        const Stack shown = stack ? *stack : Stack();
         std::map<std::string, Trace> traces;
-        for (const Panel& p : panels)
+        for (const Panel& p : shown.panels)
         {
-            for (const std::vector<Metric>* metrics : { &p.front, &p.back })
+            for (const Metric& m : metricsOf(p))
             {
-                for (const Metric& m : *metrics)
-                {
-                    const std::string key = traceKey(p, m);
-                    const int slot = mateSlot(m.who);
-                    Trace& t = traces[key];
-                    if (slot < 0 || layout.mates[slot] == m_mates[slot])  // never an old curve under a new name
-                        t = std::move(m_traces[key]);
-                    resizeHistory(t, n);
-                }
+                const std::string key = traceKey(p, m);
+                const int slot = mateSlot(m.who);
+                Trace& t = traces[key];
+                if (slot < 0 || layout.mates[slot] == m_mates[slot])  // never an old curve under a new name
+                    t = std::move(m_traces[key]);
+                resizeHistory(t, n);
             }
         }
         m_traces.swap(traces);
-        m_panels = panels;
+        m_shown = shown;
+        m_drivers = driversIn(shown);
         std::copy(layout.mates, layout.mates + 2, m_mates);
     }
 
@@ -583,7 +610,7 @@ protected:
         float movedFrom = NAN; // Where the user was before, if they drove from there to the spot in this frame
     };
 
-    // For a panel's title
+    // For a panel's title. The strips are in front.
     struct MetricView { std::string label; bool live; };
     struct PanelView { std::vector<MetricView> front, back; };
 
@@ -635,12 +662,13 @@ protected:
         own.geom = readSlipGeom(m_name);  // can be tuned per car for accuracy
         m_side = own.onTrack ? side_now() : m_uiEditEnabled ? sampleSide(clock_sec()) : Side();
         driverColors().setUser(team_myName());
-        for (const Panel& p : m_panels)
+        for (const Panel& p : m_shown.panels)
         {
-            const bool alone = p.front.size() + p.back.size() == 1;
+            const bool alone = metricsOf(p).size() == 1;
             PanelView& view = m_views[p.id];
-            for (const Metric& m : p.front)
-                view.front.push_back(sampleMetric(m, m_traces[traceKey(p, m)], own, alone));
+            for (const std::vector<Metric>* metrics : { &p.front, &p.above, &p.below })
+                for (const Metric& m : *metrics)
+                    view.front.push_back(sampleMetric(m, m_traces[traceKey(p, m)], own, alone));
             for (const Metric& m : p.back)
                 view.back.push_back(sampleMetric(m, m_traces[traceKey(p, m)], own, alone));
         }
@@ -665,14 +693,21 @@ protected:
         m_renderTarget->Clear(float4(0, 0, 0, 0));
 
         // From the panels read in onConfigChanged(), which also places the window for them
-        if (!m_panels.empty())
+        if (!m_shown.panels.empty())
         {
             // As one picture, so what is behind something else in a panel doesn't start to show through it
             if (m_opacity < 1)
                 m_renderTarget->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::Matrix3x2F::Identity(), m_opacity), nullptr);
-            const int rowH = drawnRowHeight();
-            for (int i = 0; i < (int)m_panels.size(); ++i)
-                drawPanel(m_panels[i], i * rowH, rowH);
+            // The image for VR has the shape of the saved row. It can be stretched, so all edges are scaled.
+            m_drawnRowH = m_drawVr ? m_savedRow.h : windowRowHeight();
+            m_drawnScale = m_drawVr ? (float)m_drawHeight / m_stack(m_drawnRowH).height : 1.0f;
+            const std::vector<ItemShape> items = stackShape(m_shown, m_drawnRowH, m_cornerSize, m_drivers);
+            int top = 0;
+            for (size_t i = 0; i < items.size(); ++i)
+            {
+                drawPanel(i, top, items[i]);
+                top += items[i].height();
+            }
             drawButtons();
             if (m_opacity < 1)
                 m_renderTarget->PopLayer();
@@ -686,10 +721,11 @@ protected:
     {
         POINT mouse = {};
         const int hovered = GetCursorPos(&mouse) && ScreenToClient(m_hwnd, &mouse) ? buttonAt(mouse.x, mouse.y) : 0;
-        for (size_t row = 0; row < m_panels.size(); ++row)
+        const std::vector<RowPlace> rows = rowPlaces(m_drawnRowH, m_drawnScale);
+        for (size_t row = 0; row < rows.size(); ++row)
         {
-            m_brush->SetColor(float4(1, 1, 1, m_panels[row].id == hovered ? 0.9f : 0.35f));
-            const RECT r = buttonRect((int)row, drawnRowHeight(), rowLeft());
+            m_brush->SetColor(float4(1, 1, 1, m_shown.panels[row].id == hovered ? 0.9f : 0.35f));
+            const RECT r = buttonRect(rows[row], rowLeft());
             for (int i = 0; i < 3; ++i)
             {
                 const float y = r.top + 8.0f + i * 6.0f;
@@ -708,85 +744,108 @@ protected:
              : "";
     }
 
-    void drawPanel(const Panel& p, int top, int height)
+    // One panel with its strips. itemTop and item: in the pixels of m_drawnRowH, as stackShape() gives them
+    void drawPanel(size_t index, int itemTop, const ItemShape& item)
     {
+        const Panel& p = m_shown.panels[index];
+        const auto edge = [&](int y) { return (int)lround((itemTop + y) * m_drawnScale); };
+        const int top = edge(item.above), height = edge(item.above + item.body) - top;
+        const int above = top - edge(0), below = edge(item.height()) - top - height;  // of all strips there
         const RowRect in = insidePanel(rowWidth(), height);
         const float h = (float)in.h;
         const auto wholePanel = D2D1::Matrix3x2F::Translation((float)rowLeft(), (float)top);
         const auto inside = D2D1::Matrix3x2F::Translation((float)(rowLeft() + in.x), (float)(top + in.y));
+        const std::vector<Strip> strips = stripsOf(p, itemTop, item, m_drivers[index]);
 
         m_renderTarget->SetTransform(wholePanel);
         // Solid, whatever its fourth number says (0.7 in older settings): only the opacity of the panels lets something through
         const float4 background = g_cfg.getFloat4(m_name, "background_col", float4(0, 0, 0, 1));
         m_brush->SetColor(float4(background.r, background.g, background.b, 1));
         m_renderTarget->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0, 0, (float)rowWidth(), (float)height), (float)PANEL_RADIUS, (float)PANEL_RADIUS), m_brush.Get());
+        // Also behind the strips, up to where the panel's corners are round
+        const float corner = std::min((float)PANEL_RADIUS, height / 2.0f);
+        if (above > 0)
+            m_renderTarget->FillRectangle(D2D1::RectF(0, (float)-above, (float)rowWidth(), corner), m_brush.Get());
+        if (below > 0)
+            m_renderTarget->FillRectangle(D2D1::RectF(0, height - corner, (float)rowWidth(), (float)(height + below)), m_brush.Get());
 
         // Everything up to PopLayer() draws in coordinates of the area inside the border and can't leave it
         m_innerWidth = in.w;
         m_renderTarget->SetTransform(inside);
         m_renderTarget->PushLayer(D2D1::LayerParameters(D2D1::RectF(0, 0, (float)in.w, h), insideShape(in)), nullptr);
 
-        // The strips for the side of the reference and for the corners are at the top and the others are at the bottom.
-        // Everything else gets the height between them. In a very low row there is none left.
-        const Metric* cornerDelta = cornerDeltaOf(p);
+        // The strip for the side of the reference is at the top. Everything else gets the height below it.
         const float least = lineThickness() + 1.0f;
-        const TopStrips tops = limitTopStrips(hasReferenceSide(p) ? cornerStripHeight(h, m_sideSize) : 0.0f, cornerDelta ? cornerStripHeight(h, m_cornerSize) : 0.0f, h - stripsHeight(p, h) - least);
-        const float topH = tops.side + tops.corners;
-        const auto belowTops = inside * D2D1::Matrix3x2F::Translation(0, topH);
-        const std::vector<GearStrip> strips = gearStrips(p, h);
-        const std::vector<GearDifference> differences = gearDifferencesOf(strips);
-        const float graphH = std::max(h - topH - stripsHeight(p, h), least);
+        const float sideH = limitTopStrips(hasReferenceSide(p) ? cornerStripHeight(h, m_sideSize) : 0.0f, 0, h - least).side;
+        const auto belowSide = inside * D2D1::Matrix3x2F::Translation(0, sideH);
+        std::vector<const Strip*> gears;
+        for (const Strip& s : strips)
+            if (s.gears)
+                gears.push_back(&s);
+        const std::vector<GearDifference> differences = gearDifferencesOf(gears);
+        const float graphH = std::max(h - sideH, least);
 
         // The first of each row ends up on top
-        m_renderTarget->SetTransform(belowTops);
+        m_renderTarget->SetTransform(belowSide);
         drawGuides(graphH);
         if (!differences.empty())
-            drawGearTint(differences, strips[0].gears->size(), graphH);
+            drawGearTint(differences, gears[0]->gears->size(), graphH);
         for (size_t i = p.back.size(); i-- > 0; )
             drawMetric(p.back[i], m_traces[traceKey(p, p.back[i])], true, graphH);
         for (size_t i = p.front.size(); i-- > 0; )
             drawMetric(p.front[i], m_traces[traceKey(p, p.front[i])], false, graphH);
-        drawIncidents(p, graphH, h - topH);
+        drawIncidents(p, graphH);
         m_renderTarget->SetTransform(inside);
-        for (size_t i = 0; i < strips.size(); ++i)
-            drawGearStrip(strips[i], i == 0, h);
-        const bool drivers = hasDrivers(p);
-        const std::vector<int> driverIds = drivers ? driversOf(p) : std::vector<int>();
-        if (drivers)
-            drawDriverStrip(driverIds, strips.empty(), h);
-        if (tops.side > 0)
-            drawSideStrip(tops.side);
-        if (cornerDelta)
-        {
-            m_renderTarget->SetTransform(inside * D2D1::Matrix3x2F::Translation(0, tops.side));
-            drawCornerStrip(m_traces[traceKey(p, *cornerDelta)], tops.corners, cornerStripHeight(h, DEFAULT_CORNER_SIZE));
-        }
-        m_renderTarget->SetTransform(belowTops);
+        if (!gears.empty())
+            drawGearChanges(*gears[0], h);
+        if (sideH > 0)
+            drawSideStrip(sideH);
+        m_renderTarget->SetTransform(belowSide);
         const PanelView& view = m_views[p.id];
         if (m_showText)
-            drawTitle(view.front, view.back, h - topH);
+            drawTitle(view.front, view.back, graphH);
 
         // Not the old "show_current_values" key: existing config.json files have its former default (true) saved.
         const auto slip = std::find_if(p.front.begin(), p.front.end(), [](const Metric& m) { return m.graph == "slip"; });
         if (m_showText && slip != p.front.end() && g_cfg.getBool(m_name, "show_readout", false))
-            drawReadout(m_traces[traceKey(p, *slip)], h - topH);
+            drawReadout(m_traces[traceKey(p, *slip)], graphH);
 
         m_renderTarget->SetTransform(inside);
         m_renderTarget->PopLayer();
 
         m_renderTarget->SetTransform(wholePanel);
-        const float edge = PANEL_BORDER / 2.0f;
+        const float line = PANEL_BORDER / 2.0f;
         m_brush->SetColor(float4(COLOR_BORDER.r, COLOR_BORDER.g, COLOR_BORDER.b, m_border));
-        m_renderTarget->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(edge, edge, rowWidth() - edge, height - edge), PANEL_RADIUS - edge, PANEL_RADIUS - edge), m_brush.Get(), (float)PANEL_BORDER);
-        std::vector<BoxText> texts = gearTexts(strips, differences);
-        if (drivers)
-            texts.push_back(driverText(driverIds.empty() ? NO_DRIVER : driverIds.back(), (float)height));
+        m_renderTarget->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(line, line, rowWidth() - line, height - line), PANEL_RADIUS - line, PANEL_RADIUS - line), m_brush.Get(), (float)PANEL_BORDER);
+
+        // The strips are as wide as the area inside the border, so they line up with the curves
+        const std::vector<int> driverIds = m_drivers[index] ? driversOf(p) : std::vector<int>();
+        for (size_t i = 0; i < strips.size(); ++i)
+        {
+            const Strip& s = strips[i];
+            m_renderTarget->SetTransform(D2D1::Matrix3x2F::Translation((float)(rowLeft() + in.x), top + s.top));
+            if (!s.metric)
+                drawDriverStrip(driverIds, s.height);
+            else if (s.gears)
+                drawGearStrip(s);
+            else
+                drawCornerStrip(m_traces[traceKey(p, *s.metric)], s.height, m_drawnScale * cornerStripHeight((float)insidePanel(1, m_drawnRowH).h, DEFAULT_CORNER_SIZE));
+            if (i > 0 && strips[i - 1].above == s.above)
+                drawStripEdge();
+        }
+
+        std::vector<BoxText> texts = gearTexts(gears, differences);
+        const float itemH = (float)(above + height + below);
+        if (m_drivers[index])
+            texts.push_back(driverText(driverIds.empty() ? NO_DRIVER : driverIds.back(), itemH));
+        m_renderTarget->SetTransform(D2D1::Matrix3x2F::Translation((float)rowLeft(), (float)(top - above)));
         if (!texts.empty())
-            drawSideBox(texts, (float)height);
+            drawSideBox(texts, itemH);
         m_renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
     }
 
-    // The rounded area inside a panel's border, for the window or for VR. All panels of a stack have the same one.
+    // The rounded area inside a panel's border, for the window or for VR. All panels of a stack have the same one there,
+    // but in VR it can be a pixel higher in some of them.
     ID2D1Geometry* insideShape(const RowRect& in)
     {
         InsideShape& s = m_insideShapes[m_drawVr ? 1 : 0];
@@ -977,31 +1036,28 @@ protected:
     }
 
     // A line where iRacing counted incidents, with the points in a tag below the title. Once for each driver, however many
-    // metrics of theirs the panel has. Fainter for a driver who is only in the background. titleH: the height for drawTitle()
-    void drawIncidents(const Panel& p, float h, float titleH)
+    // metrics of theirs the panel has. Fainter for a driver who is only in the background.
+    void drawIncidents(const Panel& p, float h)
     {
         for (const char* who : { "mate2", "mate1", "me" })  // mine on top
         {
             std::vector<int> history;
             bool front = false;
-            for (const std::vector<Metric>* metrics : { &p.back, &p.front })
+            for (const Metric& m : metricsOf(p))
             {
-                for (const Metric& m : *metrics)
-                {
-                    if (m.who != who)
-                        continue;
-                    // They agree, but one that was just added has a shorter history
-                    const std::vector<int>& more = m_traces[traceKey(p, m)].incidents;
-                    history.resize(more.size(), 0);
-                    for (size_t i = 0; i < history.size(); ++i)
-                        history[i] = std::max(history[i], more[i]);
-                    front = front || metrics == &p.front;
-                }
+                if (m.who != who)
+                    continue;
+                // They agree, but one that was just added has a shorter history
+                const std::vector<int>& more = m_traces[traceKey(p, m)].incidents;
+                history.resize(more.size(), 0);
+                for (size_t i = 0; i < history.size(); ++i)
+                    history[i] = std::max(history[i], more[i]);
+                front = front || std::find(p.back.begin(), p.back.end(), m) == p.back.end();
             }
 
             const int slot = mateSlot(who);
             const float opacity = front ? 1.0f : 0.5f;
-            const float titlePx = fitTextPx(m_textPx, titleH);
+            const float titlePx = fitTextPx(m_textPx, h);
             for (const IncidentMark& mark : incidentMarks(history))
             {
                 const float x = std::min(gearX(mark.sample, history.size()), m_innerWidth - 2.0f);
@@ -1021,38 +1077,44 @@ protected:
         }
     }
 
-    // One gear metric of a panel
-    struct GearStrip
+    // One strip of a panel as it is drawn now
+    struct Strip
     {
-        const std::vector<int>* gears;
+        const Metric* metric; // Null for who was quickest
+        bool above, thin;
+        float top, height; // From the top of the panel's row, so it is negative above it
+        const std::vector<int>* gears; // Null for the others
         std::vector<GearSection> sections;
-        bool back;
-        float top, height;
     };
 
-    // From the top down: the one in the foreground, then those behind it. The last one is at the bottom of the row.
-    std::vector<GearStrip> gearStrips(const Panel& p, float h)
+    // From the top down, also past the panel between them. The arguments are those of drawPanel().
+    std::vector<Strip> stripsOf(const Panel& p, int itemTop, const ItemShape& item, bool drivers)
     {
-        std::vector<GearStrip> strips;
-        float top = h - stripsHeight(p, h);
-        for (const bool back : { false, true })
+        const auto edge = [&](int y) { return roundf((itemTop + y) * m_drawnScale); };
+        const float row = edge(item.above);
+        std::vector<Strip> strips;
+        for (const bool above : { true, false })
         {
-            for (const Metric& m : back ? p.back : p.front)
+            int y = above ? 0 : item.above + item.body;
+            for (const StripShape& s : stripShapes(p, above, m_drawnRowH, m_cornerSize, drivers))
             {
-                if (!isGear(m))
-                    continue;
-                const std::vector<int>& gears = m_traces[traceKey(p, m)].gears;
-                strips.push_back({ &gears, gearSections(gears), back, top, gearStripHeight(h, back) });
-                top += strips.back().height;
+                Strip strip = { s.metric, above, s.thin, edge(y) - row, edge(y + s.height) - edge(y), nullptr, {} };
+                if (s.metric && isGear(*s.metric))
+                {
+                    strip.gears = &m_traces[traceKey(p, *s.metric)].gears;
+                    strip.sections = gearSections(*strip.gears);
+                }
+                strips.push_back(strip);
+                y += s.height;
             }
         }
         return strips;
     }
 
-    // Between the gear in the foreground and the first one behind it, whoever they are for
-    static std::vector<GearDifference> gearDifferencesOf(const std::vector<GearStrip>& strips)
+    // Between the panel's first gear from the top and the second one, whoever they are for
+    static std::vector<GearDifference> gearDifferencesOf(const std::vector<const Strip*>& gears)
     {
-        return strips.size() > 1 && !strips[0].back ? gearDifferences(*strips[0].gears, *strips[1].gears) : std::vector<GearDifference>();
+        return gears.size() > 1 ? gearDifferences(*gears[0]->gears, *gears[1]->gears) : std::vector<GearDifference>();
     }
 
     // The left edge of a sample's gear, in whole pixels: sections touch without a seam, and the newest one always shows
@@ -1072,48 +1134,57 @@ protected:
         }
     }
 
-    // h: of the area inside the border
-    void drawGearStrip(const GearStrip& s, bool first, float h)
+    // Whether the gear before this section is known, so that a line shows the change
+    static bool isGearChange(const Strip& s, size_t i)
+    {
+        return i > 0 && s.sections[i - 1].to + 1 == s.sections[i].from;
+    }
+
+    // At each change of the panel's first gear a line in the panel, which fades out away from the strip. h: of the area inside the border
+    void drawGearChanges(const Strip& s, float h)
+    {
+        const float from = s.above ? 0 : h, to = s.above ? 0.4f * h : 0.6f * h;
+        ID2D1LinearGradientBrush* fade = fadeBrush();
+        if (!fade)
+            return;
+        fade->SetStartPoint(D2D1::Point2F(0, to));
+        fade->SetEndPoint(D2D1::Point2F(0, from));
+        for (size_t i = 0; i < s.sections.size(); ++i)
+        {
+            const float left = gearX(s.sections[i].from, s.gears->size());
+            if (isGearChange(s, i))
+                m_renderTarget->FillRectangle(D2D1::RectF(left, std::min(from, to), left + 1, std::max(from, to)), fade);
+        }
+    }
+
+    void drawGearStrip(const Strip& s)
     {
         const size_t count = s.gears->size();
-        const float bottom = s.top + s.height;
         for (size_t i = 0; i < s.sections.size(); ++i)
         {
             const GearSection& section = s.sections[i];
             const float left = gearX(section.from, count), right = gearX(section.to + 1, count);
             m_brush->SetColor(D2D1::ColorF(gearColor(section.gear)));
-            m_renderTarget->FillRectangle(D2D1::RectF(left, s.top, right, bottom), m_brush.Get());
-            if (s.back)
+            m_renderTarget->FillRectangle(D2D1::RectF(left, 0, right, s.height), m_brush.Get());
+            if (s.thin)
                 continue;
-
-            // At each change a line, which fades out above the strip
-            if (i > 0 && s.sections[i - 1].to + 1 == section.from)
+            if (isGearChange(s, i))
             {
-                const float fadeTop = s.top - 0.4f * h;
-                if (ID2D1LinearGradientBrush* fade = fadeBrush())
-                {
-                    fade->SetStartPoint(D2D1::Point2F(0, fadeTop));
-                    fade->SetEndPoint(D2D1::Point2F(0, s.top));
-                    m_renderTarget->FillRectangle(D2D1::RectF(left, fadeTop, left + 1, s.top), fade);
-                }
                 m_brush->SetColor(float4(1, 1, 1, 0.6f));
-                m_renderTarget->FillRectangle(D2D1::RectF(left, s.top, left + 1, bottom), m_brush.Get());
+                m_renderTarget->FillRectangle(D2D1::RectF(left, 0, left + 1, s.height), m_brush.Get());
             }
-
-            drawStripText(gearText(section.gear), left, right, s.top, s.height, float4(1, 1, 1, 1));
+            drawStripText(gearText(section.gear), left, right, s.height, float4(1, 1, 1, 1));
         }
-        if (!first)
-            drawStripEdge(s.top);
     }
 
     // At the start of a section, if it fits there. Returns whether it did.
-    bool drawStripText(const std::string& utf8, float left, float right, float top, float height, const float4& color)
+    bool drawStripText(const std::string& utf8, float left, float right, float height, const float4& color)
     {
-        return drawStripText(utf8, left, right, top, height, color, height);
+        return drawStripText(utf8, left, right, height, color, height);
     }
 
     // The same, but smaller if that makes it fit, down to the size for a strip of leastHeight
-    bool drawStripText(const std::string& utf8, float left, float right, float top, float height, const float4& color, float leastHeight)
+    bool drawStripText(const std::string& utf8, float left, float right, float height, const float4& color, float leastHeight)
     {
         if (height < 9 || right - left < 5)
             return false;
@@ -1126,15 +1197,15 @@ protected:
         if (px < full && !(text = stripLayout(utf8, px, 1000, size)))
             return false;
         m_brush->SetColor(color);
-        m_renderTarget->DrawTextLayout(float2(left + 3, top + (height - size.height) / 2), text.Get(), m_brush.Get());
+        m_renderTarget->DrawTextLayout(float2(left + 3, (height - size.height) / 2), text.Get(), m_brush.Get());
         return true;
     }
 
     // Between a strip and the one above it
-    void drawStripEdge(float top)
+    void drawStripEdge()
     {
         m_brush->SetColor(D2D1::ColorF(0x14171c));
-        m_renderTarget->FillRectangle(D2D1::RectF(0, top, (float)m_innerWidth, top + 1), m_brush.Get());
+        m_renderTarget->FillRectangle(D2D1::RectF(0, 0, (float)m_innerWidth, 1), m_brush.Get());
     }
 
     // The same for all stacks, so that a driver has one color
@@ -1148,38 +1219,31 @@ protected:
     std::vector<int> driversOf(const Panel& p)
     {
         std::vector<int> ids;
-        for (const std::vector<Metric>* metrics : { &p.front, &p.back })
+        for (const Metric& m : metricsOf(p))
         {
-            for (const Metric& m : *metrics)
-            {
-                if (m.who != "reference")
-                    continue;
-                const std::vector<int>& more = m_traces[traceKey(p, m)].drivers;
-                ids.resize(more.size(), NO_DRIVER);
-                for (size_t i = 0; i < ids.size(); ++i)
-                    if (ids[i] == NO_DRIVER)
-                        ids[i] = more[i];
-            }
+            if (m.who != "reference")
+                continue;
+            const std::vector<int>& more = m_traces[traceKey(p, m)].drivers;
+            ids.resize(more.size(), NO_DRIVER);
+            for (size_t i = 0; i < ids.size(); ++i)
+                if (ids[i] == NO_DRIVER)
+                    ids[i] = more[i];
         }
         return ids;
     }
 
-    // At the bottom of the row, below the gears. h: of the area inside the border
-    void drawDriverStrip(const std::vector<int>& ids, bool first, float h)
+    void drawDriverStrip(const std::vector<int>& ids, float height)
     {
-        const float height = gearStripHeight(h, false), top = h - height;
         for (const DriverSection& section : driverSections(ids))
         {
             const float left = gearX(section.from, ids.size()), right = gearX(section.to + 1, ids.size());
             m_brush->SetColor(D2D1::ColorF(driverColors().color(section.id)));
-            m_renderTarget->FillRectangle(D2D1::RectF(left, top, right, h), m_brush.Get());
-            drawStripText(driverColors().shortName(section.id), left, right, top, height, D2D1::ColorF(0x14171c));  // all of the colors are bright
+            m_renderTarget->FillRectangle(D2D1::RectF(left, 0, right, height), m_brush.Get());
+            drawStripText(driverColors().shortName(section.id), left, right, height, D2D1::ColorF(0x14171c));  // all of the colors are bright
         }
-        if (!first)
-            drawStripEdge(top);
     }
 
-    // At the top of the row: each pass of a corner in the color of its difference, which is live for the last one.
+    // Each pass of a corner in the color of its difference, which is live for the last one.
     // usual: the height at 100%. Text gets smaller in a narrow section, but not smaller than it would be there.
     void drawCornerStrip(const Trace& t, float height, float usual)
     {
@@ -1201,8 +1265,8 @@ protected:
                 m_renderTarget->FillRectangle(D2D1::RectF(left, 0, left + 1, height), m_brush.Get());
             }
             const float4 textColor = D2D1::ColorF(cornerTextColor(color));
-            if (std::isnan(delta) || !drawStripText(corner + " " + cornerDeltaText(delta), left, right, 0, height, textColor, least))
-                drawStripText(corner, left, right, 0, height, textColor, least);
+            if (std::isnan(delta) || !drawStripText(corner + " " + cornerDeltaText(delta), left, right, height, textColor, least))
+                drawStripText(corner, left, right, height, textColor, least);
         }
     }
 
@@ -1249,7 +1313,7 @@ protected:
         m_renderTarget->FillGeometry(path.Get(), m_brush.Get());
     }
 
-    // White, from nothing at its start to where the strip begins. The caller sets the two points.
+    // White, from nothing at its start to where the panel's edge is. The caller sets the two points.
     ID2D1LinearGradientBrush* fadeBrush()
     {
         if (!m_fade)
@@ -1262,33 +1326,33 @@ protected:
         return m_fade.Get();
     }
 
-    // One line of the box beside a panel. part: how high it is, as a part of the row
+    // One line of the box beside a panel. part: how high it is, as a part of the box
     struct BoxText { std::string text; float4 color; float part; };
 
     // The newest gear of each strip, in the same order
-    std::vector<BoxText> gearTexts(const std::vector<GearStrip>& strips, const std::vector<GearDifference>& differences) const
+    std::vector<BoxText> gearTexts(const std::vector<const Strip*>& gears, const std::vector<GearDifference>& differences) const
     {
         std::vector<BoxText> texts;
-        for (size_t i = 0; i < strips.size(); ++i)
+        for (size_t i = 0; i < gears.size(); ++i)
         {
-            const GearStrip& s = strips[i];
+            const Strip& s = *gears[i];
             const int count = (int)s.gears->size();
             const bool differs = i == 1 && !differences.empty() && differences.back().to == count - 1;
             const int gear = newestGear(s.sections, count);
             texts.push_back({ gearText(gear), differs ? (differences.back().higher ? COLOR_HIGHER_GEAR : COLOR_LOWER_GEAR)
-                                                      : float4(1, 1, 1, s.back || gear == GEAR_UNKNOWN ? 0.55f : 1.0f), s.back ? 0.25f : 0.5f });
+                                                      : float4(1, 1, 1, s.thin || gear == GEAR_UNKNOWN ? 0.55f : 1.0f), s.thin ? 0.25f : 0.5f });
         }
         return texts;
     }
 
-    // Whose corner it is now. 22 pixels high in a box of 48, whatever the height of the row.
-    BoxText driverText(int id, float rowHeight) const
+    // Whose corner it is now. 22 pixels high in a box of 48 pixels width, whatever its height.
+    BoxText driverText(int id, float boxHeight) const
     {
         const float4 color = id == NO_DRIVER ? float4(1, 1, 1, 0.55f) : float4(D2D1::ColorF(driverColors().color(id)));
-        return { driverColors().shortName(id), color, 22.0f / GEAR_BOX_WIDTH * m_drawBox.width / rowHeight };
+        return { driverColors().shortName(id), color, 22.0f / GEAR_BOX_WIDTH * m_drawBox.width / boxHeight };
     }
 
-    // Beside the panel, as high as all of it
+    // Beside the panel, as high as all of it with its strips
     void drawSideBox(const std::vector<BoxText>& texts, float h)
     {
         const float w = (float)m_drawBox.width;
@@ -1296,7 +1360,7 @@ protected:
         m_brush->SetColor(COLOR_GEAR_BOX);
         m_renderTarget->FillRectangle(D2D1::RectF(left, 0, left + w, h), m_brush.Get());
 
-        // Each has its part of the row, but if there are too many they have to share it
+        // Each has its part, but if there are too many they have to share it
         const float gap = 0.06f;
         float total = gap * (texts.size() - 1);
         for (const BoxText& t : texts)
@@ -1341,10 +1405,6 @@ protected:
     // First its area, then its lines
     void drawMetric(const Metric& m, const Trace& t, bool back, float h)
     {
-        if (isGear(m))
-            return;  // drawGearStrip()
-        if (isCornerDelta(m))
-            return;  // drawCornerStrip()
         if (isReferenceSide(m))
             return;  // drawSideStrip()
         if (m.graph == "slip")
@@ -1581,7 +1641,8 @@ protected:
     const int m_stackId; // Stack::id
     const int m_vrSlot;
     OverlayPlacement m_placement; // The last known
-    std::vector<Panel> m_panels; // As of onConfigChanged()
+    Stack m_shown; // As of onConfigChanged()
+    std::vector<bool> m_drivers; // The same: which of its panels show who was quickest
     std::string m_mates[2]; // The same
     std::map<std::string, Trace> m_traces; // By traceKey()
     int m_pressedPanel = 0; // Panel::id whose button the mouse was pressed on, 0 = none
@@ -1590,6 +1651,8 @@ protected:
     TextStyle m_textStyles[2][2]; // [for VR][for the readout]
     struct InsideShape { int w = 0, h = 0; Microsoft::WRL::ComPtr<ID2D1RoundedRectangleGeometry> geometry; };
     InsideShape m_insideShapes[2]; // [for VR], see insideShape()
+    int m_drawnRowH = MIN_ROW_HEIGHT; // Of what is drawn now, before it is scaled by the next one
+    float m_drawnScale = 1;
     int m_innerWidth = 1; // Inside the border of the panel that is drawn now
     std::map<int, PanelView> m_views; // By Panel::id, as of onSample()
     SampleClock m_sampleClock;

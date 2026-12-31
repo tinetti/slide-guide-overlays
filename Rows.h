@@ -126,6 +126,13 @@ inline const char* graphLabel( const std::string& graph )
     return NULL;
 }
 
+// Shown as a strip above or below a panel, lined up with its curves, and never in it. Another one also needs a height in
+// StackShape.h, its drawing in the overlay, and STRIPS and LINES in ui/panel.html.
+inline bool isStrip( const std::string& graph )
+{
+    return graph == "gear" || graph == "cornerDelta";
+}
+
 // Whether it shows data that older versions don't send
 inline bool graphNeedsExtra( const std::string& graph )
 {

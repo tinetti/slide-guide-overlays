@@ -2,7 +2,7 @@
 # Runs the exe in a scratch folder with its own config.json and drives the page over the DevTools
 # protocol. Writes log.txt, and PASS or FAIL to result.txt, in RunDir.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'gear', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'drivers', 'corners', 'side', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'import', 'coach', 'update', 'updateinstall')][string]$Case,
+    [Parameter(Mandatory = $true)][ValidateSet('toggles', 'status', 'window', 'settings', 'move', 'palette', 'stacks', 'graphs', 'gear', 'metrics', 'lineup', 'menu', 'choices', 'reference', 'drivers', 'corners', 'side', 'widgets', 'vrlayer', 'vrstacks', 'zoom', 'layouts', 'layoutfile', 'import', 'coach', 'update', 'updateinstall')][string]$Case,
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$RunDir,
     [switch]$ForceFail
@@ -339,19 +339,19 @@ public static class Win
         }
         return string.Join(" ", list.Where(c => c != ""));
     }
-    // The strip for corners at the top of a panel, inside a border of 2: "its height, the height of its text"
+    // The strip for corners above a panel, from the first line of the picture: "its height, the height of its text"
     public static string CornerStrip(int[] px, int width, int height)
     {
         // Its colors are those of its first lines, above the text
-        Func<int, int, bool> same = (x, y) => (px[y * width + x] & 0xFFFFFF) == (px[3 * width + x] & 0xFFFFFF);
+        Func<int, int, bool> same = (x, y) => (px[y * width + x] & 0xFFFFFF) == (px[1 * width + x] & 0xFFFFFF);
         int first = -1, last = -1;
         // Where most columns end. In the others there is text, which can reach the end of a section.
-        int end = Enumerable.Range(10, width - 20).Select(x => { int y = 3; while (y < height && same(x, y)) y++; return y; })
+        int end = Enumerable.Range(10, width - 20).Select(x => { int y = 1; while (y < height && same(x, y)) y++; return y; })
             .GroupBy(y => y).OrderByDescending(g => g.Count()).First().Key;
-        for (int y = 3; y < end; y++)
+        for (int y = 1; y < end; y++)
             for (int x = 10, n = 0; x < width - 10; x++)
                 if (!same(x, y) && ++n == 3) { if (first < 0) first = y; last = y; break; }
-        return (end - 2) + ", " + (first < 0 ? 0 : last - first + 1);
+        return end + ", " + (first < 0 ? 0 : last - first + 1);
     }
     // The strip for the side of the reference at the top of a panel, inside a border of 2:
     // "its height, how far right of the middle the chevrons are, where they point and how many". "dash" instead of the last two.
@@ -1836,16 +1836,19 @@ function Switch-Move([string]$label) {
 # ---- The layout --------------------------------------------------------------------------------
 
 # A stack for the settings. rect: "x y width height" of its anchor row. A panel is "slip me + speed mate1 / slip reference":
-# its metrics in front, then those behind. Their ids are 11, 12... in stack 1, 21, 22... in stack 2.
+# its curves in front, then those behind, and " above gear me below cornerDelta me" for its strips. Their ids are 11, 12... in stack 1, 21, 22... in stack 2.
 function New-Stack([int]$id, [string]$rect, [string[]]$panels, [int]$top = 0) {
     $x, $y, $w, $h = $rect -split ' ' | ForEach-Object { [int]$_ }
     $next = 10 * $id
     $list = foreach ($text in $panels) {
         $next++
         $panel = @{ id = $next; front = @(); back = @() }
-        $front, $back = $text -split ' / ', 2
-        $panel.front = @($front -split ' \+ ' | ForEach-Object { $graph, $who = $_ -split ' '; @{ graph = $graph; who = $who } })
-        if ($back) { $panel.back = @($back -split ' \+ ' | ForEach-Object { $graph, $who = $_ -split ' '; @{ graph = $graph; who = $who } }) }
+        $curves, $below = $text -split ' below ', 2
+        $curves, $above = $curves -split ' above ', 2
+        $front, $back = $curves -split ' / ', 2
+        foreach ($row in @('front', $front), @('back', $back), @('above', $above), @('below', $below)) {
+            if ($row[1]) { $panel[$row[0]] = @($row[1] -split ' \+ ' | ForEach-Object { $graph, $who = $_ -split ' '; @{ graph = $graph; who = $who } }) }
+        }
         $panel
     }
     return @{ id = $id; x = $x; y = $y; w = $w; h = $h; top = $top; panels = @($list) }
@@ -1868,11 +1871,11 @@ function Set-Layout([object[]]$stacks, [string[]]$mates = @()) {
 
 # The saved panels as in New-Stack, "|" between them and "/" between stacks. Null if the file is empty or damaged.
 function Get-Layout {
-    function Get-Metrics($list) { return @($list | ForEach-Object { "$($_.graph) $($_.who)" }) -join ' + ' }
+    function Get-Metrics($list, [string]$before = '') { if ($list) { return $before + (@($list | ForEach-Object { "$($_.graph) $($_.who)" }) -join ' + ') } }
     try {
         $c = Get-ConfigJson
         $stacks = foreach ($s in $c.Layout.stacks) {
-            @($s.panels | ForEach-Object { (Get-Metrics $_.front) + $(if ($_.back) { " / $(Get-Metrics $_.back)" }) }) -join '|'
+            @($s.panels | ForEach-Object { "$(Get-Metrics $_.front)$(Get-Metrics $_.back ' / ')$(Get-Metrics $_.above ' above ')$(Get-Metrics $_.below ' below ')" }) -join '|'
         }
         return @($stacks) -join '/'
     } catch { return $null }
@@ -1936,8 +1939,8 @@ function Remove-Metrics([int]$panel, [string[]]$metrics) {
 function Get-Choices {
     return Invoke-Page @"
 (() => {
-    const row = (p, name) => [...p.querySelectorAll('.lane.' + name + ' .chip .name')].map(e => e.textContent).join(' + ');
-    const panel = p => row(p, 'front') + (row(p, 'back') && ' / ' + row(p, 'back'));
+    const row = (p, name, before) => { const all = [...p.querySelectorAll('.lane.' + name + ' .chip .name')]; return all.length ? before + all.map(e => e.textContent).join(' + ') : ''; };
+    const panel = p => row(p, 'front', '') + row(p, 'back', ' / ') + row(p, 'stripAbove', ' above ') + row(p, 'stripBelow', ' below ');
     return [...document.querySelectorAll('.stack')].map(s => [...s.querySelectorAll('.panel')].map(panel).join('|')).join('/');
 })()
 "@
@@ -2936,25 +2939,26 @@ function Test-Gear {
     $relay = New-Object FakeRelay
     $sim = $null
     $screen = [Win]::Screen()
-    $own = '600 300 448 240'; $others = '100 300 448 360'  # with the box
-    $front = 98; $back = 114  # lines in the two strips of a row of 120, above the digits
+    $own = '600 300 448 256'; $others = '100 300 448 414'  # with the box. Strips of gears are 16 or 6 pixels high.
+    $both = 272; $high = 142  # where the panel with two gears is among the others, and its height
+    $front = 122; $back = 138  # lines in the two strips below a row of 120, above the digits
     $cycle = '4 2 3 5 4 2 3 5 4 2'
-    # A row of 400 pixels, without the box
-    function Get-GearRow([string]$rect, [int]$row) { return [Win]::Crop([Win]::Capture((Get-Overlay $p $rect)), 448, 0, 120 * $row, 400, 120) }
+    # A panel with one strip of gears, without the box
+    function Get-GearRow([string]$rect, [int]$row) { return [Win]::Crop([Win]::Capture((Get-Overlay $p $rect)), 448, 0, 136 * $row, 400, $(if ($rect -ceq $own) { 120 } else { 136 })) }
     function Get-VrPanel { return [VrSlot]::Showing() | Where-Object { $_.Index -eq 0 } }
-    # 16 pixels high Consolas, from column 15
+    # 12.8 pixels high Consolas, from column 14
     function Wait-Title([int]$row, [string]$title, [string]$text) {
-        $want = 15 + 8.8 * $title.Length
+        $want = 14 + 7.04 * $title.Length
         Wait-Until { $script:end = [Win]::TextRight((Get-GearRow $others $row), 400, 10, 28); [Math]::Abs($end - $want) -lt 9 } 5 "$text`: '$title' (to column $([int]$want))"
     }
     try {
         New-Item -ItemType Directory -Path $Laps | Out-Null
         [LapFile]::Write((Join-Path $Laps 'smoke_track__smokecar_gt3.best.lap'), 7, $true)  # faster than the simulator's
         [LapFile]::Write((Join-Path $Laps 'smoke_track__smokecar_gt3.saved.lap'), 9, $false)
-        $stacks = (New-Stack 1 '600 300 400 120' 'slip me', 'slip me'), (New-Stack 2 '100 300 400 120' 'gear reference', 'gear mate2', 'gear me / gear mate1')
+        $stacks = (New-Stack 1 '600 300 400 120' 'slip me', 'slip me'), (New-Stack 2 '100 300 400 120' 'throttle me below gear reference', 'throttle me below gear mate2', 'throttle me below gear me + gear mate1')
         $stacks[0].vr_width = 0.4; $stacks[0].vr_pos_x = 0.1; $stacks[0].vr_yaw = 0
         Write-Config @"
-{"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),$LapsSetting},
+{"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),"text_screen":80,$LapsSetting},
  "$Mine":{"enabled":true,"vr_enabled":true,"duration_s":1,"background_col":[0,0.2,0,1]},
  "Layout":$(Get-LayoutJson $stacks 'B', 'C')}
 "@
@@ -2972,34 +2976,37 @@ function Test-Gear {
         Show-Elements '#new-gear', '#front-11'
         Move-To $p '#new-gear' 2 30
         Move-To $p '#front-11'
-        Move-To $p '#front-11' 4
-        Wait-Until { (Get-Layout) -clike 'slip me + gear me|slip me/*' } 3 'gear is dragged from the palette onto a panel'
-        Wait-Rects $p $own, $others 'the window gets wider by the box, and its left edge stays'
+        Assert ((Invoke-Page "document.querySelector('#panel-11 .lane.front .spot').textContent") -ceq 'Gear goes above or below a panel') 'in the panel the page says where gears go'
+        Move-To $p '#stripBelow-11'
+        Assert ((Invoke-Page "document.querySelector('#stripBelow-11 .spot').textContent") -ceq 'Drop below the graph') 'and there what a drop does'
+        Move-To $p '#stripBelow-11' 4
+        Wait-Until { (Get-Layout) -clike 'slip me below gear me|slip me/*' } 3 'gear is dragged from the palette to below a panel'
+        Wait-Rects $p $own, $others 'the window gets wider by the box and higher by the strip, and its left and top edges stay'
         Assert ((Get-SavedRect 1) -ceq $saved) "the saved place doesn't change"
         Skip-Time 1.2
         Assert ([Win]::CountDifferent((Get-GearRow $own 1), $row) -eq 0) "the other panel's curves are the same"
-        $box = [Win]::Crop([Win]::Capture((Get-Overlay $p $own)), 448, 400, 0, 48, 240)
-        Assert ([Win]::BrightestColor([Win]::Row($box, 2, 0)) -ceq 'ffffff') 'the box has a white number'
-        Assert ([Win]::BrightestColor([Win]::Row($box, 2, 1)) -ceq '000000') 'and beside the panel without a gear there is nothing, not even the background'
+        $box = [Win]::Crop([Win]::Capture((Get-Overlay $p $own)), 448, 400, 0, 48, 256)
+        Assert ([Win]::BrightestColor([Win]::Crop($box, 48, 0, 0, 48, 136)) -ceq 'ffffff') 'the box has a white number'
+        Assert ([Win]::BrightestColor([Win]::Crop($box, 48, 0, 136, 48, 120)) -ceq '000000') 'and beside the panel without a gear there is nothing, not even the background'
         $now = Get-VrPanel
-        Assert ([Math]::Abs($now.Width - 0.448) -lt 0.0005 -and [Math]::Abs($now.X - $vr.X - 0.024) -lt 0.0005 -and $now.Height -eq $vr.Height -and $now.Z -eq $vr.Z) "in VR the panel gets wider to the right ($($vr.Width) at $($vr.X), $($now.Width) at $($now.X))"
-        Assert ((Invoke-Page "[...document.querySelectorAll('#panel-11 .plot path')].filter(e => e.getAttribute('fill') === '#3f6fa6').length") -gt 0) "the editor's plot has the colors of the gears"
+        Assert ([Math]::Abs($now.Width - 0.448) -lt 0.0005 -and [Math]::Abs($now.X - $vr.X - 0.024) -lt 0.0005 -and [Math]::Abs($now.Height - $vr.Height * 256 / 240) -lt 0.0005 -and [Math]::Abs($now.Y - $vr.Y + 0.0075) -lt 0.0005 -and [Math]::Abs($now.Z - $vr.Z - 0.0027) -lt 0.0005) "in VR the panel gets wider to the right, and downward, along its tilt ($($vr.Width) x $($vr.Height) at $($vr.X), $($now.Width) x $($now.Height) at $($now.X))"
+        Assert ((Invoke-Page "[...document.querySelectorAll('#panel-11 .strips.below path')].filter(e => e.getAttribute('fill') === '#3f6fa6').length") -gt 0) "the editor's strip has the colors of the gears"
 
         # Resized by 10 pixels, and at the right edge of the screen
         Switch-Move 'Done moving'
-        Assert ([Win]::Place((Get-Overlay $p $own), 600, 300, 458, 240)) 'the window is made wider'
+        Assert ([Win]::Place((Get-Overlay $p $own), 600, 300, 458, 256)) 'the window is made wider'
         Wait-Until { (Get-SavedRect 1) -ceq '600 300 410 120' } 3 'which saves the panels without the box'
         $x = $screen[0] - 420
-        Assert ([Win]::Place((Get-Overlay $p '600 300 458 240'), $x, 300, 448, 240)) 'it is put where the box leaves the screen'
+        Assert ([Win]::Place((Get-Overlay $p '600 300 458 256'), $x, 300, 448, 256)) 'it is put where the box leaves the screen'
         Wait-Until { (Get-SavedRect 1) -ceq "$x 300 400 120" } 3 'which saves that place'
-        Wait-Rects $p "$($x - 48) 300 448 240", $others 'and the box goes to the left, where the panels stay'
-        Wait-Until { [Win]::BrightestColor([Win]::Crop([Win]::Capture((Get-Overlay $p "$($x - 48) 300 448 240")), 448, 10, 20, 28, 60)) -ceq 'ffffff' } 2 'with the number'
+        Wait-Rects $p "$($x - 48) 300 448 256", $others 'and the box goes to the left, where the panels stay'
+        Wait-Until { [Win]::BrightestColor([Win]::Crop([Win]::Capture((Get-Overlay $p "$($x - 48) 300 448 256")), 448, 10, 20, 28, 60)) -ceq 'ffffff' } 2 'with the number'
         Wait-Until { [Math]::Abs((Get-VrPanel).X - $vr.X + 0.024) -lt 0.0005 } 2 'in VR too'
         # Only a new size is taken for the user's
-        Assert ([Win]::Place((Get-Overlay $p "$($x - 48) 300 448 240"), 552, 300, 458, 240)) 'it is moved back, a bit wider'
+        Assert ([Win]::Place((Get-Overlay $p "$($x - 48) 300 448 256"), 552, 300, 458, 256)) 'it is moved back, a bit wider'
         Wait-Until { (Get-SavedRect 1) -ceq '600 300 410 120' } 3 'which saves where the panels are, right of the box'
-        Wait-Rects $p '600 300 458 240', $others 'and the box is on the right again'
-        Assert ([Win]::Place((Get-Overlay $p '600 300 458 240'), 600, 300, 448, 240)) 'it gets its old size'
+        Wait-Rects $p '600 300 458 256', $others 'and the box is on the right again'
+        Assert ([Win]::Place((Get-Overlay $p '600 300 458 256'), 600, 300, 448, 256)) 'it gets its old size'
         Wait-Until { (Get-SavedRect 1) -ceq $saved } 3 'and is saved as before'
         Switch-Move 'Move & resize'
 
@@ -3015,15 +3022,17 @@ function Test-Gear {
         Set-Control 'duration' '8'
         Wait-Text 'teammate' 'B is driving now' 5
         Wait-Until { (Get-Setting $Mine 'duration_s') -eq 8 } 3 'the panels show 8 seconds'
-        [Win]::ClickIn((Get-Overlay $p $own), 19, 120 - 17 - 19)
-        Wait-Until { (Get-Menus $p).Count -eq 1 } 3 'the menu button is above the strip'
-        Select-Path $p (Get-Menus $p)[0] 'Add to background', 'Teammate 1 (B)', 'Gear'
-        Wait-Until { (Get-Layout) -clike 'slip me + gear me / gear mate1|slip me/*' } 3 "and the menu adds a teammate's gear"
-        Wait-Title 0 'Gear (Reference, no gear in this lap)' 'a lap from an older version says why it has none'
-        Assert ([Win]::Gears((Get-GearRow $others 0), 400, 105) -ceq '') 'and has no strip'
-        Wait-Title 1 'Gear (C, needs the new version)' 'so does a teammate'
+        [Win]::ClickIn((Get-Overlay $p $own), 19, 120 - 19)
+        Wait-Until { (Get-Menus $p).Count -eq 1 } 3 'the menu button is in the panel, above the strip'
+        Select-Path $p (Get-Menus $p)[0] 'Below the graph', 'Teammate 1 (B)', 'Gear'
+        Wait-Until { (Get-Layout) -clike 'slip me below gear me + gear mate1|slip me/*' } 3 "and the menu adds a teammate's gear"
+        $own = '600 300 448 262'
+        Wait-Rects $p $own, $others 'whose strip is lower'
+        Wait-Title 0 'Throttle, Gear (Reference, no gear in this lap)' 'a lap from an older version says why it has none'
+        Assert ([Win]::Gears((Get-GearRow $others 0), 400, $front) -ceq '') 'and its strip is empty'
+        Wait-Title 1 'Throttle, Gear (C, needs the new version)' 'so does a teammate'
         [void](Invoke-Page "send({ cmd: 'reference', preset: 'best' })")
-        Wait-Title 0 'Gear (Reference)' 'the best lap has gears'
+        Wait-Title 0 'Throttle, Gear (Reference)' 'the best lap has gears'
         Skip-Time 9  # for a whole panel
 
         # Only the oldest gear can be a neutral: the one before it is out of the panel, so nothing says that it was a shift
@@ -3034,13 +3043,13 @@ function Test-Gear {
         $driven = 0
         while ($driven -lt 16 -and ($numbers.Count -lt 4 -or $colors.Count -lt 3 -or $driven -lt 3)) {
             $all = [Win]::Capture((Get-Overlay $p $others))
-            $row = [Win]::Crop($all, 448, 3, 240, 394, 120)  # inside the border, without what the round corners hide of the lower strip
+            $row = [Win]::Crop($all, 448, 3, $both, 394, $high)  # inside the border
             $gears = Get-Shifts ([Win]::Gears($row, 394, $front))
             if (-not $cycle.Contains($gears) -or $gears.Length -lt 7) { throw "my strip has the gears $gears" }
             $theirs = Get-Shifts ([Win]::Gears($row, 394, $back))
             if ($theirs -cnotmatch '^(3 5( 3)?|5 3( 5)?)$') { throw "the teammate's strip has the gears $theirs" }
             $starts = [Win]::GearStarts($row, 394, $front)
-            $found = [Win]::Lines($row, 394, 95)
+            $found = [Win]::Lines($row, 394, 114)  # right above the border and below the menu button
             # One at the very edge has no two sides
             $wanted = @($starts -split ' ' | Where-Object { [int]$_ -ge 2 -and [int]$_ -lt 392 }) -join ' '
             if ($found -cne $wanted) { throw "gear changes at $starts, lines at $found" }
@@ -3050,14 +3059,14 @@ function Test-Gear {
             $white += $tint[0]; $pink += $tint[1]
 
             # The box has the gear of the strip's last column, beside the border, except right at a shift: then that is the line
-            $edge = [Win]::Gears([Win]::Crop($all, 448, 397, 240, 1, 120), 1, $front)
-            $number = [Win]::Crop($all, 448, 400, 240, 48, 74)
+            $edge = [Win]::Gears([Win]::Crop($all, 448, 397, $both, 1, $high), 1, $front)
+            $number = [Win]::Crop($all, 448, 400, $both, 48, 85)
             if ($edge) {
                 if (-not $numbers.ContainsKey($edge)) { $numbers[$edge] = $number }
                 elseif ([Win]::CountDifferent($numbers[$edge], $number) -gt 0) { throw "the number of gear $edge isn't always the same" }
             }
-            $color = [Win]::BrightestColor([Win]::Crop($all, 448, 400, 240 + 78, 48, 40))
-            $newest = '{0:x6}' -f ($all[(240 + 42) * 448 + 397] -band 0xFFFFFF)
+            $color = [Win]::BrightestColor([Win]::Crop($all, 448, 400, $both + 90, 48, 42))
+            $newest = '{0:x6}' -f ($all[($both + 42) * 448 + 397] -band 0xFFFFFF)
             $want = switch ($newest) { '333333' { 'ffffff' } '331327' { 'ff5fc4' } '000000' { 'gray' } default { '' } }
             $is = if ($color -cmatch '^([89a].)\1\1$') { 'gray' } else { $color }
             if ($want -and $is -cne $want) { throw "the teammate's number is $color where the tint is $newest" }
@@ -3069,16 +3078,16 @@ function Test-Gear {
         $pictures = @($numbers.Values)
         foreach ($i in 0..2) { foreach ($j in ($i + 1)..3) { if ([Win]::CountDifferent($pictures[$i], $pictures[$j]) -lt 50) { throw 'two gears have the same number' } } }
         Log 'ok: and each has its own number'
-        Assert ($lines -gt 5) "every change of my gear has a line above the strip, and the teammate's have none ($lines lines)"
+        Assert ($lines -gt 5) "every change of my gear has a line in the panel above the strip, and the teammate's have none ($lines lines)"
         Assert ($white -gt 50 -and $pink -gt 50) "the panel is white where the teammate is in a lower gear and pink where it is higher ($white and $pink columns)"
         Assert ($colors.Count -eq 3) "and so is the teammate's number, otherwise faint ($($colors.Keys))"
         $row = Get-GearRow $others 0
-        $gears = Get-Shifts ([Win]::Gears($row, 400, 104))
+        $gears = Get-Shifts ([Win]::Gears($row, 400, $front))
         Assert ($cycle.Contains($gears.Substring(0, 5))) "the reference lap has its gears ($gears)"
 
         # The tint has a slider
         function Get-Tinted {
-            $row = [Win]::Crop([Win]::Capture((Get-Overlay $p $others)), 448, 3, 240, 394, 120)
+            $row = [Win]::Crop([Win]::Capture((Get-Overlay $p $others)), 448, 3, $both, 394, $high)
             $tint = [Win]::Tint($row, 394, 42, $front, $back, 49.5)
             return $tint[0] + $tint[1]
         }
@@ -3091,14 +3100,14 @@ function Test-Gear {
         # Both panels of the first stack at the same time
         Wait-Skipping {
             $all = [Win]::Capture((Get-Overlay $p $own))
-            $script:c = @(0, 1 | ForEach-Object { [Win]::TopCenter([Win]::Crop($all, 448, 0, 120 * $_, 400, 120), 400, 'rear') })
+            $script:c = @(0, 1 | ForEach-Object { [Win]::TopCenter([Win]::Crop($all, 448, 0, $high * $_, 400, 120), 400, 'rear') })
             ($c | Measure-Object -Minimum).Minimum -ge 0
         } 10 'the marked stretch is in both panels of the other stack'
         Assert ([Math]::Abs($c[0] - $c[1]) -le 1) "in the same columns, with and without a gear ($c)"
 
         # Without gears it is as before
         [void](Invoke-Page "drop({ graph: 'gear', who: 'me' }, 11, 'remove')")
-        Wait-Until { (Get-Layout) -clike 'slip me / gear mate1|*' } 3 'my gear is removed'
+        Wait-Until { (Get-Layout) -clike 'slip me below gear mate1|*' } 3 'my gear is removed'
         [void](Invoke-Page "drop({ graph: 'gear', who: 'mate1' }, 11, 'remove')")
         Wait-Rects $p '600 300 400 240', $others 'without gears the window is as wide as before'
         Assert ((Get-SavedRect 1) -ceq $saved) 'and saved as before'
@@ -3441,8 +3450,8 @@ function Test-Menu {
 "@
         $odd = "Zo$([char]0xEB) `"&\"
         $oddItem = "Zo$([char]0xEB) `"&&\"
-        $graphs = 'Slip Angle|Inputs|Throttle|Brake|Steering|Speed|G-Forces|Lap Delta|Yaw Rate|Gear'
-        $myGraphs = "$graphs|Corner Delta|Reference Side"  # only for me
+        $graphs = 'Slip Angle|Inputs|Throttle|Brake|Steering|Speed|G-Forces|Lap Delta|Yaw Rate'
+        $myGraphs = "$graphs|Reference Side"  # only for me
         $relay.Drive('Bert', 2)
         $relay.Drive($odd, 0)
         $sim = New-Object FakeSim
@@ -3457,7 +3466,7 @@ function Test-Menu {
         # The middle panel's menu, and that nothing waits for it
         $menu = Open-Menu $p $three 1
         $items = [Win]::MenuItems($menu) -join '|'
-        $adds = 'Add to foreground|Add to background|-'
+        $adds = 'Add to foreground|Add to background|Above the graph|Below the graph|-'
         Assert ($items -ceq "Slip Angle (Bert)|$adds|Teammate 1 (Bert)|Teammate 2|-|Add above|Add below|Move up|Move down|New panel somewhere else|-|Reference lap|-|Remove") "a teammate's panel has every action ($items)"
         Assert ([Win]::GetForegroundWindow() -ne (Get-Panel $p)) 'the Slide Guide window stays behind the game'
         $before = $relay.Received
@@ -3485,6 +3494,8 @@ function Test-Menu {
         $none = ($graphs -split '\|' | ForEach-Object { "$_-" }) -join '|'
         Assert-Middle 'Slip Angle (Bert)' 'Move to background-|Remove' 'the only metric has to stay in the foreground'
         Assert-Middle 'Add to foreground' "Me|Reference|Teammate 1 (Bert)|Teammate 2 ($oddItem)" 'a metric can be for four drivers'
+        Assert-Middle ('Above the graph', 'Me') 'Gear|Corner Delta' 'my strips'
+        Assert-Middle ('Below the graph', 'Reference') 'Gear' 'and that of another driver'
         Assert-Middle ('Add to background', 'Teammate 1 (Bert)') $graphs.Replace('Slip Angle', 'Slip Angle-') 'nor can it be added to the background'
         Select-Path $p (Open-Menu $p $three 1) 'Add to foreground', "Teammate 2 ($oddItem)", 'Brake'
         Assert (($script:items -join '|') -ceq $graphs.Replace('Slip Angle', 'Slip Angle-')) "a graph that is in the foreground can't be added there for another driver ($($script:items -join '|'))"
@@ -3734,14 +3745,20 @@ function Test-Choices {
         Click-Control 'who-me'
         Assert ((Invoke-Page $picks) -ceq 'false|false') 'my own metrics have no such list'
 
-        $ids = 'slip', 'inputs', 'throttle', 'brake', 'steering', 'speed', 'g', 'delta', 'yaw', 'gear', 'cornerDelta', 'referenceSide'
-        $labels = 'Slip Angle', 'Inputs', 'Throttle', 'Brake', 'Steering', 'Speed', 'G-Forces', 'Lap Delta', 'Yaw Rate', 'Gear', 'Corner Delta', 'Reference Side'
+        $ids = 'slip', 'inputs', 'throttle', 'brake', 'steering', 'speed', 'g', 'delta', 'yaw', 'referenceSide'
+        $labels = 'Slip Angle', 'Inputs', 'Throttle', 'Brake', 'Steering', 'Speed', 'G-Forces', 'Lap Delta', 'Yaw Rate', 'Reference Side'
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me')
-        foreach ($i in 11..0) {
+        foreach ($i in 9..0) {
             Set-Metric 11 $ids[$i] 'me'
             Wait-Until { (Get-Layout) -ceq "$($ids[$i]) me" } 3 "$($labels[$i]) is saved"
             Wait-Until { (Get-Choices) -ceq $labels[$i] } 1 'and shown'
         }
+        Add-Metrics 11 'stripAbove' 'cornerDelta me', 'gear me'
+        Add-Metrics 11 'stripBelow' 'gear me', 'gear reference'
+        Wait-Until { (Get-Layout) -ceq 'slip me above cornerDelta me below gear me + gear reference' } 3 'strips go above and below it, and to the other side'
+        Wait-Until { (Get-Choices) -ceq 'Slip Angle above Corner Delta below Gear + Gear (Reference)' } 1 'and are shown there'
+        Click-Control 'x-chip-11-gear-me'
+        Wait-Until { (Get-Layout) -ceq 'slip me above cornerDelta me below gear reference' } 3 'their buttons remove them'
 
         # Adding, moving and removing
         Set-Layout (New-Stack 1 '600 300 200 120' 'slip me', 'brake me')
@@ -3837,11 +3854,11 @@ function Test-Reference {
     $relay = New-Object FakeRelay
     $sim = $null
     $stem = 'smoke_track__smokecar_gt3'
-    $OtherBox = $OtherRect.Replace(' 400 ', ' 448 ')
+    $OtherBox = '100 100 448 272'
     function Get-Laps { return "$(Get-ChildItem $Laps -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.Name.Replace("$stem.", '').Replace('.lap', '') })" }
-    # One of the reference lap's rows. With the team optimum there is a box beside them, and a strip of 16 pixels at the bottom of each.
+    # One of the reference lap's rows. With the team optimum there is a box beside them, and a strip of 16 pixels below each.
     function Get-Row([int]$i) {
-        if ((Get-Rects $p) -ccontains $OtherBox) { return [Win]::Crop([Win]::Capture((Get-Overlay $p $OtherBox)), 448, 0, 120 * $i, 400, 104) }
+        if ((Get-Rects $p) -ccontains $OtherBox) { return [Win]::Crop([Win]::Capture((Get-Overlay $p $OtherBox)), 448, 0, 136 * $i, 400, 120) }
         return [Win]::Row([Win]::Capture((Get-Overlay $p $OtherRect)), 2, $i)
     }
     # The presets as the window lists them, the chosen one with a *
@@ -4019,17 +4036,17 @@ function Test-Reference {
 function Test-Drivers {
     $relay = New-Object FakeRelay
     $sim = $null
-    $narrow = '600 300 400 240'; $wide = '600 300 448 240'  # without and with the box
-    $gear = '100 300 448 120'; $none = '100 500 400 120'    # always has one, and never
+    $narrow = '600 300 400 240'; $wide = '600 300 448 256'  # without and with the box and the strip
+    $gear = '100 300 448 136'; $gearToo = '100 300 448 152'; $none = '100 500 400 120'    # always has a box, and never
     $seconds = 6
-    $line = 104  # in the strip at the bottom of a row of 120, above the names
+    $line = 122  # in the strip below a row of 120, above the names or the digits
     function Get-Pixels([string]$rect) { return [Win]::Capture((Get-Overlay $p $rect)) }
     # The first of a stack's rows, without the box
     function Get-First([string]$rect, [int]$width) { return [Win]::Crop((Get-Pixels $rect), $width, 0, 0, 400, 120) }
     try {
         New-Item -ItemType Directory -Path $Laps | Out-Null
         [LapFile]::Write((Join-Path $Laps 'smoke_track__smokecar_gt3.best.lap'), 12, $true)  # slower than all others
-        $stacks = (New-Stack 1 '600 300 400 120' 'brake me', 'brake reference'), (New-Stack 2 '100 300 400 120' 'gear me + slip reference'), (New-Stack 3 $none 'slip me')
+        $stacks = (New-Stack 1 '600 300 400 120' 'brake me', 'brake reference'), (New-Stack 2 '100 300 400 120' 'slip reference below gear me'), (New-Stack 3 $none 'slip me')
         Write-Config @"
 {"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),"reference":"teamOptimum",$LapsSetting},
  "$Mine":{"enabled":true,"duration_s":$seconds,"background_col":[0,0,0,1]},
@@ -4047,26 +4064,25 @@ function Test-Drivers {
         Skip-Time 6.5  # until the curves are flat all the way
         $saved = Get-SavedRect 1
         $before = Get-First $narrow 400
-        Assert ([Win]::Drivers([Win]::Row((Get-Pixels $narrow), 2, 1), 400, $line) -ceq '') 'and there is no strip'
-        Assert ([Win]::Gears((Get-First $gear 448), 400, $line) -ceq '3') "the gear's strip is at the bottom"
+        Assert ([Win]::Gears([Win]::Crop((Get-Pixels $gear), 448, 0, 0, 400, 136), 400, $line) -ceq '3') "the gear's strip is below its panel"
 
         # B's first lap counts. Nobody clicks anything.
-        $want = @($wide, $gear, $none | Sort-Object) -join '; '
-        Wait-Skipping { (@(Get-Rects $p) -join '; ') -ceq $want } 12 'the first team lap brings the box'
+        $want = @($wide, $gearToo, $none | Sort-Object) -join '; '
+        Wait-Skipping { (@(Get-Rects $p) -join '; ') -ceq $want } 12 'the first team lap brings the box and a strip'
         Wait-Text 'reference' 'Reference lap: Team session optimum 9.9' 2
         Assert ((Get-SavedRect 1) -ceq $saved) "the saved place doesn't change"
         Assert ([Win]::CountDifferent((Get-First $wide 448), $before) -eq 0) 'and the panel without the reference looks the same, column by column'
         Assert ([Win]::BrightestColor([Win]::Crop((Get-Pixels $wide), 448, 400, 0, 48, 120)) -ceq '000000') 'with nothing beside it'
-        Assert ([Win]::Gears((Get-First $gear 448), 400, 90) -ceq '3') "the gear's strip has moved up"
+        Assert ([Win]::Gears([Win]::Crop((Get-Pixels $gearToo), 448, 0, 0, 400, 152), 400, $line) -ceq '3') "the gear's strip stays where it was"
 
         # Until I have a lap, all is B's
         $sim.SetPlan('13x')
         Skip-Time 2
         $all = Get-Pixels $wide
-        Assert ([Win]::Drivers([Win]::Crop($all, 448, 0, 120, 400, 120), 400, $line) -ceq 'B') 'the strip has the color of B'
-        Assert ([Win]::BrightestColor([Win]::Crop($all, 448, 400, 120, 48, 120)) -ceq 'ffb02e') 'and so has the name'
-        [Win]::ClickIn((Get-Overlay $p $wide), 19, 240 - 16 - 19)
-        Wait-Until { (Get-Menus $p).Count -eq 1 } 3 'the menu button is above the strip'
+        Assert ([Win]::Drivers([Win]::Crop($all, 448, 0, 120, 400, 136), 400, $line) -ceq 'B') 'the strip has the color of B'
+        Assert ([Win]::BrightestColor([Win]::Crop($all, 448, 400, 120, 48, 136)) -ceq 'ffb02e') 'and so has the name'
+        [Win]::ClickIn((Get-Overlay $p $wide), 19, 240 - 19)
+        Wait-Until { (Get-Menus $p).Count -eq 1 } 3 'the menu button is in the panel, above the strip'
         [Win]::Escape()
         Wait-Until { (Get-Menus $p).Count -eq 0 } 3 'and the menu closes'
         [Win]::Mouse((Get-Overlay $p $wide), 200, 60, 0)  # off the button: it is brighter under the mouse, also in the next case
@@ -4080,11 +4096,11 @@ function Test-Drivers {
             $hwnd = Get-Overlay $p $wide  # first, because it takes a while
             $when = [Lap]::Now
             $all = [Win]::Capture($hwnd)
-            $n = $sim.CheckDrivers([Win]::Crop($all, 448, 0, 120, 400, 120), 400, $line, $seconds, $when)
+            $n = $sim.CheckDrivers([Win]::Crop($all, 448, 0, 120, 400, 136), 400, $line, $seconds, $when)
             if ($n[2] -gt 0) { throw "the strip is wrong in $($n[2]) columns ($n)" }
             $mine += $n[0]; $theirs += $n[1]
             $newest = '{0:x6}' -f ($all[(120 + $line) * 448 + 394] -band 0xFFFFFF)
-            $name = [Win]::BrightestColor([Win]::Crop($all, 448, 400, 120, 48, 120))
+            $name = [Win]::BrightestColor([Win]::Crop($all, 448, 400, 120, 48, 136))
             # A column is 15 ms, so the last ones can be from just before a border
             if ($name -cne $newest -and '{0:x6}' -f ($all[(120 + $line) * 448 + 397] -band 0xFFFFFF) -cne $name) { throw "the name is $name where the strip is $newest" }
             $colors[$name] = $true
@@ -4095,31 +4111,29 @@ function Test-Drivers {
         Assert ("$($colors.Keys | Sort-Object)" -ceq '4aa3ff ffb02e') "and the name has the color of the corner where I am ($($colors.Keys))"
 
         # Below a gear
-        $hwnd = Get-Overlay $p $gear  # first, because it takes a while
+        $hwnd = Get-Overlay $p $gearToo  # first, because it takes a while
         $when = [Lap]::Now
         $all = [Win]::Capture($hwnd)
-        $row = [Win]::Crop($all, 448, 0, 0, 400, 120)
-        $n = $sim.CheckDrivers($row, 400, $line, $seconds, $when)
+        $row = [Win]::Crop($all, 448, 0, 0, 400, 152)
+        $n = $sim.CheckDrivers($row, 400, $line + 16, $seconds, $when)
         Assert ($n[0] -gt 50 -and $n[1] -gt 50 -and $n[2] -eq 0) "a panel with a gear has the same strip ($n)"
-        Assert ([Win]::Gears($row, 400, 90) -ceq '3') "below the gear's"
+        Assert ([Win]::Gears($row, 400, $line) -ceq '3') "below the gear's"
         Assert ([Win]::BrightestColor([Win]::Crop($all, 448, 400, 15, 48, 60)) -ceq 'ffffff') 'its box has the number of the gear'
-        $name = [Win]::BrightestColor([Win]::Crop($all, 448, 400, 80, 48, 30))
+        $name = [Win]::BrightestColor([Win]::Crop($all, 448, 400, 104, 48, 30))
         Assert ($name -ceq '4aa3ff' -or $name -ceq 'ffb02e') "and below it the name ($name)"
 
         # Another preset, and back
         Set-Choice 'preset' 'My best lap (10.0)'
-        Wait-Rects $p $narrow, $gear, $none 'with another preset the box is gone'
-        Wait-Until { [Win]::Drivers([Win]::Row((Get-Pixels $narrow), 2, 1), 400, $line) -ceq '' } 1 'and the strip too'
-        Wait-Until { [Win]::Gears((Get-First $gear 448), 400, $line) -ceq '3' } 1 'also below the gear'
+        Wait-Rects $p $narrow, $gear, $none 'with another preset the box is gone, and the strip too'
+        Wait-Until { [Win]::Gears([Win]::Crop((Get-Pixels $gear), 448, 0, 0, 400, 136), 400, $line) -ceq '3' } 1 'only the gear has one'
         Set-Choice 'preset' 'Team session optimum (8.3)'
-        Wait-Rects $p $wide, $gear, $none 'with the team optimum it is back'
-        Wait-Until { [Win]::Drivers([Win]::Crop((Get-Pixels $wide), 448, 0, 120, 400, 120), 400, $line) -cne '' } 2 'with the strip'
+        Wait-Rects $p $wide, $gearToo, $none 'with the team optimum it is back'
+        Wait-Until { [Win]::Drivers([Win]::Crop((Get-Pixels $wide), 448, 0, 120, 400, 136), 400, $line) -cne '' } 2 'with the strip'
 
         # Without a panel for the reference
         [void](Invoke-Page "drop({ graph: 'brake', who: 'reference' }, 12, 'remove')")
-        Wait-Rects $p '600 300 400 120', $gear, $none 'without the reference in it, a stack has no box'
+        Wait-Rects $p '600 300 400 120', $gearToo, $none 'without the reference in it, a stack has no box and no strip'
         Assert ((Get-SavedRect 1) -ceq $saved) 'and its place is still the same'
-        Wait-Until { [Win]::Drivers((Get-Pixels '600 300 400 120'), 400, $line) -ceq '' } 1 'nor a strip'
         Assert-Relay $relay
         Exit-App $p
     }
@@ -4170,8 +4184,8 @@ function Test-Corners {
     }
     $old = $null; $below = $null
     try {
-        $wide = '600 300 400 120'; $low = '600 600 248 30'  # with the box for the gear
-        $layout = Get-LayoutJson (New-Stack 1 $wide 'cornerDelta me + throttle me'), (New-Stack 2 '600 600 200 30' 'gear me / cornerDelta me')
+        $wide = '600 284 400 136'; $low = '600 596 248 38'  # with the strips, and the box for the gear
+        $layout = Get-LayoutJson (New-Stack 1 '600 300 400 120' 'throttle me above cornerDelta me'), (New-Stack 2 '600 600 200 30' 'throttle me above cornerDelta me below gear me')
         Write-Config "{`"General`":{$LapsSetting},`"$Mine`":{`"enabled`":true,`"duration_s`":8,`"only_changing_pedals`":false},`"Layout`":$layout}"
         $sim = New-Object FakeSim
         $p = Start-App
@@ -4183,8 +4197,8 @@ function Test-Corners {
         Assert ((Invoke-Page "document.getElementById('cornerBell').checked") -eq $true -and $null -eq (Get-ConfigJson).General.corner_bell) 'with a bell'
         $top = Get-Overlay $p $wide; $bottom = Get-Overlay $p $low
         # Along the first lines of the strips, above the text
-        function Get-Strip { return [Win]::Corners([Win]::Capture($top), 400, 3) }
-        Assert ((Get-Strip) -ceq '') 'and no strip'
+        function Get-Strip { return [Win]::Corners([Win]::Capture($top), 400, 1) }
+        Assert ((Get-Strip) -ceq '') 'and an empty strip'
         Assert ((Get-Text 'cornerCount') -ceq 'No reference lap') 'without a lap there are no corners'
         foreach ($rule in @('cornerFull', '1000'), @('cornerOff', '300'), @('cornerBorder', '30')) { Assert ((Get-Value $rule[0]) -eq $rule[1]) "$($rule[0]) is $($rule[1]) to begin with" }
         # The marker has no corners yet
@@ -4217,9 +4231,9 @@ function Test-Corners {
         Wait-Skipping { $sim.Corners().Finished -eq 2 -and $sim.Corners().Pct -gt 0.035 } 14 'another lap was driven' 0.2
         Wait-Until { (Get-Strip) -clike '*red gray gray' } 0.4 'a corner begins as fast as the reference'
         $px = [Win]::Capture($top)
-        # The strip is 16 pixels high, inside a border of 2
-        $last = '{0:x6}' -f ($px[17 * 400 + 370] -band 0xFFFFFF); $under = $px[18 * 400 + 370]
-        Assert ($last -ceq '7d8591' -and ($under -shr 8 -band 255) -gt 180 -and ($under -band 255) -lt 110) "full throttle is right below the strip ($last, $('{0:x6}' -f ($under -band 0xFFFFFF)))"
+        # The strip is 16 pixels high, above a border of 2
+        $last = '{0:x6}' -f ($px[15 * 400 + 370] -band 0xFFFFFF); $under = $px[18 * 400 + 370]
+        Assert ($last -ceq '7d8591' -and ($under -shr 8 -band 255) -gt 180 -and ($under -band 255) -lt 110) "full throttle is right below the strip and the border ($last, $('{0:x6}' -f ($under -band 0xFFFFFF)))"
         Wait-Skipping { $sim.Corners().Pct -gt 0.27 } 4 'the car is in the corner' 0.2
         Wait-Until { (Get-Strip) -clike '*gray green' } 0.4 'all of its section is green'
         Assert ($sim.Corners().Pct -lt 0.34) 'before it ends'
@@ -4227,8 +4241,8 @@ function Test-Corners {
         Wait-Skipping { $sim.Corners().Pct -gt 0.78 } 8 'the car is in the third corner' 0.3
         Wait-Until { (Get-Strip) -ceq 'green red gray' } 0.5 "each corner has its color ($(Get-Strip))"
         $px = [Win]::Capture($bottom)
-        $is = "$([Win]::Corners($px, 248, 3)), $([Win]::Gears([Win]::Crop($px, 248, 0, 0, 200, 30), 200, 26))"
-        Assert ($is -clike 'green red gray, *4 5 3 4 5*') "a low row has it too, also behind a gear ($is)"
+        $is = "$([Win]::Corners($px, 248, 1)), $([Win]::Gears([Win]::Crop($px, 248, 0, 0, 200, 38), 200, 36))"
+        Assert ($is -clike 'green red gray, *4 5 3 4 5*') "a low row has it too, and a gear ($is)"
 
         # Their times, with the 0.75 s before the lift
         Wait-ListRow '1' '3.50 3.00 3.17 3.00'
@@ -4247,22 +4261,23 @@ function Test-Corners {
         $marked = @(45, 74, 102 | ForEach-Object { ($px[$_ * 320 + 4] -band 255) -gt 200 }) -join ' '
         Assert ($marked -ceq 'False False True') "with a mark at the current one ($marked)"
 
-        # Three times as high: 42% of the 116 pixels inside the border. The panel with a gear has 26.
+        # Three times as high: 42% of the 116 pixels inside the border. The low panel has 26.
         function Get-CornerStrip { return [Win]::CornerStrip([Win]::Capture($top), 400, 120) }
-        function Get-PreviewStrip { return Invoke-Page "[...document.querySelectorAll('#panel-11 .plot path')].map(e => e.getAttribute('d')).find(d => d.startsWith('M0 0H170'))" }
+        function Get-PreviewStrip { return Invoke-Page "[...document.querySelectorAll('#panel-11 .strips.above path')].map(e => e.getAttribute('d')).find(d => d.startsWith('M0 0H170'))" }
         $usual = Get-CornerStrip; $usualText = [int]($usual -split ', ')[1]
         Assert ($usual -clike '16, *' -and $usualText -ge 6) "the strip has its usual height and text ($usual)"
         Assert ((Get-Value 'cornerSize') -eq '100' -and (Get-PreviewStrip) -ceq 'M0 0H170V9H0Z') 'which is 100%'
         Set-Control 'cornerSize' '300'
         Wait-Until { (Get-Setting 'General' 'corner_delta_size') -eq 300 } 3 'corner size saved: 300%'
         Wait-Until { (Get-CornerStrip) -clike '49, *' } 2 "corner size strip: it is three times as high"
+        Wait-Rects $p '600 251 400 169', '600 589 248 45', $list 'corner size window: the windows get higher, and the panels stay where they are'
         $px = [Win]::Capture($top)
         $is = [Win]::CornerStrip($px, 400, 120)
         Assert ([int]($is -split ', ')[1] -ge 2 * $usualText) "corner size text: it is larger too ($usual, now $is)"
         $columns = [Win]::ThrottleBelow($px, 400, 51)
         Assert ($columns -gt 10) "corner size strip: full throttle is right below it ($columns columns)"
-        $px = [Win]::Crop([Win]::Capture($bottom), 248, 0, 0, 200, 30)
-        $is = "$([Win]::Gears($px, 200, 25)), $([Win]::Gears($px, 200, 23))"    # it is 4 pixels high, above a border of 2
+        $px = [Win]::Crop([Win]::Capture($bottom), 248, 0, 0, 200, 45)
+        $is = "$([Win]::Gears($px, 200, 42)), $([Win]::Gears($px, 200, 40))"    # it is 4 pixels high, below a border of 2
         Assert ($is -cmatch '^[\d ]*3[\d ]*, $') "corner size gears: their strip is as high as before ($is)"
         Wait-Until { (Get-PreviewStrip) -ceq 'M0 0H170V27H0Z' } 3 'corner size preview: it has the same size'
         Set-Control 'cornerSizeValue' '1'
@@ -4334,6 +4349,9 @@ function Test-Corners {
         Set-Control 'cornerMarkerAt' 'lift'
         Set-Control 'cornerFlash' '99999'
         Wait-Until { (Get-Setting 'General' 'corner_flash_ms') -eq 2000 -and (Get-Setting 'General' 'corner_marker_at') -ceq 'lift' } 3 'the longest time between flashes is 2 s'
+        # With 2 s the first flash of corner 1 would be exactly at the last one of corner 3, and rounding decides which one counts
+        Set-Control 'cornerFlash' '1000'
+        Wait-Until { (Get-Setting 'General' 'corner_flash_ms') -eq 1000 } 3 'and 1 s is possible'
         foreach ($turn in @('right', 0.409), @('left', 0.727)) {
             Wait-Skipping { $at = $sim.Corners().Pct; $at -gt $turn[1] - 0.05 -and $at -lt $turn[1] - 0.01 } 14 'the car is before the corner' 0.2
             $want = $(if ($turn[0] -eq 'left') { 'green 0 gray 0' } else { 'gray 0 green 0' })
@@ -4499,6 +4517,85 @@ function Test-Side {
         Wait-Until { (Get-Preview) -ceq 'M0 0H512V27H0Z' } 3 'side preview: it has the same size'
         Set-Control 'sideSizeValue' '1'
         Wait-Until { (Get-Setting 'General' 'reference_side_size') -eq 100 -and (Get-Side) -clike '16, *' } 3 'a typed one that is too small becomes 100%'
+        Assert-Relay $relay
+        Exit-App $p
+    }
+    finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
+}
+
+# Strips above and below the panels: what they do to the window, and what they don't do to the curves
+function Test-Widgets {
+    $relay = New-Object FakeRelay
+    $sim = $null
+    # Without the box
+    function Get-Part([string]$rect, [int]$top, [int]$height) { return [Win]::Crop([Win]::Capture((Get-Overlay $p $rect)), [int]($rect -split ' ')[2], 0, $top, 400, $height) }
+    # The first line of a panel with full throttle in its middle
+    function Get-Throttle($px) { return 0..119 | Where-Object { [Win]::ThrottleBelow($px, 400, $_) -gt 300 } | Select-Object -First 1 }
+    try {
+        New-Item -ItemType Directory -Path $Laps | Out-Null
+        [LapFile]::Write((Join-Path $Laps 'smoke_track__smokecar_gt3.best.lap'), 12, $true)  # slower than B's
+        # Without titles, because they have the names of the strips
+        Write-Config @"
+{"General":{"team_key":"$($relay.Key)","team_name":"Smoke Driver","relay_host":"127.0.0.1","relay_port":$($relay.Port),"reference":"teamOptimum",$LapsSetting},
+ "$Mine":{"enabled":true,"duration_s":1,"background_col":[0,0,0,1],"only_changing_pedals":false,"show_text":false},
+ "Layout":$(Get-LayoutJson (New-Stack 1 '600 300 400 120' 'throttle me', 'brake reference'))}
+"@
+        $sim = New-Object FakeSim
+        $sim.Set('Throttle', 1)
+        $p = Start-App
+        Wait-Text 'status' 'On track' 20
+        Wait-Rects $p '600 300 400 240' 'two panels without strips'
+        Skip-Time 1.5
+        $script:flip = [bool]$ForceFail
+        $saved = Get-SavedRect 1
+        $before = Get-Part '600 300 400 240' 0 120
+        $line = Get-Throttle $before
+        Assert ($line -in 2, 3) "full throttle is right below the panel's border (line $line)"
+
+        # Both are 16 pixels high, and the gear brings the box
+        Add-Metrics 11 'stripAbove' 'gear me'
+        Wait-Rects $p '600 284 448 256' 'a strip above the first panel makes the window higher at the top'
+        Assert ([Win]::Gears((Get-Part '600 284 448 256' 0 16), 400, 2) -ceq '3') 'with my gear in it'
+        Add-Metrics 11 'stripAbove' 'cornerDelta me'
+        Wait-Rects $p '600 268 448 272' 'and so does a second one'
+        Assert ([Win]::Gears((Get-Part '600 268 448 272' 0 32), 400, 18) -ceq '3' -and (Get-SavedRect 1) -ceq $saved) 'widgets above: the newest strip is the outermost one, and the panels and what is saved stay'
+
+        Add-Metrics 11 'stripBelow' 'gear me'
+        Wait-Rects $p '600 284 448 272' 'the window grows at the bottom instead'
+        Wait-Until { [Win]::Gears((Get-Part '600 284 448 272' 0 152), 400, 138) -ceq '3' } 3 'the gear moves below the panel'
+        Wait-Until { (Get-Layout) -ceq 'throttle me above cornerDelta me below gear me|brake reference' } 3 'which is saved'
+        Skip-Time 1.2
+        $now = Get-Part '600 284 448 272' 16 120
+        Assert ([Win]::Gears((Get-Part '600 284 448 272' 0 16), 400, 2) -ceq '') 'widgets below: a strip is on one side only, and the panel stays where it is'
+
+        # 240 pixels without strips
+        Assert ((Get-Throttle $now) -eq $line -and [Win]::CountDifferent($now, $before) -eq 0) "widgets height: the window is 32 pixels higher, and the panel with its curve looks the same as without strips (line $(Get-Throttle $now))"
+
+        Add-Metrics 12 'stripBelow' 'gear reference'
+        Wait-Rects $p '600 284 448 288' 'a gear below the second panel'
+        $relay.DrivePlan('B', 'b', 'smokecar gt3')
+        Wait-Skipping { "$(Get-Rects $p)" -ceq '600 284 448 304' } 20 "a team lap brings a strip that nobody added"
+        $sim.SetPlan('13x')  # a place on the track, and with it a driver
+        Skip-Time 2
+        $px = Get-Part '600 284 448 304' 152 152
+        Assert ([Win]::Drivers($px, 400, 138) -ceq 'B' -and [Win]::Drivers($px, 400, 122) -ceq '') 'widgets drivers: who was quickest is the lowest strip, below the gear'
+        Assert ((Get-SavedRect 1) -ceq $saved) 'and what is saved stays'
+
+        # The menu
+        [Win]::ClickIn((Get-Overlay $p '600 284 448 304'), 19, 16 + 120 - 19)
+        Wait-Until { (Get-Menus $p).Count -eq 1 } 3 'the button is in the panel, whatever is above it'
+        Select-Path $p (Get-Menus $p)[0] 'Gear, below', 'Move above the graph'
+        Wait-Until { (Get-Layout) -ceq 'throttle me above gear me + cornerDelta me|brake reference below gear reference' } 3 'the menu moves a strip'
+        Wait-Rects $p '600 268 448 304' 'which grows the window at the other end'
+        [Win]::ClickIn((Get-Overlay $p '600 268 448 304'), 19, 32 + 120 - 19)
+        Wait-Until { (Get-Menus $p).Count -eq 1 } 3 'the button is still there'
+        Select-Path $p (Get-Menus $p)[0] 'Below the graph', 'Me', 'Corner Delta'
+        Wait-Until { (Get-Layout) -ceq 'throttle me above gear me below cornerDelta me|brake reference below gear reference' } 3 'and puts one on the other side'
+
+        # Strips among the curves, as older versions saved them, and a panel with nothing else
+        Set-Layout (New-Stack 1 '600 300 400 120' 'throttle me + gear me / cornerDelta me', 'gear reference')
+        Wait-Rects $p '600 284 448 174' 'older strips go out of the panel, and a panel with only a gear gives it to the one above'
+        Wait-Until { (Get-Choices) -ceq 'Throttle above Corner Delta below Gear + Gear (Reference)' } 3 'the corner delta is above it and the gears are below'
         Assert-Relay $relay
         Exit-App $p
     }
@@ -5757,6 +5854,7 @@ try {
         'drivers' { Test-Drivers }
         'corners' { Test-Corners }
         'side' { Test-Side }
+        'widgets' { Test-Widgets }
         'vrlayer' { Test-VrLayer }
         'vrstacks' { Test-VrStacks }
         'zoom' { Test-Zoom }

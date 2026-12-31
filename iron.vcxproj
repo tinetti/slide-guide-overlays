@@ -219,6 +219,7 @@
     <ClInclude Include="DriverStrip.h" />
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />
+    <ClInclude Include="StackShape.h" />
     <ClInclude Include="Zoom.h" />
     <ClInclude Include="TextSize.h" />
     <ClInclude Include="Opacity.h" />

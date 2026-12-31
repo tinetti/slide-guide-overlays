@@ -44,6 +44,7 @@
 #include "../SessionLog.h"
 #include "../SidePosition.h"
 #include "../StackLayout.h"
+#include "../StackShape.h"
 #include "../TeamTelemetry.h"
 #include "../Update.h"
 #include "../VrLayerSetup.h"
@@ -444,6 +445,8 @@ static std::string metricsText( const Panel& p )
     };
     add( p.front, "" );
     add( p.back, " / " );
+    add( p.above, " above " );
+    add( p.below, " below " );
     return text;
 }
 
@@ -485,6 +488,8 @@ static void test_panel_state()
     s.layout = panelLayout( { { { "brake", "mate2" }, { "speed", "me" } } } );
     CHECK( setMate( s.layout, 1, "Ann & \"<b>\\" ) );
     CHECK( dropMetric( s.layout, { "slip", "reference" }, 0, DropAt::Back, 2, 1920, 1080 ) == DropResult::Done );
+    CHECK( dropMetric( s.layout, { "cornerDelta", "me" }, 0, DropAt::StripAbove, 1, 1920, 1080 ) == DropResult::Done );
+    CHECK( dropMetric( s.layout, { "gear", "mate2" }, 0, DropAt::StripBelow, 1, 1920, 1080 ) == DropResult::Done );
     s.people = { { "Ann & \"<b>\\", "Ann & \"<b>\\" }, { "Zo\xc3\xab", "Zo\xc3\xab (relay)" } };
     s.reference = "Zo\xc3\xab \"<b>\\ 1:46.8";
     s.preset = "sessionOptimum";
@@ -547,15 +552,16 @@ static void test_panel_state()
     {
         const Panel& p = s.layout.stacks[0].panels[i];
         CHECK( panels[i].get( "id" ).get<double>() == p.id );
-        for( const bool back : { false, true } )
+        const std::pair<const char*, const std::vector<Metric>*> lists[] = { { "front", &p.front }, { "back", &p.back }, { "above", &p.above }, { "below", &p.below } };
+        for( const auto& list : lists )
         {
-            const picojson::array metrics = panels[i].get( back ? "back" : "front" ).get<picojson::array>();
-            const std::vector<Metric>& want = back ? p.back : p.front;
+            const picojson::array metrics = panels[i].get( list.first ).get<picojson::array>();
+            const std::vector<Metric>& want = *list.second;
             CHECK( metrics.size() == want.size() );
             for( size_t k = 0; k < metrics.size() && k < want.size(); ++k )
                 CHECK( metrics[k].get( "graph" ).get<std::string>() == want[k].graph && metrics[k].get( "who" ).get<std::string>() == want[k].who );
         }
-        CHECK( panels[i].get<picojson::object>().size() == 3 );
+        CHECK( panels[i].get<picojson::object>().size() == 5 );
     }
     CHECK( v.get( "canAddStack" ).get<bool>() );
     const picojson::array mates = v.get( "mates" ).get<picojson::array>();
@@ -866,22 +872,29 @@ static bool sameRect( const RowRect& a, const RowRect& b )
     return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
 }
 
+// Without strips. Panels above and below the anchor row, one of them can be negative
+static StackSpan rowsSpan( int above, int below, int rowH ) { return { above * rowH, ( above + 1 + below ) * rowH }; }
+static RowRect rowsWindow( RowRect row, int above, int below ) { return stackWindow( row, rowsSpan( above, below, row.h ) ); }
+static RowRect rowOf( RowRect window, int above, int below, int least = MIN_ROW_HEIGHT )
+{
+    const int h = rowHeightFor( window.h, [&]( int rowH ) { return rowsSpan( above, below, rowH ).height; }, least );
+    return stackRow( window, h, rowsSpan( above, below, h ) );
+}
+
 static void test_stack_window()
 {
     const RowRect row = { 100, 300, 200, 120 };
-    CHECK( sameRect( stackWindow( row, 0, 0 ), row ) );
-    CHECK( sameRect( stackWindow( row, 1, 0 ), { 100, 180, 200, 240 } ) );
-    CHECK( sameRect( stackWindow( row, 0, 1 ), { 100, 300, 200, 240 } ) );
-    CHECK( sameRect( stackWindow( row, 2, 1 ), { 100, 60, 200, 480 } ) );
+    CHECK( sameRect( rowsWindow( row, 0, 0 ), row ) );
+    CHECK( sameRect( rowsWindow( row, 1, 0 ), { 100, 180, 200, 240 } ) );
+    CHECK( sameRect( rowsWindow( row, 0, 1 ), { 100, 300, 200, 240 } ) );
+    CHECK( sameRect( rowsWindow( row, 2, 1 ), { 100, 60, 200, 480 } ) );
     for( int above = 0; above <= 3; ++above )
         for( int below = 0; below <= 3; ++below )
-            CHECK( sameRect( stackRow( stackWindow( row, above, below ), above, below ), row ) );
+            CHECK( sameRect( rowOf( rowsWindow( row, above, below ), above, below ), row ) );
 
-    CHECK( sameRect( stackRow( { 0, 0, 200, 302 }, 1, 1 ), { 0, 100, 200, 100 } ) );   // leftover pixels stay at the bottom
-    CHECK( sameRect( stackRow( { 0, 0, 200, 60 }, 1, 1 ), { 0, 30, 200, 30 } ) );      // rows are at least 30 high
-    const RowRect low = stackWindow( { 5, 100, 200, 10 }, 1, 1 );
-    CHECK( sameRect( low, { 5, 70, 200, 90 } ) );
-    CHECK( sameRect( stackRow( low, 1, 1 ), { 5, 100, 200, 30 } ) );
+    CHECK( sameRect( rowOf( { 0, 0, 200, 302 }, 1, 1 ), { 0, 100, 200, 100 } ) );   // leftover pixels stay at the bottom
+    CHECK( sameRect( rowOf( { 0, 0, 200, 60 }, 1, 1 ), { 0, 30, 200, 30 } ) );      // rows are at least 30 high
+    CHECK( rowHeightFor( 0, []( int h ) { return h; }, 1 ) == 1 && rowHeightFor( -5, []( int h ) { return h; }, 30 ) == 30 );
 }
 
 static void test_panel_look()
@@ -977,9 +990,9 @@ static void test_zoom_stack()
     {
         const RowRect saved = { 301, 203, 243, h };
         const RowRect row = zoomRow( saved, percent, W, H );
-        const RowRect window = stackWindow( row, above, below, minShownRow( percent ) );
+        const RowRect window = rowsWindow( row, above, below );
         CHECK( window.h == row.h * (above + 1 + below) );
-        CHECK( sameRect( stackRow( window, above, below, minShownRow( percent ) ), row ) );
+        CHECK( sameRect( rowOf( window, above, below, minShownRow( percent ) ), row ) );
 
         // The stack below it touches it still, but for half a pixel for each row and place
         const RowRect next = zoomRow( { saved.x, saved.y + h * (below + 1), saved.w, h }, percent, W, H );
@@ -1012,7 +1025,7 @@ static void test_zoom_vr()
     CHECK( start.posX == VrPlacement().posX && start.posY == VrPlacement().posY );
 
     // A stack of rows shrinks as a whole: the gap to one above it does too
-    const VrPlacement whole = stackVr( zoomVr( p, 50 ), 200, 100, 1, 0 );
+    const VrPlacement whole = stackVr( zoomVr( p, 50 ), 200, 100, rowsSpan( 1, 0, 100 ) );
     CHECK( fabsf( whole.heightM - 0.15f ) < 1e-6f && whole.widthM == 0.15f );
 }
 
@@ -1037,17 +1050,15 @@ static void test_text_size()
     CHECK( fitTextPx( 16, 14 ) == 8 && fitTextPx( 48, 56 ) == 32 && fitTextPx( 16, 0 ) == 1 );
 
     const auto same = []( VrImageSize a, int w, int h ) { return a.w == w && a.h == h; };
-    CHECK( same( vrImageSize( 0.4f, 0.048f, 1 ), 1000, 120 ) && same( vrImageSize( 0.4f, 0.144f, 3 ), 1000, 360 ) );
-    CHECK( same( vrImageSize( 0.2f, 0.024f, 1 ), 500, 60 ) );
-    CHECK( vrImageSize( 0.3f, 0.1f, 3 ).h % 3 == 0 );       // whole rows
-    CHECK( same( vrImageSize( 3.2768f, 0.4f, 1 ), 4096, 500 ) );    // half the resolution
+    CHECK( same( vrImageSize( 0.4f, 0.048f ), 1000, 120 ) && same( vrImageSize( 0.4f, 0.144f ), 1000, 360 ) );
+    CHECK( same( vrImageSize( 0.2f, 0.024f ), 500, 60 ) );
+    CHECK( same( vrImageSize( 3.2768f, 0.4f ), 4096, 500 ) );    // half the resolution
     for( const float w : { 0.011f, 0.4f, 7.0f, 1000.0f } )
         for( const float h : { 0.011f, 0.4f, 7.0f, 1000.0f } )
-            for( const int rows : { 1, 3, 5 } )
-            {
-                const VrImageSize s = vrImageSize( w, h, rows );
-                CHECK( s.w >= 1 && s.w <= 4096 && s.h >= rows && s.h <= 4096 && s.h % rows == 0 );
-            }
+        {
+            const VrImageSize s = vrImageSize( w, h );
+            CHECK( s.w >= 1 && s.w <= 4096 && s.h >= 1 && s.h <= 4096 );
+        }
 
     // The same size in the headset, however large the panel and its image are
     CHECK( fabsf( vrTextPx( 1000, 0.4f, 100 ) - 16 ) < 1e-4f && fabsf( vrTextPx( 500, 0.2f, 100 ) - 16 ) < 1e-4f );
@@ -1063,7 +1074,7 @@ static void test_text_size()
     CHECK( same( settle.due( 3500, { 1500, 120 }, 1 ), 1500, 120 ) );
     CHECK( same( settle.due( 3600, { 1600, 120 }, 1 ), 1500, 120 ) && same( settle.due( 9000, { 1500, 120 }, 1 ), 1500, 120 ) );
     CHECK( same( settle.due( 9100, { 1600, 120 }, 1 ), 1500, 120 ) );      // back in between: it counts anew
-    CHECK( same( settle.due( 9200, { 1600, 240 }, 2 ), 1600, 240 ) );   // another number of rows: at once
+    CHECK( same( settle.due( 9200, { 1600, 240 }, 2 ), 1600, 240 ) );   // another number of rows or strips: at once
 
     PanelCommand c;
     CHECK( parsePanelCommand( "{\"cmd\":\"textSize\",\"where\":\"screen\",\"value\":50}", c ) && c.type == PanelCommand::TextSize && !c.textVr && c.textSize == 50 );
@@ -1248,7 +1259,7 @@ static void test_stack_vr()
         VrPlacement row;
         row.posX = 0.1f; row.posY = -0.2f; row.posZ = -0.7f;
         row.pitchDeg = pitch; row.yawDeg = yaw; row.widthM = 0.4f; row.heightM = height;
-        const VrPlacement p = stackVr( row, 200, 120, above, below );
+        const VrPlacement p = stackVr( row, 200, 120, rowsSpan( above, below, 120 ) );
         CHECK( p.widthM == row.widthM && p.pitchDeg == row.pitchDeg && p.yawDeg == row.yawDeg );
         if( above == 0 && below == 0 )
         {
@@ -1420,16 +1431,16 @@ static void test_side_box_saved()
         box.left = left;
         const RowRect saved = { 301, 203, 243, h };
         const int least = minShownRow( percent );
-        const RowRect window = addBox( stackWindow( zoomRow( saved, percent, W, H ), above, below, least ), box );
-        CHECK( sameRect( unzoomRow( stackRow( removeBox( window, box ), above, below, least ), true, saved, percent, W, H ), saved ) );
+        const RowRect window = addBox( rowsWindow( zoomRow( saved, percent, W, H ), above, below ), box );
+        CHECK( sameRect( unzoomRow( rowOf( removeBox( window, box ), above, below, least ), true, saved, percent, W, H ), saved ) );
 
         // Made 10 pixels wider or moved, it saves the same as without a box
-        const RowRect plain = stackWindow( zoomRow( saved, percent, W, H ), above, below, least );
+        const RowRect plain = rowsWindow( zoomRow( saved, percent, W, H ), above, below );
         for( const bool resized : { true, false } )
         {
             const int dx = resized ? 0 : 7, dw = resized ? 10 : 0;
-            const RowRect with = stackRow( removeBox( { window.x + dx, window.y, window.w + dw, window.h }, box ), above, below, least );
-            const RowRect without = stackRow( { plain.x + dx, plain.y, plain.w + dw, plain.h }, above, below, least );
+            const RowRect with = rowOf( removeBox( { window.x + dx, window.y, window.w + dw, window.h }, box ), above, below, least );
+            const RowRect without = rowOf( { plain.x + dx, plain.y, plain.w + dw, plain.h }, above, below, least );
             CHECK( sameRect( unzoomRow( with, resized, saved, percent, W, H ), unzoomRow( without, resized, saved, percent, W, H ) ) );
         }
     }
@@ -1452,7 +1463,7 @@ static void test_side_box_vr()
         VrPlacement row;
         row.posX = 0.1f; row.posY = -0.2f; row.posZ = -0.7f;
         row.pitchDeg = pitch; row.yawDeg = yaw; row.widthM = 0.4f; row.heightM = 0.1f;
-        const VrPlacement was = stackVr( row, 400, 100, 0, below );
+        const VrPlacement was = stackVr( row, 400, 100, rowsSpan( 0, below, 100 ) );
         CHECK( addBoxVr( was, 400, SideBox() ).widthM == was.widthM && addBoxVr( was, 400, SideBox() ).posX == was.posX );
         SideBox box;
         box.width = 48;
@@ -5679,6 +5690,8 @@ static void test_layout_json()
     l.stacks[0].panels[2].front = { { "slip", "me" }, { "inputs", "mate2" }, { "yaw", "reference" } };
     l.stacks[0].panels[3].front = { { "g", "reference" } };
     l.stacks[0].panels[3].back = { { "g", "me" }, { "g", "mate2" } };
+    l.stacks[0].panels[0].above = { { "gear", "reference" }, { "cornerDelta", "me" } };
+    l.stacks[0].panels[3].below = { { "gear", "me" } };
     CHECK( setMate( l, 0, "Pauly" ) && setMate( l, 1, "J\xc3\xb6rg \"&\\ <b>" ) );
     Stack other = oneStack( 1, 3 ).stacks[0];
     other.id = 7;
@@ -5701,12 +5714,13 @@ static void test_layout_json()
             CHECK( a.vr.yawDeg == b.vr.yawDeg && a.vr.pitchDeg == b.vr.pitchDeg && a.vr.widthM == b.vr.widthM && a.vr.heightM == b.vr.heightM );
             CHECK( a.panels.size() == b.panels.size() );
             for( size_t j = 0; j < a.panels.size() && j < b.panels.size(); ++j )
-                CHECK( a.panels[j].id == b.panels[j].id && a.panels[j].front == b.panels[j].front && a.panels[j].back == b.panels[j].back );
+                CHECK( a.panels[j].id == b.panels[j].id && a.panels[j].front == b.panels[j].front && a.panels[j].back == b.panels[j].back
+                    && a.panels[j].above == b.panels[j].above && a.panels[j].below == b.panels[j].below );
         }
     }
     CHECK( layoutText( Layout() ) == "[]" && reread( Layout() ).stacks.empty() );
 
-    CHECK( layoutText( l ).find( "{\"back\":[],\"front\":[{\"graph\":\"slip\",\"who\":\"mate1\"}],\"id\":1}" ) != std::string::npos );
+    CHECK( layoutText( l ).find( "{\"back\":[],\"front\":[{\"graph\":\"slip\",\"who\":\"mate1\"}],\"id\":12}" ) != std::string::npos );
     CHECK( matesToJson( Layout() ).serialize() == "[\"\",\"\"]" );
 
     // A number that JSON can't hold reads back as the default
@@ -5788,7 +5802,7 @@ static void test_layout_damaged()
     CHECK( s.top == 1000 && s.vr.yawDeg == 90 && s.vr.pitchDeg == 90 && isfinite( s.vr.posX ) && isfinite( s.vr.widthM ) );
     for( const Stack& extreme : { with( "-1e300" ), with( "1e300" ) } )
     {
-        const RowRect w = stackWindow( extreme.row, extreme.above(), extreme.below() );
+        const RowRect w = stackWindow( extreme );
         CHECK( w.h == extreme.row.h && w.y == extreme.row.y + extreme.top * extreme.row.h );    // no overflow
     }
 
@@ -5828,9 +5842,9 @@ static std::map<int,PanelSpot> panelSpots( const Layout& l )
     for( const Stack& s : l.stacks )
     {
         const int n = (int)s.panels.size();
-        const RowRect window = stackWindow( s.row, s.above(), s.below() );
-        const VrPlacement vr = stackVr( s.vr, (float)s.row.w, (float)s.row.h, s.above(), s.below() );
-        CHECK( sameRect( stackRow( window, s.above(), s.below() ), s.row ) );
+        const RowRect window = stackWindow( s );
+        const VrPlacement vr = stackVr( s.vr, (float)s.row.w, (float)s.row.h, rowsSpan( -s.top, n - 1 + s.top, s.row.h ) );
+        CHECK( sameRect( rowOf( window, -s.top, n - 1 + s.top ), s.row ) );
         const float h = ( vr.heightM > 0 ? vr.heightM : vr.widthM * window.h / window.w ) / n;
         for( int i = 0; i < n; ++i )
         {
@@ -5937,12 +5951,12 @@ static void test_layout_geometry()
         l = reread( l );
         CHECK( sameSpot( first, panelSpots( l ).at( 5 ), vr, -4 ) );
     }
-    CHECK( l.stacks[0].top == -4 && l.stacks[0].below() == -4 );
+    CHECK( l.stacks[0].top == -4 && l.stacks[0].panels.size() == 1 );
 
     // The same downwards
     l = oneStack( 2 );
     CHECK( removePanel( l, 1 ) );
-    CHECK( l.stacks[0].above() == -1 && l.stacks[0].below() == 1 );
+    CHECK( l.stacks[0].top == 1 && l.stacks[0].panels.size() == 1 );
     CHECK( sameSpot( first, panelSpots( reread( l ) ).at( 2 ), vr, 1 ) );
 }
 
@@ -6064,7 +6078,7 @@ static void test_layout_start()
 static void test_layout_new_stack()
 {
     const Metric me = { "slip", "me" };
-    const auto windowOf = []( const Stack& s ) { return stackWindow( s.row, s.above(), s.below() ); };
+    const auto windowOf = []( const Stack& s ) { return stackWindow( s ); };
     const auto overlap = []( const RowRect& a, const RowRect& b ) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; };
     const auto onScreen = []( const RowRect& r, int w, int h ) { return r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h; };
     const auto separate = [&]( const Layout& l )
@@ -6294,7 +6308,7 @@ static void test_metrics_json()
     CHECK( text( "", "" ).empty() );
     // Surplus, repeated, clashing and invalid ones
     CHECK( text( "slip me, speed me, g me, yaw me, delta me, gear me", "slip reference, speed reference, g reference, yaw reference, delta reference, gear reference" )
-        == "slip me, speed me, g me, yaw me, delta me / slip reference, speed reference, g reference, yaw reference, delta reference" );
+        == "slip me, speed me, g me, yaw me, delta me / slip reference, speed reference, g reference, yaw reference, delta reference below gear me, gear reference" );
     CHECK( text( "slip me, slip me, speed me", "yaw me, yaw me, g me" ) == "slip me, speed me / yaw me, g me" );
     CHECK( text( "slip me", "slip me, yaw me" ) == "slip me / yaw me" );
     CHECK( text( "slip me, slip reference, g me", "" ) == "slip me, g me" );
@@ -6414,10 +6428,10 @@ static void test_metrics_convert()
 static void test_metric_commands()
 {
     PanelCommand c;
-    const char* const places[] = { "front", "back", "above", "below", "new", "remove" };
-    for( int i = 0; i < 6; ++i )
+    const char* const places[] = { "front", "back", "above", "below", "stripAbove", "stripBelow", "new", "remove" };
+    for( int i = 0; i < 8; ++i )
     {
-        const bool needsPanel = i < 4;
+        const bool needsPanel = i < 6;
         for( const int from : { 0, 3 } )
         {
             for( const int panel : { 0, 4 } )
@@ -10138,8 +10152,8 @@ static void test_corner_metric()
     // Read, also from a file: only the user's stays
     const auto isRead = []( const std::vector<Stack>& stacks )
     {
-        return stacks.size() == 1 && stacks[0].panels.size() == 2 && metricsText( stacks[0].panels[0] ) == "cornerDelta me, slip me / gear me" &&
-               metricsText( stacks[0].panels[1] ) == "slip me / cornerDelta me";
+        return stacks.size() == 1 && stacks[0].panels.size() == 2 && metricsText( stacks[0].panels[0] ) == "slip me above cornerDelta me below gear me" &&
+               metricsText( stacks[0].panels[1] ) == "slip me above cornerDelta me";
     };
     const Layout l = layoutFromText( R"([{"id":1,"x":1,"y":2,"w":300,"h":100,"panels":[
         {"id":1,"front":[{"graph":"cornerDelta","who":"mate1"},{"graph":"cornerDelta","who":"me"},{"graph":"slip","who":"me"}],"back":[{"graph":"cornerDelta","who":"reference"},{"graph":"gear","who":"me"}]},
@@ -10276,6 +10290,240 @@ static void test_side_metric()
     CHECK( seen == 15 );
 }
 
+// ---- Strips above and below the panels ----
+
+// Panels of one stack, each as "front | back" with metrics like "slip me, gear me"
+static std::string oldStack( const std::vector<std::string>& panels, int top = 0 )
+{
+    const auto list = []( const std::string& metrics )
+    {
+        std::string json;
+        std::istringstream in( metrics );
+        for( std::string graph, who; in >> graph >> who; )
+            json += ( json.empty() ? "" : "," ) + std::string( "{\"graph\":\"" ) + graph + "\",\"who\":\"" + who + "\"}";
+        return "[" + json + "]";
+    };
+    std::string json;
+    for( size_t i = 0; i < panels.size(); ++i )
+    {
+        const size_t bar = panels[i].find( '|' );
+        json += ( i ? "," : "" ) + std::string( "{\"id\":" ) + std::to_string( i + 1 ) + ",\"front\":" + list( panels[i].substr( 0, bar ) )
+              + ",\"back\":" + list( bar == std::string::npos ? "" : panels[i].substr( bar + 1 ) ) + "}";
+    }
+    return "[{\"id\":1,\"x\":100,\"y\":600,\"w\":800,\"h\":120,\"top\":" + std::to_string( top ) + ",\"panels\":[" + json + "]}]";
+}
+
+static void test_strip_convert()
+{
+    const auto isRead = []( const std::vector<std::string>& panels, const std::string& want, int top = 0 )
+    {
+        const Layout l = layoutFromText( oldStack( panels, -1 ) );
+        const std::string text = metricsText( l );
+        CHECK( text == want && l.stacks[0].top == top - 1 );
+        if( text != want || l.stacks[0].top != top - 1 )
+            printf( "  %s, top %d\n", text.c_str(), l.stacks[0].top );
+        CHECK( layoutText( reread( l ) ) == layoutText( l ) );  // nothing more to move the second time
+    };
+    // Among the curves
+    isRead( { "slip me gear me" }, "#1 [1: slip me below gear me]" );
+    isRead( { "gear me slip me" }, "#1 [1: slip me below gear me]" );
+    isRead( { "slip me gear me | gear reference gear mate1" }, "#1 [1: slip me below gear me, gear reference, gear mate1]" );
+    isRead( { "slip me | cornerDelta me speed me" }, "#1 [1: slip me / speed me above cornerDelta me]" );
+    isRead( { "cornerDelta me | speed me gear me" }, "#1 [1: speed me above cornerDelta me below gear me]" );
+    isRead( { "slip me | gear reference gear me gear reference cornerDelta mate1" }, "#1 [1: slip me below gear reference, gear me]" );
+    // Reference Side stays
+    isRead( { "slip me referenceSide me" }, "#1 [1: slip me, referenceSide me]" );
+    isRead( { "referenceSide me", "gear me" }, "#1 [1: referenceSide me below gear me]" );
+
+    // Panels with only strips: the first, one in the middle, the last, several, and the first two
+    isRead( { "gear me", "slip me", "speed me" }, "#1 [2: slip me above gear me] [3: speed me]", 1 );
+    isRead( { "slip me", "gear me", "speed me" }, "#1 [1: slip me below gear me] [3: speed me]" );
+    isRead( { "slip me", "speed me", "gear me" }, "#1 [1: slip me] [2: speed me below gear me]" );
+    isRead( { "slip me gear me", "gear me | gear reference", "cornerDelta me" }, "#1 [1: slip me below gear me, gear reference, cornerDelta me]" );
+    isRead( { "gear me", "cornerDelta me | gear reference", "slip me | cornerDelta me gear mate1" },
+            "#1 [3: slip me above gear me, gear reference, cornerDelta me below gear mate1]", 2 );
+    // No panel has a curve
+    isRead( { "gear me" }, "#1 [1: slip me below gear me]" );
+    isRead( { "cornerDelta me | gear reference" }, "#1 [1: slip me above cornerDelta me below gear reference]" );
+    isRead( { "gear me", "cornerDelta me", "gear mate1" }, "#1 [1: slip me below gear me, cornerDelta me, gear mate1]" );
+    // Nothing valid
+    CHECK( layoutFromText( oldStack( { "cornerDelta mate1", "fuel me" } ) ).stacks.empty() );
+
+    // The new form. A strip is on one side only, curves aren't strips, and at most all five are on a side
+    const Layout l = layoutFromText( R"([{"id":1,"panels":[{"id":1,"front":[{"graph":"slip","who":"me"},{"graph":"gear","who":"me"}],"back":[],
+        "above":[{"graph":"gear","who":"me"},{"graph":"speed","who":"me"},{"graph":"gear","who":"me"},7,{"graph":"cornerDelta","who":"mate1"}],
+        "below":[{"graph":"cornerDelta","who":"me"},{"graph":"gear","who":"me"},{"graph":"gear","who":"mate2"}]}]}])" );
+    CHECK( metricsText( l ) == "#1 [1: slip me above gear me below cornerDelta me, gear mate2]" );
+    CHECK( layoutText( reread( l ) ) == layoutText( l ) );
+    CHECK( metricsText( layoutFromText( R"([{"id":1,"panels":[{"id":1,"front":[],"back":[],"above":"gear","below":{"graph":"gear"}},{"id":2,"front":[{"graph":"g","who":"me"}],"above":null}]}])" ) ) == "#1 [2: g me]" );
+
+    // From before panels had several metrics
+    const auto converted = []( const std::string& panels, Layout& out )
+    {
+        picojson::value v;
+        CHECK( picojson::parse( v, "[{\"id\":1,\"x\":1,\"y\":600,\"w\":600,\"h\":100,\"top\":0,\"panels\":[" + panels + "]}]" ).empty() );
+        std::vector<std::string> leftOut;
+        out = Layout();
+        CHECK( convertOldLayout( v, "Own", out, leftOut ) && layoutText( reread( out ) ) == layoutText( out ) );
+        return metricsText( out );
+    };
+    Layout old;
+    CHECK( converted( R"({"id":1,"graph":"gear","who":"me"},{"id":2,"graph":"slip","who":"me"},{"id":3,"graph":"gear","who":"mate","name":"Pauly"})", old ) == "#1 [2: slip me above gear me below gear mate1]" );
+    CHECK( old.stacks[0].top == 1 && old.mates[0] == "Pauly" );
+    CHECK( converted( R"({"id":1,"graph":"gear","who":"me"})", old ) == "#1 [1: slip me below gear me]" && old.stacks[0].top == 0 );
+
+    // Files and saved layouts are read the same way
+    PortableLayout file;
+    std::string error;
+    CHECK( parseLayoutFile( R"({"slide_guide_layout":1,"name":"Race","screen":[1920,1080],"stacks":)" + oldStack( { "slip me gear me", "cornerDelta me" } ) + "}", file, error ) );
+    Layout fromFile;
+    fromFile.stacks = file.stacks;
+    CHECK( metricsText( fromFile ) == "#1 [1: slip me below gear me, cornerDelta me]" );
+}
+
+static void test_strip_rules()
+{
+    CHECK( isStrip( "gear" ) && isStrip( "cornerDelta" ) && !isStrip( "referenceSide" ) && !isStrip( "slip" ) && !isStrip( "" ) );
+    Layout l = oneStack( 2 );
+    const std::string text = layoutText( l );
+    CHECK( !addPanel( l, 1, true, { "gear", "me" } ) && !addStack( l, { "cornerDelta", "me" }, 1920, 1080 ) && layoutText( l ) == text );
+
+    // The anchor row stays when a panel goes with its strips
+    CHECK( dropMetric( l, { "gear", "me" }, 0, DropAt::StripAbove, 1, 1920, 1080 ) == DropResult::Done );
+    CHECK( dropMetric( l, { GRAPHS[0].id, "mate1" }, 1, DropAt::Remove, 0, 1920, 1080 ) == DropResult::Done );
+    CHECK( l.stacks[0].top == 1 && l.stacks[0].panels.size() == 1 && l.stacks[0].panels[0].above.empty() );
+
+    for( const char* at : { "stripAbove", "stripBelow" } )
+    {
+        PanelCommand c;
+        CHECK( parsePanelCommand( dropMetricJson( { "gear", "me" }, 0, at, 2 ), c ) && c.type == PanelCommand::DropMetric && c.panel == 2 );
+        CHECK( c.dropAt == ( std::string( at ) == "stripAbove" ? DropAt::StripAbove : DropAt::StripBelow ) );
+        CHECK( !parsePanelCommand( std::string( R"({"cmd":"dropMetric","graph":"gear","who":"me","at":")" ) + at + "\"}", c ) );    // no panel
+    }
+}
+
+// Panels with strips on none, the middle one or all of them
+static Stack stripStack( int panels, int strips, int top, int rowH )
+{
+    Stack s = oneStack( panels, top ).stacks[0];
+    s.row.h = rowH;
+    for( int i = 0; i < panels; ++i )
+        if( strips == 2 || strips == 1 && i == panels / 2 )
+        {
+            s.panels[i].above = { { "cornerDelta", "me" }, { "gear", "me" } };
+            s.panels[i].below = { { "gear", "reference" }, { "gear", "mate1" } };
+        }
+    return s;
+}
+
+static void test_strip_heights()
+{
+    Panel p;
+    p.above = { { "gear", "me" }, { "cornerDelta", "me" } };
+    p.below = { { "gear", "reference" } };
+    const float h = 116;    // inside the border of a row of 120
+    const int full = (int)gearStripHeight( h, false ), thin = (int)gearStripHeight( h, true );
+    std::vector<StripShape> s = stripShapes( p, true, 120, 200, true );
+    CHECK( s.size() == 2 && s[0].metric == &p.above[0] && s[0].height == full && !s[0].thin && s[1].height == (int)cornerStripHeight( h, 200 ) && !s[1].thin );
+    s = stripShapes( p, false, 120, 200, true );
+    CHECK( s.size() == 2 && s[0].height == thin && s[0].thin && !s[1].metric && s[1].height == full );  // who was quickest is the lowest one
+    CHECK( stripShapes( p, false, 120, 200, false ).size() == 1 );
+    p.above.erase( p.above.begin() );
+    CHECK( !stripShapes( p, false, 120, 100, false )[0].thin );     // now it is the panel's first gear
+
+    Stack stack = stripStack( 3, 1, 0, 120 );
+    const std::vector<ItemShape> items = stackShape( stack, 120, 100, { true } );
+    const int corners = (int)cornerStripHeight( h, 100 );
+    CHECK( items.size() == 3 && items[0].above == 0 && items[0].body == 120 && items[0].below == full && items[0].height() == 120 + full );
+    CHECK( items[1].above == corners + full && items[1].body == 120 && items[1].below == 2 * thin && items[2].height() == 120 );
+    // Where the anchor row is
+    const int all = items[0].height() + items[1].height() + items[2].height();
+    const auto isSpan = [&]( int top, int before ) { const StackSpan span = stackSpan( items, top, 120 ); return span.before == before && span.height == all; };
+    CHECK( isSpan( 0, 0 ) && isSpan( -1, items[0].height() + items[1].above ) && isSpan( -2, all - 120 ) );
+    CHECK( isSpan( 1, -120 ) && isSpan( 2, -240 ) && isSpan( -3, all ) && isSpan( -4, all + 120 ) );
+}
+
+static void test_strip_geometry()
+{
+    const int W = 2560, H = 1440;
+    for( int panels = 1; panels <= (int)MAX_PANELS; ++panels )
+    for( int strips = 0; strips <= 2; ++strips )
+    for( int top = -6; top <= 2; ++top )
+    for( const int rowH : { 32, 120, 143, 144, 400 } )
+    for( const int cornerSize : { 100, 300 } )
+    for( const bool drivers : { false, true } )
+    {
+        const Stack s = stripStack( panels, strips, top, rowH );
+        const std::vector<bool> shown( panels, drivers );
+        const auto span = [&]( int h ) { return stackSpan( stackShape( s, h, cornerSize, shown ), s.top, h ); };
+        const auto total = [&]( int h ) { return span( h ).height; };
+        for( const int percent : { 25, 100, 200 } )
+        {
+            const RowRect row = zoomRow( s.row, percent, W, H );
+            const RowRect window = stackWindow( row, span( row.h ) );
+            const int least = minShownRow( percent );
+            const int h = rowHeightFor( window.h, total, least );
+            CHECK( h == row.h );
+            const RowRect back = stackRow( window, h, span( h ) );
+            CHECK( sameRect( back, row ) && sameRect( stackWindow( back, span( back.h ) ), window ) );
+            CHECK( sameRect( unzoomRow( back, true, s.row, percent, W, H ), s.row ) );
+
+            // The anchor row's panel is there, with the others and all strips in the window
+            const std::vector<ItemShape> items = stackShape( s, row.h, cornerSize, shown );
+            int y = window.y;
+            for( int i = 0; i < panels; ++i )
+            {
+                CHECK( items[i].body == row.h && items[i].above >= 0 && items[i].below >= 0 );
+                if( i == -top )
+                    CHECK( y + items[i].above == row.y );
+                y += items[i].height();
+            }
+            CHECK( y == window.y + window.h );
+
+            // Made higher or lower by single pixels: rows never go the other way, and what is left over is less than one step
+            int last = h;
+            for( int more = 1; more <= 40; ++more )
+            {
+                const int now = rowHeightFor( window.h + more, total, least );
+                CHECK( now >= last && total( now ) <= window.h + more && total( now + 1 ) > window.h + more );
+                last = now;
+            }
+            last = h;
+            for( int less = 1; less <= 40; ++less )
+            {
+                const int now = rowHeightFor( window.h - less, total, least );
+                CHECK( now <= last && now >= least && ( now == least || total( now ) <= window.h - less ) );
+                last = now;
+            }
+        }
+
+        // In VR the anchor row is in the same place too, also with a height of its own
+        for( const float height : { 0.0f, 0.12f } )
+        for( const float pitch : { 0.0f, 25.0f } )
+        for( const float yaw : { 0.0f, -40.0f } )
+        {
+            VrPlacement vr = s.vr;
+            vr.heightM = height; vr.pitchDeg = pitch; vr.yawDeg = yaw;
+            const StackSpan px = span( rowH );
+            const VrPlacement whole = stackVr( vr, (float)s.row.w, (float)rowH, px );
+            const float rowM = height > 0 ? height : vr.widthM * rowH / s.row.w;
+            const float wholeM = whole.heightM > 0 ? whole.heightM : rowM;
+            CHECK( fabsf( wholeM - rowM * px.height / rowH ) < 1e-5f && whole.widthM == vr.widthM );
+            PanelSpot spot = { {}, whole.posX, whole.posY, whole.posZ, 0 };
+            moveUp( spot, whole, wholeM / 2 - ( px.before + rowH / 2.0f ) * rowM / rowH );
+            CHECK( fabsf( spot.x - vr.posX ) < 1e-4f && fabsf( spot.y - vr.posY ) < 1e-4f && fabsf( spot.z - vr.posZ ) < 1e-4f );
+        }
+    }
+
+    // A new stack isn't put on another one's strips
+    Layout l;
+    l.stacks.push_back( stripStack( 1, 2, 0, 120 ) );
+    l.stacks[0].row = { 40, 40, 1000, 120 };
+    CHECK( addStack( l, { "slip", "me" }, 1920, 1080 ) );
+    const RowRect a = stackWindow( l.stacks[0] ), b = stackWindow( l.stacks[1] );
+    CHECK( a.h > 120 && ( b.y >= a.y + a.h || b.y + b.h <= a.y || b.x >= a.x + a.w || b.x + b.w <= a.x ) );
+}
+
 int wmain( int argc, wchar_t** argv )
 {
     setvbuf( stdout, NULL, _IONBF, 0 );  // a crash must not hide the failures before it
@@ -10394,6 +10642,14 @@ int wmain( int argc, wchar_t** argv )
     test_side_metric();
     if( g_failures == beforeSideStrip )
         printf( "suite side-strip: ok\n" );
+
+    const int beforeStripPlace = g_failures;
+    test_strip_convert();
+    test_strip_rules();
+    test_strip_heights();
+    test_strip_geometry();
+    if( g_failures == beforeStripPlace )
+        printf( "suite strip-place: ok\n" );
 
     const int beforeCorners = g_failures;
     test_full_throttle_stretches();

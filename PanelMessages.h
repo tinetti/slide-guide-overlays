@@ -168,8 +168,8 @@ struct PanelState
 //   {"cmd":"placePanel","panel":3,"at":"new"}       to a stack of its own
 //   {"cmd":"removePanel","panel":3}
 //   {"cmd":"dropMetric","graph":"slip","who":"mate1","from":3,"at":"front","panel":4}
-//       from: the panel it is dragged out of; without it, a new metric. at: "front", "back", "above" or "below" (with panel),
-//       "new" (a new stack) or "remove"
+//       from: the panel it is dragged out of; without it, a new metric. at: "front", "back", "above", "below", or for a
+//       strip "stripAbove" or "stripBelow" (all with panel), "new" (a new stack) or "remove"
 //   {"cmd":"setMate","slot":1,"name":"Austin"}      slot: 1 or 2; name: up to 128 bytes, empty = nobody
 //   {"cmd":"openLayout","layout":2}
 //   {"cmd":"newLayout"}                 "New layout", with one slip angle panel, and opens it
@@ -206,6 +206,7 @@ std::string loggedCommand( const std::string& json );
 std::string addPanelJson( const std::string& at, int panel = 0 );
 std::string movePanelJson( int panel, bool up );
 std::string removePanelJson( int panel );
+bool        getDropAt( const std::string& at, DropAt& out );    // of that command. False: there is no such place
 std::string dropMetricJson( const Metric& m, int from, const std::string& at, int panel = 0 );  // from: 0 = a new metric
 std::string setMateJson( int slot, const std::string& name );   // slot: position in Layout::mates
 

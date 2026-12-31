@@ -49,11 +49,12 @@ static bool getPanelId( const picojson::object& o, int& out, const char* k = "pa
     return getIndex( o, k, out ) && out > 0;
 }
 
-static bool getDropAt( const std::string& at, DropAt& out )
+bool getDropAt( const std::string& at, DropAt& out )
 {
     static const std::pair<const char*, DropAt> PLACES[] =
     {
         { "front", DropAt::Front }, { "back", DropAt::Back }, { "above", DropAt::Above }, { "below", DropAt::Below },
+        { "stripAbove", DropAt::StripAbove }, { "stripBelow", DropAt::StripBelow },
         { "new", DropAt::NewStack }, { "remove", DropAt::Remove }
     };
     for( const auto& place : PLACES )
@@ -520,6 +521,8 @@ std::string panelStateJson( const PanelState& s )
             panel["id"] = picojson::value( (double)p.id );
             panel["front"] = metricsToJson( p.front );
             panel["back"] = metricsToJson( p.back );
+            panel["above"] = metricsToJson( p.above );
+            panel["below"] = metricsToJson( p.below );
             panels.push_back( picojson::value( panel ) );
         }
         picojson::object o;

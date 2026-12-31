@@ -2,6 +2,7 @@
 #include <math.h>
 #include <string>
 #include "Layout.h"
+#include "StackShape.h"
 
 // ---- Reading and writing ----
 
@@ -69,18 +70,74 @@ static std::vector<Metric> getMetrics( const picojson::object& o, const char* k 
     return metrics;
 }
 
-// Without its id. False if it shows nothing.
+// At the bottom of that side, unless the panel has it already
+static void addStrip( Panel& p, bool above, const Metric& m )
+{
+    std::vector<Metric>& side = above ? p.above : p.below;
+    if( validMetric( m ) && isStrip( m.graph ) && side.size() < MAX_STRIPS && !contains( p.above, m ) && !contains( p.below, m ) )
+        side.push_back( m );
+}
+
+// One that was among the curves
+static void addOldStrip( Panel& p, const Metric& m )
+{
+    addStrip( p, m.graph == "cornerDelta", m );
+}
+
+// Without its id. False if it shows nothing. With only strips it is settleStrips() that decides.
 static bool readPanel( const picojson::object& o, Panel& out )
 {
+    for( const bool above : { true, false } )
+        for( const Metric& m : getMetrics( o, above ? "above" : "below" ) )
+            addStrip( out, above, m );
     for( const Metric& m : getMetrics( o, "front" ) )
-        if( out.front.size() < MAX_FRONT && !clashes( out.front, m ) )  // the same metric clashes too
+        if( isStrip( m.graph ) )
+            addOldStrip( out, m );
+        else if( out.front.size() < MAX_FRONT && !clashes( out.front, m ) )  // the same metric clashes too
             out.front.push_back( m );
     for( const Metric& m : getMetrics( o, "back" ) )
-        if( out.back.size() < MAX_BACK && !contains( out.front, m ) && !contains( out.back, m ) )
+        if( isStrip( m.graph ) )
+            addOldStrip( out, m );
+        else if( out.back.size() < MAX_BACK && !contains( out.front, m ) && !contains( out.back, m ) )
             out.back.push_back( m );
     if( out.front.empty() && !out.back.empty() )
         promote( out );
-    return !out.front.empty();
+    return !out.front.empty() || !out.above.empty() || !out.below.empty();
+}
+
+// Panels with only strips go. The panel above gets them below it, or if there is none, the next one gets them above it.
+// If no panel of the stack has a curve, the first one gets my slip angle and stays.
+static void settleStrips( Stack& s )
+{
+    const auto hasCurve = []( const Panel& p ) { return !p.front.empty(); };
+    if( !s.panels.empty() && std::none_of( s.panels.begin(), s.panels.end(), hasCurve ) )
+        s.panels[0].front.push_back( { "slip", "me" } );
+    for( size_t i = 0; i < s.panels.size(); )
+    {
+        if( hasCurve( s.panels[i] ) )
+        {
+            ++i;
+            continue;
+        }
+        std::vector<Metric> strips = s.panels[i].above;
+        strips.insert( strips.end(), s.panels[i].below.begin(), s.panels[i].below.end() );
+        s.panels.erase( s.panels.begin() + i );
+        if( i > 0 )
+        {
+            for( const Metric& m : strips )
+                addStrip( s.panels[i-1], false, m );
+            continue;
+        }
+        s.top++;    // the others stay where they are, as in removePanel()
+        Panel& next = s.panels[0];
+        std::vector<Metric> own;
+        own.swap( next.above );
+        for( const Metric& m : strips )
+            if( !contains( own, m ) )
+                addStrip( next, true, m );
+        for( const Metric& m : own )
+            addStrip( next, true, m );
+    }
 }
 
 template<typename Read>
@@ -139,6 +196,8 @@ Layout layoutFromJson( const picojson::value& stacks, const picojson::value& mat
 {
     Layout l;
     l.stacks = readStacks( stacks, readPanel );
+    for( Stack& s : l.stacks )
+        settleStrips( s );
     if( mates.is<picojson::array>() )
     {
         const picojson::array& names = mates.get<picojson::array>();
@@ -195,7 +254,7 @@ bool convertOldLayout( const picojson::value& stacks, const std::string& myName,
     std::vector<std::string> names;     // in reading order
     for( const Stack& s : l.stacks )
         for( const Panel& p : s.panels )
-            if( p.front[0].who[0] == '=' && std::find( names.begin(), names.end(), p.front[0].who.substr( 1 ) ) == names.end() )
+            if( !p.front.empty() && p.front[0].who[0] == '=' && std::find( names.begin(), names.end(), p.front[0].who.substr( 1 ) ) == names.end() )
                 names.push_back( p.front[0].who.substr( 1 ) );
     std::stable_partition( names.begin(), names.end(), [&]( const std::string& name ) { return name != myName; } );
     for( size_t i = 0; i < names.size() && i < 2; ++i )
@@ -206,9 +265,9 @@ bool convertOldLayout( const picojson::value& stacks, const std::string& myName,
         std::vector<Panel> panels;
         for( Panel& p : s.panels )
         {
-            std::string& who = p.front[0].who;
-            if( who[0] == '=' )
+            if( !p.front.empty() && p.front[0].who[0] == '=' )
             {
+                std::string& who = p.front[0].who;
                 const std::string name = who.substr( 1 );
                 if( name != l.mates[0] && name != l.mates[1] )
                 {
@@ -218,9 +277,16 @@ bool convertOldLayout( const picojson::value& stacks, const std::string& myName,
                 }
                 who = name == l.mates[0] ? "mate1" : "mate2";
             }
+            // Now that it is known whose it is
+            if( !p.front.empty() && isStrip( p.front[0].graph ) )
+            {
+                addOldStrip( p, p.front[0] );
+                p.front.erase( p.front.begin() );
+            }
             panels.push_back( p );
         }
         s.panels = panels;
+        settleStrips( s );
     }
     l.stacks.erase( std::remove_if( l.stacks.begin(), l.stacks.end(), []( const Stack& s ) { return s.panels.empty(); } ), l.stacks.end() );
     leftOut.assign( names.begin() + std::min<size_t>( 2, names.size() ), names.end() );
@@ -240,6 +306,10 @@ picojson::value layoutToJson( const Layout& l )
             panel["id"] = picojson::value( (double)p.id );
             panel["front"] = metricsToJson( p.front );
             panel["back"] = metricsToJson( p.back );
+            if( !p.above.empty() )
+                panel["above"] = metricsToJson( p.above );
+            if( !p.below.empty() )
+                panel["below"] = metricsToJson( p.below );
             panels.push_back( picojson::value( panel ) );
         }
 
@@ -295,6 +365,11 @@ const Panel* findPanel( const Layout& l, int panelId, const Stack** stack )
 
 // ---- Changing ----
 
+static bool validCurve( const Metric& m )
+{
+    return validMetric( m ) && !isStrip( m.graph );
+}
+
 static Panel newPanel( const Layout& l, const Metric& m )
 {
     int largest = 0;
@@ -311,7 +386,7 @@ static bool overlapsStack( const Layout& l, const RowRect& r )
 {
     for( const Stack& s : l.stacks )
     {
-        const RowRect w = stackWindow( s.row, s.above(), s.below() );
+        const RowRect w = stackWindow( s );
         if( r.x < w.x + w.w && w.x < r.x + r.w && r.y < w.y + w.h && w.y < r.y + r.h )
             return true;
     }
@@ -330,8 +405,7 @@ static RowRect freeSpot( const Layout& l, int screenW, int screenH )
     r.x = r.y = 0;
     if( !l.stacks.empty() )
     {
-        const Stack& newest = l.stacks.back();
-        const RowRect w = stackWindow( newest.row, newest.above(), newest.below() );
+        const RowRect w = stackWindow( l.stacks.back() );
         r.x = w.x;
         r.y = w.y;
     }
@@ -342,7 +416,7 @@ static RowRect freeSpot( const Layout& l, int screenW, int screenH )
 
 bool addStack( Layout& l, const Metric& m, int screenW, int screenH )
 {
-    if( l.stacks.size() >= MAX_STACKS || !validMetric( m ) )
+    if( l.stacks.size() >= MAX_STACKS || !validCurve( m ) )
         return false;
     Stack s;
     int largest = 0;
@@ -375,7 +449,7 @@ Layout orStartLayout( Layout l )
 bool addPanel( Layout& l, int panelId, bool above, const Metric& m )
 {
     size_t s, p;
-    if( !locate( l, panelId, s, p ) || l.stacks[s].panels.size() >= MAX_PANELS || !validMetric( m ) )
+    if( !locate( l, panelId, s, p ) || l.stacks[s].panels.size() >= MAX_PANELS || !validCurve( m ) )
         return false;
     const Panel panel = newPanel( l, m );
     Stack& stack = l.stacks[s];
@@ -481,14 +555,17 @@ DropResult dropMetric( Layout& l, const Metric& m, int from, DropAt at, int pane
 {
     Layout now = l;
     const auto find = [&]( int id ) { return const_cast<Panel*>( findPanel( now, id ) ); };     // `now` isn't const
-    const auto has = [&]( const Panel& p ) { return contains( p.front, m ) || contains( p.back, m ); };
+    const auto has = [&]( const Panel& p ) { return contains( metricsOf( p ), m ); };
     const auto take = [&]( Panel& p )
     {
-        for( std::vector<Metric>* row : { &p.front, &p.back } )
+        for( std::vector<Metric>* row : { &p.front, &p.back, &p.above, &p.below } )
             row->erase( std::remove( row->begin(), row->end(), m ), row->end() );
     };
 
     if( !validMetric( m ) || from && !( find( from ) && has( *find( from ) ) ) )
+        return DropResult::Invalid;
+    const bool toStrips = at == DropAt::StripAbove || at == DropAt::StripBelow;
+    if( at != DropAt::Remove && toStrips != isStrip( m.graph ) )
         return DropResult::Invalid;
     DropResult result = DropResult::Done;
 
@@ -521,6 +598,21 @@ DropResult dropMetric( Layout& l, const Metric& m, int from, DropAt at, int pane
             return result == DropResult::WentToBack ? DropResult::Clash : DropResult::Full;
         row.push_back( m );
     }
+    else if( toStrips )
+    {
+        Panel* p = find( panel );
+        if( !p )
+            return DropResult::Invalid;
+        std::vector<Metric>& side = at == DropAt::StripAbove ? p->above : p->below;
+        if( contains( side, m ) || from && from != panel && has( *p ) )
+            return DropResult::AlreadyHere;
+        take( *p );
+        if( from )
+            take( *find( from ) );
+        if( side.size() >= MAX_STRIPS )
+            return DropResult::Full;
+        side.insert( at == DropAt::StripAbove ? side.begin() : side.end(), m );
+    }
     else if( at == DropAt::Remove )
     {
         if( !from )
@@ -546,7 +638,7 @@ DropResult dropMetric( Layout& l, const Metric& m, int from, DropAt at, int pane
             return DropResult::AlreadyHere;     // it would only take the place of its own panel
     }
 
-    // The panel it left
+    // The panel it left. Without curves it goes, also if it still has strips.
     if( from && find( from )->front.empty() )
     {
         if( !find( from )->back.empty() )

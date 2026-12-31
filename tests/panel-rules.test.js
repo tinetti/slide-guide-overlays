@@ -12,14 +12,16 @@ const table = JSON.parse(read("testdata/metric_drops.json"));
 
 const RESULTS = ["Done", "WentToBack", "Promoted", "AlreadyHere", "Full", "Clash", "NeedsForeground", "TooManyPanels", "TooManyStacks", "LastMetric", "Invalid"];
 const plain = stacks => stacks.map(({ id, panels }) => ({ id, panels }));
+// The app always sends them; the table leaves them out where there are none
+const withStrips = stacks => stacks.map(s => ({ ...s, panels: s.panels.map(p => ({ above: [], below: [], ...p })) }));
 
 for (const { name, before, mates, drop, result, after } of table) {
     test(name, () => {
-        const state = { stacks: before, mates, other: "kept" };
+        const state = { stacks: withStrips(before), mates, other: "kept" };
         const copy = structuredClone(state);
         const now = dropMetric(state, { graph: drop.graph, who: drop.who }, drop.from, drop.at, drop.panel);
         expect(now.result).toBe(result);
-        expect(plain(now.state.stacks)).toEqual(after);
+        expect(plain(now.state.stacks)).toEqual(withStrips(after));
         expect(state).toEqual(copy);
         if (RESULTS.indexOf(result) > 2) {
             expect(now.state).toBe(state);

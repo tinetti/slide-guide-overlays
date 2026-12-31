@@ -25,6 +25,7 @@ SOFTWARE.
 #pragma once
 
 #include <windows.h>
+#include <functional>
 #include <string>
 #include <dxgi1_6.h>
 #include <d3d11_4.h>
@@ -105,7 +106,10 @@ class Overlay
         virtual float2  getDefaultSize();
         virtual OverlayPlacement getDefaultPlacement();
         virtual bool    hasCustomBackground();
-        virtual void    getStack( int& above, int& below ) const;  // rows on each side of the anchor row, from g_cfg
+        // From a row's height to the whole stack with rows like that, as g_cfg has it now. Here only the row.
+        virtual std::function<StackSpan( int )> getStack() const;
+        virtual int     getPartCount() const { return 1; }  // how many rows and strips are drawn
+        int             windowRowHeight() const;    // of the rows in the window
         virtual int     getSideBox() const;   // width of what is beside the rows, in pixels as shown, from g_cfg. 0 = nothing
         int             rowLeft() const;      // where the rows are in what is drawn now: all of it but the box
         int             rowWidth() const;
@@ -150,8 +154,7 @@ class Overlay
         VrImageSettle   m_vrSettle;
         VrImageSize     m_vrImage = { 0, 0 };
         int             m_vrImageText = 0; // m_textVr when the image was last logged
-        int             m_stackAbove = 0;  // stack that m_ypos and m_height include
-        int             m_stackBelow = 0;
+        std::function<StackSpan( int )> m_stack = Overlay::getStack();   // getStack(), that m_ypos and m_height include
         SideBox         m_box;             // that m_xpos and m_width include
 
         Microsoft::WRL::ComPtr<ID3D11Device>            m_d3dDevice;

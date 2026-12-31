@@ -26,12 +26,12 @@ inline float fitTextPx( float px, float rowH )
 
 struct VrImageSize { int w, h; };
 
-// For a panel of this size in the headset, in whole rows. Coarser when it would get too large.
-inline VrImageSize vrImageSize( float widthM, float heightM, int rows )
+// For a panel of this size in the headset. Coarser when it would get too large.
+inline VrImageSize vrImageSize( float widthM, float heightM )
 {
     const float scale = std::min( VR_PX_PER_M, MAX_VR_IMAGE / std::max( widthM, heightM ) );
-    const auto length = []( float px, int most ) { return std::min( most, std::max( 1, (int)lround( px ) ) ); };
-    return { length( widthM * scale, MAX_VR_IMAGE ), rows * length( heightM * scale / rows, MAX_VR_IMAGE / rows ) };
+    const auto length = [&]( float m ) { return std::min( MAX_VR_IMAGE, std::max( 1, (int)lround( m * scale ) ) ); };
+    return { length( widthM ), length( heightM ) };
 }
 
 // Always the same size in the headset, also while the image doesn't have the size for the panel yet
@@ -46,18 +46,19 @@ struct VrImageSettle
 {
     VrImageSize now = { 0, 0 }, next = { 0, 0 };
     double since = 0;   // ms
-    int rowsNow = 0;
+    int partsNow = 0;
 
-    VrImageSize due( double nowMs, VrImageSize wanted, int rows )
+    // parts: how many panels and strips it has
+    VrImageSize due( double nowMs, VrImageSize wanted, int parts )
     {
         if( wanted.w != next.w || wanted.h != next.h )
         {
             next = wanted;
             since = nowMs;
         }
-        if( rows != rowsNow || nowMs - since >= 500 )    // another number of rows is no such step
+        if( parts != partsNow || nowMs - since >= 500 )    // another number of them is no such step
             now = next;
-        rowsNow = rows;
+        partsNow = parts;
         return now;
     }
 };

@@ -6,7 +6,7 @@
 // Anchor rule: a stack saves where one row is, on screen and in VR, and the row number of its first
 // panel relative to it. Adding, moving and removing panels changes only that number, never the saved
 // placement: config.json has 2 decimals, so calculating a tilted placement again each time would drift.
-// The anchor row itself may be without a panel.
+// The anchor row itself may be without a panel. A panel is a row and the strips above and below it (StackShape.h).
 
 #include <vector>
 #include "Rows.h"
@@ -16,13 +16,24 @@
 static const size_t MAX_STACKS = 4, MAX_PANELS = 5;
 static const int MAX_LAYOUT_ID = 100000;    // the largest whole number that parsePanelCommand() accepts
 
-static const size_t MAX_FRONT = 5, MAX_BACK = 5;    // metrics of a panel
+static const size_t MAX_FRONT = 5, MAX_BACK = 5;    // curves of a panel
+static const size_t MAX_STRIPS = 5;                 // on each side of it
 
 struct Panel
 {
     int                 id = 0;         // unique in the layout, > 0
-    std::vector<Metric> front, back;    // front is never empty. No metric is there twice, and none clash in front (metricsClash()).
+    std::vector<Metric> front, back;    // curves. front is never empty, and none clash there (metricsClash()).
+    std::vector<Metric> above, below;   // strips (isStrip()), top to bottom. No metric is twice in a panel.
 };
+
+// Everything in a panel: what is in front first, the strips last
+inline std::vector<Metric> metricsOf( const Panel& p )
+{
+    std::vector<Metric> all;
+    for( const std::vector<Metric>* list : { &p.front, &p.back, &p.above, &p.below } )
+        all.insert( all.end(), list->begin(), list->end() );
+    return all;
+}
 
 struct Stack
 {
@@ -31,10 +42,6 @@ struct Stack
     VrPlacement        vr;                          // the anchor row in VR
     int                top = 0;                     // row number of panels[0]; the anchor row is 0
     std::vector<Panel> panels;                      // top to bottom, never empty
-
-    // Rows on each side of the anchor row, for StackLayout.h. One of them can be negative.
-    int above() const { return -top; }
-    int below() const { return (int)panels.size() - 1 + top; }
 };
 
 struct Layout
@@ -44,6 +51,7 @@ struct Layout
 };
 
 // The config values Layout.stacks and Layout.mates. Leaves out whatever is invalid or over the limits, and never throws.
+// In older layouts the strips are among the curves. They are moved: the corner delta above the panel, gears below it.
 Layout          layoutFromJson( const picojson::value& stacks, const picojson::value& mates );
 picojson::value layoutToJson( const Layout& l );    // the stacks
 picojson::value matesToJson( const Layout& l );     // ["Austin",""]
@@ -76,7 +84,8 @@ Layout orStartLayout( Layout l );
 const Stack* findStack( const Layout& l, int stackId );
 const Panel* findPanel( const Layout& l, int panelId, const Stack** stack = nullptr );
 
-// These return false and change nothing when it's impossible (unknown id, at the limit, already first or last)
+// These return false and change nothing when it's impossible (unknown id, at the limit, already first or last).
+// m: a curve, because a strip can't be a panel.
 bool addStack( Layout& l, const Metric& m, int screenW, int screenH );              // in a free spot
 bool addPanel( Layout& l, int panelId, bool above, const Metric& m );               // next to that panel
 bool movePanel( Layout& l, int panelId, bool up );                                  // swaps two neighbours
@@ -87,7 +96,8 @@ bool setMate( Layout& l, int slot, const std::string& name );                   
 bool renameMate( Layout& l, const std::string& name, const std::string& newName );  // the same person under another name. False if no slot has them.
 
 // Where a metric is dropped. Above and Below make a new panel there. Panel ids are ignored for NewStack and Remove.
-enum class DropAt { Front, Back, Above, Below, NewStack, Remove };
+// Strips can only go to StripAbove and StripBelow of a panel, as the outermost one there, and curves never.
+enum class DropAt { Front, Back, Above, Below, StripAbove, StripBelow, NewStack, Remove };
 
 // The first three are done. The others change nothing.
 enum class DropResult
