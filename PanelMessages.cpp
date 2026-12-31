@@ -673,6 +673,7 @@ std::string panelStateJson( const PanelState& s )
     o["layouts"] = picojson::value( layouts );
     o["openLayout"] = picojson::value( (double)s.layouts.open );
     o["canUndo"] = picojson::value( s.canUndo );
+    o["notSaved"] = picojson::value( s.notSaved );
     o["layoutNote"] = picojson::value( s.layoutNote );
     o["mates"] = matesToJson( s.layout );
     o["people"] = picojson::value( people );

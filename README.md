@@ -165,7 +165,7 @@ Certain aspects of the overlays, such as colors, font types, sizes etc. can be c
 
 Your panels are saved in it under `Layout`: a list of `stacks`, each with its position, size, VR placement and `panels`, and the two teammates (`mates`). These are the panels in use, including changes you haven't saved to a layout. The layouts themselves are in `saved`, each with an `id`, `name` and `stacks`, and `open` is the id of the one you are using. A panel has its metrics in `front` and `back`. Anything invalid there is left out, and is gone after the next change in the app. If no panel is left, you get your own slip angle.
 
-**Going back to an older version:** versions up to 2026.12.30.2 don't know strips outside the panels and live widgets. They leave them out, and remove them from all your layouts when they next save a setting. So before the first save that changes your old layouts to the new form, the app copies the file to `config.before-widgets.json` in the same folder (`%APPDATA%\SlideGuideOverlays` if the app is installed). If it can't, it doesn't save anything. To go back:
+**Going back to an older version:** versions up to 2026.12.30.2 don't know strips outside the panels and live widgets. They leave them out, and remove them from all your layouts when they next save a setting. So before the first save that changes your old layouts to the new form, the app copies the file to `config.before-widgets.json` in the same folder (`%APPDATA%\SlideGuideOverlays` if the app is installed). If it can't, it doesn't save anything, and the window says so in red. To go back:
 
 1. Exit the app.
 2. Rename `config.json` to something else, to keep what you changed since.

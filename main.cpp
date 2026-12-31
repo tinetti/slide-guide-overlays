@@ -590,6 +590,17 @@ static std::string wideToUtf8( const std::wstring& w )
     return s;
 }
 
+// For the window. Every change of a setting tries again, so it goes when the reason does.
+static std::string notSavedText()
+{
+    if( g_cfg.notSaved().empty() )
+        return std::string();
+    wchar_t folder[MAX_PATH] = L"";
+    GetCurrentDirectoryW( MAX_PATH, folder );
+    return "Your changes aren't being saved, and are lost when you exit: " + g_cfg.notSaved() + ". Check that the disk isn't full and that the app can write to " +
+           wideToUtf8( folder ) + ". Then change any setting to try again.";
+}
+
 // Names the current session's track and car, for laps that don't say which they are for. Empty without a session: the
 // names in ir_session stay after iRacing closes.
 static std::string lapSession( ConnectionStatus status )
@@ -639,6 +650,7 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
                 s.needRestart.push_back( widget.widget );
     s.layouts = g_layouts;
     s.canUndo = !g_undo.steps.empty();
+    s.notSaved = notSavedText();
     s.layoutNote = layoutNote;
     const std::vector<std::string> names = team_names();
     s.people = peopleEntries( names, s.layout, team_myName() );

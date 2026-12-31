@@ -4605,7 +4605,16 @@ function Test-Widgets {
         $c | Add-Member CornerMarker @{ enabled = $true } -Force
         $old = $c | ConvertTo-Json -Depth 32
         Write-Config $old
+        # First without a place for the copy of the old settings: they stay, and the window says so
+        $n = @(Get-ChildItem $Work -Filter 'config.before-widgets*.json').Count
+        $blocked = Join-Path $Work "config.before-widgets$(if ($n) { "-$($n + 1)" }).json.tmp"
+        [void](New-Item -ItemType Directory $blocked)
         Load-Settings
+        Wait-Until { (Get-Text 'notSaved') -clike "Your changes aren't being saved*config.before-widgets.json*" } 3 'without a copy of the old settings the window says that nothing is saved'
+        Assert ((Read-Config) -ceq $old) 'and they are as they were'
+        Remove-Item $blocked
+        Load-Settings
+        Wait-Text 'notSaved' '' 3
         $middle = [Math]::Floor(([Win]::Screen()[1] - 220) / 2)
         $list = '40 600 320 260'; $left = "0 $middle 220 220"; $right = "$([Win]::Screen()[0] - 220) $middle 220 220"
         Wait-Rects $p '600 300 400 240', $list, $left, $right 'the list and the marker are where they were'
@@ -4621,7 +4630,7 @@ function Test-Widgets {
         Load-Settings
         Start-Sleep -Milliseconds 300
         Assert ((Get-SavedStacks) -ceq $saved -and "$(Get-Rects $p)".Contains($list) -and
-            @(Select-String -Path $AppLog -SimpleMatch 'layout: converted the corner list and marker').Count -eq 1) 'widgets convert: the old settings are converted once, and change nothing after that'
+            @(Select-String -Path $AppLog -SimpleMatch 'layout: converted the corner list and marker').Count -eq 2) 'widgets convert: the old settings are converted once they can be saved, and change nothing after that'
         Wait-Slots '0 4 5 6' 'floating widgets have slots of their own in VR'
 
         # From the palette with the mouse

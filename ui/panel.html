@@ -58,6 +58,8 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 #layoutMenu { position: absolute; z-index: 5; right: 0; top: 36px; width: 180px; padding: 4px; background: var(--recessed); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 20px #000a; }
 #layoutMenu button { display: block; width: 100%; padding: 5px 10px; text-align: left; border: 0; }
 #layoutNote { overflow-wrap: anywhere; }
+#notSaved { flex: none; margin: 14px 24px 0; padding: 8px 12px; overflow-wrap: anywhere; user-select: text; background: #5c1a1a; border-radius: 6px; }
+#notSaved:empty { display: none; }
 #layoutNote:not(:empty) { margin-top: 8px; }
 #ask, #updateAsk { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 6px 6px 12px; background: var(--recessed); border-radius: 6px; box-shadow: inset 0 0 0 1px var(--front); }
 #ask:focus, #updateAsk:focus { outline: none; }  /* its first button is one Tab away */
@@ -249,6 +251,7 @@ input[type=text], input[type=password], input[type=number] {
     <button type="button" id="tabPanels" role="tab" aria-controls="panels" aria-selected="true">Panels</button>
     <button type="button" id="tabSettings" role="tab" aria-controls="settings" aria-selected="false" tabindex="-1">Settings</button>
 </div>
+<p id="notSaved" role="alert"></p>
 <main id="panels" class="page" role="tabpanel" aria-labelledby="tabPanels">
 <div class="editorHead">
     <div>
@@ -1611,6 +1614,7 @@ function render() {
     if (!state) return;
     setText("status", STATUS[state.iracing][0]);
     setText("statusDetail", statusDetail(state));
+    setText("notSaved", state.notSaved || "");
     setText("teammate", teammateLine(state));
     setText("outdated", outdatedLine(state));
     setText("move", state.moveResize ? "Done moving" : "Move & resize");

@@ -125,6 +125,7 @@ struct PanelState
     Layout      layout;
     Layouts     layouts;
     bool        canUndo = false;    // a change to the open layout
+    std::string notSaved;           // why the settings can't be saved, whole sentences, UTF-8, or empty
     std::string layoutNote;         // what happened to a layout file, UTF-8, or empty
     std::vector<PersonEntry> people;
     bool        heardFromMate = false;

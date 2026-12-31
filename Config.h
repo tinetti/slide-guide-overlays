@@ -35,6 +35,9 @@ class Config
         bool                        load();
         bool                        save();
 
+        // Why the last save() failed, for the window: "config.json can't be written". Empty if it worked.
+        const std::string&          notSaved() const { return m_notSaved; }
+
         // The next save() replaces a file that older versions still need: it copies it first, to config.before-widgets.json, or
         // ...-2.json and so on, never over an older copy. If that fails, nothing is saved.
         void                        keepOldFile( bool keep ) { m_keepOld = keep; }
@@ -63,6 +66,7 @@ class Config
         picojson::object    m_pj;
         bool                m_unread = false;   // there is a file, but load() couldn't use it
         bool                m_keepOld = false;  // see keepOldFile()
+        std::string         m_notSaved;
 };
 
 extern Config        g_cfg;

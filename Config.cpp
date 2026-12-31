@@ -82,6 +82,7 @@ bool Config::save()
         if( !replaceFile( FILE_NAME, DAMAGED_NAME ) )
         {
             printf("Could not save config file! The old one couldn't be read, and couldn't be renamed to config.damaged.json either.\n");
+            m_notSaved = "config.json couldn't be read, and can't be renamed to config.damaged.json";
             return false;
         }
         printf("The config file that couldn't be read is now config.damaged.json\n");
@@ -91,6 +92,7 @@ bool Config::save()
     if( m_keepOld && !copyOldFile() )
     {
         printf("Could not save config file! The old one has to be copied to config.before-widgets.json first, and that failed.\n");
+        m_notSaved = "the old settings can't be copied to config.before-widgets.json first";
         return false;
     }
     m_keepOld = false;
@@ -98,6 +100,7 @@ bool Config::save()
     const picojson::value value = picojson::value( m_pj );
     const std::string json = value.serialize(true);
     const bool ok = saveFile( FILE_NAME, json );
+    m_notSaved = ok ? "" : "config.json can't be written";
     if( !ok )
     {
         char s[1024];

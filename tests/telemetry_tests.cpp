@@ -6577,9 +6577,10 @@ static void test_config_save_fails()
     CHECK( c.load() );
     c.setInt( "A", "x", 2 );
     CHECK( CreateDirectoryA( "config.json.tmp", NULL ) );   // the new file can't be written
-    CHECK( !c.save() );
+    CHECK( !c.save() && !c.notSaved().empty() );
     CHECK( textOf( "config.json" ) == before );
     CHECK( RemoveDirectoryA( "config.json.tmp" ) );
+    CHECK( c.save() && c.notSaved().empty() );
 }
 
 // A virus scanner or an editor can have the file open for a moment
@@ -6655,11 +6656,12 @@ static void test_config_keeps_old_fails()
     c.setInt( "A", "x", 2 );
     c.keepOldFile( true );
     CHECK( CreateDirectoryA( "config.before-widgets.json.tmp", NULL ) );
-    CHECK( !c.save() );
+    CHECK( c.notSaved().empty() && !c.save() );
+    CHECK( c.notSaved().find( "config.before-widgets.json" ) != std::string::npos );     // the window says so
     CHECK( textOf( "config.json" ) == before && !fileExists( "config.before-widgets.json" ) );
     CHECK( RemoveDirectoryA( "config.before-widgets.json.tmp" ) );
     CHECK( c.save() );
-    CHECK( textOf( "config.before-widgets.json" ) == before && textOf( "config.json" ) != before );
+    CHECK( textOf( "config.before-widgets.json" ) == before && textOf( "config.json" ) != before && c.notSaved().empty() );
 }
 
 static void test_config_keeps_old_without_file()
@@ -7341,6 +7343,9 @@ static void test_layoutfile_commands()
     for( const std::string& gone : { std::string( "share" ) + "Layout", std::string( "add" ) + "Shared", std::string( "dismiss" ) + "Shared" } )
         CHECK( !parsePanelCommand( "{\"cmd\":\"" + gone + "\",\"from\":\"Austin\",\"id\":5}", c ) );
     PanelState s;
+    CHECK( parsed( panelStateJson( s ) ).get( "notSaved" ).get<std::string>().empty() );
+    s.notSaved = "why, in C:\\J\xC3\xB6rg";
+    CHECK( parsed( panelStateJson( s ) ).get( "notSaved" ).get<std::string>() == s.notSaved );
     s.layoutNote = "\"<b>\" added";
     CHECK( parsed( panelStateJson( s ) ).get( "layoutNote" ).get<std::string>() == s.layoutNote );
 }
