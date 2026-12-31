@@ -589,7 +589,7 @@ const LINES = {
     yaw: [["yaw", "#c49a6c", "#c49a6c"]],
     gear: [["gear", "#769ecb"], ["gear", "#3f6fa6"], ["gear", "#264364"]],  // only for its chip: 1, 3 and 5
     cornerDelta: [["corner", "#22e04a"], ["corner", "#7d8591"], ["corner", "#ff3030"]],  // faster, equal and slower, as cornerColor() in CornerDisplay.h
-    referenceSide: [["side", "#22e04a"], ["side", "#ffa033"], ["side", "#ff3030"]]  // for its chip: toward it, parallel and away, as sideColor() in SideDisplay.h
+    referenceSide: [["side", "#ffffff"]]  // only for its chip
 };
 const GEARS = { 2: "#5586be", 3: "#3f6fa6", 4: "#325985", 5: "#264364", 6: "#192d43" };  // as gearColor() in Gear.h
 const CENTERED = ["turn", "forward", "delta", "yaw"];  // values
@@ -702,13 +702,12 @@ function drawPlot(svg, panel, onlyChanging, gearTint, slipFill, cornerSize, side
         if (from) rect(from, from + 1, 0, CORNERS, { fill: "#14171c" });
     });
     down = 0;
-    if (SIDE) {  // 2 m to the right of me, and I point toward it
+    if (SIDE) {  // I am 2 m to the right of it and have to turn more to the left
         rect(0, 512, 0, SIDE, { fill: "#1b1f26" });
-        rect(256, 375, 0, SIDE, { fill: LINES.referenceSide[0][1] });
         rect(255, 257, 0, SIDE, { fill: "#8b939e" });
         const step = 0.62 * SIDE, y = part => (part * SIDE).toFixed(1);
-        for (let x = 258; x + step < 350; x += step) {
-            const at = part => (x + part * step).toFixed(1);
+        for (let i = 0; i < 5; ++i) {
+            const at = part => (341 + (i - 1.5 - part) * step).toFixed(1);
             add(`M${at(0.1)} ${y(0.15)}H${at(0.46)}L${at(0.9)} ${y(0.5)}L${at(0.46)} ${y(0.85)}H${at(0.1)}L${at(0.54)} ${y(0.5)}Z`,
                 { fill: "#ffffff", stroke: "#1b1f26", "stroke-width": 1, "paint-order": "stroke", "vector-effect": "non-scaling-stroke" });
         }

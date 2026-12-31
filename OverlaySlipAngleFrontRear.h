@@ -1215,18 +1215,20 @@ protected:
             m_renderTarget->FillRectangle(D2D1::RectF(left, 0, right, height), m_brush.Get());
         };
         fill(0, (float)m_innerWidth, SIDE_BACKGROUND, 1);
-        const float bar = roundf(sideBar(m_side, middle));
-        if (bar != 0)
-            fill(middle + std::min(bar, 0.0f), middle + std::max(bar, 0.0f), sideColor(m_side), 1);
-        fill(middle - 1, middle + 1, SIDE_MIDDLE, m_side.headingKnown ? 1.0f : 0.4f);
+        // Dimmed while it isn't known on which side of it the user is
+        fill(middle - 1, middle + 1, SIDE_MIDDLE, m_side.known ? 1.0f : 0.4f);
         if (!m_side.headingKnown)
             return;
 
-        const std::vector<std::vector<IconPoint>> chevrons = sideChevrons(m_side.heading, middle, height);
+        const std::vector<std::vector<IconPoint>> chevrons = sideChevrons(m_side, middle, height);
         if (chevrons.empty())
         {
-            fill(middle - 3, middle + 3, SIDE_BACKGROUND, 1);
-            fill(middle - 2, middle + 2, 0xffffff, 1);
+            const float x = roundf(middle + sidePlace(m_side, middle)), y = roundf(height / 2);
+            const float w = std::max(3.0f, roundf(0.4f * height)), h = std::max(1.0f, roundf(0.08f * height));
+            m_brush->SetColor(D2D1::ColorF(SIDE_BACKGROUND));
+            m_renderTarget->FillRectangle(D2D1::RectF(x - w - 1, y - h - 1, x + w + 1, y + h + 1), m_brush.Get());
+            m_brush->SetColor(float4(1, 1, 1, 1));
+            m_renderTarget->FillRectangle(D2D1::RectF(x - w, y - h, x + w, y + h), m_brush.Get());
             return;
         }
         Microsoft::WRL::ComPtr<ID2D1PathGeometry1> path;

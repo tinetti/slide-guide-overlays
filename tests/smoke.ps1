@@ -354,29 +354,20 @@ public static class Win
         return (end - 2) + ", " + (first < 0 ? 0 : last - first + 1);
     }
     // The strip for the side of the reference at the top of a panel, inside a border of 2:
-    // "its height, the side of the bar, its color and length, the side of the chevrons and how many". Side "both" is the line.
+    // "its height, how far right of the middle the chevrons are, where they point and how many". "dash" instead of the last two.
     public static string Side(int[] px, int width, int height)
     {
         Func<int, int, int> at = (x, y) => px[y * width + x] & 0xFFFFFF;
         int end = 2, middle = 2 + (width - 4) / 2;
         while (end < height && at(12, end) == 0x1b1f26) end++;
         if (end == 2) return "none";
-        // Above the chevrons
-        int left = 0, right = 0, color = 0;
-        for (int x = 12; x < width - 12; x++)
-        {
-            if (Math.Abs(x - middle) < 4 || at(x, 3) == 0x1b1f26) continue;
-            if (x < middle) left++; else right++;
-            color = at(x, 3);
-        }
-        string bar = left + right == 0 ? "no bar" : (left > 0 && right > 0 ? "both" : left > 0 ? "left" : "right") + " "
-            + (color == 0x22e04a ? "green" : color == 0xff3030 ? "red" : color == 0xffa033 ? "orange" : color.ToString("x6")) + " " + (left + right);
-        // Each is solid halfway down
-        int[] tips = new int[2];
-        Func<int, bool> white = x => at(x, (2 + end) / 2) == 0xffffff;
-        for (int x = 12; x < width - 12; x++) if (white(x) && !white(x - 1)) tips[x < middle - 2 ? 0 : 1]++;
-        if (white(middle - 1) && white(middle)) return (end - 2) + ", " + bar + ", line";
-        return (end - 2) + ", " + bar + ", " + (tips[0] + tips[1] == 0 ? "no chevrons" : (tips[0] > 0 && tips[1] > 0 ? "both" : tips[0] > 0 ? "left" : "right") + " " + (tips[0] + tips[1]));
+        // Each is solid halfway down, and there its tip is. Further up its arms are behind that.
+        Func<int, int[]> white = y => Enumerable.Range(4, width - 8).Where(x => at(x, y) == 0xffffff).ToArray();
+        int[] tips = white((2 + end) / 2), arms = white(2 + (end - 2) / 4);
+        if (tips.Length == 0) return (end - 2) + ", nothing";
+        string place = (end - 2) + ", " + (int)Math.Round(tips.Average() - middle) + ", ";
+        if (arms.Length == 0) return place + "dash";
+        return place + (tips.Average() > arms.Average() ? "right " : "left ") + tips.Count(x => !tips.Contains(x - 1));
     }
     // Columns with full throttle, in green, on the first line below that strip
     public static int ThrottleBelow(int[] px, int width, int y)
@@ -911,7 +902,7 @@ public sealed class SidePlan
     const double Radius = 100, Change = 2;    // Change: seconds for going to another line
     readonly double LapTime;
     // At the time of At()
-    public double Pct, Vx, Vy, YawNorth;
+    public double Pct, Vx, Vy, YawNorth, YawRate;     // YawRate without what changing the line adds
     public int Finished;            // whole laps so far
     public float Last;
     double shift = 0;               // from the clock to the time in here, 0 at the first line
@@ -939,6 +930,7 @@ public sealed class SidePlan
         Vx = speed * Math.Cos(drift);
         Vy = speed * Math.Sin(drift);
         YawNorth = Math.PI / 2 - 2 * Math.PI * Pct + pointing;
+        YawRate = 2 * Math.PI / LapTime;
         return this;
     }
 
@@ -1267,6 +1259,7 @@ public sealed class FakeSim : IDisposable
                 Set("VelocityX", (float)sidePlan.Vx);
                 Set("VelocityY", (float)sidePlan.Vy);
                 Set("YawNorth", (float)sidePlan.YawNorth);
+                Set("YawRate", (float)sidePlan.YawRate);
             }
             Publish();
             ready.Set();
@@ -1450,7 +1443,7 @@ public sealed class FakeRelay : IDisposable
                     Func<string, double, string> field = (key, middle) => "\"" + key + "\":" +
                         (middle + (key == d.Value.Channel ? d.Value.Swing * Math.Sin(seq * 0.3) : 0)).ToString("F4", CultureInfo.InvariantCulture);
                     Send("{\"v\":1,\"name\":" + Quoted(d.Key) + ",\"driving\":true,\"seq\":" + seq + ",\"ts\":" + (long)(seconds * 1e6) + "," + (d.Value.Version == null ? "" : "\"app\":\"" + d.Value.Version + "\",") + lap +
-                        "\"slip\":{" + field("VelocityX", side != null ? side.Vx : 40) + "," + field("VelocityY", side != null ? side.Vy : laps ? Lap.Slide(marks) : 3) + "," + field("YawRate", 0.1) + "," + field("SteeringWheelAngle", laps ? Lap.Steer(marks) : 0.2) + "}," +
+                        "\"slip\":{" + field("VelocityX", side != null ? side.Vx : 40) + "," + field("VelocityY", side != null ? side.Vy : laps ? Lap.Slide(marks) : 3) + "," + field("YawRate", side != null ? side.YawRate : 0.1) + "," + field("SteeringWheelAngle", laps ? Lap.Steer(marks) : 0.2) + "}," +
                         (d.Value.Data ? "\"inputs\":{" + field("throttle", plan != null ? plan.Throttle : 0.5) + "," + field("brake", plan != null ? plan.Brake : laps ? Lap.Brake(marks) : 0.5) + "," + field("lat", 5) + "," + field("lon", 5) + "," + field("delta", 0.5) + (d.Value.Gears ? ",\"gear\":" + Lap.Gear(pct, false) : "") + (side != null ? ",\"heading\":" + side.YawNorth.ToString("F6", CultureInfo.InvariantCulture) : "") + "}," : "") +
                         "\"geom\":{\"cg_to_front_axle_m\":1.3,\"cg_to_rear_axle_m\":1.4,\"steering_ratio\":14}}");
                 }
@@ -4434,14 +4427,15 @@ function Test-Corners {
     finally { if ($sim) { $sim.Dispose() }; if ($old) { $old.Dispose() }; if ($below) { $below.Dispose() } }
 }
 
-# The side of the reference, driven around a circle to the left: left of its line, the reference is on the right
+# The side of the reference, driven around a circle to the left. Pointing 6 degrees too far right needs 12 degrees/s more to the left.
 function Test-Side {
     $sim = $null; $relay = New-Object FakeRelay
     function Get-Notes { return @(Select-String -Path $AppLog -Pattern '^reference side: (.*)$' | ForEach-Object { $_.Matches[0].Groups[1].Value }) }
     function Get-Side { return [Win]::Side([Win]::Capture($top), 400, 120) }
-    # want: the bar and the chevrons, as [Win]::Side() has them. The bar's length can be off by the error of the estimate.
-    function Assert-Side([string]$bar, [int]$length, [string]$chevrons, [string]$what) {
-        Wait-Until { (Get-Side) -cmatch "^24, $bar (\d+), $chevrons$" -and [Math]::Abs([int]$Matches[1] - $length) -le 10 } 0.5 "$what ($(Get-Side))"
+    # place: pixels right of the middle, which can be off by the error of the estimate. A row for 12 degrees/s has 8 chevrons.
+    function Assert-Side([int]$place, [string]$chevrons, [string]$what) {
+        $want = if ($chevrons -ceq 'dash') { 'dash' } else { "$chevrons [789]" }
+        Wait-Until { (Get-Side) -cmatch "^24, (-?\d+), $want$" -and [Math]::Abs([int]$Matches[1] - $place) -le 12 } 0.5 "$what ($(Get-Side))"
     }
     function Get-Preview { return Invoke-Page "[...document.querySelectorAll('#panel-11 .plot path')].map(e => e.getAttribute('d')).find(d => d.startsWith('M0 0H512V'))" }
     try {
@@ -4459,7 +4453,7 @@ function Test-Side {
         $script:flip = [bool]$ForceFail
 
         # 24 pixels: 14% of the 116 inside the border, one and a half times
-        Wait-Until { (Get-Side) -ceq '24, no bar, no chevrons' -and (Get-Notes | Select-Object -Last 1) -ceq 'save or import a newer lap' } 3 'side noheading: with an SGL3 lap the strip is gray, and the title says why'
+        Wait-Until { (Get-Side) -ceq '24, nothing' -and (Get-Notes | Select-Object -Last 1) -ceq 'save or import a newer lap' } 3 'side noheading: with an SGL3 lap the strip is gray, and the title says why'
         [void](Invoke-Page "send({ cmd: 'reference', preset: 'best' })")
         Wait-Until { (Get-Setting 'General' 'reference') -ceq 'best' } 3 'my best lap is the reference'
 
@@ -4467,36 +4461,36 @@ function Test-Side {
         Wait-Skipping { $sim.Side().Finished -ge 1 } 12 'a lap was driven' 2     # it counts 2.5 s after the line
         $sim.DriveSide(0, 6)
         Wait-Skipping { (Get-Notes | Select-Object -Last 1) -ceq 'finding the position' } 4 'it becomes the reference' 0.3
-        Wait-Until { (Get-Side) -ceq '24, no bar, right 7' } 0.5 'side unknown: chevrons but no bar right after the start'
+        Assert-Side 0 'left' 'side unknown: chevrons in the middle right after the start'
         Wait-Skipping { (Get-Notes | Select-Object -Last 1) -ceq 'ok' } 5 'the position is known' 0.5
 
-        # The bar is 70% of 198 pixels at 3 m, so 92 at 2 m, less 3 beside the middle
+        # At 3 m they are in the middle of their half, 99 of 198 pixels, so 66 at 2 m
         $sim.DriveSide(2, 6)
         Skip-Time 2.2
-        Assert-Side 'right green' 89 'right 7' 'side right: the bar goes to the right when the reference is there'
+        Assert-Side -66 'left' 'side left: the chevrons are on the left when I am left of the reference'
         $sim.DriveSide(2, -6)
         Skip-Time 2.2
-        Assert-Side 'right red' 89 'left 7' 'side color: green while I point toward the reference, red while I point away from it'
+        Assert-Side -66 'right' 'side turn: they point to where I have to turn, whatever the side'
         $sim.KeepSide()
         Skip-Time 0.15
         $sim.DriveSide(-2, -6)
         Skip-Time 2.2
-        Assert-Side 'left green' 89 'left 7' 'side left: the bar goes to the left when the reference is there'
-        $sim.DriveSide(-2, 6)
+        Assert-Side 66 'right' 'side right: they are on the right when I am right of the reference'
+        $sim.DriveSide(-2, 0)
         Skip-Time 2.2
-        Assert-Side 'left red' 89 'right 7' 'side heading: the chevrons go to where I point, whatever the side'
+        Assert-Side 66 'dash' 'side dash: when I turn like the reference, a dash shows my side'
 
-        # Back to where the reference was on the right. Skip-Time would complain about the lap.
+        # Back to where I was left of the reference. Skip-Time would complain about the lap.
         $notes = @(Get-Notes).Count; $dropped = @(Get-DroppedLaps).Count
         $sim.ResetSide()
         Log ([TestClock]::Skip($sim, $relay, 0.15))
-        Assert-Side 'right red' 89 'left 7' 'side reset: after an Active Reset the bar is right at once'
+        Assert-Side -66 'right' 'side reset: after an Active Reset the side is right at once'
         Assert (@(Get-DroppedLaps).Count -gt $dropped -and @(Get-Notes).Count -eq $notes) 'and the position was never unknown'
 
-        # B's lap is 4 m left of the middle and I am 2 m left of it. My own lap would be on the right.
+        # B's lap is 4 m left of the middle and I am 2 m left of it. I would be left of my own lap.
         [void](Invoke-Page "send({ cmd: 'reference', preset: 'teamBest' })")
         Wait-Text 'reference' 'Reference lap: Team best lap (B) 9.5' 3
-        Assert-Side 'left green' 89 'left 7' "side team: with a teammate's lap, the bar goes to where they drove"
+        Assert-Side 66 'right' "side team: with a teammate's lap, my side of where they drove"
 
         # Three times as high as the corner delta's usual height
         Assert ((Get-Value 'sideSize') -eq '150' -and (Get-Preview) -ceq 'M0 0H512V13.5H0Z') 'the preview has a strip of 150%'

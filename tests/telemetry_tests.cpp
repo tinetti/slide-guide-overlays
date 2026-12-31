@@ -4530,6 +4530,7 @@ struct SideCar
         d.extra = true;
         d.slip.vx = (float)( speed * cos( slide ) );
         d.slip.vy = (float)( speed * sin( slide ) );
+        d.slip.yawRate = (float)( length() / seconds * curvature );
         d.heading = withoutHeading > 0 ? NAN : (float)remainder( PI / 2 - course + slide, 2 * PI );
         withoutHeading--;
         pos = makeLapPos( pct, "spa", (float)seconds, false );
@@ -4598,6 +4599,50 @@ static void test_side_offset()
                 car.drive( 0.7, left, check );
                 CHECK( stays && worst < 0.25 );
             }
+}
+
+static void test_side_turn()
+{
+    // The reference turns to the left, 18 degrees per second
+    const Lap lap = sideLap( CIRCLE, 0 );
+    const auto turnOf = [&]( double seconds, double slide, float moreLeft )
+    {
+        SidePosition side;
+        side.setReference( &lap, 1 );
+        SideCar car( CIRCLE, 0.0003 );
+        car.seconds = seconds;
+        car.slide = slide;
+        car.drive( 0.2, 0, [&]() { car.d.slip.yawRate += moreLeft; side.add( car.pos, car.d, car.t ); } );
+        return side.now().turn;
+    };
+    const float rad = (float)( PI / 180 );
+    CHECK( fabsf( turnOf( 20, 0, 0 ) ) < 0.1f );
+    CHECK( fabsf( turnOf( 20, 0, 6 * rad ) - 6 ) < 0.1f );          // turns too much to the left: more to the right
+    CHECK( fabsf( turnOf( 20, 0, -6 * rad ) + 6 ) < 0.1f );
+    CHECK( fabsf( turnOf( 20, 5 * rad, 0 ) + 10 ) < 0.1f );         // points 5 degrees too far right: more to the left
+    CHECK( fabsf( turnOf( 20, -5 * rad, 0 ) - 10 ) < 0.1f );
+    CHECK( fabsf( turnOf( 20, 5 * rad, 10 * rad ) ) < 0.1f );       // but not while the car already turns back
+    CHECK( fabsf( turnOf( 30, 0, 0 ) ) < 0.1f );                    // the same arc, slower
+    CHECK( fabsf( turnOf( 15, 0, 0 ) ) < 0.1f );
+
+    // It is smoothed, but known at once at the start and after a break
+    SidePosition side;
+    side.setReference( &lap, 1 );
+    SideCar car( CIRCLE, 0.0003 );
+    float more = 10 * rad;
+    const auto feed = [&]() { car.d.slip.yawRate += more; side.add( car.pos, car.d, car.t ); };
+    car.drive( 0.0009, 0, feed );   // one sample
+    CHECK( fabsf( side.now().turn - 10 ) < 0.1f );
+    more = 0;
+    car.drive( 0.0009, 0, feed );
+    CHECK( side.now().turn > 8 && side.now().turn < 9 );
+    car.drive( 0.05, 0, feed );
+    CHECK( fabsf( side.now().turn ) < 0.1f );
+    more = 10 * rad;
+    side.add( LapPos(), car.d, car.t + 0.01 );
+    CHECK( side.now().turn == 0 );
+    car.drive( 0.0009, 0, feed );
+    CHECK( fabsf( side.now().turn - 10 ) < 0.1f );
 }
 
 static void test_side_unknown()
@@ -5225,7 +5270,7 @@ struct SideCase
     std::vector<TrueSpot> truth;
     std::vector<const DrivenLap*> leftOut;  // of `driven`: they are in the reference
     double      seconds = 0, shown = 0, apart = 0, right = 0;   // apart: over 1 m, while the side is shown
-    std::vector<float> errors;
+    std::vector<float> errors, turns;       // turns: size of Side::turn
 };
 
 // As side_tick() does it
@@ -5245,6 +5290,8 @@ static void measureSide( SideCase& c )
         const TrueSpot& theirs = c.truth[LapTrace::bin( row.pos.pct )];
         const double offset = dot( metersFrom( c.driven->origin, row ) - theirs.at, Vec2{ -theirs.direction.y, theirs.direction.x } );
         c.seconds += dt;
+        if( side->now().headingKnown )
+            c.turns.push_back( fabsf( side->now().turn ) );
         if( !side->now().known )
             continue;
         c.shown += dt;
@@ -5412,6 +5459,7 @@ static int measureSides( const wchar_t* list, const std::wstring& folder )
             return;
         measureSide( c );
         std::sort( c.errors.begin(), c.errors.end() );
+        std::sort( c.turns.begin(), c.turns.end() );
     } );
 
     int pairs = 0, optimums = 0, failed = 0;
@@ -5431,6 +5479,8 @@ static int measureSides( const wchar_t* list, const std::wstring& folder )
         failed += !ok;
         printf( "  %s: right side %.1f%% of %.0f s over 1 m, shown %.1f%% of %.0f s, error typically %.2f m, 95%% under %.2f m\n",
             ok ? "ok" : "FAILED", right, c.apart, shown, c.seconds, c.errors[c.errors.size() / 2], c.errors[c.errors.size() * 95 / 100] );
+        const auto under = [&]( float turn ) { return 100.0 * ( std::lower_bound( c.turns.begin(), c.turns.end(), turn ) - c.turns.begin() ) / c.turns.size(); };
+        printf( "  chevrons: none %.0f%% of the time, the most %.0f%%, typically for %.1f degrees/s\n", under( TURN_LEAST ), 100 - under( TURN_FULL ), c.turns[c.turns.size() / 2] );
     }
     if( failed || g_failures || pairs < 5 || optimums < 3 )
     {
@@ -10107,79 +10157,77 @@ static bool near1( float a, float b )
     return fabsf( a - b ) < 1e-3f;
 }
 
-static Side sideOf( float offset, float heading )
+static Side sideOf( float offset, float turn )
 {
     Side s;
     s.known = s.headingKnown = true;
     s.offset = offset;
-    s.heading = heading;
+    s.turn = turn;
     return s;
 }
 
-static void test_side_bar()
+static void test_side_place()
 {
-    // 70% of the half at 3 m and beyond, nothing under 0.2 m
+    // On the side where the user is, so away from the reference. In the middle of that half from 3 m on.
     const float half = 200;
     for( const float way : { -1.0f, 1.0f } )
     {
-        const auto bar = [&]( float offset ) { return way * sideBar( sideOf( way * offset, 1 ), half ); };
-        CHECK( bar( 0 ) == 0 && bar( 0.19f ) == 0 && near1( bar( 0.2f ), 0.2f / 3 * 140 ) );
-        CHECK( near1( bar( 1.5f ), 70 ) && near1( bar( 3 ), 140 ) && near1( bar( 10 ), 140 ) );
+        const auto place = [&]( float right ) { return way * sidePlace( sideOf( -way * right, 5 ), half ); };
+        CHECK( place( 0 ) == 0 && near1( place( 1.5f ), 50 ) && near1( place( 3 ), 100 ) && near1( place( 10 ), 100 ) );
     }
     Side s = sideOf( 2, 5 );
     s.known = false;
-    CHECK( sideBar( s, half ) == 0 );
-    s.known = true;
-    s.headingKnown = false;
-    CHECK( sideBar( s, half ) == 0 && sideBar( Side(), half ) == 0 );
-
-    // Green when the user points toward the reference, red when away from it
-    for( const float way : { -1.0f, 1.0f } )
-    {
-        for( const float heading : { 0.0f, 0.2f, 0.4f, -0.4f } )
-            CHECK( sideColor( sideOf( way, heading ) ) == 0xffa033 );
-        for( const float heading : { 2.0f, 12.0f, 40.0f } )
-        {
-            CHECK( sideColor( sideOf( way, way * heading ) ) == 0x22e04a );
-            CHECK( sideColor( sideOf( way, -way * heading ) ) == 0xff3030 );
-        }
-        CHECK( sideColor( sideOf( way, way * 1.21f ) ) == mixColor( 0xffa033, 0x22e04a, 0.81f / 1.6f ) );
-        CHECK( sideColor( sideOf( way, -way * 1.21f ) ) == mixColor( 0xffa033, 0xff3030, 0.81f / 1.6f ) );
-    }
+    CHECK( sidePlace( s, half ) == 0 );
 }
 
 static void test_side_chevrons()
 {
-    // 0.8 of the height, and up to the whole half at 12 degrees: one for each 0.62 of the height
-    CHECK( sideChevrons( 0, 200, 24 ).empty() && sideChevrons( 0.39f, 200, 24 ).empty() && sideChevrons( -0.39f, 200, 24 ).empty() );
-    CHECK( sideChevrons( 0.4f, 200, 24 ).size() == 1 && sideChevrons( 2, 200, 24 ).size() == 3 );
-    CHECK( sideChevrons( 6, 200, 24 ).size() == 7 && sideChevrons( 12, 200, 24 ).size() == 13 && sideChevrons( 40, 200, 24 ).size() == 13 );
+    // 0.8 of the height, and up to half of the strip at 20 degrees per second: one for each 0.62 of the height
+    const auto count = []( float turn ) { return sideChevrons( sideOf( 0, turn ), 200, 24 ).size(); };
+    CHECK( count( 0 ) == 0 && count( 1.9f ) == 0 && count( -1.9f ) == 0 );
+    CHECK( count( 2 ) == 2 && count( 10 ) == 7 && count( 20 ) == 13 && count( 90 ) == 13 && count( -10 ) == 7 );
+    Side unknown = sideOf( 0, 10 );
+    unknown.headingKnown = false;
+    CHECK( sideChevrons( unknown, 200, 24 ).empty() );
+    // Without a known side they are in the middle
+    unknown = sideOf( 3, 10 );
+    unknown.known = false;
+    CHECK( near1( sideChevrons( unknown, 200, 24 )[0][0].x, sideChevrons( sideOf( 0, 10 ), 200, 24 )[0][0].x ) );
 
     // Inside the strip with their outline, whatever its size: of the window and of VR, narrow and wide
     for( const float half : { 10.0f, 49.0f, 198.0f, 700.0f, 2040.0f } )
         for( const float row : { 8.0f, 26.0f, 116.0f, 400.0f } )
             for( const int percent : { 100, 150, 300 } )
-                for( const float degrees : { 0.4f, 2.0f, 12.0f, 40.0f } )
-                {
-                    const float h = cornerStripHeight( row, percent ), edge = sideOutline( h );
-                    const auto right = sideChevrons( degrees, half, h ), left = sideChevrons( -degrees, half, h );
-                    CHECK( !right.empty() && right.size() == left.size() );
-                    for( size_t i = 0; i < right.size(); ++i )
+                for( const float turn : { -40.0f, -2.0f, 2.0f, 12.0f, 40.0f } )
+                    for( const float offset : { -5.0f, -1.0f, 0.0f, 3.0f } )
                     {
-                        float from = INFINITY, to = -INFINITY;
-                        for( size_t k = 0; k < right[i].size(); ++k )
+                        const float h = cornerStripHeight( row, percent ), edge = sideOutline( h );
+                        const auto list = sideChevrons( sideOf( offset, turn ), half, h );
+                        CHECK( !list.empty() );
+                        float first = INFINITY, last = -INFINITY;
+                        for( const auto& points : list )
                         {
-                            const IconPoint p = right[i][k];
-                            CHECK( p.x - edge >= -0.01f && p.x + edge <= half + 0.01f && p.y - edge >= -0.01f && p.y + edge <= h + 0.01f );
-                            CHECK( left[i][k].x == -p.x && left[i][k].y == p.y );
-                            from = std::min( from, p.x );
-                            to = std::max( to, p.x );
+                            float from = INFINITY, to = -INFINITY;
+                            for( const IconPoint& p : points )
+                            {
+                                CHECK( p.y - edge >= -0.01f && p.y + edge <= h + 0.01f );
+                                from = std::min( from, p.x );
+                                to = std::max( to, p.x );
+                            }
+                            CHECK( to > from );
+                            // The tip is where to turn, halfway down
+                            const float tip = turn > 0 ? to : from;
+                            CHECK( std::any_of( points.begin(), points.end(), [&]( const IconPoint& p ) { return p.x == tip && near1( p.y, h / 2 ); } ) );
+                            first = std::min( first, from - edge );
+                            last = std::max( last, to + edge );
                         }
-                        CHECK( to > from );
-                        // The tip is where it points, halfway down
-                        CHECK( std::any_of( right[i].begin(), right[i].end(), [&]( const IconPoint& p ) { return p.x == to && near1( p.y, h / 2 ); } ) );
+                        CHECK( first >= -half - 0.01f && last <= half + 0.01f );
+                        CHECK( fabsf( ( first + last ) / 2 - sidePlace( sideOf( offset, turn ), half ) ) < 0.01f );
+                        if( offset >= 3 )
+                            CHECK( last <= 0.01f );
+                        if( offset <= -3 )
+                            CHECK( first >= -0.01f );
                     }
-                }
 }
 
 static void test_side_size()
@@ -10216,18 +10264,16 @@ static void test_side_metric()
     float v[3];
     CHECK( graphValues( "referenceSide", RowData(), v ) == 1 && std::isnan( v[0] ) );
 
-    // Made up for Move & resize: it is on both sides, and the user points toward it while it gets closer
-    bool left = false, right = false;
-    for( double t = 0; t < 20; t += 0.1 )
+    // Made up for Move & resize: on both sides, with chevrons both ways
+    int seen = 0;
+    for( double t = 0; t < 40; t += 0.1 )
     {
-        const Side s = sampleSide( t ), next = sampleSide( t + 0.01 );
-        CHECK( s.known && s.headingKnown && fabsf( s.offset ) <= 3 && fabsf( s.heading ) <= 12 );
-        left |= s.offset < -2;
-        right |= s.offset > 2;
-        if( fabsf( s.offset ) > 0.2f && fabsf( s.heading ) > 0.4f )
-            CHECK( ( s.offset > 0 ) == ( s.heading > 0 ) == ( fabsf( next.offset ) < fabsf( s.offset ) ) );
+        const Side s = sampleSide( t );
+        CHECK( s.known && s.headingKnown && fabsf( s.offset ) <= SIDE_FULL && fabsf( s.turn ) <= TURN_FULL );
+        if( fabsf( s.offset ) > 2 && fabsf( s.turn ) > TURN_LEAST )
+            seen |= 1 << ( ( s.offset > 0 ) + 2 * ( s.turn > 0 ) );
     }
-    CHECK( left && right );
+    CHECK( seen == 15 );
 }
 
 int wmain( int argc, wchar_t** argv )
@@ -10322,6 +10368,7 @@ int wmain( int argc, wchar_t** argv )
 
     const int beforeSide = g_failures;
     test_side_offset();
+    test_side_turn();
     test_side_unknown();
     test_side_reset();
     test_side_references();
@@ -10341,7 +10388,7 @@ int wmain( int argc, wchar_t** argv )
         printf( "suite side-laps: ok\n" );
 
     const int beforeSideStrip = g_failures;
-    test_side_bar();
+    test_side_place();
     test_side_chevrons();
     test_side_size();
     test_side_metric();
