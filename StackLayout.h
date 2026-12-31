@@ -1,10 +1,11 @@
 #pragma once
 
-// Where the rows of a stack go. What is saved always describes its anchor row (Layout.h); the whole
-// window and VR panel are calculated from it here. No Overlay, config or Windows dependency, so
-// tests/telemetry_tests.cpp can exercise it.
+// Where a stack goes. What is saved always describes its anchor row (Layout.h); the whole window and VR
+// panel are calculated from it here. StackShape.h says how high the parts of a stack are. No Overlay,
+// config or Windows dependency, so tests/telemetry_tests.cpp can exercise it.
 
 #include <algorithm>
+#include <functional>
 #include <math.h>
 
 struct RowRect { int x, y, w, h; };
@@ -51,18 +52,36 @@ struct FramePace
     }
 };
 
-// The anchor row -> the whole window. minHeight: of a row, lower when they show smaller than saved (Zoom.h)
-inline RowRect stackWindow( RowRect row, int above, int below, int minHeight = MIN_ROW_HEIGHT )
+// Of a whole stack, for one size of its rows: from its top to the anchor row, and all of it. In pixels.
+// `before` can be negative, or more than `height`: then nothing is in the anchor row.
+struct StackSpan { int before, height; };
+
+// The anchor row -> the whole window
+inline RowRect stackWindow( RowRect row, StackSpan s )
 {
-    const int h = std::max( row.h, minHeight );
-    return { row.x, row.y - above * h, row.w, h * (above + 1 + below) };
+    return { row.x, row.y - s.before, row.w, s.height };
 }
 
-// The whole window -> the anchor row
-inline RowRect stackRow( RowRect window, int above, int below, int minHeight = MIN_ROW_HEIGHT )
+// The whole window -> the anchor row. rowH: from rowHeightFor(), and s for that height
+inline RowRect stackRow( RowRect window, int rowH, StackSpan s )
 {
-    const int h = std::max( window.h / (above + 1 + below), minHeight );
-    return { window.x, window.y + above * h, window.w, h };
+    return { window.x, window.y + s.before, window.w, rowH };
+}
+
+// The largest height of a row with which the stack still fits in a window this high. What is left over stays at the bottom.
+// total: the stack's height for a row's, which grows with it. minHeight: of a row, lower when they show smaller than saved (Zoom.h)
+inline int rowHeightFor( int windowH, const std::function<int( int )>& total, int minHeight )
+{
+    int fits = minHeight, over = std::max( windowH, minHeight ) + 1;    // a row is never higher than its stack
+    while( over - fits > 1 )
+    {
+        const int h = fits + ( over - fits ) / 2;
+        if( total( h ) <= windowH )
+            fits = h;
+        else
+            over = h;
+    }
+    return fits;
 }
 
 // What is beside the panels (the gear box, Gear.h). It makes the window wider and never counts in what is saved.
@@ -84,25 +103,30 @@ inline bool boxOnLeft( RowRect window, int width, int screenLeft, int screenRigh
     return window.x + window.w + width > screenRight && window.x - width >= screenLeft;
 }
 
-// Placement of the anchor row -> placement of the whole VR panel, so that the anchor row doesn't move
-// One side can be negative: the panel is then on the other side of the row, and the sum can be 0 although it has moved
-inline VrPlacement stackVr( const VrPlacement& row, float rowPxW, float rowPxH, int above, int below )
+// Moves it along its own up direction, by so many meters (see placementOrientation in xr_layer/layer.cpp)
+inline void moveVrUp( VrPlacement& p, float up )
 {
-    VrPlacement p = row;
-    if( above == 0 && below == 0 )
-        return p;
-
-    const float rowHeight = row.heightM > 0 ? row.heightM : row.widthM * rowPxH / rowPxW;
-    p.heightM = rowHeight * (above + 1 + below);
-
-    // OpenXR places the panel by its center: move that along the panel's up direction (see placementOrientation in xr_layer/layer.cpp)
     const float d2r = 3.14159265f / 180.0f;
-    const float pitch = row.pitchDeg * d2r;
-    const float yaw = row.yawDeg * d2r;
-    const float up = rowHeight * (above - below) / 2.0f;
+    const float pitch = p.pitchDeg * d2r;
+    const float yaw = p.yawDeg * d2r;
     p.posX += up * -sinf( pitch ) * sinf( yaw );
     p.posY += up * cosf( pitch );
     p.posZ += up * -sinf( pitch ) * cosf( yaw );
+}
+
+// Placement of the anchor row -> placement of the whole VR panel, so that the anchor row doesn't move.
+// s: for a row of rowPxH
+inline VrPlacement stackVr( const VrPlacement& row, float rowPxW, float rowPxH, StackSpan s )
+{
+    VrPlacement p = row;
+    if( s.before == 0 && (float)s.height == rowPxH )
+        return p;
+
+    const float rowHeight = row.heightM > 0 ? row.heightM : row.widthM * rowPxH / rowPxW;
+    p.heightM = rowHeight * s.height / rowPxH;
+
+    // OpenXR places the panel by its center
+    moveVrUp( p, rowHeight * ( s.before + rowPxH / 2 - s.height / 2.0f ) / rowPxH );
     return p;
 }
 

@@ -44,6 +44,7 @@
 #include "../SessionLog.h"
 #include "../SidePosition.h"
 #include "../StackLayout.h"
+#include "../StackShape.h"
 #include "../TeamTelemetry.h"
 #include "../Update.h"
 #include "../VrLayerSetup.h"
@@ -314,7 +315,6 @@ static void test_panel_command()
     CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleFrontRear" && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"OverlaySlipAngleFrontRear\",\"on\":false}", c ) );
     CHECK( c.type == PanelCommand::Toggle && c.overlay == "OverlaySlipAngleFrontRear" && !c.on );
-    CHECK( parsePanelCommand( "{\"cmd\":\"toggle\",\"overlay\":\"CornerList\",\"on\":true}", c ) && c.type == PanelCommand::Toggle && c.overlay == "CornerList" && c.on );
     CHECK( parsePanelCommand( "{\"cmd\":\"exit\"}", c ) && c.type == PanelCommand::Exit );
     CHECK( parsePanelCommand( "{\"cmd\":\"checkUpdate\"}", c ) && c.type == PanelCommand::CheckUpdate );
     CHECK( parsePanelCommand( "{\"cmd\":\"installUpdate\",\"version\":\"2026.12.28\"}", c ) && c.type == PanelCommand::InstallUpdate && c.text == "2026.12.28" );
@@ -444,6 +444,8 @@ static std::string metricsText( const Panel& p )
     };
     add( p.front, "" );
     add( p.back, " / " );
+    add( p.above, " above " );
+    add( p.below, " below " );
     return text;
 }
 
@@ -470,12 +472,10 @@ static void test_panel_state()
     s.slipFill = 40;
     s.border = 25;
     s.cornerSize = 250;
-    s.sideSize = 175;
     s.showText = false;
     s.cornerRules.offMs = 450;
     s.corners = 17;
-    s.listNeedsRestart = true;
-    s.markerNeedsRestart = true;
+    s.needRestart = { "cornerList", "cornerMarkerLeft" };
     s.markerAtBrake = true;
     s.flashMs = 400;
     s.cornerBell = false;
@@ -485,6 +485,8 @@ static void test_panel_state()
     s.layout = panelLayout( { { { "brake", "mate2" }, { "speed", "me" } } } );
     CHECK( setMate( s.layout, 1, "Ann & \"<b>\\" ) );
     CHECK( dropMetric( s.layout, { "slip", "reference" }, 0, DropAt::Back, 2, 1920, 1080 ) == DropResult::Done );
+    CHECK( dropMetric( s.layout, { "cornerDelta", "me" }, 0, DropAt::StripAbove, 1, 1920, 1080 ) == DropResult::Done );
+    CHECK( dropMetric( s.layout, { "gear", "mate2" }, 0, DropAt::StripBelow, 1, 1920, 1080 ) == DropResult::Done );
     s.people = { { "Ann & \"<b>\\", "Ann & \"<b>\\" }, { "Zo\xc3\xab", "Zo\xc3\xab (relay)" } };
     s.reference = "Zo\xc3\xab \"<b>\\ 1:46.8";
     s.preset = "sessionOptimum";
@@ -514,12 +516,11 @@ static void test_panel_state()
     CHECK( v.get( "textScreen" ).get<double>() == 150 && v.get( "textVr" ).get<double>() == 50 );
     CHECK( v.get( "opacity" ).get<double>() == 60 && v.get( "gearTint" ).get<double>() == 0 && v.get( "slipFill" ).get<double>() == 40 && v.get( "border" ).get<double>() == 25 );
     CHECK( v.contains( "cornerSize" ) && v.get( "cornerSize" ).get<double>() == 250 );
-    CHECK( v.contains( "sideSize" ) && v.get( "sideSize" ).get<double>() == 175 );
+    CHECK( !v.contains( "sideSize" ) );
     CHECK( v.contains( "showText" ) && !v.get( "showText" ).get<bool>() );
     CHECK( v.contains( "cornerRules" ) && v.get( "cornerRules" ).serialize() == R"({"border":30,"full":1000,"off":450})" );
     CHECK( v.contains( "corners" ) && v.get( "corners" ).serialize() == "17" );
-    CHECK( v.contains( "listNeedsRestart" ) && v.get( "listNeedsRestart" ).get<bool>() );
-    CHECK( v.contains( "markerNeedsRestart" ) && v.get( "markerNeedsRestart" ).get<bool>() );
+    CHECK( v.contains( "needRestart" ) && v.get( "needRestart" ).serialize() == R"(["cornerList","cornerMarkerLeft"])" );
     CHECK( v.contains( "cornerMarkerAt" ) && v.get( "cornerMarkerAt" ).get<std::string>() == "brake" );
     CHECK( v.contains( "cornerFlash" ) && v.get( "cornerFlash" ).serialize() == "400" );
     CHECK( v.contains( "cornerBell" ) && !v.get( "cornerBell" ).get<bool>() && PanelState().cornerBell );
@@ -547,15 +548,16 @@ static void test_panel_state()
     {
         const Panel& p = s.layout.stacks[0].panels[i];
         CHECK( panels[i].get( "id" ).get<double>() == p.id );
-        for( const bool back : { false, true } )
+        const std::pair<const char*, const std::vector<Metric>*> lists[] = { { "front", &p.front }, { "back", &p.back }, { "above", &p.above }, { "below", &p.below } };
+        for( const auto& list : lists )
         {
-            const picojson::array metrics = panels[i].get( back ? "back" : "front" ).get<picojson::array>();
-            const std::vector<Metric>& want = back ? p.back : p.front;
+            const picojson::array metrics = panels[i].get( list.first ).get<picojson::array>();
+            const std::vector<Metric>& want = *list.second;
             CHECK( metrics.size() == want.size() );
             for( size_t k = 0; k < metrics.size() && k < want.size(); ++k )
                 CHECK( metrics[k].get( "graph" ).get<std::string>() == want[k].graph && metrics[k].get( "who" ).get<std::string>() == want[k].who );
         }
-        CHECK( panels[i].get<picojson::object>().size() == 3 );
+        CHECK( panels[i].get<picojson::object>().size() == 5 );
     }
     CHECK( v.get( "canAddStack" ).get<bool>() );
     const picojson::array mates = v.get( "mates" ).get<picojson::array>();
@@ -565,7 +567,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 48 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 47 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -654,7 +656,7 @@ static void test_graph_values()
     d.throttle = 0.25f; d.brake = 0.75f; d.slip.steer = 90 * rad;
     CHECK( graphValues( "inputs", d, v ) == 3 && near1( v[0], 0.25f ) && near1( v[1], 0.75f ) && near1( v[2], 0.75f ) );
 
-    CHECK( graphNeedsExtra( "brake" ) && graphNeedsExtra( "delta" ) && !graphNeedsExtra( "slip" ) && !graphNeedsExtra( "speed" ) && !graphNeedsExtra( "steering" ) && !graphNeedsExtra( "yaw" ) && !graphNeedsExtra( "cornerDelta" ) && !graphNeedsExtra( "referenceSide" ) );
+    CHECK( graphNeedsExtra( "brake" ) && graphNeedsExtra( "delta" ) && !graphNeedsExtra( "slip" ) && !graphNeedsExtra( "speed" ) && !graphNeedsExtra( "steering" ) && !graphNeedsExtra( "yaw" ) && !graphNeedsExtra( "cornerDelta" ) );
 
     for( const float shown : { 0.02f, 0.021f, 0.5f, 0.979f, 0.98f } )
         CHECK( pedalIsChanging( shown ) );
@@ -664,7 +666,7 @@ static void test_graph_values()
     // The made-up driving moves every graph and stays on it
     for( const Graph& g : GRAPHS )
     {
-        if( std::string( g.id ) == "slip" || std::string( g.id ) == "gear" || std::string( g.id ) == "cornerDelta" || std::string( g.id ) == "referenceSide" )
+        if( std::string( g.id ) == "slip" || std::string( g.id ) == "gear" || std::string( g.id ) == "cornerDelta" )
             continue;
         float a[3], b[3];
         const int n = graphValues( g.id, sampleRowData( 1.0 ), a );
@@ -866,22 +868,29 @@ static bool sameRect( const RowRect& a, const RowRect& b )
     return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
 }
 
+// Without strips. Panels above and below the anchor row, one of them can be negative
+static StackSpan rowsSpan( int above, int below, int rowH ) { return { above * rowH, ( above + 1 + below ) * rowH }; }
+static RowRect rowsWindow( RowRect row, int above, int below ) { return stackWindow( row, rowsSpan( above, below, row.h ) ); }
+static RowRect rowOf( RowRect window, int above, int below, int least = MIN_ROW_HEIGHT )
+{
+    const int h = rowHeightFor( window.h, [&]( int rowH ) { return rowsSpan( above, below, rowH ).height; }, least );
+    return stackRow( window, h, rowsSpan( above, below, h ) );
+}
+
 static void test_stack_window()
 {
     const RowRect row = { 100, 300, 200, 120 };
-    CHECK( sameRect( stackWindow( row, 0, 0 ), row ) );
-    CHECK( sameRect( stackWindow( row, 1, 0 ), { 100, 180, 200, 240 } ) );
-    CHECK( sameRect( stackWindow( row, 0, 1 ), { 100, 300, 200, 240 } ) );
-    CHECK( sameRect( stackWindow( row, 2, 1 ), { 100, 60, 200, 480 } ) );
+    CHECK( sameRect( rowsWindow( row, 0, 0 ), row ) );
+    CHECK( sameRect( rowsWindow( row, 1, 0 ), { 100, 180, 200, 240 } ) );
+    CHECK( sameRect( rowsWindow( row, 0, 1 ), { 100, 300, 200, 240 } ) );
+    CHECK( sameRect( rowsWindow( row, 2, 1 ), { 100, 60, 200, 480 } ) );
     for( int above = 0; above <= 3; ++above )
         for( int below = 0; below <= 3; ++below )
-            CHECK( sameRect( stackRow( stackWindow( row, above, below ), above, below ), row ) );
+            CHECK( sameRect( rowOf( rowsWindow( row, above, below ), above, below ), row ) );
 
-    CHECK( sameRect( stackRow( { 0, 0, 200, 302 }, 1, 1 ), { 0, 100, 200, 100 } ) );   // leftover pixels stay at the bottom
-    CHECK( sameRect( stackRow( { 0, 0, 200, 60 }, 1, 1 ), { 0, 30, 200, 30 } ) );      // rows are at least 30 high
-    const RowRect low = stackWindow( { 5, 100, 200, 10 }, 1, 1 );
-    CHECK( sameRect( low, { 5, 70, 200, 90 } ) );
-    CHECK( sameRect( stackRow( low, 1, 1 ), { 5, 100, 200, 30 } ) );
+    CHECK( sameRect( rowOf( { 0, 0, 200, 302 }, 1, 1 ), { 0, 100, 200, 100 } ) );   // leftover pixels stay at the bottom
+    CHECK( sameRect( rowOf( { 0, 0, 200, 60 }, 1, 1 ), { 0, 30, 200, 30 } ) );      // rows are at least 30 high
+    CHECK( rowHeightFor( 0, []( int h ) { return h; }, 1 ) == 1 && rowHeightFor( -5, []( int h ) { return h; }, 30 ) == 30 );
 }
 
 static void test_panel_look()
@@ -977,9 +986,9 @@ static void test_zoom_stack()
     {
         const RowRect saved = { 301, 203, 243, h };
         const RowRect row = zoomRow( saved, percent, W, H );
-        const RowRect window = stackWindow( row, above, below, minShownRow( percent ) );
+        const RowRect window = rowsWindow( row, above, below );
         CHECK( window.h == row.h * (above + 1 + below) );
-        CHECK( sameRect( stackRow( window, above, below, minShownRow( percent ) ), row ) );
+        CHECK( sameRect( rowOf( window, above, below, minShownRow( percent ) ), row ) );
 
         // The stack below it touches it still, but for half a pixel for each row and place
         const RowRect next = zoomRow( { saved.x, saved.y + h * (below + 1), saved.w, h }, percent, W, H );
@@ -1012,7 +1021,7 @@ static void test_zoom_vr()
     CHECK( start.posX == VrPlacement().posX && start.posY == VrPlacement().posY );
 
     // A stack of rows shrinks as a whole: the gap to one above it does too
-    const VrPlacement whole = stackVr( zoomVr( p, 50 ), 200, 100, 1, 0 );
+    const VrPlacement whole = stackVr( zoomVr( p, 50 ), 200, 100, rowsSpan( 1, 0, 100 ) );
     CHECK( fabsf( whole.heightM - 0.15f ) < 1e-6f && whole.widthM == 0.15f );
 }
 
@@ -1037,17 +1046,15 @@ static void test_text_size()
     CHECK( fitTextPx( 16, 14 ) == 8 && fitTextPx( 48, 56 ) == 32 && fitTextPx( 16, 0 ) == 1 );
 
     const auto same = []( VrImageSize a, int w, int h ) { return a.w == w && a.h == h; };
-    CHECK( same( vrImageSize( 0.4f, 0.048f, 1 ), 1000, 120 ) && same( vrImageSize( 0.4f, 0.144f, 3 ), 1000, 360 ) );
-    CHECK( same( vrImageSize( 0.2f, 0.024f, 1 ), 500, 60 ) );
-    CHECK( vrImageSize( 0.3f, 0.1f, 3 ).h % 3 == 0 );       // whole rows
-    CHECK( same( vrImageSize( 3.2768f, 0.4f, 1 ), 4096, 500 ) );    // half the resolution
+    CHECK( same( vrImageSize( 0.4f, 0.048f ), 1000, 120 ) && same( vrImageSize( 0.4f, 0.144f ), 1000, 360 ) );
+    CHECK( same( vrImageSize( 0.2f, 0.024f ), 500, 60 ) );
+    CHECK( same( vrImageSize( 3.2768f, 0.4f ), 4096, 500 ) );    // half the resolution
     for( const float w : { 0.011f, 0.4f, 7.0f, 1000.0f } )
         for( const float h : { 0.011f, 0.4f, 7.0f, 1000.0f } )
-            for( const int rows : { 1, 3, 5 } )
-            {
-                const VrImageSize s = vrImageSize( w, h, rows );
-                CHECK( s.w >= 1 && s.w <= 4096 && s.h >= rows && s.h <= 4096 && s.h % rows == 0 );
-            }
+        {
+            const VrImageSize s = vrImageSize( w, h );
+            CHECK( s.w >= 1 && s.w <= 4096 && s.h >= 1 && s.h <= 4096 );
+        }
 
     // The same size in the headset, however large the panel and its image are
     CHECK( fabsf( vrTextPx( 1000, 0.4f, 100 ) - 16 ) < 1e-4f && fabsf( vrTextPx( 500, 0.2f, 100 ) - 16 ) < 1e-4f );
@@ -1063,7 +1070,7 @@ static void test_text_size()
     CHECK( same( settle.due( 3500, { 1500, 120 }, 1 ), 1500, 120 ) );
     CHECK( same( settle.due( 3600, { 1600, 120 }, 1 ), 1500, 120 ) && same( settle.due( 9000, { 1500, 120 }, 1 ), 1500, 120 ) );
     CHECK( same( settle.due( 9100, { 1600, 120 }, 1 ), 1500, 120 ) );      // back in between: it counts anew
-    CHECK( same( settle.due( 9200, { 1600, 240 }, 2 ), 1600, 240 ) );   // another number of rows: at once
+    CHECK( same( settle.due( 9200, { 1600, 240 }, 2 ), 1600, 240 ) );   // another number of rows or strips: at once
 
     PanelCommand c;
     CHECK( parsePanelCommand( "{\"cmd\":\"textSize\",\"where\":\"screen\",\"value\":50}", c ) && c.type == PanelCommand::TextSize && !c.textVr && c.textSize == 50 );
@@ -1248,7 +1255,7 @@ static void test_stack_vr()
         VrPlacement row;
         row.posX = 0.1f; row.posY = -0.2f; row.posZ = -0.7f;
         row.pitchDeg = pitch; row.yawDeg = yaw; row.widthM = 0.4f; row.heightM = height;
-        const VrPlacement p = stackVr( row, 200, 120, above, below );
+        const VrPlacement p = stackVr( row, 200, 120, rowsSpan( above, below, 120 ) );
         CHECK( p.widthM == row.widthM && p.pitchDeg == row.pitchDeg && p.yawDeg == row.yawDeg );
         if( above == 0 && below == 0 )
         {
@@ -1420,16 +1427,16 @@ static void test_side_box_saved()
         box.left = left;
         const RowRect saved = { 301, 203, 243, h };
         const int least = minShownRow( percent );
-        const RowRect window = addBox( stackWindow( zoomRow( saved, percent, W, H ), above, below, least ), box );
-        CHECK( sameRect( unzoomRow( stackRow( removeBox( window, box ), above, below, least ), true, saved, percent, W, H ), saved ) );
+        const RowRect window = addBox( rowsWindow( zoomRow( saved, percent, W, H ), above, below ), box );
+        CHECK( sameRect( unzoomRow( rowOf( removeBox( window, box ), above, below, least ), true, saved, percent, W, H ), saved ) );
 
         // Made 10 pixels wider or moved, it saves the same as without a box
-        const RowRect plain = stackWindow( zoomRow( saved, percent, W, H ), above, below, least );
+        const RowRect plain = rowsWindow( zoomRow( saved, percent, W, H ), above, below );
         for( const bool resized : { true, false } )
         {
             const int dx = resized ? 0 : 7, dw = resized ? 10 : 0;
-            const RowRect with = stackRow( removeBox( { window.x + dx, window.y, window.w + dw, window.h }, box ), above, below, least );
-            const RowRect without = stackRow( { plain.x + dx, plain.y, plain.w + dw, plain.h }, above, below, least );
+            const RowRect with = rowOf( removeBox( { window.x + dx, window.y, window.w + dw, window.h }, box ), above, below, least );
+            const RowRect without = rowOf( { plain.x + dx, plain.y, plain.w + dw, plain.h }, above, below, least );
             CHECK( sameRect( unzoomRow( with, resized, saved, percent, W, H ), unzoomRow( without, resized, saved, percent, W, H ) ) );
         }
     }
@@ -1452,7 +1459,7 @@ static void test_side_box_vr()
         VrPlacement row;
         row.posX = 0.1f; row.posY = -0.2f; row.posZ = -0.7f;
         row.pitchDeg = pitch; row.yawDeg = yaw; row.widthM = 0.4f; row.heightM = 0.1f;
-        const VrPlacement was = stackVr( row, 400, 100, 0, below );
+        const VrPlacement was = stackVr( row, 400, 100, rowsSpan( 0, below, 100 ) );
         CHECK( addBoxVr( was, 400, SideBox() ).widthM == was.widthM && addBoxVr( was, 400, SideBox() ).posX == was.posX );
         SideBox box;
         box.width = 48;
@@ -5679,6 +5686,8 @@ static void test_layout_json()
     l.stacks[0].panels[2].front = { { "slip", "me" }, { "inputs", "mate2" }, { "yaw", "reference" } };
     l.stacks[0].panels[3].front = { { "g", "reference" } };
     l.stacks[0].panels[3].back = { { "g", "me" }, { "g", "mate2" } };
+    l.stacks[0].panels[0].above = { { "gear", "reference" }, { "cornerDelta", "me" } };
+    l.stacks[0].panels[3].below = { { "gear", "me" } };
     CHECK( setMate( l, 0, "Pauly" ) && setMate( l, 1, "J\xc3\xb6rg \"&\\ <b>" ) );
     Stack other = oneStack( 1, 3 ).stacks[0];
     other.id = 7;
@@ -5701,12 +5710,13 @@ static void test_layout_json()
             CHECK( a.vr.yawDeg == b.vr.yawDeg && a.vr.pitchDeg == b.vr.pitchDeg && a.vr.widthM == b.vr.widthM && a.vr.heightM == b.vr.heightM );
             CHECK( a.panels.size() == b.panels.size() );
             for( size_t j = 0; j < a.panels.size() && j < b.panels.size(); ++j )
-                CHECK( a.panels[j].id == b.panels[j].id && a.panels[j].front == b.panels[j].front && a.panels[j].back == b.panels[j].back );
+                CHECK( a.panels[j].id == b.panels[j].id && a.panels[j].front == b.panels[j].front && a.panels[j].back == b.panels[j].back
+                    && a.panels[j].above == b.panels[j].above && a.panels[j].below == b.panels[j].below );
         }
     }
     CHECK( layoutText( Layout() ) == "[]" && reread( Layout() ).stacks.empty() );
 
-    CHECK( layoutText( l ).find( "{\"back\":[],\"front\":[{\"graph\":\"slip\",\"who\":\"mate1\"}],\"id\":1}" ) != std::string::npos );
+    CHECK( layoutText( l ).find( "{\"back\":[],\"front\":[{\"graph\":\"slip\",\"who\":\"mate1\"}],\"id\":12}" ) != std::string::npos );
     CHECK( matesToJson( Layout() ).serialize() == "[\"\",\"\"]" );
 
     // A number that JSON can't hold reads back as the default
@@ -5788,7 +5798,7 @@ static void test_layout_damaged()
     CHECK( s.top == 1000 && s.vr.yawDeg == 90 && s.vr.pitchDeg == 90 && isfinite( s.vr.posX ) && isfinite( s.vr.widthM ) );
     for( const Stack& extreme : { with( "-1e300" ), with( "1e300" ) } )
     {
-        const RowRect w = stackWindow( extreme.row, extreme.above(), extreme.below() );
+        const RowRect w = stackWindow( extreme );
         CHECK( w.h == extreme.row.h && w.y == extreme.row.y + extreme.top * extreme.row.h );    // no overflow
     }
 
@@ -5828,9 +5838,9 @@ static std::map<int,PanelSpot> panelSpots( const Layout& l )
     for( const Stack& s : l.stacks )
     {
         const int n = (int)s.panels.size();
-        const RowRect window = stackWindow( s.row, s.above(), s.below() );
-        const VrPlacement vr = stackVr( s.vr, (float)s.row.w, (float)s.row.h, s.above(), s.below() );
-        CHECK( sameRect( stackRow( window, s.above(), s.below() ), s.row ) );
+        const RowRect window = stackWindow( s );
+        const VrPlacement vr = stackVr( s.vr, (float)s.row.w, (float)s.row.h, rowsSpan( -s.top, n - 1 + s.top, s.row.h ) );
+        CHECK( sameRect( rowOf( window, -s.top, n - 1 + s.top ), s.row ) );
         const float h = ( vr.heightM > 0 ? vr.heightM : vr.widthM * window.h / window.w ) / n;
         for( int i = 0; i < n; ++i )
         {
@@ -5937,12 +5947,12 @@ static void test_layout_geometry()
         l = reread( l );
         CHECK( sameSpot( first, panelSpots( l ).at( 5 ), vr, -4 ) );
     }
-    CHECK( l.stacks[0].top == -4 && l.stacks[0].below() == -4 );
+    CHECK( l.stacks[0].top == -4 && l.stacks[0].panels.size() == 1 );
 
     // The same downwards
     l = oneStack( 2 );
     CHECK( removePanel( l, 1 ) );
-    CHECK( l.stacks[0].above() == -1 && l.stacks[0].below() == 1 );
+    CHECK( l.stacks[0].top == 1 && l.stacks[0].panels.size() == 1 );
     CHECK( sameSpot( first, panelSpots( reread( l ) ).at( 2 ), vr, 1 ) );
 }
 
@@ -6064,7 +6074,7 @@ static void test_layout_start()
 static void test_layout_new_stack()
 {
     const Metric me = { "slip", "me" };
-    const auto windowOf = []( const Stack& s ) { return stackWindow( s.row, s.above(), s.below() ); };
+    const auto windowOf = []( const Stack& s ) { return stackWindow( s ); };
     const auto overlap = []( const RowRect& a, const RowRect& b ) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; };
     const auto onScreen = []( const RowRect& r, int w, int h ) { return r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h; };
     const auto separate = [&]( const Layout& l )
@@ -6294,7 +6304,7 @@ static void test_metrics_json()
     CHECK( text( "", "" ).empty() );
     // Surplus, repeated, clashing and invalid ones
     CHECK( text( "slip me, speed me, g me, yaw me, delta me, gear me", "slip reference, speed reference, g reference, yaw reference, delta reference, gear reference" )
-        == "slip me, speed me, g me, yaw me, delta me / slip reference, speed reference, g reference, yaw reference, delta reference" );
+        == "slip me, speed me, g me, yaw me, delta me / slip reference, speed reference, g reference, yaw reference, delta reference below gear me, gear reference" );
     CHECK( text( "slip me, slip me, speed me", "yaw me, yaw me, g me" ) == "slip me, speed me / yaw me, g me" );
     CHECK( text( "slip me", "slip me, yaw me" ) == "slip me / yaw me" );
     CHECK( text( "slip me, slip reference, g me", "" ) == "slip me, g me" );
@@ -6414,10 +6424,10 @@ static void test_metrics_convert()
 static void test_metric_commands()
 {
     PanelCommand c;
-    const char* const places[] = { "front", "back", "above", "below", "new", "remove" };
-    for( int i = 0; i < 6; ++i )
+    const char* const places[] = { "front", "back", "above", "below", "stripAbove", "stripBelow", "new", "remove" };
+    for( int i = 0; i < 8; ++i )
     {
-        const bool needsPanel = i < 4;
+        const bool needsPanel = i < 6;
         for( const int from : { 0, 3 } )
         {
             for( const int panel : { 0, 4 } )
@@ -6507,7 +6517,7 @@ static void inScratchFolder( const std::function<void()>& test )
     if( !entered )
         return;
     test();
-    for( const char* name : { "config.json", "config.json.tmp", "config.damaged.json", "link.json" } )
+    for( const char* name : { "config.json", "config.json.tmp", "config.damaged.json", "config.before-widgets.json", "config.before-widgets-2.json", "link.json" } )
         DeleteFileA( name );
     SetCurrentDirectoryA( old );
     CHECK( RemoveDirectoryA( folder.c_str() ) );   // no other files are left
@@ -6567,9 +6577,10 @@ static void test_config_save_fails()
     CHECK( c.load() );
     c.setInt( "A", "x", 2 );
     CHECK( CreateDirectoryA( "config.json.tmp", NULL ) );   // the new file can't be written
-    CHECK( !c.save() );
+    CHECK( !c.save() && !c.notSaved().empty() );
     CHECK( textOf( "config.json" ) == before );
     CHECK( RemoveDirectoryA( "config.json.tmp" ) );
+    CHECK( c.save() && c.notSaved().empty() );
 }
 
 // A virus scanner or an editor can have the file open for a moment
@@ -6608,6 +6619,58 @@ static void test_config_keeps_damaged()
         CHECK( saved.load() );
         CHECK( saved.getInt( "A", "x", 0 ) == 4 );
     }
+}
+
+// Before the first save in a form that older versions can't read
+static void test_config_keeps_old()
+{
+    const std::string first = "{\"A\":{\"x\":1}}", second = "{\"A\":{\"x\":7}}";
+    CHECK( saveFile( L"config.json", first ) );
+    Config c;
+    CHECK( c.load() );
+    c.setInt( "A", "x", 2 );
+    c.keepOldFile( true );
+    CHECK( !fileExists( "config.before-widgets.json" ) );   // only a save changes the file
+    CHECK( c.save() );
+    CHECK( textOf( "config.before-widgets.json" ) == first && textOf( "config.json" ) != first );
+    c.setInt( "A", "x", 3 );
+    CHECK( c.save() );
+    CHECK( textOf( "config.before-widgets.json" ) == first && !fileExists( "config.before-widgets-2.json" ) );
+
+    // Someone went back to an older version, changed something there and updated again: that is worth a copy too
+    CHECK( saveFile( L"config.json", second ) );
+    CHECK( c.load() );
+    c.keepOldFile( true );
+    CHECK( c.save() );
+    CHECK( textOf( "config.before-widgets.json" ) == first && textOf( "config.before-widgets-2.json" ) == second );
+    CHECK( !fileExists( "config.before-widgets.json.tmp" ) && !fileExists( "config.before-widgets-2.json.tmp" ) );
+}
+
+// Without the copy nothing is saved, and it is tried again
+static void test_config_keeps_old_fails()
+{
+    const std::string before = "{\"A\":{\"x\":1}}";
+    CHECK( saveFile( L"config.json", before ) );
+    Config c;
+    CHECK( c.load() );
+    c.setInt( "A", "x", 2 );
+    c.keepOldFile( true );
+    CHECK( CreateDirectoryA( "config.before-widgets.json.tmp", NULL ) );
+    CHECK( c.notSaved().empty() && !c.save() );
+    CHECK( c.notSaved().find( "config.before-widgets.json" ) != std::string::npos );     // the window says so
+    CHECK( textOf( "config.json" ) == before && !fileExists( "config.before-widgets.json" ) );
+    CHECK( RemoveDirectoryA( "config.before-widgets.json.tmp" ) );
+    CHECK( c.save() );
+    CHECK( textOf( "config.before-widgets.json" ) == before && textOf( "config.json" ) != before && c.notSaved().empty() );
+}
+
+static void test_config_keeps_old_without_file()
+{
+    Config c;
+    c.setInt( "A", "x", 2 );
+    c.keepOldFile( true );
+    CHECK( c.save() );
+    CHECK( fileExists( "config.json" ) && !fileExists( "config.before-widgets.json" ) );
 }
 
 // Settings that couldn't be read must not be overwritten with the defaults
@@ -7167,7 +7230,7 @@ static void test_layoutfile()
         CHECK( parseLayoutFile( text + "\r\n", read, error ) );
     }
     const picojson::value v = parsed( layoutFileText( portable( l ) ) );
-    CHECK( v.get<picojson::object>().size() == 4 && v.get( "slide_guide_layout" ).get<double>() == 1 );
+    CHECK( v.get<picojson::object>().size() == 4 && v.get( "slide_guide_layout" ).get<double>() == 2 );
 }
 
 static void test_layoutfile_refused()
@@ -7197,9 +7260,10 @@ static void test_layoutfile_refused()
         CHECK( why( good.substr( 0, cut ) ) == damaged );
     CHECK( why( good + "x" ) == damaged && why( good + good ) == damaged );
 
-    for( const char* number : { "2", "99" } )
+    CHECK( numbered( "2" ).empty() );
+    for( const char* number : { "3", "99" } )
         CHECK( numbered( number ) == newer );
-    CHECK( why( "{\"slide_guide_layout\":2,\"panels\":true}" ) == newer );   // the rest can be anything
+    CHECK( why( "{\"slide_guide_layout\":3,\"panels\":true}" ) == newer );   // the rest can be anything
     for( const char* number : { "0", "-1", "1.5", "\"1\"", "\"2\"", "null", "true", "[1]", "1e999" } )
         CHECK( numbered( number ) == damaged );
 
@@ -7279,6 +7343,9 @@ static void test_layoutfile_commands()
     for( const std::string& gone : { std::string( "share" ) + "Layout", std::string( "add" ) + "Shared", std::string( "dismiss" ) + "Shared" } )
         CHECK( !parsePanelCommand( "{\"cmd\":\"" + gone + "\",\"from\":\"Austin\",\"id\":5}", c ) );
     PanelState s;
+    CHECK( parsed( panelStateJson( s ) ).get( "notSaved" ).get<std::string>().empty() );
+    s.notSaved = "why, in C:\\J\xC3\xB6rg";
+    CHECK( parsed( panelStateJson( s ) ).get( "notSaved" ).get<std::string>() == s.notSaved );
     s.layoutNote = "\"<b>\" added";
     CHECK( parsed( panelStateJson( s ) ).get( "layoutNote" ).get<std::string>() == s.layoutNote );
 }
@@ -7359,26 +7426,26 @@ static void test_vr_quad_room()
     CHECK( vrQuadRoom( 1, 16, -1 ) == 0 );
 }
 
-static void test_vr_eight_slots()
+static void test_vr_nine_slots()
 {
-    CHECK( VR_SHARED_SLOTS == 8 && VR_SHARED_MAPPING_SIZE == 8192 && VR_SHARED_OLD_MAPPING_SIZE == 4096 );
+    CHECK( VR_SHARED_SLOTS == 9 && VR_SHARED_MAPPING_SIZE == 12288 && VR_SHARED_MAPPING_SIZE_8 == 8192 && VR_SHARED_OLD_MAPPING_SIZE == 4096 );
     CHECK( VR_SHARED_VERSION == 1 && sizeof(VrSharedHeader) == 456 );      // or older builds would show nothing
     static uint64_t mapping[VR_SHARED_MAPPING_SIZE / sizeof(uint64_t)];
     for( int slot = 0; slot < 4; ++slot )
         CHECK( (char*)vrSlot( mapping, slot ) == (char*)mapping + 1024 * slot );
-    CHECK( (char*)(vrSlot( mapping, 7 ) + 1) <= (char*)mapping + VR_SHARED_MAPPING_SIZE );
+    CHECK( (char*)(vrSlot( mapping, 8 ) + 1) <= (char*)mapping + VR_SHARED_MAPPING_SIZE );
 
-    CHECK( vrMappedSlots( 4096 ) == 4 && vrMappedSlots( 8192 ) == 8 );
-    CHECK( vrMappedSlots( 0 ) == 0 && vrMappedSlots( 1023 ) == 0 && vrMappedSlots( 5000 ) == 4 && vrMappedSlots( 1 << 20 ) == 8 );  // a newer build may have more
+    CHECK( vrMappedSlots( 4096 ) == 4 && vrMappedSlots( 8192 ) == 8 && vrMappedSlots( 12288 ) == 9 );
+    CHECK( vrMappedSlots( 0 ) == 0 && vrMappedSlots( 1023 ) == 0 && vrMappedSlots( 5000 ) == 4 && vrMappedSlots( 1 << 20 ) == 9 );  // a newer build may have more
 
     // Stacks have the slots that every mapping has, and never one of another overlay. The others never have one of a stack.
     CHECK( VR_SHARED_STACK_SLOTS == vrMappedSlots( VR_SHARED_OLD_MAPPING_SIZE ) );
     CHECK( vrFreeSlot( 0x0f ) == -1 && vrFreeSlot( 0xf0 ) == 0 && vrFreeSlot( 0xf7 ) == 3 );
-    const std::set<int> others = { VR_SLOT_CORNER_LIST, VR_SLOT_CORNER_MARKER_LEFT, VR_SLOT_CORNER_MARKER_RIGHT };
-    CHECK( others.size() == 3 && *others.begin() >= VR_SHARED_STACK_SLOTS && *others.rbegin() < VR_SHARED_SLOTS );
+    const std::set<int> others = { VR_SLOT_CORNER_LIST, VR_SLOT_CORNER_MARKER_LEFT, VR_SLOT_CORNER_MARKER_RIGHT, VR_SLOT_REFERENCE_SIDE, VR_SLOT_CORNER_TIME };
+    CHECK( others.size() == 5 && *others.begin() >= VR_SHARED_STACK_SLOTS && *others.rbegin() < VR_SHARED_SLOTS );
 
     // With all of them in use the stacks come first when there isn't room for all
-    CHECK( vrQuadRoom( 1, 16, 8 ) == 8 && vrQuadRoom( 12, 16, 8 ) == 4 && vrQuadRoom( 1, 6, 4 ) == 4 );
+    CHECK( vrQuadRoom( 1, 16, 9 ) == 9 && vrQuadRoom( 12, 16, 9 ) == 4 && vrQuadRoom( 1, 6, 4 ) == 4 );
 }
 
 // The memory of an app and a layer, each of which can be older than the other
@@ -7386,9 +7453,9 @@ static void test_vr_mapping()
 {
     const wchar_t* const name = L"Local\\SlideGuideOverlaysTestVR";
     const auto mapped = []( HANDLE mapping, DWORD access, int& slots ) { return vrMap( [&]( size_t bytes ) { return MapViewOfFile( mapping, access, 0, 0, bytes ); }, slots ); };
-    for( const int size : { VR_SHARED_OLD_MAPPING_SIZE, VR_SHARED_MAPPING_SIZE } )
+    for( const int size : { VR_SHARED_OLD_MAPPING_SIZE, VR_SHARED_MAPPING_SIZE_8, VR_SHARED_MAPPING_SIZE } )
     {
-        const int want = size / 1024;
+        const int want = std::min( size / 1024, VR_SHARED_SLOTS );
         const HANDLE first = CreateFileMappingW( INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, size, name );
         CHECK( first && GetLastError() != ERROR_ALREADY_EXISTS );
         // The app gets that one, whatever it asks for
@@ -9416,6 +9483,52 @@ static void test_corner_texts()
     CHECK( cornerDeltaText( 0 ) == "0.00" && cornerDeltaText( -0.004f ) == "0.00" && cornerDeltaText( 0.004f ) == "0.00" && cornerDeltaText( -0.006f ) == "-0.01" );
 }
 
+// "5 +0.21", or the reason, and that the colors are those of the corner delta
+static std::string timeText( const CornerTimeView& v, float delta )
+{
+    CHECK( v.color == cornerColor( delta ) && v.textColor == cornerTextColor( v.color ) );
+    return v.note.empty() ? cornerTimeText( v ) : v.note + ( v.corner.empty() && v.delta.empty() ? "" : "?" );
+}
+
+static void test_corner_time()
+{
+    const Lap lap = sectionLap( threeSections() );
+    CornerBoard b;
+    CHECK( timeText( cornerTimeView( b, false ), NAN ) == "no reference lap" && timeText( cornerTimeView( b, true ), NAN ) == "no corners found" );
+    TestDriver car;
+    car.lap = 16;
+    car.place = 0.9;
+    car.add = [&]( const LapPos& p, double t ) { b.setReference( &lap, 1, CornerRules() ); b.add( p, t ); };
+    car.sample();
+    CHECK( timeText( cornerTimeView( b, true ), NAN ) == "3" );     // its start wasn't driven
+    car.driveTo( 1.1 );
+    CHECK( timeText( cornerTimeView( b, true ), 0 ) == "1   0.00" );
+    car.lap = 20;
+    car.driveTo( 1.3 );
+    const float slower = b.delta( b.pass() );
+    CHECK( slower > 0.3f && timeText( cornerTimeView( b, true ), slower ) == "1  " + cornerDeltaText( slower ) );
+    car.driveTo( 1.4 );
+    car.lap = 12;
+    car.driveTo( 1.6 );
+    const float faster = b.delta( b.pass() );
+    CHECK( faster < -0.3f && timeText( cornerTimeView( b, true ), faster ) == "2  " + cornerDeltaText( faster ) );
+
+    // Not in a pass: neither a number nor a reason. Without a reference there is one, whatever else is known.
+    car.add = [&]( LapPos p, double t ) { p.onPit = true; b.add( p, t ); };
+    car.drive( 0.1 );
+    CHECK( b.pass() == -1 && timeText( cornerTimeView( b, true ), NAN ) == "" && timeText( cornerTimeView( b, false ), NAN ) == "no reference lap" );
+    const Lap old = withoutTimes( lap );
+    CornerBoard untimed;
+    untimed.setReference( &old, 1, CornerRules() );
+    CHECK( timeText( cornerTimeView( untimed, true ), NAN ) == "import the reference again" );
+
+    // The difference is always at the same place, and longer ones make room at the right
+    CHECK( cornerTimeText( cornerTimeView( "5", 0.21f, "" ) ) == "5  +0.21" && cornerTimeText( cornerTimeView( "12", -0.05f, "" ) ) == "12 -0.05" );
+    CHECK( cornerTimeText( cornerTimeView( "12", NAN, "" ) ) == "12" && cornerTimeText( cornerTimeView( "5", 12.3f, "" ) ) == "5  +12.30" && cornerTimeText( cornerTimeView( "123", 0.21f, "" ) ) == "123 +0.21" );
+    CHECK( cornerTimeText( cornerTimeView( "88", 8.88f, "" ) ).size() == CORNER_TIME_CHARS );
+    CHECK( timeText( sampleCornerTimeView(), -0.12f ) == "1  -0.12" );
+}
+
 static void test_corner_sections()
 {
     // Of a history of passes: each one is a section, also two of the same corner, and nothing where there is none
@@ -10118,7 +10231,6 @@ static void test_marker_commands()
     for( const char* bad : { "4", "101", "50.5", "\"50\"", "null" } )
         CHECK( !parsePanelCommand( std::string( R"({"cmd":"bellVolume","value":)" ) + bad + "}", c ) );
     CHECK( !parsePanelCommand( R"({"cmd":"bellVolume"})", c ) );
-    CHECK( parsePanelCommand( R"({"cmd":"toggle","overlay":"CornerMarker","on":true})", c ) && c.type == PanelCommand::Toggle && c.overlay == "CornerMarker" && c.on );
     CHECK( parsePanelCommand( R"({"cmd":"cornerMarkerAt","at":"brake"})", c ) && c.type == PanelCommand::CornerMarkerAt && c.on );
     CHECK( parsePanelCommand( R"({"cmd":"cornerMarkerAt","at":"lift"})", c ) && c.type == PanelCommand::CornerMarkerAt && !c.on );
     for( const int ms : { 100, 250, 2000 } )
@@ -10138,8 +10250,8 @@ static void test_corner_metric()
     // Read, also from a file: only the user's stays
     const auto isRead = []( const std::vector<Stack>& stacks )
     {
-        return stacks.size() == 1 && stacks[0].panels.size() == 2 && metricsText( stacks[0].panels[0] ) == "cornerDelta me, slip me / gear me" &&
-               metricsText( stacks[0].panels[1] ) == "slip me / cornerDelta me";
+        return stacks.size() == 1 && stacks[0].panels.size() == 2 && metricsText( stacks[0].panels[0] ) == "slip me above cornerDelta me below gear me" &&
+               metricsText( stacks[0].panels[1] ) == "slip me above cornerDelta me";
     };
     const Layout l = layoutFromText( R"([{"id":1,"x":1,"y":2,"w":300,"h":100,"panels":[
         {"id":1,"front":[{"graph":"cornerDelta","who":"mate1"},{"graph":"cornerDelta","who":"me"},{"graph":"slip","who":"me"}],"back":[{"graph":"cornerDelta","who":"reference"},{"graph":"gear","who":"me"}]},
@@ -10230,39 +10342,12 @@ static void test_side_chevrons()
                     }
 }
 
-static void test_side_size()
+static void test_side_sample()
 {
-    CHECK( PanelState().sideSize == DEFAULT_SIDE_SIZE && DEFAULT_SIDE_SIZE == 150 );
+    // It is a widget now, and no metric. Its size isn't a setting any more either.
+    CHECK( !validMetric( { "referenceSide", "me" } ) && !graphLabel( "referenceSide" ) );
     PanelCommand c;
-    for( const int size : { 100, 150, 300 } )
-        CHECK( parsePanelCommand( R"({"cmd":"sideSize","value":)" + std::to_string( size ) + "}", c ) && c.type == PanelCommand::SideSize && c.sideSize == size );
-    for( const char* bad : { R"("value":99)", R"("value":301)", R"("value":150.5)", R"("value":"150")", R"("where":"screen")" } )
-        CHECK( !parsePanelCommand( std::string( R"({"cmd":"sideSize",)" ) + bad + "}", c ) );
-
-    // Both strips at the top as they are, while there is room
-    CHECK( limitTopStrips( 24, 16, 100 ).side == 24 && limitTopStrips( 24, 16, 100 ).corners == 16 );
-    CHECK( limitTopStrips( 49, 0, 49 ).side == 49 && limitTopStrips( 0, 49, 60 ).corners == 49 && limitTopStrips( 0, 0, 60 ).side == 0 );
-    // Then both get lower, in whole pixels
-    CHECK( limitTopStrips( 49, 49, 81 ).side == 40 && limitTopStrips( 49, 49, 81 ).corners == 41 );
-    for( int h = 1; h <= 600; ++h )
-        for( const int percent : { 100, 150, 300 } )
-            for( const int gears : { 0, 1, 2 } )
-            {
-                const float top = cornerStripHeight( (float)h, percent ), room = h - gears * gearStripHeight( (float)h, false ) - 3;
-                const TopStrips s = limitTopStrips( top, top, room );
-                CHECK( s.side >= 4 && s.corners >= 4 && s.side <= top && s.corners <= top && s.side == floorf( s.side ) && s.corners == floorf( s.corners ) );
-                CHECK( s.side + s.corners <= std::max( room, 8.0f ) );
-            }
-}
-
-static void test_side_metric()
-{
-    CHECK( validMetric( { "referenceSide", "me" } ) && std::string( graphLabel( "referenceSide" ) ) == "Reference Side" );
-    for( const char* who : { "reference", "mate1", "mate2", "" } )
-        CHECK( !validMetric( { "referenceSide", who } ) );
-    CHECK( !metricsClash( { "referenceSide", "me" }, { "cornerDelta", "me" } ) );
-    float v[3];
-    CHECK( graphValues( "referenceSide", RowData(), v ) == 1 && std::isnan( v[0] ) );
+    CHECK( !parsePanelCommand( R"({"cmd":"sideSize","value":150})", c ) );
 
     // Made up for Move & resize: on both sides, with chevrons both ways
     int seen = 0;
@@ -10274,6 +10359,925 @@ static void test_side_metric()
             seen |= 1 << ( ( s.offset > 0 ) + 2 * ( s.turn > 0 ) );
     }
     CHECK( seen == 15 );
+}
+
+// ---- Strips above and below the panels ----
+
+// Panels of one stack, each as "front | back" with metrics like "slip me, gear me"
+static std::string oldStack( const std::vector<std::string>& panels, int top = 0 )
+{
+    const auto list = []( const std::string& metrics )
+    {
+        std::string json;
+        std::istringstream in( metrics );
+        for( std::string graph, who; in >> graph >> who; )
+            json += ( json.empty() ? "" : "," ) + std::string( "{\"graph\":\"" ) + graph + "\",\"who\":\"" + who + "\"}";
+        return "[" + json + "]";
+    };
+    std::string json;
+    for( size_t i = 0; i < panels.size(); ++i )
+    {
+        const size_t bar = panels[i].find( '|' );
+        json += ( i ? "," : "" ) + std::string( "{\"id\":" ) + std::to_string( i + 1 ) + ",\"front\":" + list( panels[i].substr( 0, bar ) )
+              + ",\"back\":" + list( bar == std::string::npos ? "" : panels[i].substr( bar + 1 ) ) + "}";
+    }
+    return "[{\"id\":1,\"x\":100,\"y\":600,\"w\":800,\"h\":120,\"top\":" + std::to_string( top ) + ",\"panels\":[" + json + "]}]";
+}
+
+static void test_strip_convert()
+{
+    const auto isRead = []( const std::vector<std::string>& panels, const std::string& want, int top = 0 )
+    {
+        const Layout l = layoutFromText( oldStack( panels, -1 ) );
+        const std::string text = metricsText( l );
+        CHECK( text == want && l.stacks[0].top == top - 1 );
+        if( text != want || l.stacks[0].top != top - 1 )
+            printf( "  %s, top %d\n", text.c_str(), l.stacks[0].top );
+        CHECK( layoutText( reread( l ) ) == layoutText( l ) );  // nothing more to move the second time
+    };
+    // Among the curves
+    isRead( { "slip me gear me" }, "#1 [1: slip me below gear me]" );
+    isRead( { "gear me slip me" }, "#1 [1: slip me below gear me]" );
+    isRead( { "slip me gear me | gear reference gear mate1" }, "#1 [1: slip me below gear me, gear reference, gear mate1]" );
+    isRead( { "slip me | cornerDelta me speed me" }, "#1 [1: slip me / speed me above cornerDelta me]" );
+    isRead( { "cornerDelta me | speed me gear me" }, "#1 [1: speed me above cornerDelta me below gear me]" );
+    isRead( { "slip me | gear reference gear me gear reference cornerDelta mate1" }, "#1 [1: slip me below gear reference, gear me]" );
+
+    // Panels with only strips: the first, one in the middle, the last, several, and the first two
+    isRead( { "gear me", "slip me", "speed me" }, "#1 [2: slip me above gear me] [3: speed me]", 1 );
+    isRead( { "slip me", "gear me", "speed me" }, "#1 [1: slip me below gear me] [3: speed me]" );
+    isRead( { "slip me", "speed me", "gear me" }, "#1 [1: slip me] [2: speed me below gear me]" );
+    isRead( { "slip me gear me", "gear me | gear reference", "cornerDelta me" }, "#1 [1: slip me below gear me, gear reference, cornerDelta me]" );
+    isRead( { "gear me", "cornerDelta me | gear reference", "slip me | cornerDelta me gear mate1" },
+            "#1 [3: slip me above gear me, gear reference, cornerDelta me below gear mate1]", 2 );
+    // No panel has a curve
+    isRead( { "gear me" }, "#1 [1: slip me below gear me]" );
+    isRead( { "cornerDelta me | gear reference" }, "#1 [1: slip me above cornerDelta me below gear reference]" );
+    isRead( { "gear me", "cornerDelta me", "gear mate1" }, "#1 [1: slip me below gear me, cornerDelta me, gear mate1]" );
+    // Nothing valid
+    CHECK( layoutFromText( oldStack( { "cornerDelta mate1", "fuel me" } ) ).stacks.empty() );
+
+    // The new form. A strip is on one side only, curves aren't strips, and at most all five are on a side
+    const Layout l = layoutFromText( R"([{"id":1,"panels":[{"id":1,"front":[{"graph":"slip","who":"me"},{"graph":"gear","who":"me"}],"back":[],
+        "above":[{"graph":"gear","who":"me"},{"graph":"speed","who":"me"},{"graph":"gear","who":"me"},7,{"graph":"cornerDelta","who":"mate1"}],
+        "below":[{"graph":"cornerDelta","who":"me"},{"graph":"gear","who":"me"},{"graph":"gear","who":"mate2"}]}]}])" );
+    CHECK( metricsText( l ) == "#1 [1: slip me above gear me below cornerDelta me, gear mate2]" );
+    CHECK( layoutText( reread( l ) ) == layoutText( l ) );
+    CHECK( metricsText( layoutFromText( R"([{"id":1,"panels":[{"id":1,"front":[],"back":[],"above":"gear","below":{"graph":"gear"}},{"id":2,"front":[{"graph":"g","who":"me"}],"above":null}]}])" ) ) == "#1 [2: g me]" );
+
+    // From before panels had several metrics
+    const auto converted = []( const std::string& panels, Layout& out )
+    {
+        picojson::value v;
+        CHECK( picojson::parse( v, "[{\"id\":1,\"x\":1,\"y\":600,\"w\":600,\"h\":100,\"top\":0,\"panels\":[" + panels + "]}]" ).empty() );
+        std::vector<std::string> leftOut;
+        out = Layout();
+        CHECK( convertOldLayout( v, "Own", out, leftOut ) && layoutText( reread( out ) ) == layoutText( out ) );
+        return metricsText( out );
+    };
+    Layout old;
+    CHECK( converted( R"({"id":1,"graph":"gear","who":"me"},{"id":2,"graph":"slip","who":"me"},{"id":3,"graph":"gear","who":"mate","name":"Pauly"})", old ) == "#1 [2: slip me above gear me below gear mate1]" );
+    CHECK( old.stacks[0].top == 1 && old.mates[0] == "Pauly" );
+    CHECK( converted( R"({"id":1,"graph":"gear","who":"me"})", old ) == "#1 [1: slip me below gear me]" && old.stacks[0].top == 0 );
+
+    // Files and saved layouts are read the same way
+    PortableLayout file;
+    std::string error;
+    CHECK( parseLayoutFile( R"({"slide_guide_layout":1,"name":"Race","screen":[1920,1080],"stacks":)" + oldStack( { "slip me gear me", "cornerDelta me" } ) + "}", file, error ) );
+    Layout fromFile;
+    fromFile.stacks = file.stacks;
+    CHECK( metricsText( fromFile ) == "#1 [1: slip me below gear me, cornerDelta me]" );
+}
+
+static void test_strip_rules()
+{
+    CHECK( isStrip( "gear" ) && isStrip( "cornerDelta" ) && !isStrip( "slip" ) && !isStrip( "" ) );
+    Layout l = oneStack( 2 );
+    const std::string text = layoutText( l );
+    CHECK( !addPanel( l, 1, true, { "gear", "me" } ) && !addStack( l, { "cornerDelta", "me" }, 1920, 1080 ) && layoutText( l ) == text );
+
+    // The anchor row stays when a panel goes with its strips
+    CHECK( dropMetric( l, { "gear", "me" }, 0, DropAt::StripAbove, 1, 1920, 1080 ) == DropResult::Done );
+    CHECK( dropMetric( l, { GRAPHS[0].id, "mate1" }, 1, DropAt::Remove, 0, 1920, 1080 ) == DropResult::Done );
+    CHECK( l.stacks[0].top == 1 && l.stacks[0].panels.size() == 1 && l.stacks[0].panels[0].above.empty() );
+
+    for( const char* at : { "stripAbove", "stripBelow" } )
+    {
+        PanelCommand c;
+        CHECK( parsePanelCommand( dropMetricJson( { "gear", "me" }, 0, at, 2 ), c ) && c.type == PanelCommand::DropMetric && c.panel == 2 );
+        CHECK( c.dropAt == ( std::string( at ) == "stripAbove" ? DropAt::StripAbove : DropAt::StripBelow ) );
+        CHECK( !parsePanelCommand( std::string( R"({"cmd":"dropMetric","graph":"gear","who":"me","at":")" ) + at + "\"}", c ) );    // no panel
+    }
+}
+
+// Panels with strips on none, the middle one or all of them
+static Stack stripStack( int panels, int strips, int top, int rowH )
+{
+    Stack s = oneStack( panels, top ).stacks[0];
+    s.row.h = rowH;
+    for( int i = 0; i < panels; ++i )
+        if( strips == 2 || strips == 1 && i == panels / 2 )
+        {
+            s.panels[i].above = { { "cornerDelta", "me" }, { "gear", "me" } };
+            s.panels[i].below = { { "gear", "reference" }, { "gear", "mate1" } };
+        }
+    return s;
+}
+
+static void test_strip_heights()
+{
+    Panel p;
+    p.above = { { "gear", "me" }, { "cornerDelta", "me" } };
+    p.below = { { "gear", "reference" } };
+    const float h = 116;    // inside the border of a row of 120
+    const int full = (int)gearStripHeight( h, false ), thin = (int)gearStripHeight( h, true );
+    std::vector<StripShape> s = stripShapes( p, true, 120, 200, true );
+    CHECK( s.size() == 2 && s[0].metric == &p.above[0] && s[0].height == full && !s[0].thin && s[1].height == (int)cornerStripHeight( h, 200 ) && !s[1].thin );
+    s = stripShapes( p, false, 120, 200, true );
+    CHECK( s.size() == 2 && s[0].height == thin && s[0].thin && !s[1].metric && s[1].height == full );  // who was quickest is the lowest one
+    CHECK( stripShapes( p, false, 120, 200, false ).size() == 1 );
+    p.above.erase( p.above.begin() );
+    CHECK( !stripShapes( p, false, 120, 100, false )[0].thin );     // now it is the panel's first gear
+
+    Stack stack = stripStack( 3, 1, 0, 120 );
+    const std::vector<ItemShape> items = stackShape( stack, stack.row.w, 120, 100, 100, { true } );
+    const int corners = (int)cornerStripHeight( h, 100 );
+    CHECK( items.size() == 3 && items[0].above == 0 && items[0].body == 120 && items[0].below == full && items[0].height() == 120 + full );
+    CHECK( items[1].above == corners + full && items[1].body == 120 && items[1].below == 2 * thin && items[2].height() == 120 );
+    // Where the anchor row is
+    const int all = items[0].height() + items[1].height() + items[2].height();
+    const auto isSpan = [&]( int top, int before ) { const StackSpan span = stackSpan( items, top, 120 ); return span.before == before && span.height == all; };
+    CHECK( isSpan( 0, 0 ) && isSpan( -1, items[0].height() + items[1].above ) && isSpan( -2, all - 120 ) );
+    CHECK( isSpan( 1, -120 ) && isSpan( 2, -240 ) && isSpan( -3, all ) && isSpan( -4, all + 120 ) );
+}
+
+static void test_strip_geometry()
+{
+    const int W = 2560, H = 1440;
+    for( int panels = 1; panels <= (int)MAX_PANELS; ++panels )
+    for( int strips = 0; strips <= 2; ++strips )
+    for( int top = -6; top <= 2; ++top )
+    for( const int rowH : { 32, 120, 143, 144, 400 } )
+    for( const int cornerSize : { 100, 300 } )
+    for( const bool drivers : { false, true } )
+    {
+        const Stack s = stripStack( panels, strips, top, rowH );
+        const std::vector<bool> shown( panels, drivers );
+        const auto span = [&]( int h ) { return stackSpan( stackShape( s, s.row.w, h, 100, cornerSize, shown ), s.top, h ); };
+        const auto total = [&]( int h ) { return span( h ).height; };
+        for( const int percent : { 25, 100, 200 } )
+        {
+            const RowRect row = zoomRow( s.row, percent, W, H );
+            const RowRect window = stackWindow( row, span( row.h ) );
+            const int least = minShownRow( percent );
+            const int h = rowHeightFor( window.h, total, least );
+            CHECK( h == row.h );
+            const RowRect back = stackRow( window, h, span( h ) );
+            CHECK( sameRect( back, row ) && sameRect( stackWindow( back, span( back.h ) ), window ) );
+            CHECK( sameRect( unzoomRow( back, true, s.row, percent, W, H ), s.row ) );
+
+            // The anchor row's panel is there, with the others and all strips in the window
+            const std::vector<ItemShape> items = stackShape( s, row.w, row.h, percent, cornerSize, shown );
+            int y = window.y;
+            for( int i = 0; i < panels; ++i )
+            {
+                CHECK( items[i].body == row.h && items[i].above >= 0 && items[i].below >= 0 );
+                if( i == -top )
+                    CHECK( y + items[i].above == row.y );
+                y += items[i].height();
+            }
+            CHECK( y == window.y + window.h );
+
+            // Made higher or lower by single pixels: rows never go the other way, and what is left over is less than one step
+            int last = h;
+            for( int more = 1; more <= 40; ++more )
+            {
+                const int now = rowHeightFor( window.h + more, total, least );
+                CHECK( now >= last && total( now ) <= window.h + more && total( now + 1 ) > window.h + more );
+                last = now;
+            }
+            last = h;
+            for( int less = 1; less <= 40; ++less )
+            {
+                const int now = rowHeightFor( window.h - less, total, least );
+                CHECK( now <= last && now >= least && ( now == least || total( now ) <= window.h - less ) );
+                last = now;
+            }
+        }
+
+        // In VR the anchor row is in the same place too, also with a height of its own
+        for( const float height : { 0.0f, 0.12f } )
+        for( const float pitch : { 0.0f, 25.0f } )
+        for( const float yaw : { 0.0f, -40.0f } )
+        {
+            VrPlacement vr = s.vr;
+            vr.heightM = height; vr.pitchDeg = pitch; vr.yawDeg = yaw;
+            const StackSpan px = span( rowH );
+            const VrPlacement whole = stackVr( vr, (float)s.row.w, (float)rowH, px );
+            const float rowM = height > 0 ? height : vr.widthM * rowH / s.row.w;
+            const float wholeM = whole.heightM > 0 ? whole.heightM : rowM;
+            CHECK( fabsf( wholeM - rowM * px.height / rowH ) < 1e-5f && whole.widthM == vr.widthM );
+            PanelSpot spot = { {}, whole.posX, whole.posY, whole.posZ, 0 };
+            moveUp( spot, whole, wholeM / 2 - ( px.before + rowH / 2.0f ) * rowM / rowH );
+            CHECK( fabsf( spot.x - vr.posX ) < 1e-4f && fabsf( spot.y - vr.posY ) < 1e-4f && fabsf( spot.z - vr.posZ ) < 1e-4f );
+        }
+    }
+
+    // A new stack isn't put on another one's strips
+    Layout l;
+    l.stacks.push_back( stripStack( 1, 2, 0, 120 ) );
+    l.stacks[0].row = { 40, 40, 1000, 120 };
+    CHECK( addStack( l, { "slip", "me" }, 1920, 1080 ) );
+    const RowRect a = stackWindow( l.stacks[0] ), b = stackWindow( l.stacks[1] );
+    CHECK( a.h > 120 && ( b.y >= a.y + a.h || b.y + b.h <= a.y || b.x >= a.x + a.w || b.x + b.w <= a.x ) );
+}
+
+// ---- Widgets in stacks ----
+
+// Like "#1 top 0 [1 cornerList 3] #2 top 0 [2]": a number is a panel, a name a widget
+static std::string itemsText( const Layout& l )
+{
+    std::string text;
+    for( const Stack& s : l.stacks )
+    {
+        text += ( text.empty() ? "#" : " #" ) + std::to_string( s.id ) + " top " + std::to_string( s.top ) + " [";
+        for( const Panel& p : s.panels )
+            text += ( &p == &s.panels[0] ? "" : " " ) + ( p.isWidget() ? p.widget : std::to_string( p.id ) );
+        text += "]";
+    }
+    return text;
+}
+
+// On screen, and where its middle is in VR and how large it is there. In a stack with panels: a panel's row.
+struct ItemSpot
+{
+    RowRect rect;
+    float   x, y, z, w, h;
+};
+
+static std::map<int,ItemSpot> itemSpots( const Layout& l )
+{
+    std::map<int,ItemSpot> spots;
+    for( const Stack& s : l.stacks )
+    {
+        const std::vector<ItemShape> items = stackShape( s, s.row.w, s.row.h, 100, DEFAULT_CORNER_SIZE, {} );
+        const StackSpan span = stackSpan( items, s.top, s.row.h );
+        const RowRect window = stackWindow( s.row, span );
+        const VrPlacement whole = stackVr( s.vr, (float)s.row.w, (float)s.row.h, span );
+        const float perX = s.vr.widthM / s.row.w, perY = s.vr.heightM > 0 ? s.vr.heightM / s.row.h : perX;
+        int y = 0;
+        for( size_t i = 0; i < items.size(); ++i )
+        {
+            y += items[i].above;
+            VrPlacement at = whole;
+            moveVrUp( at, ( span.height / 2.0f - y - items[i].body / 2.0f ) * perY );
+            spots[s.panels[i].id] = { { window.x + ( window.w - items[i].width ) / 2, window.y + y, items[i].width, items[i].body },
+                                      at.posX, at.posY, at.posZ, items[i].width * perX, items[i].body * perY };
+            y += items[i].body + items[i].below;
+        }
+    }
+    return spots;
+}
+
+// Whole pixels: half of one can be lost, and VR moves with it
+static bool sameItemSpot( const ItemSpot& a, const ItemSpot& b )
+{
+    const auto near1 = []( int x, int y ) { return abs( x - y ) <= 1; };
+    const auto close = []( float x, float y ) { return fabsf( x - y ) < 0.0015f; };
+    return near1( a.rect.x, b.rect.x ) && near1( a.rect.y, b.rect.y ) && near1( a.rect.w, b.rect.w ) && near1( a.rect.h, b.rect.h )
+        && close( a.x, b.x ) && close( a.y, b.y ) && close( a.z, b.z ) && close( a.w, b.w ) && close( a.h, b.h );
+}
+
+static bool place( Layout& l, const char* widget, DropAt at, int next = 0 ) { return placeWidget( l, widget, at, next, 1920, 1080 ); }
+static int widgetId( const Layout& l, const char* widget )
+{
+    const Panel* const p = findWidget( l, widget );
+    return p ? p->id : 0;
+}
+
+// Reading what was written gives the same, and nothing is left out
+static bool staysReadable( const Layout& l )
+{
+    const std::string text = layoutText( reread( l ) );
+    return layoutText( reread( reread( l ) ) ) == text && itemsText( reread( l ) ) == itemsText( l );
+}
+
+static void test_items_kinds()
+{
+    CHECK( vrSlotOf( "cornerList" ) == VR_SLOT_CORNER_LIST && vrSlotOf( "cornerMarkerLeft" ) == VR_SLOT_CORNER_MARKER_LEFT && vrSlotOf( "cornerMarkerRight" ) == VR_SLOT_CORNER_MARKER_RIGHT );
+    CHECK( vrSlotOf( "referenceSide" ) == VR_SLOT_REFERENCE_SIDE && vrSlotOf( "cornerTime" ) == VR_SLOT_CORNER_TIME );
+    CHECK( vrSlotOf( "" ) == -1 && vrSlotOf( "slip" ) == -1 && !widgetKind( "" ) && !widgetKind( "slip" ) );
+    for( const WidgetKind& k : WIDGETS )
+        CHECK( vrSlotOf( k.id ) >= (int)MAX_STACKS && widgetKind( k.id ) == &k && k.h >= k.minH );
+
+    Layout l = oneStack( 1 );
+    CHECK( widgetSlot( l.stacks[0] ) == -1 && place( l, "cornerMarkerRight", DropAt::NewStack ) && widgetSlot( l.stacks[1] ) == VR_SLOT_CORNER_MARKER_RIGHT );
+    CHECK( place( l, "cornerMarkerLeft", DropAt::Below, widgetId( l, "cornerMarkerRight" ) ) && widgetSlot( l.stacks[1] ) == VR_SLOT_CORNER_MARKER_LEFT );
+    CHECK( place( l, "cornerList", DropAt::Below, 1 ) && widgetSlot( l.stacks[0] ) == -1 );
+}
+
+static void test_items_json()
+{
+    const std::string items = R"([{"id":1,"x":10,"y":20,"w":600,"h":100,"top":-1,"panels":[{"id":7,"widget":"cornerList","w":400,"h":300},)"
+        R"({"id":1,"front":[{"graph":"slip","who":"me"}]},{"id":8,"widget":"cornerMarkerLeft"},{"id":9,"widget":"cornerList"},{"id":10,"widget":"new"},{"id":7,"widget":"cornerMarkerRight"}]},)"
+        R"({"id":2,"w":10,"h":10,"panels":[{"id":11,"widget":"cornerMarkerLeft"},{"id":12,"widget":"cornerMarkerRight","w":1,"h":1e9}]}])";
+    const Layout l = layoutFromText( items );
+    CHECK( itemsText( l ) == "#1 top -1 [cornerList 1 cornerMarkerLeft] #2 top 0 [cornerMarkerRight]" );
+    CHECK( l.stacks.at( 0 ).panels.at( 0 ).w == 400 && l.stacks[0].panels[0].h == 300 && l.stacks[0].panels.at( 2 ).w == 220 && l.stacks[0].panels[2].h == 220 );
+    CHECK( l.stacks.at( 1 ).panels.at( 0 ).w == MIN_ROW_HEIGHT && l.stacks[1].panels[0].h == 16384 && l.stacks[1].row.w == MIN_ROW_HEIGHT && l.stacks[1].row.h == 16384 );
+    CHECK( staysReadable( l ) );
+    const picojson::value v = layoutToJson( l );
+    CHECK( v.get( 0 ).get( "panels" ).get( 0 ).serialize() == R"({"h":300,"id":7,"w":400,"widget":"cornerList"})" );
+    CHECK( layoutText( layoutFromText( layoutText( l ) ) ) == layoutText( l ) );
+
+    // More than fit: 5 panels, and widgets after them; 4 stacks with panels, and widgets after them
+    std::string panels, stacks;
+    for( int i = 1; i <= 6; ++i )
+        panels += R"({"id":)" + std::to_string( i ) + R"(,"front":[{"graph":"slip","who":"me"}]},)";
+    CHECK( itemsText( layoutFromText( R"([{"id":1,"panels":[)" + panels + R"({"id":9,"widget":"cornerList"}]}])" ) ) == "#1 top 0 [1 2 3 4 5 cornerList]" );
+    for( int i = 1; i <= 5; ++i )
+        stacks += R"({"id":)" + std::to_string( i ) + R"(,"panels":[{"id":)" + std::to_string( i ) + R"(,"front":[{"graph":"slip","who":"me"}]}]},)";
+    CHECK( itemsText( layoutFromText( "[" + stacks + R"({"id":9,"panels":[{"id":9,"widget":"cornerList"}]}])" ) ) == "#1 top 0 [1] #2 top 0 [2] #3 top 0 [3] #4 top 0 [4] #9 top 0 [cornerList]" );
+
+    // Settings from before panels had several metrics, and strips that look for a panel
+    Layout old;
+    std::vector<std::string> leftOut;
+    CHECK( convertOldLayout( parsed( R"([{"id":1,"panels":[{"id":1,"graph":"slip","who":"me"},{"id":2,"widget":"cornerList"}]}])" ), "Own", old, leftOut ) && itemsText( old ) == "#1 top 0 [1 cornerList]" );
+    CHECK( itemsText( layoutFromText( R"([{"id":1,"panels":[{"id":2,"widget":"cornerList"},{"id":1,"front":[{"graph":"gear","who":"me"}]}]}])" ) ) == "#1 top 0 [cornerList 1]" );
+    const Layout strips = layoutFromText( R"([{"id":1,"top":-2,"panels":[{"id":1,"front":[{"graph":"slip","who":"me"}]},{"id":2,"widget":"cornerList"},{"id":3,"front":[{"graph":"gear","who":"me"}]}]}])" );
+    CHECK( itemsText( strips ) == "#1 top -2 [1 cornerList]" && metricsText( strips.stacks[0].panels[0] ) == "slip me below gear me" );
+}
+
+static void test_items_start()
+{
+    Layout l;
+    CHECK( place( l, "cornerList", DropAt::NewStack ) && l.stacks.size() == 1 );
+    const std::string list = layoutText( l );
+    const Layout start = orStartLayout( l );
+    CHECK( itemsText( start ) == "#1 top 0 [cornerList] #2 top 0 [2]" && metricsText( start.stacks[1].panels[0] ) == "slip me" );
+    CHECK( layoutText( orStartLayout( start ) ) == layoutText( start ) && layoutText( l ) == list );
+}
+
+static void test_items_float()
+{
+    Layout l = oneStack( 1 );
+    CHECK( place( l, "cornerList", DropAt::NewStack ) && place( l, "cornerMarkerLeft", DropAt::NewStack ) && place( l, "cornerMarkerRight", DropAt::NewStack ) );
+    CHECK( itemsText( l ) == "#1 top 0 [1] #2 top 0 [cornerList] #3 top 0 [cornerMarkerLeft] #4 top 0 [cornerMarkerRight]" );
+    // Where they were before they were widgets
+    CHECK( sameRect( l.stacks[1].row, { 0, 160, 320, 260 } ) && fabsf( l.stacks[1].vr.posX + 0.35f ) < 1e-6f && l.stacks[1].vr.widthM == 0.25f && l.stacks[1].vr.posY == VrPlacement().posY );
+    CHECK( sameRect( l.stacks[2].row, { 0, 430, 220, 220 } ) && l.stacks[2].vr.posX == -0.45f && l.stacks[2].vr.posY == 0 && l.stacks[2].vr.pitchDeg == 0 && l.stacks[2].vr.widthM == 0.15f );
+    CHECK( sameRect( l.stacks[3].row, { 1700, 430, 220, 220 } ) && l.stacks[3].vr.posX == 0.45f );
+    // The new ones are in the middle
+    Layout more = oneStack( 1 );
+    CHECK( place( more, "referenceSide", DropAt::NewStack ) && place( more, "cornerTime", DropAt::NewStack ) );
+    CHECK( sameRect( more.stacks[1].row, { 704, 0, 512, 24 } ) && more.stacks[1].vr.posX == 0 && more.stacks[1].vr.posY == 0.12f && more.stacks[1].vr.widthM == 0.4f );
+    CHECK( sameRect( more.stacks[2].row, { 860, 596, 200, 56 } ) && more.stacks[2].vr.posX == 0 && more.stacks[2].vr.posY == -0.1f && more.stacks[2].vr.widthM == 0.12f );
+
+    // It floats already, and every panel is the layout's only one
+    const std::string text = layoutText( l );
+    for( const char* widget : { "cornerList", "cornerMarkerLeft", "cornerMarkerRight", "new", "" } )
+        CHECK( !place( l, widget, DropAt::NewStack ) && !place( l, widget, DropAt::Front, 1 ) && !place( l, widget, DropAt::Remove, 1 ) && !place( l, widget, DropAt::Above, 99 ) );
+    CHECK( !place( l, "cornerList", DropAt::Above, widgetId( l, "cornerList" ) ) && !removePanel( l, 1 ) && !addPanel( l, widgetId( l, "cornerList" ), true, { "slip", "me" } ) );
+    CHECK( layoutText( l ) == text );
+    CHECK( removePanel( l, widgetId( l, "cornerList" ) ) && l.stacks.size() == 3 && !findWidget( l, "cornerList" ) && staysReadable( l ) );
+
+    // As large as it was in the stack, also in VR
+    for( const float height : { 0.0f, 0.12f } )
+    {
+        l = oneStack( 2, 0, height );
+        CHECK( place( l, "cornerMarkerRight", DropAt::Below, 1 ) );
+        const int id = widgetId( l, "cornerMarkerRight" );
+        l.stacks[0].panels[1].w = 300;
+        l.stacks[0].panels[1].h = 100;
+        const ItemSpot before = itemSpots( l )[id], one = itemSpots( l )[1];
+        CHECK( splitPanel( l, id, 1920, 1080 ) && itemsText( l ) == "#1 top 0 [1 2] #2 top 0 [cornerMarkerRight]" );
+        const ItemSpot after = itemSpots( l )[id];
+        CHECK( sameRect( l.stacks[1].row, { 1620, 490, 300, 100 } ) && fabsf( after.w - before.w ) < 1e-5f && fabsf( after.h - before.h ) < 1e-5f );
+        CHECK( sameItemSpot( itemSpots( l )[1], one ) );
+    }
+}
+
+static void test_items_operations()
+{
+    // Between panels: whatever is in the anchor row stays in it
+    for( int top = -2; top <= 0; ++top )
+        for( int next = 1; next <= 3; ++next )
+            for( const DropAt at : { DropAt::Above, DropAt::Below } )
+            {
+                Layout l = oneStack( 3, top );
+                const int anchor = l.stacks[0].panels[-top].id;
+                const ItemSpot before = itemSpots( l )[anchor];
+                CHECK( place( l, "cornerList", at, next ) && l.stacks[0].panels[-l.stacks[0].top].id == anchor && sameItemSpot( itemSpots( l )[anchor], before ) );
+                const int id = widgetId( l, "cornerList" );
+                CHECK( l.stacks.size() == 1 && l.stacks[0].panels[next - ( at == DropAt::Above )].id == id && staysReadable( l ) );
+                CHECK( !place( l, "cornerList", at, next ) );   // it is there already
+
+                // Up and down through the stack, and out of it
+                for( const bool up : { true, false } )
+                    while( movePanel( l, id, up ) )
+                        CHECK( l.stacks[0].panels[-l.stacks[0].top].id == anchor && sameItemSpot( itemSpots( l )[anchor], before ) );
+                CHECK( l.stacks[0].panels.back().id == id && removePanel( l, id ) && layoutText( l ) == layoutText( oneStack( 3, top ) ) );
+            }
+
+    // To another stack, with its size
+    Layout l = oneStack( 2 );
+    CHECK( addStack( l, { "speed", "me" }, 1920, 1080 ) && place( l, "cornerList", DropAt::Above, 2 ) );
+    const int list = widgetId( l, "cornerList" );
+    l.stacks[0].panels[1].w = 111;
+    CHECK( place( l, "cornerList", DropAt::Below, 3 ) && itemsText( l ) == "#1 top 0 [1 2] #2 top 0 [3 cornerList]" && findPanel( l, list )->w == 111 );
+    CHECK( placePanel( l, 1, false, list ) && itemsText( l ) == "#1 top 1 [2] #2 top 0 [3 cornerList 1]" );
+    CHECK( placePanel( l, 2, true, list ) && itemsText( l ) == "#2 top 0 [3 2 cornerList 1]" && staysReadable( l ) );
+
+    // Metrics don't go to widgets
+    const std::string text = layoutText( l );
+    for( const DropAt at : { DropAt::Front, DropAt::Back, DropAt::Above, DropAt::Below, DropAt::StripAbove, DropAt::StripBelow } )
+        CHECK( dropMetric( l, { "slip", "reference" }, 0, at, list, 1920, 1080 ) == DropResult::Invalid && dropMetric( l, { "slip", "reference" }, list, at, 1, 1920, 1080 ) == DropResult::Invalid );
+    CHECK( layoutText( l ) == text );
+}
+
+// With nothing in the anchor row: what the widget is placed next to stays where it is, and also when the widget goes again
+static void test_items_no_anchor()
+{
+    for( const float height : { 0.0f, 0.12f } )
+        for( const int count : { 1, 3 } )
+            for( const int top : { 1, 2, -count, -count - 1 } )
+                for( int next = 1; next <= count; ++next )
+                    for( const DropAt at : { DropAt::Above, DropAt::Below } )
+                    {
+                        Layout l = oneStack( count, top, height );
+                        const ItemSpot before = itemSpots( l )[next];
+                        CHECK( place( l, "cornerList", at, next ) && sameItemSpot( itemSpots( l )[next], before ) && staysReadable( l ) );
+                        CHECK( removePanel( l, widgetId( l, "cornerList" ) ) && sameItemSpot( itemSpots( l )[next], before ) );
+                    }
+
+    // The example of a list above the only panel, one row below the anchor row
+    Layout l = oneStack( 2, 0 );
+    CHECK( removePanel( l, 1 ) && l.stacks[0].top == 1 );
+    const int y = itemSpots( l )[2].rect.y;
+    CHECK( place( l, "cornerList", DropAt::Above, 2 ) && itemSpots( l )[2].rect.y == y );
+
+    // The one in the anchor row goes: the item above it stays, or else the one below it
+    for( const int first : { 0, 1, 2 } )
+    {
+        l = oneStack( 2 );
+        CHECK( place( l, "cornerList", DropAt::Above, 1 ) );
+        const int list = widgetId( l, "cornerList" );
+        for( int i = 0; i < first; ++i )
+            CHECK( movePanel( l, list, false ) );
+        l.stacks[0].top = -first;
+        CHECK( dropMetric( l, { "gear", "me" }, 0, DropAt::StripAbove, 2, 1920, 1080 ) == DropResult::Done );
+        const int stays = first == 2 ? 2 : 1;
+        const ItemSpot before = itemSpots( l )[stays];
+        CHECK( removePanel( l, list ) && sameItemSpot( itemSpots( l )[stays], before ) );
+    }
+}
+
+static void test_items_limits()
+{
+    const Metric me = { "slip", "me" };
+    Layout l = oneStack( MAX_PANELS );
+    for( const WidgetKind& k : WIDGETS )
+        CHECK( place( l, k.id, DropAt::Below, 1 ) );
+    CHECK( l.stacks[0].panels.size() == MAX_PANELS + 5 && !canAddPanel( l, l.stacks[0] ) && canAddStack( l ) && staysReadable( l ) );
+    CHECK( !addPanel( l, 1, true, me ) && dropMetric( l, me, 0, DropAt::Below, 1, 1920, 1080 ) == DropResult::TooManyPanels );
+
+    // 4 stacks with panels, and all widgets floating
+    l = oneStack( 2 );
+    while( l.stacks.size() < MAX_STACKS )
+        CHECK( addStack( l, me, 1920, 1080 ) );
+    for( const WidgetKind& k : WIDGETS )
+        CHECK( place( l, k.id, DropAt::NewStack ) );
+    CHECK( l.stacks.size() == MAX_STACKS + 5 && staysReadable( l ) );
+    const std::string text = layoutText( l );
+    const int list = widgetId( l, "cornerList" );
+    CHECK( !canAddStack( l ) && !canAddPanel( l, *findStack( l, 5 ) ) && canAddPanel( l, l.stacks[0] ) );
+    CHECK( !addStack( l, me, 1920, 1080 ) && !splitPanel( l, 1, 1920, 1080 ) && !placePanel( l, 1, true, list ) && !placePanel( l, 3, true, list ) );
+    CHECK( dropMetric( l, me, 0, DropAt::NewStack, 0, 1920, 1080 ) == DropResult::TooManyStacks && layoutText( l ) == text );
+
+    // The only panel of all stays, whatever else there is
+    l = oneStack( 1 );
+    CHECK( place( l, "cornerList", DropAt::Above, 1 ) && !removePanel( l, 1 ) );
+    CHECK( dropMetric( l, { GRAPHS[0].id, "mate1" }, 1, DropAt::Remove, 0, 1920, 1080 ) == DropResult::LastMetric );
+    // But it can go somewhere else
+    CHECK( splitPanel( l, 1, 1920, 1080 ) && itemsText( l ) == "#1 top 0 [cornerList] #2 top 0 [1]" && staysReadable( l ) );
+    CHECK( placePanel( l, 1, false, widgetId( l, "cornerList" ) ) && itemsText( l ) == "#1 top -1 [cornerList 1]" );
+}
+
+// A stack changes from panels to widgets and back. What stays in it doesn't move, and is as large.
+static void test_items_change_kind()
+{
+    for( const float height : { 0.0f, 0.12f } )
+        for( const int first : { 0, 1, 2 } )    // where the panel is
+        {
+            Layout l = oneStack( 1, 0, height );
+            CHECK( place( l, "cornerMarkerLeft", DropAt::Below, 1 ) && place( l, "cornerList", DropAt::Below, widgetId( l, "cornerMarkerLeft" ) ) );
+            for( int i = 0; i < first; ++i )
+                CHECK( movePanel( l, 1, false ) );
+            CHECK( addStack( l, { "speed", "me" }, 1920, 1080 ) );
+            const std::map<int,ItemSpot> before = itemSpots( l );
+            const int marker = widgetId( l, "cornerMarkerLeft" ), list = widgetId( l, "cornerList" );
+            CHECK( removePanel( l, 1 ) );
+            const Stack& s = l.stacks[0];
+            CHECK( panelCount( s ) == 0 && s.row.w == 320 && s.row.h == s.panels[-s.top].h && staysReadable( l ) );
+            const std::map<int,ItemSpot> after = itemSpots( l );
+            for( const int id : { marker, list } )
+            {
+                CHECK( after.at( id ).rect.w == before.at( id ).rect.w && after.at( id ).rect.h == before.at( id ).rect.h );
+                CHECK( fabsf( after.at( id ).w - before.at( id ).w ) < 1e-5f && fabsf( after.at( id ).h - before.at( id ).h ) < 1e-5f );
+            }
+            // Those above it stay, those below it close the gap
+            if( first == 1 )
+                CHECK( sameItemSpot( after.at( marker ), before.at( marker ) ) && abs( after.at( list ).rect.y - before.at( list ).rect.y + 150 ) <= 1 );
+            if( first != 1 )
+                CHECK( sameItemSpot( after.at( marker ), before.at( marker ) ) && sameItemSpot( after.at( list ), before.at( list ) ) );
+
+            // A panel comes with the size that it had, and the widget next to it stays
+            for( const bool above : { true, false } )
+            {
+                Layout back = l;
+                CHECK( addPanel( back, 4, true, { "slip", "me" } ) );   // so that its stack stays
+                const std::map<int,ItemSpot> was = itemSpots( back );
+                CHECK( placePanel( back, 4, above, marker ) && staysReadable( back ) );
+                const std::map<int,ItemSpot> now = itemSpots( back );
+                const Stack& with = back.stacks[0];
+                CHECK( with.panels[-with.top].id == 4 && with.row.w == 1000 && with.row.h == 120 );
+                CHECK( abs( now.at( marker ).rect.x + now.at( marker ).rect.w / 2 - was.at( marker ).rect.x - was.at( marker ).rect.w / 2 ) <= 1 && abs( now.at( marker ).rect.y - was.at( marker ).rect.y ) <= 1 );
+                CHECK( fabsf( now.at( marker ).x - was.at( marker ).x ) < 0.002f && fabsf( now.at( marker ).y - was.at( marker ).y ) < 0.002f && fabsf( now.at( marker ).z - was.at( marker ).z ) < 0.002f );
+                CHECK( fabsf( now.at( 4 ).w - was.at( 4 ).w ) < 1e-5f && fabsf( now.at( 4 ).h - was.at( 4 ).h ) < 1e-5f );
+            }
+        }
+}
+
+static void test_items_settle()
+{
+    // Widgets that join and leave each other stay in the middle, and nothing moves that stays
+    Layout l = oneStack( 1 );
+    CHECK( place( l, "cornerMarkerLeft", DropAt::NewStack ) );
+    const int left = widgetId( l, "cornerMarkerLeft" );
+    const ItemSpot before = itemSpots( l )[left];
+    for( const DropAt at : { DropAt::Above, DropAt::Below } )
+    {
+        CHECK( place( l, "cornerList", at, left ) && l.stacks[1].row.w == 320 && l.stacks[1].row.h == 220 && sameItemSpot( itemSpots( l )[left], before ) );
+        CHECK( fabsf( itemSpots( l )[widgetId( l, "cornerList" )].w - 320 * 0.15f / 220 ) < 1e-4f && staysReadable( l ) );
+        CHECK( place( l, "cornerMarkerRight", at, left ) && sameItemSpot( itemSpots( l )[left], before ) );
+        CHECK( removePanel( l, widgetId( l, "cornerList" ) ) && l.stacks[1].row.w == 220 && sameItemSpot( itemSpots( l )[left], before ) );
+        CHECK( splitPanel( l, widgetId( l, "cornerMarkerRight" ), 1920, 1080 ) && l.stacks.size() == 3 && sameItemSpot( itemSpots( l )[left], before ) );
+        CHECK( removePanel( l, widgetId( l, "cornerMarkerRight" ) ) );
+    }
+
+    // The one in the anchor row goes
+    CHECK( place( l, "cornerList", DropAt::Below, left ) );
+    const int list = widgetId( l, "cornerList" );
+    const ItemSpot listBefore = itemSpots( l )[list];
+    CHECK( removePanel( l, left ) && itemsText( l ) == "#1 top 0 [1] #2 top 0 [cornerList]" && l.stacks[1].row.h == 260 && sameItemSpot( itemSpots( l )[list], listBefore ) );
+}
+
+static void test_items_shape()
+{
+    Layout l = oneStack( 2 );
+    CHECK( place( l, "cornerList", DropAt::Below, 1 ) );
+    const Stack& s = l.stacks[0];
+    const auto shape = [&]( int w, int h, int zoom ) { return stackShape( s, w, h, zoom, 100, {} )[1]; };
+    ItemShape i = shape( 800, 150, 100 );
+    CHECK( i.above == 0 && i.below == 0 && i.width == 320 && i.body == 260 );
+    i = shape( 400, 75, 50 );
+    CHECK( i.width == 160 && i.body == 130 );
+    i = shape( 1600, 300, 200 );
+    CHECK( i.width == 640 && i.body == 520 );
+    i = shape( 160, 150, 100 );     // wider than the panels: smaller, in its own shape
+    CHECK( i.width == 160 && i.body == 130 );
+    CHECK( stackShape( s, 800, 150, 100, 100, {} )[0].width == 800 );
+    for( const int w : { 1, 2, 30 } )
+        CHECK( shape( w, 30, 25 ).width >= 1 && shape( w, 30, 25 ).body >= 1 && shape( w, 30, 25 ).width <= w );
+
+    // From the window back to the row
+    for( const int zoom : { 25, 100, 200 } )
+    {
+        const RowRect row = zoomRow( s.row, zoom, 2560, 1440 );
+        const auto span = [&]( int h ) { return stackSpan( stackShape( s, row.w, h, zoom, 100, {} ), s.top, h ); };
+        const RowRect window = stackWindow( row, span( row.h ) );
+        const int h = rowHeightFor( window.h, [&]( int rowH ) { return span( rowH ).height; }, minShownRow( zoom ) );
+        CHECK( h == row.h && sameRect( unzoomRow( stackRow( window, h, span( h ) ), true, s.row, zoom, 2560, 1440 ), s.row ) );
+    }
+}
+
+static void test_items_resize()
+{
+    Layout l = oneStack( 1 );
+    CHECK( place( l, "cornerList", DropAt::NewStack ) );
+    Stack from = l.stacks[1], s = from;
+    resizeWidgets( s, from, { 5, 6, 640, 130 } );
+    CHECK( sameRect( s.row, { 5, 6, 640, 130 } ) && s.panels[0].w == 640 && s.panels[0].h == 130 );
+
+    // All grow with the window, and small ones stop at their least size
+    CHECK( place( l, "cornerMarkerLeft", DropAt::Below, widgetId( l, "cornerList" ) ) );
+    from = s = l.stacks[1];
+    const RowRect window = stackWindow( s );
+    CHECK( window.w == 320 && window.h == 480 );
+    const auto total = [&]( int h ) { return stackSpan( stackShape( from, 640, h, 100, 100, {} ), from.top, h ).height; };
+    const int h = rowHeightFor( 960, total, leastRowHeight( from ) );
+    resizeWidgets( s, from, { 0, 0, 640, h } );
+    CHECK( h == 520 && s.panels[0].w == 640 && s.panels[0].h == 520 && s.panels[1].w == 440 && s.panels[1].h == 440 );
+    CHECK( stackWindow( s ).h == 960 );
+    resizeWidgets( s, from, { 0, 0, 30, 30 } );
+    CHECK( s.panels[0].w == 30 && s.panels[0].h == 30 && s.panels[1].w == 30 && s.panels[1].h == 30 );
+    CHECK( leastRowHeight( l.stacks[0] ) == MIN_ROW_HEIGHT );
+}
+
+static void test_items_commands()
+{
+    PanelCommand c;
+    CHECK( parsePanelCommand( placeWidgetJson( "cornerList", "above", 4 ), c ) && c.type == PanelCommand::PlaceWidget && c.widget == "cornerList" && c.dropAt == DropAt::Above && c.next == 4 );
+    CHECK( parsePanelCommand( placeWidgetJson( "cornerMarkerLeft", "below", 4 ), c ) && c.dropAt == DropAt::Below );
+    CHECK( parsePanelCommand( placeWidgetJson( "cornerMarkerRight", "new" ), c ) && c.dropAt == DropAt::NewStack && c.widget == "cornerMarkerRight" );
+    for( const char* bad : { "", R"(,"widget":"cornerList")", R"(,"widget":"cornerList","at":"above")", R"(,"widget":"cornerList","at":"front","next":1)", R"(,"widget":"cornerList","at":"remove","next":1)",
+                             R"(,"widget":"new","at":"new")", R"(,"widget":5,"at":"new")", R"(,"at":"new")", R"(,"widget":"cornerList","at":"below","next":0)" } )
+        CHECK( !parsePanelCommand( std::string( R"({"cmd":"placeWidget")" ) + bad + "}", c ) );
+    for( const char* gone : { "CornerList", "CornerMarker" } )
+        CHECK( !parsePanelCommand( std::string( R"({"cmd":"toggle","overlay":")" ) + gone + R"(","on":true})", c ) );
+
+    PanelState state;
+    state.layout = oneStack( 1 );
+    CHECK( place( state.layout, "cornerList", DropAt::Below, 1 ) && place( state.layout, "cornerMarkerLeft", DropAt::NewStack ) );
+    state.needRestart = { "cornerMarkerLeft" };
+    const picojson::value v = parsed( panelStateJson( state ) );
+    CHECK( v.get( "stacks" ).get( 0 ).get( "panels" ).get( 1 ).serialize() == R"({"id":2,"widget":"cornerList"})" );
+    CHECK( v.get( "stacks" ).get( 1 ).get( "canAdd" ).get<bool>() && v.get( "canAddStack" ).get<bool>() && v.get( "needRestart" ).serialize() == R"(["cornerMarkerLeft"])" );
+    while( canAddStack( state.layout ) )
+        CHECK( addStack( state.layout, { "slip", "me" }, 1920, 1080 ) );
+    const picojson::value full = parsed( panelStateJson( state ) );
+    CHECK( full.get( "stacks" ).get( 0 ).get( "canAdd" ).get<bool>() && !full.get( "stacks" ).get( 1 ).get( "canAdd" ).get<bool>() && !full.get( "canAddStack" ).get<bool>() );
+}
+
+// ---- Reference Side from before it was a widget ----
+
+// The metrics of the panels alone: "slip me above gear me | speed me"
+static std::string panelsText( const Layout& l )
+{
+    std::string text;
+    for( const Stack& s : l.stacks )
+        for( const Panel& p : s.panels )
+            if( !p.isWidget() )
+                text += ( text.empty() ? "" : " | " ) + metricsText( p );
+    return text;
+}
+
+static void test_side_convert()
+{
+    const auto isRead = []( const std::vector<std::string>& panels, int top, const std::string& items, const std::string& metrics )
+    {
+        const Layout l = layoutFromText( oldStack( panels, top ) );
+        const Panel* const side = findWidget( l, "referenceSide" );
+        CHECK( itemsText( l ) == items && panelsText( l ) == metrics && staysReadable( l ) && layoutText( reread( l ) ) == layoutText( l ) );
+        CHECK( side && side->w == 800 && side->h == 16 );   // 14% of what is inside the border of a row of 120
+        if( itemsText( l ) != items || panelsText( l ) != metrics )
+            printf( "  %s, %s\n", itemsText( l ).c_str(), panelsText( l ).c_str() );
+        return l;
+    };
+    for( const char* panel : { "slip me referenceSide me", "referenceSide me slip me", "slip me | referenceSide me", "| slip me referenceSide me" } )
+        CHECK( sameRect( itemSpots( isRead( { panel }, 0, "#1 top -1 [referenceSide 1]", "slip me" ) )[1].rect, { 100, 600, 800, 120 } ) );
+    // A layout has it once: at the first panel that had it. No panel moves: also with nothing in the anchor row.
+    for( int top = -3; top <= 1; ++top )
+    {
+        const Layout with = layoutFromText( oldStack( { "slip me", "speed me referenceSide me", "throttle me | referenceSide me" }, top ) );
+        const Layout without = layoutFromText( oldStack( { "slip me", "speed me", "throttle me" }, top ) );
+        CHECK( panelsText( with ) == "slip me | speed me | throttle me" && with.stacks[0].panels[1].widget == "referenceSide" && with.stacks[0].panels.size() == 4 && staysReadable( with ) );
+        CHECK( sameItemSpot( itemSpots( with )[top == 0 ? 1 : 2], itemSpots( without )[top == 0 ? 1 : 2] ) );
+        CHECK( top != -2 || sameItemSpot( itemSpots( with )[3], itemSpots( without )[3] ) );
+    }
+    // Nothing else in the panel: the widget takes its place, and what is in the anchor row stays in it
+    isRead( { "referenceSide me", "slip me" }, 0, "#1 top 0 [referenceSide 2]", "slip me" );
+    isRead( { "referenceSide me", "slip me" }, -1, "#1 top -1 [referenceSide 2]", "slip me" );
+    isRead( { "slip me", "| referenceSide me", "speed me" }, 0, "#1 top 0 [1 referenceSide 3]", "slip me | speed me" );
+    isRead( { "slip me", "speed me", "referenceSide me" }, 0, "#1 top 0 [1 2 referenceSide]", "slip me | speed me" );
+    isRead( { "slip me referenceSide me", "referenceSide me", "speed me" }, -2, "#1 top -2 [referenceSide 1 3]", "slip me | speed me" );
+    // With strips, which need a panel
+    isRead( { "slip me referenceSide me gear me | cornerDelta me" }, 0, "#1 top -1 [referenceSide 1]", "slip me above cornerDelta me below gear me" );
+    isRead( { "referenceSide me gear me" }, 0, "#1 top -1 [referenceSide 1]", "slip me below gear me" );
+    // As many panels as there can be
+    isRead( { "slip me", "speed me", "yaw me", "g me", "throttle me referenceSide me" }, 0, "#1 top 0 [1 2 3 4 referenceSide 5]", "slip me | speed me | yaw me | g me | throttle me" );
+
+    // Alone in the layout: a panel comes too, because there is always one
+    const Layout alone = layoutFromText( oldStack( { "referenceSide me" } ) );
+    CHECK( itemsText( alone ) == "#1 top 0 [referenceSide] #2 top 0 [2]" && panelsText( alone ) == "slip me" && staysReadable( alone ) );
+    CHECK( alone.stacks.at( 0 ).row.h == 16 && alone.stacks[0].row.w == 800 );
+
+    // Two stacks, the second with nothing but that. And it is there as a widget already.
+    const std::string side = R"([{"graph":"referenceSide","who":"me"}])", slip = R"([{"graph":"slip","who":"me"}])";
+    CHECK( itemsText( layoutFromText( R"([{"id":1,"panels":[{"id":1,"front":)" + slip + R"(,"back":)" + side + R"(}]},{"id":2,"panels":[{"id":2,"front":)" + side + "}]}]" ) ) == "#1 top -1 [referenceSide 1]" );
+    CHECK( itemsText( layoutFromText( R"([{"id":1,"panels":[{"id":1,"front":)" + slip + R"(,"back":)" + side + R"(}]},{"id":2,"panels":[{"id":2,"widget":"referenceSide","h":50}]}])" ) ) == "#1 top 0 [1] #2 top 0 [referenceSide]" );
+    CHECK( itemsText( layoutFromText( R"([{"id":1,"panels":[{"id":1,"front":[{"graph":"referenceSide","who":"mate1"}]}]}])" ) ) == "" );   // never possible
+
+    // As low as it was in the lowest row, and it can be read again like that
+    const Layout low = layoutFromText( R"([{"id":1,"w":30,"h":30,"panels":[{"id":1,"front":)" + slip + R"(,"back":)" + side + "}]}]" );
+    CHECK( findWidget( low, "referenceSide" ) && findWidget( low, "referenceSide" )->h == 4 && staysReadable( low ) );
+
+    // Layout files of both older forms
+    for( const char* form : { "1", "2" } )
+    {
+        PortableLayout file;
+        std::string error;
+        CHECK( parseLayoutFile( std::string( R"({"slide_guide_layout":)" ) + form + R"(,"name":"Race","screen":[1920,1080],"stacks":)" + oldStack( { "slip me referenceSide me" } ) + "}", file, error ) );
+        Layout read;
+        read.stacks = file.stacks;
+        CHECK( itemsText( read ) == "#1 top -1 [referenceSide 1]" );
+    }
+}
+
+static void test_side_convert_size()
+{
+    // In every layout: above a panel, on its own, and not at all
+    const Layout inStack = layoutFromText( oldStack( { "slip me referenceSide me" } ) );
+    Layout floating = oneStack( 1 );
+    CHECK( place( floating, "referenceSide", DropAt::NewStack ) && place( floating, "cornerList", DropAt::Below, widgetId( floating, "referenceSide" ) ) );
+    const int id = widgetId( floating, "referenceSide" ), list = widgetId( floating, "cornerList" );
+    Layouts l;
+    CHECK( addLayout( l, "A", inStack.stacks ) && addLayout( l, "B", floating.stacks ) && addLayout( l, "C", oneStack( 1 ).stacks ) );
+    l.open = 1;
+    for( const int percent : { 100, 150, 300 } )
+    {
+        Layouts now = l;
+        Layout inUse = inStack;
+        CHECK( convertSideSize( now, inUse, percent ) && !hasUnsaved( now, inUse ) );
+        CHECK( findWidget( inUse, "referenceSide" )->h == (int)lround( 16 * percent / 100.0 ) );
+        CHECK( sameItemSpot( itemSpots( inUse )[1], itemSpots( inStack )[1] ) && staysReadable( inUse ) );
+        Layout b, c;
+        CHECK( openLayout( now, 2, b ) && openLayout( now, 3, c ) && layoutText( c ) == layoutText( oneStack( 1 ) ) );
+        const ItemSpot before = itemSpots( floating )[id], after = itemSpots( b )[id];
+        CHECK( findWidget( b, "referenceSide" )->h == 24 * percent / 100 && staysReadable( b ) );
+        CHECK( abs( after.rect.y + after.rect.h / 2 - before.rect.y - before.rect.h / 2 ) <= 1 && fabsf( after.y - before.y ) < 0.0015f );
+        CHECK( fabsf( after.w - before.w ) < 1e-5f && fabsf( after.h - before.h * percent / 100 ) < 1e-5f );
+        CHECK( itemSpots( b )[list].rect.h == itemSpots( floating )[list].rect.h );
+    }
+    Layouts none;
+    CHECK( addLayout( none, "C", oneStack( 1 ).stacks ) );
+    Layout c = oneStack( 1 );
+    const std::string text = layoutsToJson( none ).serialize();
+    CHECK( !convertSideSize( none, c, 300 ) && layoutsToJson( none ).serialize() == text && layoutText( c ) == layoutText( oneStack( 1 ) ) );
+}
+
+// ---- Settings from before the corner list and marker were widgets ----
+
+typedef std::map<std::string,std::string> OldSettings;      // "section.key" -> JSON
+static std::vector<OldWidget> oldWidgetsOf( const OldSettings& settings )
+{
+    return oldWidgets( [&]( const char* section, const char* key )
+    {
+        const auto it = settings.find( std::string( section ) + "." + key );
+        return it == settings.end() ? picojson::value() : parsed( it->second );
+    }, 1920, 1080 );
+}
+
+static void test_widget_convert_read()
+{
+    const auto names = []( const std::vector<OldWidget>& widgets )
+    {
+        std::string text;
+        for( const OldWidget& w : widgets )
+            text += w.widget + " ";
+        return text;
+    };
+    CHECK( names( oldWidgetsOf( {} ) ).empty() );
+    CHECK( names( oldWidgetsOf( { { "CornerList.enabled", "false" }, { "CornerMarker.enabled", "false" }, { "CornerList.window_pos_x", "7" }, { "CornerMarkerLeft.enabled", "true" } } ) ).empty() );
+    CHECK( names( oldWidgetsOf( { { "CornerList.enabled", "\"true\"" }, { "CornerMarker.enabled", "1" } } ) ).empty() );
+    CHECK( names( oldWidgetsOf( { { "CornerList.enabled", "true" } } ) ) == "cornerList " );
+    CHECK( names( oldWidgetsOf( { { "CornerMarker.enabled", "true" } } ) ) == "cornerMarkerLeft cornerMarkerRight " );
+    CHECK( names( oldWidgetsOf( { { "CornerList.enabled", "true" }, { "CornerMarker.enabled", "true" } } ) ) == "cornerList cornerMarkerLeft cornerMarkerRight " );
+
+    const std::vector<OldWidget> widgets = oldWidgetsOf( { { "CornerList.enabled", "true" }, { "CornerMarker.enabled", "true" },
+        { "CornerList.window_pos_x", "-50" }, { "CornerList.window_pos_y", "60" }, { "CornerList.window_size_x", "500" }, { "CornerList.window_size_y", "300" },
+        { "CornerList.vr_pos_x", "0.5" }, { "CornerList.vr_pos_y", "-0.25" }, { "CornerList.vr_pos_z", "-1.5" }, { "CornerList.vr_yaw", "20" }, { "CornerList.vr_pitch", "10" },
+        { "CornerList.vr_width", "0.5" }, { "CornerList.vr_height", "0.125" },
+        { "CornerMarkerRight.window_size_x", "5" }, { "CornerMarkerRight.window_size_y", "\"x\"" }, { "CornerMarkerRight.vr_yaw", "900" }, { "CornerMarkerRight.vr_width", "0" } } );
+    CHECK( widgets.size() == 3 );
+    const WidgetPlace list = widgets.at( 0 ).place, left = widgets.at( 1 ).place, right = widgets.at( 2 ).place;
+    CHECK( sameRect( list.row, { -50, 60, 500, 300 } ) && list.vr.posX == 0.5f && list.vr.posY == -0.25f && list.vr.posZ == -1.5f && list.vr.yawDeg == 20 && list.vr.pitchDeg == 10 && list.vr.widthM == 0.5f && list.vr.heightM == 0.125f );
+    CHECK( sameRect( left.row, { 0, 430, 220, 220 } ) && left.vr.posX == -0.45f && left.vr.widthM == 0.15f );   // never moved, so never saved
+    CHECK( sameRect( right.row, { 1700, 430, MIN_ROW_HEIGHT, 220 } ) && right.vr.yawDeg == 90 && right.vr.widthM == 0.02f );
+}
+
+// Whether the app has to keep a copy of the settings before it saves them for the first time
+static void test_widget_convert_needed()
+{
+    const auto needed = []( const OldSettings& settings )
+    {
+        return needsConversion( [&]( const char* section, const char* key )
+        {
+            const auto it = settings.find( std::string( section ) + "." + key );
+            return it == settings.end() ? picojson::value() : parsed( it->second );
+        } );
+    };
+    const auto stacks = []( const std::string& panel ) { return R"([{"id":1,"panels":[{"id":1,"front":[{"graph":"slip","who":"me"}]},)" + panel + "]}]"; };
+    const auto saved = [&]( const std::string& panel ) { return R"([{"id":1,"name":"A","stacks":[]},{"id":2,"name":"B","stacks":)" + stacks( panel ) + "}]"; };
+
+    CHECK( !needed( {} ) );
+    CHECK( needed( { { "CornerList.enabled", "true" } } ) && needed( { { "CornerMarker.enabled", "true" } } ) );
+    CHECK( !needed( { { "CornerList.enabled", "false" }, { "CornerMarker.enabled", "1" } } ) );
+    for( const std::string graph : { "gear", "cornerDelta", "referenceSide" } )
+    {
+        const std::string metric = R"({"graph":")" + graph + R"(","who":"me"})";
+        for( const std::string panel : { R"({"id":2,"front":[)" + metric + "]}", R"({"id":2,"front":[{"graph":"speed","who":"me"}],"back":[{"graph":"slip","who":"me"},)" + metric + "]}", R"({"id":2,"graph":")" + graph + R"(","who":"me"})" } )
+            CHECK( needed( { { "Layout.stacks", stacks( panel ) } } ) && needed( { { "Layout.saved", saved( panel ) } } ) );
+    }
+    for( const std::string panel : { R"({"id":2,"front":[{"graph":"speed","who":"me"}],"above":[{"graph":"gear","who":"me"}],"below":[{"graph":"cornerDelta","who":"me"}]})",
+                                     R"({"id":2,"widget":"referenceSide","w":512,"h":24})", R"({"id":2,"graph":"slip","who":"me"})" } )
+        CHECK( !needed( { { "Layout.stacks", stacks( panel ) }, { "Layout.saved", saved( panel ) } } ) );
+    for( const std::string odd : { "7", "[]", "[7]", R"([{"panels":7}])", R"([{"panels":[7,{"front":7},{"back":[7,{"graph":7}]}]}])", R"([{"stacks":7}])" } )
+        CHECK( !needed( { { "Layout.stacks", odd }, { "Layout.saved", odd } } ) );
+
+    // Not again once it is saved
+    const std::string old = stacks( R"({"id":2,"front":[{"graph":"gear","who":"me"},{"graph":"referenceSide","who":"me"}]})" );
+    const Layout l = layoutFromJson( parsed( old ), picojson::value() );
+    CHECK( needed( { { "Layout.stacks", old } } ) && !needed( { { "Layout.stacks", layoutToJson( l ).serialize() } } ) );
+}
+
+static void test_widget_convert()
+{
+    const OldSettings on = { { "CornerList.enabled", "true" }, { "CornerMarker.enabled", "true" }, { "CornerList.window_pos_x", "77" }, { "CornerList.window_size_x", "400" } };
+    const std::vector<OldWidget> widgets = oldWidgetsOf( on );
+
+    Layouts l = threeLayouts();
+    l.open = 2;
+    Layout inUse;
+    CHECK( openLayout( l, 2, inUse ) );
+    inUse.mates[0] = "Austin";
+    const std::string before = layoutsToJson( l ).serialize(), inUseBefore = layoutText( inUse );
+    convertWidgets( l, inUse, {} );
+    CHECK( layoutsToJson( l ).serialize() == before && layoutText( inUse ) == inUseBefore );
+    convertWidgets( l, inUse, widgets );
+    CHECK( itemsText( inUse ) == "#1 top 0 [1 2] #2 top 0 [cornerList] #3 top 0 [cornerMarkerLeft] #4 top 0 [cornerMarkerRight]" && inUse.mates[0] == "Austin" );
+    CHECK( sameRect( inUse.stacks[1].row, { 77, 160, 400, 260 } ) && inUse.stacks[1].panels[0].w == 400 && !hasUnsaved( l, inUse ) );
+    for( const SavedLayout& s : l.all )
+    {
+        Layout one;
+        one.stacks = s.stacks;
+        CHECK( s.stacks.size() == 4 && findWidget( one, "cornerList" ) && findWidget( one, "cornerMarkerLeft" ) && findWidget( one, "cornerMarkerRight" ) && staysReadable( one ) );
+    }
+    // Again: nothing is there twice
+    const std::string after = layoutsToJson( l ).serialize();
+    convertWidgets( l, inUse, widgets );
+    CHECK( layoutsToJson( l ).serialize() == after && !hasUnsaved( l, inUse ) );
+
+    // One that a layout has already stays where it is
+    l = Layouts();
+    inUse = oneStack( 1 );
+    CHECK( place( inUse, "cornerList", DropAt::Above, 1 ) && addLayout( l, "Race", inUse.stacks ) );
+    l.open = 1;
+    convertWidgets( l, inUse, widgets );
+    CHECK( itemsText( inUse ) == "#1 top -1 [cornerList 1] #2 top 0 [cornerMarkerLeft] #3 top 0 [cornerMarkerRight]" && !hasUnsaved( l, inUse ) );
+
+    // As many as there can be: 20 layouts with 4 stacks
+    Layout full;
+    while( canAddStack( full ) )
+        CHECK( addStack( full, { "slip", "me" }, 1920, 1080 ) );
+    l = Layouts();
+    while( l.all.size() < MAX_LAYOUTS )
+        CHECK( addLayout( l, "Race", full.stacks ) );
+    l.open = 1;
+    inUse = full;
+    convertWidgets( l, inUse, widgets );
+    CHECK( l.all.size() == MAX_LAYOUTS && !hasUnsaved( l, inUse ) );
+    for( const SavedLayout& s : reread( l ).all )
+        CHECK( s.stacks.size() == MAX_STACKS + 3 );
+    CHECK( reread( inUse ).stacks.size() == MAX_STACKS + 3 );
+}
+
+// A layout never comes without a panel from the settings, neither the panels in use nor a saved one
+static void test_widget_convert_only()
+{
+    const std::string only = R"([{"id":1,"panels":[{"id":1,"widget":"cornerList"}]}])";
+    Layouts l = layoutsFromJson( parsed( R"([{"id":1,"name":"Race","stacks":)" + only + "}]" ), picojson::value( 1.0 ) );
+    Layout inUse = layoutFromJson( parsed( only ), picojson::value() );
+    CHECK( settleLayouts( l, true, inUse ) && itemsText( inUse ) == "#1 top 0 [cornerList] #2 top 0 [2]" && !hasUnsaved( l, inUse ) );
+    Layout saved;
+    saved.stacks = l.all.at( 0 ).stacks;
+    CHECK( itemsText( saved ) == itemsText( inUse ) );
+}
+
+static void test_widget_file()
+{
+    Layout l = oneStack( 2 );
+    CHECK( place( l, "cornerList", DropAt::Below, 1 ) && place( l, "cornerMarkerLeft", DropAt::NewStack ) );
+    CHECK( dropMetric( l, { "gear", "me" }, 0, DropAt::StripBelow, 1, 1920, 1080 ) == DropResult::Done );
+    PortableLayout read;
+    std::string error;
+    const std::string text = layoutFileText( portable( l ) );
+    CHECK( text.find( "\"slide_guide_layout\":2" ) != std::string::npos && parseLayoutFile( text, read, error ) && stacksText( read.stacks ) == layoutText( reread( l ) ) );
+
+    const auto why = [&]( const std::string& number, const std::string& stacks )
+    {
+        error.clear();
+        parseLayoutFile( "{\"slide_guide_layout\":" + number + ",\"name\":\"Race\",\"stacks\":" + stacks + "}", read, error );
+        return error;
+    };
+    // Of the first form, with a gear strip in the panel
+    CHECK( why( "1", R"([{"id":1,"panels":[{"id":1,"front":[{"graph":"slip","who":"me"},{"graph":"gear","who":"me"}],"back":[]}]}])" ).empty() );
+    Layout first;
+    first.stacks = read.stacks;
+    CHECK( metricsText( first ) == "#1 [1: slip me below gear me]" );
+    CHECK( why( "3", layoutText( l ) ) == "This layout was made by a newer version of Slide Guide" );
+    for( const char* number : { "1", "2" } )
+        CHECK( why( number, R"([{"id":1,"panels":[{"id":1,"widget":"cornerList"}]}])" ) == "This layout has no panels that can be shown" );
 }
 
 int wmain( int argc, wchar_t** argv )
@@ -10390,10 +11394,48 @@ int wmain( int argc, wchar_t** argv )
     const int beforeSideStrip = g_failures;
     test_side_place();
     test_side_chevrons();
-    test_side_size();
-    test_side_metric();
+    test_side_sample();
     if( g_failures == beforeSideStrip )
         printf( "suite side-strip: ok\n" );
+
+    const int beforeStripPlace = g_failures;
+    test_strip_convert();
+    test_strip_rules();
+    test_strip_heights();
+    test_strip_geometry();
+    if( g_failures == beforeStripPlace )
+        printf( "suite strip-place: ok\n" );
+
+    const int beforeItems = g_failures;
+    test_items_kinds();
+    test_items_json();
+    test_items_start();
+    test_items_float();
+    test_items_operations();
+    test_items_no_anchor();
+    test_items_limits();
+    test_items_change_kind();
+    test_items_settle();
+    test_items_shape();
+    test_items_resize();
+    test_items_commands();
+    if( g_failures == beforeItems )
+        printf( "suite stack-items: ok\n" );
+
+    const int beforeWidgetConvert = g_failures;
+    test_widget_convert_read();
+    test_widget_convert_needed();
+    test_widget_convert();
+    test_side_convert();
+    test_side_convert_size();
+    test_widget_convert_only();
+    if( g_failures == beforeWidgetConvert )
+        printf( "suite widget-convert: ok\n" );
+
+    const int beforeWidgetFile = g_failures;
+    test_widget_file();
+    if( g_failures == beforeWidgetFile )
+        printf( "suite widget-file: ok\n" );
 
     const int beforeCorners = g_failures;
     test_full_throttle_stretches();
@@ -10415,6 +11457,7 @@ int wmain( int argc, wchar_t** argv )
     const int beforeCornerDisplay = g_failures;
     test_corner_colors();
     test_corner_texts();
+    test_corner_time();
     test_corner_sections();
     test_corner_metric();
     test_corner_list_room();
@@ -10506,6 +11549,9 @@ int wmain( int argc, wchar_t** argv )
     inScratchFolder( test_config_save_fails );
     inScratchFolder( test_config_save_waits_for_reader );
     inScratchFolder( test_config_keeps_damaged );
+    inScratchFolder( test_config_keeps_old );
+    inScratchFolder( test_config_keeps_old_fails );
+    inScratchFolder( test_config_keeps_old_without_file );
     inScratchFolder( test_config_locked_at_start );
     inScratchFolder( test_config_wrong_types );
     if( g_failures == beforeLayout )
@@ -10581,11 +11627,11 @@ int wmain( int argc, wchar_t** argv )
     if( g_failures == beforeVrSlots )
         printf( "suite vrslots: ok\n" );
 
-    const int beforeVrEight = g_failures;
-    test_vr_eight_slots();
+    const int beforeVrNine = g_failures;
+    test_vr_nine_slots();
     test_vr_mapping();
-    if( g_failures == beforeVrEight )
-        printf( "suite vrslots-eight: ok\n" );  // the acceptance check looks for this one too
+    if( g_failures == beforeVrNine )
+        printf( "suite vrslots-nine: ok\n" );  // the acceptance check looks for this one too
 
     const int beforeUpdate = g_failures;
     test_versions();

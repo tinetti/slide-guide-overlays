@@ -56,6 +56,24 @@ bool Config::load()
     return true;
 }
 
+// True if there is a copy now, or no file to copy
+static bool copyOldFile()
+{
+    if( GetFileAttributesW( FILE_NAME ) == INVALID_FILE_ATTRIBUTES )
+        return GetLastError() == ERROR_FILE_NOT_FOUND;
+    std::wstring name = L"config.before-widgets.json";
+    for( int i = 2; GetFileAttributesW( name.c_str() ) != INVALID_FILE_ATTRIBUTES; ++i )
+        name = L"config.before-widgets-" + std::to_wstring( i ) + L".json";
+    const std::wstring temp = name + L".tmp";   // so that a full disk doesn't leave half a copy
+    if( !CopyFileW( FILE_NAME, temp.c_str(), FALSE ) || !MoveFileExW( temp.c_str(), name.c_str(), MOVEFILE_WRITE_THROUGH ) )
+    {
+        DeleteFileW( temp.c_str() );
+        return false;
+    }
+    printf( "The settings as they were before are now in %ls\n", name.c_str() );
+    return true;
+}
+
 bool Config::save()
 {
     // Settings that couldn't be read may still be of use: keep them instead of overwriting them
@@ -64,15 +82,25 @@ bool Config::save()
         if( !replaceFile( FILE_NAME, DAMAGED_NAME ) )
         {
             printf("Could not save config file! The old one couldn't be read, and couldn't be renamed to config.damaged.json either.\n");
+            m_notSaved = "config.json couldn't be read, and can't be renamed to config.damaged.json";
             return false;
         }
         printf("The config file that couldn't be read is now config.damaged.json\n");
     }
     m_unread = false;
 
+    if( m_keepOld && !copyOldFile() )
+    {
+        printf("Could not save config file! The old one has to be copied to config.before-widgets.json first, and that failed.\n");
+        m_notSaved = "the old settings can't be copied to config.before-widgets.json first";
+        return false;
+    }
+    m_keepOld = false;
+
     const picojson::value value = picojson::value( m_pj );
     const std::string json = value.serialize(true);
     const bool ok = saveFile( FILE_NAME, json );
+    m_notSaved = ok ? "" : "config.json can't be written";
     if( !ok )
     {
         char s[1024];

@@ -58,6 +58,8 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 #layoutMenu { position: absolute; z-index: 5; right: 0; top: 36px; width: 180px; padding: 4px; background: var(--recessed); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 20px #000a; }
 #layoutMenu button { display: block; width: 100%; padding: 5px 10px; text-align: left; border: 0; }
 #layoutNote { overflow-wrap: anywhere; }
+#notSaved { flex: none; margin: 14px 24px 0; padding: 8px 12px; overflow-wrap: anywhere; user-select: text; background: #5c1a1a; border-radius: 6px; }
+#notSaved:empty { display: none; }
 #layoutNote:not(:empty) { margin-top: 8px; }
 #ask, #updateAsk { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 6px 6px 12px; background: var(--recessed); border-radius: 6px; box-shadow: inset 0 0 0 1px var(--front); }
 #ask:focus, #updateAsk:focus { outline: none; }  /* its first button is one Tab away */
@@ -75,7 +77,9 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 #noMates { align-self: center; margin-left: auto; }
 #noMates + .pick, #noMates + .pick + .pick { margin-left: 8px; }
 #noMates:empty + .pick, #noMates:empty + .pick + .pick { margin-left: auto; }
-#metrics { display: flex; flex-wrap: wrap; gap: 6px; }
+#metrics, #widgets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#widgets { margin-top: 8px; }
+#widgets > .secondary { margin-right: 4px; }
 #note { margin-top: 8px; }
 
 .chip {
@@ -93,16 +97,25 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 .lane.back .chip { color: var(--text2); border-style: dashed; }
 .lane.back .chip i { opacity: .45; }
 .chip.source { opacity: .35; }
+.chip.used { color: var(--text2); border-style: dashed; }  /* a widget that is in the layout already */
 #ghost { position: fixed; z-index: 9; max-width: 300px; pointer-events: none; border-color: #fff; box-shadow: 0 8px 20px #000a; }
 
 /* The editor: stacks as they look on the screen. Only this part scrolls, unless the window is very low. */
 #editor { flex: 1 1 0; min-height: 230px; position: relative; padding: 0 24px 12px; overflow: hidden auto; color-scheme: dark; scrollbar-width: thin; }
 .stack { margin-top: 12px; background: var(--plot); border-radius: 6px; }
-.off .plot { filter: grayscale(1); opacity: .35; }
+.off .plot, .off .strips { filter: grayscale(1); opacity: .35; }
 .panels { position: relative; padding: 0 8px; }
-.panel { position: relative; background: var(--plot); border: 2px solid var(--border); border-radius: 8px; overflow: hidden; cursor: grab; touch-action: none; }
+.panel { position: relative; background: var(--plot); border-radius: 8px; cursor: grab; touch-action: none; }
+.frame { position: relative; border: 2px solid var(--border); border-radius: 8px; overflow: hidden; }
 .panel + .panel { margin-top: 8px; }
+.panel.widget { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 0 8px 0 10px; border: 2px solid var(--border); }
+.panel.widget .secondary { flex: 1; }
+.stack.floating { padding: 8px 0; }
+.stack.floating > .add { display: none; }
 .lane { position: relative; display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 5px 8px 5px 10px; }
+.lane.stripAbove, .lane.stripBelow { padding: 4px 8px 4px 12px; min-height: 40px; }
+.lane.empty.stripAbove, .lane.empty.stripBelow, .lane.stripAbove .spot, .lane.stripBelow .spot { display: none; }
+.strip .lane.stripAbove, .strip .lane.stripBelow { display: flex; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .chips:empty { display: none; }
 .spot {
@@ -112,9 +125,10 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 .spot.full { display: none; }
 .icons { flex: none; display: flex; margin-left: auto; }
 .icons button { width: 32px; height: 32px; padding: 0; line-height: 1; color: var(--text2); border: 0; }
-.panel button:focus-visible { outline-offset: -3px; }  /* a panel cuts off what reaches out of it */
+.panel button:focus-visible { outline-offset: -3px; }  /* a frame cuts off what reaches out of it */
 .stack button:hover:enabled, .chip button:hover { color: var(--text); background: var(--ground); }
-.plot { position: relative; display: block; width: 100%; height: 64px; pointer-events: none; transition: opacity .15s, filter .15s; }
+.plot, .strips { position: relative; display: block; width: 100%; height: 64px; pointer-events: none; transition: opacity .15s, filter .15s; }
+.strips { width: calc(100% - 4px); height: 0; margin: 0 2px; }  /* as wide as what is inside the frame */
 .add { display: block; width: 100%; height: 36px; padding: 0; color: var(--text2); border: 1px dashed transparent; }
 .add:hover:enabled { border-color: var(--border); }
 #addStack { flex: none; height: 60px; margin: 0 24px 12px; color: var(--text2); border-style: dashed; }
@@ -123,12 +137,13 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 .zone { position: absolute; left: 0; right: 0; height: 50%; }
 .zone.front { top: 0; }
 .zone.back { bottom: 0; }
-.dragging .panel > :not(.zone) { pointer-events: none; }
-.metric .spot { display: block; color: #fff; border-color: var(--border); }
+.dragging .frame > :not(.zone), .dragging .lane > * { pointer-events: none; }
+.metric .spot, .strip .lane.stripAbove .spot, .strip .lane.stripBelow .spot { display: block; color: #fff; border-color: var(--border); }
 .metric .add, .metric #addStack { color: #fff; border-color: var(--border); }
-.zone.no.front ~ .lane.front .spot, .zone.no.back ~ .lane.back .spot, .add.no, #addStack.no { opacity: .6; border-style: solid; }
+.zone.no.front ~ .lane.front .spot, .zone.no.back ~ .lane.back .spot, .lane.no .spot, .add.no, #addStack.no { opacity: .6; border-style: solid; }
+.dragging.widget #addStack { opacity: 1; color: #fff; border-color: var(--border); }
 .zone.hit { background: #ffffff2e; box-shadow: inset 0 0 0 2px #fff; }
-.zone.hit.front ~ .lane.front .spot, .zone.hit.back ~ .lane.back .spot, .add.hit, #addStack.hit { color: var(--ground); background: #fff; border-color: #fff; }
+.zone.hit.front ~ .lane.front .spot, .zone.hit.back ~ .lane.back .spot, .strip .lane.hit .spot, .add.hit, #addStack.hit { color: var(--ground); background: #fff; border-color: #fff; }
 #palette.hit { box-shadow: inset 0 0 0 2px #fff; }
 
 .panel.dragged { z-index: 2; opacity: .8; outline: 2px solid #fff; box-shadow: 0 8px 20px #0008; }
@@ -191,7 +206,6 @@ input[type=text], input[type=password], input[type=number] {
 #corners .bell [type=range] { flex: 1; min-width: 0; }
 #corners select { padding: 3px 8px; font-size: inherit; }
 #listNote { margin-left: 12px; color: var(--front); }
-#corners label.switch { float: right; margin-left: 20px; color: inherit; font-size: inherit; }
 .last { flex-wrap: wrap; gap: 6px 20px; margin-top: auto; }
 .last > :first-child { flex: none; }
 .update { display: flex; align-items: center; gap: 10px; }
@@ -218,7 +232,7 @@ input[type=text], input[type=password], input[type=number] {
 @media (forced-colors: active) {
     input[role=switch]:checked { background: Highlight; forced-color-adjust: none; }
     #dropLine { background: Highlight; forced-color-adjust: none; }
-    .plot, .chip i { forced-color-adjust: none; }
+    .plot, .strips, .chip i { forced-color-adjust: none; }
     #drivers [aria-pressed=true], #layoutNames [aria-pressed=true] { outline: 2px solid Highlight; }
     .hit { outline: 2px solid Highlight; outline-offset: -2px; }
     .tabs [aria-selected=true] { color: Highlight; }
@@ -237,6 +251,7 @@ input[type=text], input[type=password], input[type=number] {
     <button type="button" id="tabPanels" role="tab" aria-controls="panels" aria-selected="true">Panels</button>
     <button type="button" id="tabSettings" role="tab" aria-controls="settings" aria-selected="false" tabindex="-1">Settings</button>
 </div>
+<p id="notSaved" role="alert"></p>
 <main id="panels" class="page" role="tabpanel" aria-labelledby="tabPanels">
 <div class="editorHead">
     <div>
@@ -281,6 +296,7 @@ input[type=text], input[type=password], input[type=number] {
         <label class="pick" id="pick2" hidden>Teammate 2 is <select id="person2"></select></label>
     </div>
     <div id="metrics"></div>
+    <div id="widgets" role="group" aria-label="Live widgets"><span class="secondary">Live widgets</span></div>
     <p class="secondary" id="note" role="status">Drag a metric onto a panel</p>
 </section>
 <div id="editor">
@@ -361,13 +377,6 @@ input[type=text], input[type=password], input[type=number] {
         </span>
     </div>
     <div class="row">
-        <label for="sideSize">Size of the reference side, %</label>
-        <span class="duration">
-            <input type="range" id="sideSize" min="100" max="300" step="10">
-            <input type="number" id="sideSizeValue" min="100" max="300" step="1" aria-label="Size of the reference side, exact percentage">
-        </span>
-    </div>
-    <div class="row">
         <label for="duration">Seconds shown</label>
         <span class="duration">
             <input type="range" id="duration" min="1" max="60" step="1">
@@ -404,8 +413,6 @@ input[type=text], input[type=password], input[type=number] {
     </div>
     <fieldset id="corners">
         <legend>Corners</legend>
-        <label class="switch">Corner list <input type="checkbox" role="switch" id="cornerList"></label>
-        <label class="switch">Corner marker <input type="checkbox" role="switch" id="cornerMarker"></label>
         <span id="cornerCount" class="secondary" role="status">No reference lap</span>
         <span id="listNote" class="secondary" role="status"></span>
         <div>
@@ -463,14 +470,16 @@ const STATUS = {
 };
 
 // ---- Metric rules ----  (tests/panel-rules.test.js runs what is between these two lines)
-const MAX_PANELS = 5, MAX_STACKS = 4, MAX_FRONT = 5, MAX_BACK = 5;  // as in Layout.h
+const MAX_PANELS = 5, MAX_STACKS = 4, MAX_FRONT = 5, MAX_BACK = 5, MAX_STRIPS = 5;  // as in Layout.h
 const DRIVERS = ["me", "reference", "mate1", "mate2"];
 const GRAPHS = [["slip", "Slip Angle"], ["inputs", "Inputs"], ["throttle", "Throttle"], ["brake", "Brake"], ["steering", "Steering"],
-    ["speed", "Speed"], ["g", "G-Forces"], ["delta", "Lap Delta"], ["yaw", "Yaw Rate"], ["gear", "Gear"], ["cornerDelta", "Corner Delta"], ["referenceSide", "Reference Side"]];
+    ["speed", "Speed"], ["g", "G-Forces"], ["delta", "Lap Delta"], ["yaw", "Yaw Rate"], ["gear", "Gear"], ["cornerDelta", "Corner Delta"]];
 const INPUTS = ["throttle", "brake", "steering"];
+const STRIPS = ["gear", "cornerDelta"];  // above or below a panel, never in it: as isStrip() in Rows.h
+const ROWS = { front: "front", back: "back", stripAbove: "above", stripBelow: "below" };  // "at" of a drop: the panel's list
 
 // As validMetric() in Rows.h: some are only known for the user
-const ONLY_MINE = ["cornerDelta", "referenceSide"];
+const ONLY_MINE = ["cornerDelta"];
 const validMetric = ({ graph, who }) => GRAPHS.some(([id]) => id === graph) && DRIVERS.includes(who) && (who === "me" || !ONLY_MINE.includes(graph));
 const sameMetric = (a, b) => a.graph === b.graph && a.who === b.who;
 
@@ -479,14 +488,22 @@ function clash(a, b) {
     return a.graph === b.graph || a.graph === "inputs" && INPUTS.includes(b.graph) || b.graph === "inputs" && INPUTS.includes(a.graph);
 }
 
-function panelsOf(s) {
+// Panels and widgets, all in stack.panels
+function itemsOf(s) {
     return s.stacks.flatMap(stack => stack.panels);
 }
 
-// The state with other stacks, without empty ones
+function panelsOf(s) {
+    return itemsOf(s).filter(p => !p.widget);
+}
+
+const panelCount = stack => stack.panels.filter(p => !p.widget).length;
+
+// The state with other stacks, without empty ones. Only panels count for the limits, as in canAddStack() and canAddPanel().
 function withStacks(s, stacks) {
-    stacks = stacks.filter(stack => stack.panels.length).map(stack => ({ ...stack, canAdd: stack.panels.length < MAX_PANELS }));
-    return { ...s, stacks, canAddStack: stacks.length < MAX_STACKS };
+    const canAddStack = stacks.filter(panelCount).length < MAX_STACKS;
+    stacks = stacks.filter(stack => stack.panels.length).map(stack => ({ ...stack, canAdd: panelCount(stack) ? panelCount(stack) < MAX_PANELS : canAddStack }));
+    return { ...s, stacks, canAddStack };
 }
 
 // { state, result } after dropping a metric, as dropMetric() in Layout.cpp. No DOM.
@@ -494,17 +511,19 @@ function withStacks(s, stacks) {
 // when the drop is refused.
 function dropMetric(state, metric, from, at, panel) {
     const refused = result => ({ state, result });
-    const stacks = state.stacks.map(stack => ({ ...stack, panels: stack.panels.map(p => ({ ...p, front: [...p.front], back: [...p.back] })) }));
-    const find = id => stacks.flatMap(stack => stack.panels).find(p => p.id === id);
+    const stacks = state.stacks.map(stack => ({ ...stack, panels: stack.panels.map(p => p.widget ? p : ({ ...p, front: [...p.front], back: [...p.back], above: [...p.above], below: [...p.below] })) }));
+    const find = id => panelsOf({ stacks }).find(p => p.id === id);
     const has = (p, row) => p[row].some(m => sameMetric(m, metric));
-    const hasAny = p => has(p, "front") || has(p, "back");
-    const take = p => { for (const row of ["front", "back"]) p[row] = p[row].filter(m => !sameMetric(m, metric)); };
+    const hasAny = p => Object.values(ROWS).some(row => has(p, row));
+    const take = p => { for (const row of Object.values(ROWS)) p[row] = p[row].filter(m => !sameMetric(m, metric)); };
     const promote = p => p.front.push(p.back.shift());
     const newId = list => Math.max(0, ...list.map(({ id }) => id)) + 1;
-    const added = () => ({ id: newId(panelsOf(state)), front: [metric], back: [] });
+    const added = () => ({ id: newId(itemsOf(state)), front: [metric], back: [], above: [], below: [] });
 
     const source = from ? find(from) : null, target = find(panel);
     if (!validMetric(metric) || from && !(source && hasAny(source))) return refused("Invalid");
+    const toStrips = at === "stripAbove" || at === "stripBelow";
+    if (at !== "remove" && toStrips !== STRIPS.includes(metric.graph)) return refused("Invalid");
     let result = "Done";
 
     if (at === "front" || at === "back") {
@@ -524,23 +543,31 @@ function dropMetric(state, metric, from, at, panel) {
         }
         if (target[row].length >= (row === "back" ? MAX_BACK : MAX_FRONT)) return refused(result === "WentToBack" ? "Clash" : "Full");
         target[row].push(metric);
+    } else if (toStrips) {
+        if (!target) return refused("Invalid");
+        const row = ROWS[at];
+        if (has(target, row) || source && source !== target && hasAny(target)) return refused("AlreadyHere");
+        take(target);
+        if (source) take(source);
+        if (target[row].length >= MAX_STRIPS) return refused("Full");
+        target[row].splice(row === "above" ? 0 : target[row].length, 0, metric);
     } else if (at === "remove") {
         if (!source) return refused("Invalid");
         take(source);
     } else if (at === "new") {
-        if (stacks.length >= MAX_STACKS) return refused("TooManyStacks");
+        if (stacks.filter(panelCount).length >= MAX_STACKS) return refused("TooManyStacks");
         stacks.push({ id: newId(stacks), panels: [added()] });
         if (source) take(source);
     } else {
         if (!target) return refused("Invalid");
-        const { panels } = stacks.find(stack => stack.panels.includes(target));
-        if (panels.length >= MAX_PANELS) return refused("TooManyPanels");
+        const stack = stacks.find(stack => stack.panels.includes(target)), { panels } = stack;
+        if (panelCount(stack) >= MAX_PANELS) return refused("TooManyPanels");
         panels.splice(panels.indexOf(target) + (at === "below" ? 1 : 0), 0, added());
         if (source) take(source);
         if (source === target && !source.front.length && !source.back.length) return refused("AlreadyHere");  // it would only take the place of its own panel
     }
 
-    // The panel it left
+    // The panel it left. Without curves it goes, also if it still has strips.
     if (source && !source.front.length) {
         if (source.back.length) {
             promote(source);
@@ -548,12 +575,17 @@ function dropMetric(state, metric, from, at, panel) {
         } else {
             const stack = stacks.find(stack => stack.panels.includes(source));
             stack.panels = stack.panels.filter(p => p !== source);
-            if (stacks.every(stack => !stack.panels.length)) return refused("LastMetric");
+            if (!stacks.some(panelCount)) return refused("LastMetric");
         }
     }
     return { state: withStacks(state, stacks), result };
 }
 // ---- End of metric rules ----
+
+// As in Layout.h. Each is in a layout once at most.
+const WIDGETS = [["cornerList", "Corner List"], ["cornerMarkerLeft", "Corner Marker Left"], ["cornerMarkerRight", "Corner Marker Right"],
+    ["referenceSide", "Reference Side"], ["cornerTime", "Corner Time"]];
+const widgetName = widget => WIDGETS.find(([id]) => id === widget)[1];
 
 const label = graph => GRAPHS.find(([id]) => id === graph)[1];
 const slotOf = who => ["mate1", "mate2"].indexOf(who);  // -1 for me and the reference lap
@@ -588,8 +620,7 @@ const LINES = {
     delta: [["delta", "#35dcd5", "#35dcd5"]],
     yaw: [["yaw", "#c49a6c", "#c49a6c"]],
     gear: [["gear", "#769ecb"], ["gear", "#3f6fa6"], ["gear", "#264364"]],  // only for its chip: 1, 3 and 5
-    cornerDelta: [["corner", "#22e04a"], ["corner", "#7d8591"], ["corner", "#ff3030"]],  // faster, equal and slower, as cornerColor() in CornerDisplay.h
-    referenceSide: [["side", "#ffffff"]]  // only for its chip
+    cornerDelta: [["corner", "#22e04a"], ["corner", "#7d8591"], ["corner", "#ff3030"]]  // faster, equal and slower, as cornerColor() in CornerDisplay.h
 };
 const GEARS = { 2: "#5586be", 3: "#3f6fa6", 4: "#325985", 5: "#264364", 6: "#192d43" };  // as gearColor() in Gear.h
 const CENTERED = ["turn", "forward", "delta", "yaw"];  // values
@@ -616,26 +647,26 @@ function sampleGear(who) {
 // The gray lines behind every graph: position from 0 (bottom) to 1 (top) and opacity, like GUIDE_LINES in Rows.h
 const GUIDES = [[0.1, 0.195], [0.5, 0.65], [0.9, 0.195]];
 
-function drawPlot(svg, panel, onlyChanging, gearTint, slipFill, cornerSize, sideSize) {
-    // Gears are strips at the bottom, the foreground's above the others, the side of the reference and the corners are at the
-    // top, and the curves get the rest: as drawPanel() in the overlay
-    const gearOf = ({ graph }) => graph === "gear", cornersOf = ({ graph }) => graph === "cornerDelta", sideOf = ({ graph }) => graph === "referenceSide";
-    const frontGear = panel.front.find(gearOf), backGears = panel.back.filter(gearOf);
-    const FRONT_STRIP = 9, BACK_STRIP = 3;
-    const height = (is, size) => [...panel.front, ...panel.back].some(is) ? FRONT_STRIP * size / 100 : 0;
-    const ROOM = 64 - (frontGear ? FRONT_STRIP : 0) - backGears.length * BACK_STRIP;
-    const sideFull = height(sideOf, sideSize), cornersFull = height(cornersOf, cornerSize);
-    const fit = Math.min(1, (ROOM - 8) / (sideFull + cornersFull || 1));  // both get lower if they don't fit, as limitTopStrips() in SideDisplay.h
-    const SIDE = sideFull * fit, CORNERS = cornersFull * fit, TOP = SIDE + CORNERS;
-    const HEIGHT = ROOM - TOP;
-    const paths = [];
-    let down = TOP;  // where the graphs begin
-    const add = (d, attributes) => {
+const isGear = ({ graph }) => graph === "gear";
+const FRONT_STRIP = 9;  // in a preview of 64
+
+// Adds to `paths`, as many units lower as down() says
+function pathAdder(svg, paths, down) {
+    return (d, attributes) => {
         const path = document.createElementNS(svg.namespaceURI, "path");
         for (const [name, value] of Object.entries({ d, fill: "none", ...attributes })) path.setAttribute(name, value);
-        if (down) path.setAttribute("transform", "translate(0 " + down + ")");
+        if (down()) path.setAttribute("transform", "translate(0 " + down() + ")");
         paths.push(path);
     };
+}
+
+const rectAdder = add => (from, to, top, bottom, attributes) => add(`M${from} ${top}H${to}V${bottom}H${from}Z`, attributes);
+
+// What is inside a panel's border
+function drawPlot(svg, panel, onlyChanging, gearTint, slipFill) {
+    const HEIGHT = 64;
+    const paths = [];
+    const add = pathAdder(svg, paths, () => 0), rect = rectAdder(add);
     // null where nothing is drawn, as pedalIsChanging() in Rows.h
     const points = (values, who, gaps) => {
         const [shift, strength] = DRIVES[who], middle = CENTERED.includes(values) ? 0.5 : 0, ys = [];
@@ -674,44 +705,44 @@ function drawPlot(svg, panel, onlyChanging, gearTint, slipFill, cornerSize, side
     };
     for (const [at, opacity] of GUIDES)
         add("M0 " + (HEIGHT - 2 - (HEIGHT - 5) * at).toFixed(2) + "H512", { class: "guide", stroke: "#aaaaaa", opacity, "vector-effect": "non-scaling-stroke" });
-    const rect = (from, to, top, bottom, attributes) => add(`M${from} ${top}H${to}V${bottom}H${from}Z`, attributes);
-    if (frontGear && backGears.length) {
-        const mine = sampleGear(frontGear.who), other = sampleGear(backGears[0].who);
+    const gears = [...panel.above, ...panel.below].filter(isGear);
+    if (gears.length > 1) {
+        const mine = sampleGear(gears[0].who), other = sampleGear(gears[1].who);
         for (const [from, to, way] of stretches(x => Math.sign(other(x) - mine(x))))
             if (way && (from === 0 || to - from >= 4)) rect(from, to, 0, HEIGHT, { fill: way > 0 ? "#ff5fc4" : "#ffffff", opacity: gearTint / 100 });
     }
-    const isCurve = m => !gearOf(m) && !cornersOf(m) && !sideOf(m);
-    for (const m of [...panel.back].reverse()) if (isCurve(m)) draw(m, true);
-    for (const m of [...panel.front].reverse()) if (isCurve(m)) draw(m, false);  // the first ends up on top
-    let top = HEIGHT;
-    for (const m of frontGear ? [frontGear, ...backGears] : backGears) {
-        const back = m !== frontGear, bottom = top + (back ? BACK_STRIP : FRONT_STRIP);
-        for (const [from, to, gear] of stretches(sampleGear(m.who))) {
-            rect(from, to, top, bottom, { fill: GEARS[gear] });
-            if (back || !from) continue;
-            for (let i = 0; i < 5; ++i) rect(from, from + 1, top - 5 * (i + 1), top - 5 * i, { fill: "#ffffff", opacity: 0.41 - 0.09 * i });  // fades out
-            rect(from, from + 1, top, bottom, { fill: "#ffffff", opacity: 0.6 });
-        }
-        if (top > HEIGHT) rect(0, 512, top, top + 0.5, { fill: "#14171c" });
-        top = bottom;
+    for (const m of [...panel.back].reverse()) draw(m, true);
+    for (const m of [...panel.front].reverse()) draw(m, false);  // the first ends up on top
+    if (gears.length) {  // a line at each change of the first one, which fades out away from its strip
+        const above = panel.above.some(isGear);
+        for (const [from] of stretches(sampleGear(gears[0].who)))
+            for (let i = 0; from && i < 5; ++i) rect(from, from + 1, above ? 5 * i : 64 - 5 * (i + 1), above ? 5 * (i + 1) : 64 - 5 * i, { fill: "#ffffff", opacity: 0.41 - 0.09 * i });
     }
-    down = SIDE;
-    if (CORNERS) LINES.cornerDelta.forEach(([, color], i) => {
-        const from = [0, 170, 320][i];
-        rect(from, [170, 320, 512][i], 0, CORNERS, { fill: color });
-        if (from) rect(from, from + 1, 0, CORNERS, { fill: "#14171c" });
-    });
-    down = 0;
-    if (SIDE) {  // I am 2 m to the right of it and have to turn more to the left
-        rect(0, 512, 0, SIDE, { fill: "#1b1f26" });
-        rect(255, 257, 0, SIDE, { fill: "#8b939e" });
-        const step = 0.62 * SIDE, y = part => (part * SIDE).toFixed(1);
-        for (let i = 0; i < 5; ++i) {
-            const at = part => (341 + (i - 1.5 - part) * step).toFixed(1);
-            add(`M${at(0.1)} ${y(0.15)}H${at(0.46)}L${at(0.9)} ${y(0.5)}L${at(0.46)} ${y(0.85)}H${at(0.1)}L${at(0.54)} ${y(0.5)}Z`,
-                { fill: "#ffffff", stroke: "#1b1f26", "stroke-width": 1, "paint-order": "stroke", "vector-effect": "non-scaling-stroke" });
-        }
+    svg.replaceChildren(...paths);
+}
+
+// The strips on one side of a panel, "above" or "below": the first gear from the top is higher than the others, as in stripShapes()
+function drawStrips(svg, panel, side, cornerSize) {
+    const paths = [], first = [...panel.above, ...panel.below].find(isGear);
+    let top = 0;
+    const add = pathAdder(svg, paths, () => top), rect = rectAdder(add);
+    for (const m of panel[side]) {
+        const height = !isGear(m) ? FRONT_STRIP * cornerSize / 100 : m === first ? FRONT_STRIP : 3;
+        if (isGear(m)) {
+            for (const [from, to, gear] of stretches(sampleGear(m.who))) {
+                rect(from, to, 0, height, { fill: GEARS[gear] });
+                if (from && m === first) rect(from, from + 1, 0, height, { fill: "#ffffff", opacity: 0.6 });
+            }
+        } else LINES.cornerDelta.forEach(([, color], i) => {
+            const from = [0, 170, 320][i];
+            rect(from, [170, 320, 512][i], 0, height, { fill: color });
+            if (from) rect(from, from + 1, 0, height, { fill: "#14171c" });
+        });
+        if (top) rect(0, 512, 0, 0.5, { fill: "#14171c" });
+        top += height;
     }
+    svg.setAttribute("viewBox", "0 0 512 " + (top || 1));
+    svg.style.height = top + "px";
     svg.replaceChildren(...paths);
 }
 
@@ -737,7 +768,7 @@ function outdatedLine({ outdated }) {
 
 // Whether a panel shows someone who can drive while the user doesn't
 function showsPerson(s, p) {
-    return [...p.front, ...p.back].some(({ who }) => s.mates[slotOf(who)]);
+    return [...p.front, ...p.back, ...p.above, ...p.below].some(({ who }) => s.mates[slotOf(who)]);
 }
 
 function statusDetail(s) {
@@ -870,42 +901,76 @@ function createStack(id) {
     return el;
 }
 
-// The panel that a New panel area is next to
+// The panel that a New panel area is next to. Not a widget, which can be further out.
 function endPanel({ dataset }) {
-    const stack = state.stacks.find(s => s.id === Number(dataset.stack));
-    return stack && stack.panels.at(dataset.at === "above" ? 0 : -1).id;
+    const stacks = state.stacks.filter(s => s.id === Number(dataset.stack));
+    return panelsOf({ stacks }).at(dataset.at === "above" ? 0 : -1)?.id;
 }
 
+function createPlot(parent, className) {
+    const svg = parent.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "svg"));
+    svg.setAttribute("class", className);
+    svg.setAttribute("viewBox", "0 0 512 64");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("aria-hidden", "true");
+    return svg;
+}
+
+// Strips are outside the frame, as on the screen
 function createPanel(id) {
     const row = document.createElement("div");
     row.id = "panel-" + id;
     row.className = "panel";
     row.addEventListener("pointerdown", e => startDrag(e, row, id));
-    for (const at of ["front", "back"]) {  // under everything else
-        const zone = addElement(row, "div", "zone " + at);
-        zone.id = at + "-" + id;
-        zone.dataset.at = at;
-        zone.dataset.panel = id;
-    }
-    const addLane = at => {
-        const lane = addElement(row, "div", "lane " + at);
+    const addTarget = (el, at) => {
+        el.id = at + "-" + id;
+        el.dataset.at = at;
+        el.dataset.panel = id;
+    };
+    const addLane = (parent, at) => {
+        const lane = addElement(parent, "div", "lane " + at);
         addElement(lane, "div", "chips");
         addElement(lane, "span", "spot");
         return lane;
     };
-    const front = addLane("front");
-    const plot = row.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "svg"));
-    plot.setAttribute("class", "plot");
-    plot.setAttribute("viewBox", "0 0 512 64");
-    plot.setAttribute("preserveAspectRatio", "none");
-    plot.setAttribute("aria-hidden", "true");
-    addLane("back");
+    addTarget(addLane(row, "stripAbove"), "stripAbove");
+    createPlot(row, "strips above");
+    const frame = addElement(row, "div", "frame");
+    for (const at of ["front", "back"]) addTarget(addElement(frame, "div", "zone " + at), at);  // under everything else
+    const front = addLane(frame, "front");
+    createPlot(frame, "plot");
+    addLane(frame, "back");
+    createPlot(row, "strips below");
+    addTarget(addLane(row, "stripBelow"), "stripBelow");
+    addIcons(front, id);
+    return row;
+}
 
-    const icons = addElement(front, "span", "icons");
+function createWidget(id, widget) {
+    const row = document.createElement("div");
+    row.id = "panel-" + id;
+    row.className = "panel widget";
+    row.dataset.widget = widget;
+    row.addEventListener("pointerdown", e => startDrag(e, row, id));
+    addElement(row, "span", "", widgetName(widget));
+    addElement(row, "span", "secondary", "Live widget");
+    addIcons(row, id);
+    return row;
+}
+
+// Another layout can have a widget with the id that was a panel's
+function itemRow({ id, widget }) {
+    const old = $("panel-" + id);
+    if (old && old.dataset.widget === widget) return old;
+    if (old) old.remove();
+    return widget ? createWidget(id, widget) : createPanel(id);
+}
+
+function addIcons(parent, id) {
+    const icons = addElement(parent, "span", "icons");
     addButton(icons, "up-" + id, "\u2191", () => send({ cmd: "movePanel", panel: id, up: true }));
     addButton(icons, "down-" + id, "\u2193", () => send({ cmd: "movePanel", panel: id, up: false }));
     addButton(icons, "remove-" + id, "\u00d7", () => send({ cmd: "removePanel", panel: id }));
-    return row;
 }
 
 // Makes these the children, in this order. Moving an element would close a list that is open in it and
@@ -929,7 +994,7 @@ function setTextOf(el, text) {
 }
 
 function renderLane(s, p, at, where) {
-    const lane = $("panel-" + p.id).querySelector(".lane." + at), metrics = p[at];
+    const lane = $("panel-" + p.id).querySelector(".lane." + at), metrics = p[ROWS[at]];
     const chips = metrics.map(m => {
         const { graph, who } = m, id = "chip-" + p.id + "-" + graph + "-" + who;
         const old = $(id);
@@ -943,19 +1008,24 @@ function renderLane(s, p, at, where) {
         return chip;
     });
     arrange(lane.querySelector(".chips"), chips);
+    lane.classList.toggle("empty", !metrics.length);
     const spot = lane.querySelector(".spot");
+    if (ROWS[at] !== at) return;  // its text shows only while a strip is dragged: showDropAreas()
     spot.classList.toggle("full", metrics.length >= (at === "front" ? MAX_FRONT : MAX_BACK));
     setTextOf(spot, metrics.length || at === "front" ? "Drag a metric here" : "Drag a metric here to show it in the background");
 }
 
-function renderPanel(s, p, at, first, last, only) {
-    renderLane(s, p, "front", at);
-    renderLane(s, p, "back", at);
-    const plot = $("panel-" + p.id).querySelector(".plot"), key = JSON.stringify([p.front, p.back, state.changingPedals, state.gearTint, state.slipFill, state.cornerSize, state.sideSize]);
+function renderPanel(s, p, at) {
+    for (const row of Object.keys(ROWS)) renderLane(s, p, row, at);
+    const plot = $("panel-" + p.id).querySelector(".plot"), key = JSON.stringify([p.front, p.back, p.above, p.below, state.changingPedals, state.gearTint, state.slipFill, state.cornerSize]);
     if (plot.dataset.key !== key) {
         plot.dataset.key = key;
-        drawPlot(plot, p, state.changingPedals, state.gearTint, state.slipFill, state.cornerSize, state.sideSize);
+        drawPlot(plot, p, state.changingPedals, state.gearTint, state.slipFill);
+        for (const side of ["above", "below"]) drawStrips($("panel-" + p.id).querySelector(".strips." + side), p, side, state.cornerSize);
     }
+}
+
+function renderIcons(p, at, first, last, only) {
     $("up-" + p.id).disabled = first;
     $("down-" + p.id).disabled = last;
     $("remove-" + p.id).disabled = only;
@@ -969,13 +1039,20 @@ function renderStacks(s) {
     s.stacks.forEach((stack, n) => {
         const el = $("stack-" + stack.id);
         setLabel(el.id, "Stack " + (n + 1));
-        arrange(el.querySelector(".panels"), stack.panels.map(p => $("panel-" + p.id) || createPanel(p.id)));
-        stack.panels.forEach((p, i) => renderPanel(s, p, "stack " + (n + 1) + ", panel " + (i + 1), i === 0, i === stack.panels.length - 1, panelsOf(s).length === 1));
+        el.classList.toggle("floating", !panelCount(stack));
+        arrange(el.querySelector(".panels"), stack.panels.map(itemRow));
+        let panels = 0;
+        stack.panels.forEach((p, i) => {
+            const at = "stack " + (n + 1) + ", " + (p.widget ? widgetName(p.widget) : "panel " + ++panels);
+            if (!p.widget) renderPanel(s, p, at);
+            renderIcons(p, at, i === 0, i === stack.panels.length - 1, !p.widget && panelsOf(s).length === 1);
+        });
         setLabel("addAbove-" + stack.id, "New panel above, stack " + (n + 1));
         setLabel("addBelow-" + stack.id, "New panel below, stack " + (n + 1));
         $("addAbove-" + stack.id).disabled = $("addBelow-" + stack.id).disabled = !stack.canAdd;
     });
     $("addStack").disabled = !s.canAddStack;
+    setText("addStack", "New panel somewhere else");  // another text while a widget is dragged
 }
 
 // ---- The palette ----
@@ -999,6 +1076,11 @@ function renderPalette(s) {
         setValue(person, s.mates[slot]);
     }
     for (const [graph] of GRAPHS) $("new-" + graph).hidden = !validMetric({ graph, who: driver });
+    for (const [widget, name] of WIDGETS) {
+        const used = itemsOf(s).some(p => p.widget === widget);
+        $("new-" + widget).classList.toggle("used", used);
+        $("new-" + widget).title = name + (used ? ", in this layout" : "");
+    }
     // The line about teammates above says when sharing isn't set up
     setText("noMates", slotOf(driver) >= 0 && s.teamSetUp && !s.heardFromMate ? "No teammates heard from yet" : "");
 }
@@ -1011,6 +1093,11 @@ for (const who of DRIVERS) {
     $("drivers").insertBefore(button, $("noMates"));
 }
 for (const [graph] of GRAPHS) $("metrics").append(createChip("new-" + graph, graph, () => ({ graph, who: driver }), 0));
+for (const [widget, name] of WIDGETS) {
+    const chip = addElement($("widgets"), "span", "chip", name);
+    chip.id = "new-" + widget;
+    chip.addEventListener("pointerdown", e => { if (!drag && state && e.button === 0) beginDrag(e, chip, { widget }); });
+}
 
 // ---- Dropping a metric ----
 
@@ -1020,9 +1107,18 @@ const REFUSED = {
     TooManyPanels: "No more than " + MAX_PANELS + " panels", TooManyStacks: "No more than " + MAX_STACKS + " stacks", LastMetric: "The last metric stays"
 };
 
+// Why a drop isn't possible, or undefined if it is
+function refusal(result, { graph }, at) {
+    if (result === "Invalid" && at !== "remove" && !["stripAbove", "stripBelow"].includes(at) && STRIPS.includes(graph)) return label(graph) + " goes above or below a panel";
+    return REFUSED[result] || (result === "Invalid" ? "Not possible" : undefined);
+}
+
 function dropNote(before, after, metric, at, panel, result) {
     const name = m => metricName(before, m);
-    if (REFUSED[result]) return REFUSED[result];
+    if (result !== "Invalid" || STRIPS.includes(metric.graph) && at !== "remove") {
+        const why = refusal(result, metric, at);
+        if (why) return why;
+    }
     if (at === "remove" && result !== "Invalid") return name(metric) + " removed";
     if (result === "WentToBack") {
         const other = panelsOf(after).find(p => p.id === panel).front.find(m => clash(m, metric));
@@ -1060,9 +1156,9 @@ function showAtOnce(s) {
 
 // ---- Dragging a panel or a metric ----
 
-// The state after the "placePanel" command, as Layout.cpp does it
-function placed(s, id, at, next) {
-    const moved = panelsOf(s).find(p => p.id === id);
+// The state after the "placePanel" command, as Layout.cpp does it. Of a panel or a widget; id 0: a new widget.
+function placed(s, id, at, next, widget) {
+    const moved = itemsOf(s).find(p => p.id === id) || { id: Math.max(...itemsOf(s).map(p => p.id)) + 1, widget };
     const stacks = s.stacks.map(stack => ({ ...stack, panels: stack.panels.filter(p => p.id !== id) }));
     if (at === "new") {
         stacks.push({ id: Math.max(...s.stacks.map(stack => stack.id)) + 1, panels: [moved] });
@@ -1073,14 +1169,16 @@ function placed(s, id, at, next) {
     return withStacks(s, stacks);
 }
 
-// Where a panel dropped at this height goes, with `y` for the line. Null: it stays where it is.
+// Where a panel or widget dropped at this height goes, with `y` for the line. Null: it stays where it is.
+// id 0: a widget that isn't in the layout yet
 function dropTarget(id, y) {
     const from = state.stacks.find(stack => stack.panels.some(p => p.id === id));
-    if (!from) return null;  // removed meanwhile
-    if (state.canAddStack && from.panels.length > 1 && y >= $("addStack").getBoundingClientRect().top) return { at: "new" };
+    if (id && !from) return null;  // removed meanwhile
+    const isWidget = !id || !!from.panels.find(p => p.id === id).widget;  // no limit counts for them
+    if (y >= $("addStack").getBoundingClientRect().top && (isWidget || state.canAddStack) && (!from || from.panels.length > 1)) return { at: "new" };
     let best = null, distance = Infinity;
     for (const stack of state.stacks) {
-        if (stack !== from && !stack.canAdd) continue;
+        if (stack !== from && !stack.canAdd && !isWidget) continue;
         const own = stack.panels.findIndex(p => p.id === id);
         // Where the panels are without the drag, which moves one of them
         const top = $("stack-" + stack.id).querySelector(".panels").getBoundingClientRect().top;
@@ -1118,7 +1216,12 @@ function beginDrag(e, el, more) {
 function pickUp() {
     drag.moving = true;
     document.body.classList.add("dragging");
-    if (!drag.metric) {
+    const { widget } = drag.widget ? drag : itemsOf(state).find(p => p.id === drag.id) || {};
+    if (widget) {
+        document.body.classList.add("widget");
+        setText("addStack", "Floating");
+    }
+    if (!drag.metric && !drag.widget) {
         drag.el.classList.add("dragged");
         return;
     }
@@ -1128,9 +1231,14 @@ function pickUp() {
     for (const button of ghost.querySelectorAll("button")) button.remove();
     document.body.append(ghost);
     drag.el.classList.add("source");
+    if (drag.widget) {
+        setText("note", "Drop it between panels, or below them to let it float");
+        return;
+    }
     document.body.classList.add("metric");
+    document.body.classList.toggle("strip", STRIPS.includes(drag.metric.graph));  // shows the areas for it
     showDropAreas();
-    setText("note", drag.from ? "Drop it on the palette to remove it" : "Drop it on a panel or on a New panel area");
+    setText("note", drag.from ? "Drop it on the palette to remove it" : STRIPS.includes(drag.metric.graph) ? "Drop it above or below a panel" : "Drop it on a panel or on a New panel area");
 }
 
 // Where a drop area puts a metric: "at" and "panel" of the command
@@ -1139,15 +1247,16 @@ function areaTarget(el) {
     return { at, panel: panel ? Number(panel) : at === "above" || at === "below" ? endPanel(el) : undefined };
 }
 
+const DROP_HERE = { front: "Drop in the foreground", back: "Drop in the background", stripAbove: "Drop above the graph", stripBelow: "Drop below the graph" };
+
 // Says at every place what a drop would do, or why it can't. Again when the state changes during the drag.
 function showDropAreas() {
     for (const el of document.querySelectorAll("[data-at]")) {
         const { at, panel } = areaTarget(el);
         const { result } = dropMetric(state, drag.metric, drag.from, at, panel);
-        const refused = REFUSED[result] || result === "Invalid" && "Not possible";
+        const refused = refusal(result, drag.metric, at);
         el.classList.toggle("no", !!refused);
-        if (at === "front" || at === "back")
-            setTextOf($("panel-" + panel).querySelector(".lane." + at + " .spot"), refused || (at === "front" ? "Drop in the foreground" : "Drop in the background"));
+        if (DROP_HERE[at]) setTextOf($("panel-" + panel).querySelector(".lane." + at + " .spot"), refused || DROP_HERE[at]);
     }
 }
 
@@ -1158,8 +1267,8 @@ function metricArea() {
 
 function scrollAtEdges() {
     const editor = $("editor"), box = editor.getBoundingClientRect(), edge = 32;
-    // A metric comes from above the list and can go below it, so only at its edges. A panel belongs in it.
-    const reach = drag.metric ? 10 : Infinity;
+    // What comes from the palette, above the list, can go below it, so only at its edges. A panel belongs in it.
+    const reach = drag.ghost ? 10 : Infinity;
     if (drag.y < box.top + edge && drag.y > box.top - reach) editor.scrollTop -= 6;
     else if (drag.y > box.bottom - edge && drag.y < box.bottom + reach) editor.scrollTop += 6;
     // A low window scrolls as a whole
@@ -1167,19 +1276,34 @@ function scrollAtEdges() {
     else if (drag.y > innerHeight - 16) scrollBy(0, 6);
 }
 
+// Where what is dragged would go. A widget from the palette goes nowhere until it is over the stacks.
+function placeTarget({ id, widget, y }) {
+    if (!widget) return dropTarget(id, y);
+    if (y < $("editor").getBoundingClientRect().top) return null;
+    return dropTarget(itemsOf(state).find(p => p.widget === widget)?.id || 0, y);
+}
+
 function movePanelTo() {
-    const editor = $("editor"), by = drag.y - drag.startY + editor.scrollTop + scrollY - drag.scroll;
-    drag.el.style.transform = "translateY(" + Math.min(drag.down, Math.max(drag.up, by)) + "px)";
-    drag.target = dropTarget(drag.id, drag.y);
+    const editor = $("editor");
+    if (drag.ghost) moveGhost();
+    else {
+        const by = drag.y - drag.startY + editor.scrollTop + scrollY - drag.scroll;
+        drag.el.style.transform = "translateY(" + Math.min(drag.down, Math.max(drag.up, by)) + "px)";
+    }
+    drag.target = placeTarget(drag);
     const line = drag.target && drag.target.y !== undefined;
     $("dropLine").hidden = !line;
     if (line) $("dropLine").style.top = drag.target.y - editor.getBoundingClientRect().top + editor.scrollTop + "px";
     $("addStack").classList.toggle("hit", !!drag.target && drag.target.at === "new");
 }
 
-function moveMetric() {
+function moveGhost() {
     drag.ghost.style.left = drag.x + 8 + "px";
     drag.ghost.style.top = drag.y + 8 + "px";
+}
+
+function moveMetric() {
+    moveGhost();
     const area = metricArea();
     for (const el of document.querySelectorAll(".hit")) if (el !== area) el.classList.remove("hit");
     if (area) area.classList.toggle("hit", !area.classList.contains("no"));
@@ -1195,26 +1319,26 @@ function moveDrag() {
 
 function endDrag(dropped) {
     if (!drag) return;
-    const { id, el, metric, from, moving, pointer, ghost, y } = drag;
+    const { id, el, metric, widget, from, moving, pointer, ghost } = drag;
     const area = dropped && moving && metric ? metricArea() : null;
-    const target = dropped && moving && !metric ? dropTarget(id, y) : null;
+    const target = dropped && moving && !metric ? placeTarget(drag) : null;
     drag = null;
     if (el.hasPointerCapture(pointer)) el.releasePointerCapture(pointer);
     el.style.transform = "";
     el.classList.remove("dragged", "source");
     if (ghost) ghost.remove();
-    document.body.classList.remove("dragging", "metric");
+    document.body.classList.remove("dragging", "metric", "strip", "widget");
     for (const area of document.querySelectorAll("[data-at]")) area.classList.remove("hit", "no");
     $("dropLine").hidden = true;
-    if (metric && moving && !area) setText("note", HINT);
+    if ((metric && !area || widget) && moving) setText("note", HINT);
     if (area) {
         const { at, panel } = areaTarget(area);
         drop(metric, from, at, panel);
     }
     if (target) {
         const { at, next } = target;
-        send(at === "new" ? { cmd: "placePanel", panel: id, at } : { cmd: "placePanel", panel: id, at, next });
-        showAtOnce(placed(state, id, at, next));
+        send({ ...(widget ? { cmd: "placeWidget", widget } : { cmd: "placePanel", panel: id }), at, ...(next && { next }) });
+        showAtOnce(placed(state, widget ? itemsOf(state).find(p => p.widget === widget)?.id : id, at, next, widget));
     }
     render();
 }
@@ -1490,6 +1614,7 @@ function render() {
     if (!state) return;
     setText("status", STATUS[state.iracing][0]);
     setText("statusDetail", statusDetail(state));
+    setText("notSaved", state.notSaved || "");
     setText("teammate", teammateLine(state));
     setText("outdated", outdatedLine(state));
     setText("move", state.moveResize ? "Done moving" : "Move & resize");
@@ -1517,16 +1642,15 @@ function render() {
     $("duration").max = Math.max(60, state.duration);  // a longer time, typed or from config.json, is shown, not changed
     setValue($("duration"), String(state.duration));
     if (!inUse($("duration"))) setValue($("durationValue"), String(state.duration));  // it follows the slider while that is dragged
-    for (const id of ["zoomScreen", "zoomVr", "textScreen", "textVr", "opacity", "gearTint", "slipFill", "border", "cornerSize", "sideSize"]) {
+    for (const id of ["zoomScreen", "zoomVr", "textScreen", "textVr", "opacity", "gearTint", "slipFill", "border", "cornerSize"]) {
         setValue($(id), String(state[id]));
         if (!inUse($(id))) setValue($(id + "Value"), String(state[id]));
     }
     for (const [id, rule] of CORNER_RULES) setValue($(id), String(state.cornerRules[rule]));
     setText("cornerCount", !state.reference ? "No reference lap" : !state.corners ? "No corners found" : state.corners + (state.corners === 1 ? " corner" : " corners") + " in the reference lap");
-    $("cornerList").checked = state.overlays.CornerList;
-    $("cornerMarker").checked = state.overlays.CornerMarker;
-    const noSlot = [state.listNeedsRestart && "list", state.markerNeedsRestart && "marker"].filter(Boolean).join(" and ");
-    setText("listNote", noSlot && `Restart iRacing to see the corner ${noSlot} in VR`);
+    const noSlot = [...new Set(state.needRestart.map(widget => ({ cornerList: "corner list", referenceSide: "reference side", cornerTime: "corner time" })[widget] || "corner marker"))]
+        .map((name, i, all) => i && name.startsWith("corner ") && all[i - 1].startsWith("corner ") ? name.slice(7) : name);  // "corner list and marker"
+    setText("listNote", noSlot.length ? `Restart iRacing to see the ${noSlot.slice(0, -1).join(", ")}${noSlot.length > 1 ? " and " : ""}${noSlot.at(-1)} in VR` : "");
     setValue($("cornerMarkerAt"), state.cornerMarkerAt);
     setValue($("cornerFlash"), String(state.cornerFlash));
     $("cornerBell").checked = state.cornerBell;
@@ -1567,8 +1691,6 @@ $("mine").addEventListener("click", () => {
     send({ cmd: "toggle", overlay: "OverlaySlipAngleFrontRear", on });
     showAtOnce({ ...state, overlays: { ...state.overlays, OverlaySlipAngleFrontRear: on } });  // or a quick second click would send the same
 });
-sendOnChange($("cornerList"), () => ({ cmd: "toggle", overlay: "CornerList", on: $("cornerList").checked }));
-sendOnChange($("cornerMarker"), () => ({ cmd: "toggle", overlay: "CornerMarker", on: $("cornerMarker").checked }));
 sendOnChange($("cornerMarkerAt"), () => ({ cmd: "cornerMarkerAt", at: $("cornerMarkerAt").value }));
 sendOnChange($("cornerBell"), () => ({ cmd: "cornerBell", on: $("cornerBell").checked }));
 sendOnChange($("bellVolume"), () => ({ cmd: "bellVolume", value: Number($("bellVolume").value) }));
@@ -1590,7 +1712,7 @@ $("durationValue").addEventListener("change", () => {
     if (app) setTimeout(render, 1000);
 });
 for (const [id, cmd, where] of [["zoomScreen", "zoom", "screen"], ["zoomVr", "zoom", "vr"], ["textScreen", "textSize", "screen"], ["textVr", "textSize", "vr"],
-    ["opacity", "opacity", "panels"], ["gearTint", "opacity", "gearTint"], ["slipFill", "opacity", "slipFill"], ["border", "opacity", "border"], ["cornerSize", "cornerSize"], ["sideSize", "sideSize"]]) {
+    ["opacity", "opacity", "panels"], ["gearTint", "opacity", "gearTint"], ["slipFill", "opacity", "slipFill"], ["border", "opacity", "border"], ["cornerSize", "cornerSize"]]) {
     const slider = $(id), exact = $(id + "Value");
     sendOnChange(slider, () => ({ cmd, where, value: Number(slider.value) }));
     slider.addEventListener("input", () => { exact.value = slider.value; });
@@ -1620,7 +1742,7 @@ function sendNumber(el, saved, command) {
 for (const [id, rule] of CORNER_RULES) sendNumber($(id), () => state.cornerRules[rule], { cmd: "cornerRule", rule });
 sendNumber($("cornerFlash"), () => state.cornerFlash, { cmd: "cornerFlash" });
 // Leaving the field saves the value and lets it follow the hotkeys again
-for (const id of ["durationValue", "zoomScreenValue", "zoomVrValue", "textScreenValue", "textVrValue", "opacityValue", "gearTintValue", "slipFillValue", "borderValue", "cornerSizeValue", "sideSizeValue", "cornerFull", "cornerOff", "cornerBorder", "cornerFlash"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") $(id).blur(); });
+for (const id of ["durationValue", "zoomScreenValue", "zoomVrValue", "textScreenValue", "textVrValue", "opacityValue", "gearTintValue", "slipFillValue", "borderValue", "cornerSizeValue", "cornerFull", "cornerOff", "cornerBorder", "cornerFlash"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") $(id).blur(); });
 sendOnChange($("recordSessions"), () => ({ cmd: "recordSessions", on: $("recordSessions").checked }));
 sendOnChange($("sessionsMaxGb"), () => ({ cmd: "sessionsMaxGb", value: Number($("sessionsMaxGb").value) }));
 $("sessionsPick").addEventListener("click", () => send({ cmd: "pickSessionsFolder" }));
@@ -1642,7 +1764,7 @@ $("key").addEventListener("change", () => {
     render();
 });
 for (const slot of [1, 2]) sendOnChange($("person" + slot), () => ({ cmd: "setMate", slot, name: $("person" + slot).value }));
-for (const id of ["duration", "durationValue", "zoomScreen", "zoomScreenValue", "zoomVr", "zoomVrValue", "textScreen", "textScreenValue", "textVr", "textVrValue", "opacity", "opacityValue", "gearTint", "gearTintValue", "slipFill", "slipFillValue", "border", "borderValue", "cornerSize", "cornerSizeValue", "sideSize", "sideSizeValue", "cornerFull", "cornerOff", "cornerBorder", "cornerMarkerAt", "cornerFlash", "bellVolume", "sessionsMaxGb", "name", "person1", "person2", "preset"]) renderOnBlur($(id));
+for (const id of ["duration", "durationValue", "zoomScreen", "zoomScreenValue", "zoomVr", "zoomVrValue", "textScreen", "textScreenValue", "textVr", "textVrValue", "opacity", "opacityValue", "gearTint", "gearTintValue", "slipFill", "slipFillValue", "border", "borderValue", "cornerSize", "cornerSizeValue", "cornerFull", "cornerOff", "cornerBorder", "cornerMarkerAt", "cornerFlash", "bellVolume", "sessionsMaxGb", "name", "person1", "person2", "preset"]) renderOnBlur($(id));
 sendOnChange($("preset"), () => ({ cmd: "reference", ...JSON.parse($("preset").value) }));
 $("addStack").addEventListener("click", () => send({ cmd: "addPanel", at: "new" }));
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });
@@ -1694,16 +1816,19 @@ if (app) {
     // Opened in a normal browser: sample state for layout work
     state = {
         iracing: "driving", teamSetUp: true, teammate: "Jörg Müller", outdated: ["Austin"],
-        overlays: { OverlaySlipAngleFrontRear: true, CornerList: true, CornerMarker: true },
-        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, zoomScreen: 100, zoomVr: 80, textScreen: 100, textVr: 120, opacity: 100, gearTint: 20, slipFill: 75, border: 90, cornerSize: 150, sideSize: 150, showText: true, cornerRules: { full: 1000, off: 300, border: 30 }, corners: 17, listNeedsRestart: true, markerNeedsRestart: true, cornerMarkerAt: "lift", cornerFlash: 333, cornerBell: true, bellVolume: 80, teamName: "",
+        overlays: { OverlaySlipAngleFrontRear: true },
+        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, zoomScreen: 100, zoomVr: 80, textScreen: 100, textVr: 120, opacity: 100, gearTint: 20, slipFill: 75, border: 90, cornerSize: 150, showText: true, cornerRules: { full: 1000, off: 300, border: 30 }, corners: 17, needRestart: ["cornerList", "cornerMarkerLeft"], cornerMarkerAt: "lift", cornerFlash: 333, cornerBell: true, bellVolume: 80, teamName: "",
         stacks: [
             { id: 1, canAdd: true, panels: [
-                { id: 1, front: [{ graph: "slip", who: "me" }], back: [{ graph: "slip", who: "reference" }] },
+                { id: 1, front: [{ graph: "slip", who: "me" }], back: [{ graph: "slip", who: "reference" }],
+                    above: [{ graph: "cornerDelta", who: "me" }], below: [{ graph: "gear", who: "me" }, { graph: "gear", who: "reference" }] },
                 { id: 2, front: [{ graph: "speed", who: "mate1" }, { graph: "g", who: "mate1" }, { graph: "yaw", who: "mate1" }],
-                    back: [{ graph: "delta", who: "mate1" }, { graph: "slip", who: "mate1" }] },
-                { id: 3, front: [{ graph: "throttle", who: "me" }, { graph: "brake", who: "me" }], back: [{ graph: "brake", who: "mate2" }] }
+                    back: [{ graph: "delta", who: "mate1" }, { graph: "slip", who: "mate1" }], above: [], below: [] },
+                { id: 5, widget: "cornerList" },
+                { id: 3, front: [{ graph: "throttle", who: "me" }, { graph: "brake", who: "me" }], back: [{ graph: "brake", who: "mate2" }], above: [], below: [] }
             ] },
-            { id: 2, canAdd: true, panels: [{ id: 4, front: [{ graph: "speed", who: "reference" }], back: [] }] }
+            { id: 2, canAdd: true, panels: [{ id: 4, front: [{ graph: "speed", who: "reference" }], back: [], above: [], below: [] }] },
+            { id: 3, canAdd: true, panels: [{ id: 6, widget: "cornerMarkerLeft" }] }
         ],
         mates: ["J\u00f6rg M\u00fcller von <b>Hohenstein</b>", ""],
         people: ["Austin", "J\u00f6rg M\u00fcller von <b>Hohenstein</b>"].map(name => ({ name, label: name })).concat({ name: "John", label: "John (relay)" }),

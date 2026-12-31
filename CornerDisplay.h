@@ -1,8 +1,8 @@
 #pragma once
 
-// How the times in corners are shown: colors and texts of the strip at the top of a panel ("cornerDelta"), whose sections are
-// driverSections() of the numbers of the passes, and of the list (OverlayCornerList.h). And when the marker
-// (OverlayCornerMarker.h) flashes. Uses no overlay and not the runtime half of Corners.h, so tests/telemetry_tests.cpp can
+// How the times in corners are shown: colors and texts of the strip above or below a panel ("cornerDelta"), whose sections are
+// driverSections() of the numbers of the passes, and of the list (CornerListPart.h). And when the marker
+// (CornerMarkerPart.h) flashes. Uses no overlay and not the runtime half of Corners.h, so tests/telemetry_tests.cpp can
 // exercise it.
 
 #include <algorithm>
@@ -74,6 +74,15 @@ inline std::string cornerDeltaText( float delta )
     return s;
 }
 
+// Why there are no differences in corners, empty if there can be
+inline const char* cornerNote( bool hasReference, const CornerBoard& board )
+{
+    return !hasReference           ? "no reference lap"
+         : board.corners().empty() ? "no corners found"
+         : !board.hasTimes()       ? "import the reference again"
+         : "";
+}
+
 // How high the strip is, percent of its usual height. The least is the default: a lower one would have no room for text.
 static const int MIN_CORNER_SIZE = 100, MAX_CORNER_SIZE = 300, DEFAULT_CORNER_SIZE = 100;
 
@@ -107,7 +116,7 @@ inline int sampleCornerPass( double seconds )
     return (int)( seconds / 3 );
 }
 
-// ---- The list (OverlayCornerList.h) ----
+// ---- The list (CornerListPart.h) ----
 
 // The columns with times after the reference's. Another one needs its name here and its time in cornerListRows() and
 // sampleCornerListRows(); the bars and the width follow.
@@ -267,7 +276,51 @@ inline CornerListFit cornerListFit( float w, float h, int corners, float leastPx
     return fit;
 }
 
-// ---- The marker (OverlayCornerMarker.h) ----
+// ---- The time in the current corner (CornerTimePart.h) ----
+
+// The pass in progress: the corner's number and its difference, or why there are none. Colors: 0xRRGGBB, of the background and the text.
+struct CornerTimeView { std::string corner, delta, note; unsigned color, textColor; };
+
+// delta: NAN = not known. The number alone is on the darker gray, like the reasons.
+inline CornerTimeView cornerTimeView( const std::string& corner, float delta, const std::string& note )
+{
+    const unsigned color = cornerColor( delta );
+    return { corner, cornerDeltaText( delta ), note, color, cornerTextColor( color ) };
+}
+
+// Everything is empty on pit road or outside of the car: there is no pass then, but nothing to repair either
+inline CornerTimeView cornerTimeView( const CornerBoard& board, bool hasReference )
+{
+    const std::string note = cornerNote( hasReference, board );
+    const int pass = board.pass();
+    if( !note.empty() || pass < 0 )
+        return cornerTimeView( "", NAN, note );
+    return cornerTimeView( std::to_string( board.cornerOf( pass ) + 1 ), board.delta( pass ), "" );
+}
+
+// Made up for Move & resize
+inline CornerTimeView sampleCornerTimeView()
+{
+    return cornerTimeView( "1", -0.12f, "" );
+}
+
+// The room that numbers get, so that they always have the same size and place: "88 +8.88"
+static const size_t CORNER_TIME_CHARS = 8;
+
+// The number is at the left of that room and the difference at the right, also "0.00" without a sign. Only 10 seconds or more, and
+// corners from 100 on, need more room.
+inline std::string cornerTimeText( const CornerTimeView& v )
+{
+    std::string text = v.corner;
+    if( !v.delta.empty() )
+    {
+        text.resize( std::max( text.size() + 1, CORNER_TIME_CHARS - std::min<size_t>( 5, v.delta.size() ) ), ' ' );
+        text += v.delta;
+    }
+    return text;
+}
+
+// ---- The marker (CornerMarkerPart.h) ----
 
 static const int MIN_FLASH_MS = 100, MAX_FLASH_MS = 2000, DEFAULT_FLASH_MS = 333;     // from one flash to the next
 

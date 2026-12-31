@@ -49,11 +49,12 @@ static bool getPanelId( const picojson::object& o, int& out, const char* k = "pa
     return getIndex( o, k, out ) && out > 0;
 }
 
-static bool getDropAt( const std::string& at, DropAt& out )
+bool getDropAt( const std::string& at, DropAt& out )
 {
     static const std::pair<const char*, DropAt> PLACES[] =
     {
         { "front", DropAt::Front }, { "back", DropAt::Back }, { "above", DropAt::Above }, { "below", DropAt::Below },
+        { "stripAbove", DropAt::StripAbove }, { "stripBelow", DropAt::StripBelow },
         { "new", DropAt::NewStack }, { "remove", DropAt::Remove }
     };
     for( const auto& place : PLACES )
@@ -111,7 +112,7 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         c.type = PanelCommand::Toggle;
         if( !getStr( o, "overlay", c.overlay ) || !getBool( o, "on", c.on ) )
             return false;
-        if( c.overlay != "OverlaySlipAngleFrontRear" && c.overlay != "CornerList" && c.overlay != "CornerMarker" )
+        if( c.overlay != "OverlaySlipAngleFrontRear" )
             return false;
     }
     else if( cmd == "moveResize" || cmd == "monitors" || cmd == "vr" )
@@ -172,12 +173,6 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
     {
         c.type = PanelCommand::CornerSize;
         if( !getIndex( o, "value", c.cornerSize ) || c.cornerSize < MIN_CORNER_SIZE || c.cornerSize > MAX_CORNER_SIZE )
-            return false;
-    }
-    else if( cmd == "sideSize" )
-    {
-        c.type = PanelCommand::SideSize;
-        if( !getIndex( o, "value", c.sideSize ) || c.sideSize < MIN_CORNER_SIZE || c.sideSize > MAX_CORNER_SIZE )
             return false;
     }
     else if( cmd == "showText" )
@@ -269,6 +264,19 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
                 return false;
         }
         else if( c.at != "new" )
+            return false;
+    }
+    else if( cmd == "placeWidget" )
+    {
+        c.type = PanelCommand::PlaceWidget;
+        if( !getStr( o, "widget", c.widget ) || !widgetKind( c.widget ) || !getStr( o, "at", c.at ) || !getDropAt( c.at, c.dropAt ) )
+            return false;
+        if( c.dropAt == DropAt::Above || c.dropAt == DropAt::Below )
+        {
+            if( !getPanelId( o, c.next, "next" ) )
+                return false;
+        }
+        else if( c.dropAt != DropAt::NewStack )
             return false;
     }
     else if( cmd == "removePanel" )
@@ -441,6 +449,17 @@ std::string removePanelJson( int panel )
     return picojson::value( panelCommand( "removePanel", panel ) ).serialize();
 }
 
+std::string placeWidgetJson( const std::string& widget, const std::string& at, int next )
+{
+    picojson::object o;
+    o["cmd"] = picojson::value( "placeWidget" );
+    o["widget"] = picojson::value( widget );
+    o["at"] = picojson::value( at );
+    if( next )
+        o["next"] = picojson::value( (double)next );
+    return picojson::value( o ).serialize();
+}
+
 std::string dropMetricJson( const Metric& m, int from, const std::string& at, int panel )
 {
     picojson::object o;
@@ -518,13 +537,21 @@ std::string panelStateJson( const PanelState& s )
         {
             picojson::object panel;
             panel["id"] = picojson::value( (double)p.id );
+            if( p.isWidget() )
+            {
+                panel["widget"] = picojson::value( p.widget );
+                panels.push_back( picojson::value( panel ) );
+                continue;
+            }
             panel["front"] = metricsToJson( p.front );
             panel["back"] = metricsToJson( p.back );
+            panel["above"] = metricsToJson( p.above );
+            panel["below"] = metricsToJson( p.below );
             panels.push_back( picojson::value( panel ) );
         }
         picojson::object o;
         o["id"] = picojson::value( (double)stack.id );
-        o["canAdd"] = picojson::value( stack.panels.size() < MAX_PANELS );
+        o["canAdd"] = picojson::value( canAddPanel( s.layout, stack ) );
         o["panels"] = picojson::value( panels );
         stacks.push_back( picojson::value( o ) );
     }
@@ -561,6 +588,10 @@ std::string panelStateJson( const PanelState& s )
     picojson::array outdated;
     for( const std::string& name : s.outdated )
         outdated.push_back( picojson::value( name ) );
+
+    picojson::array needRestart;
+    for( const std::string& widget : s.needRestart )
+        needRestart.push_back( picojson::value( widget ) );
 
     picojson::array laps;
     for( const std::string& time : s.import.laps )
@@ -630,20 +661,19 @@ std::string panelStateJson( const PanelState& s )
     o["showText"] = picojson::value( s.showText );
     o["cornerRules"] = picojson::value( cornerRules );
     o["corners"] = picojson::value( (double)s.corners );
-    o["listNeedsRestart"] = picojson::value( s.listNeedsRestart );
-    o["markerNeedsRestart"] = picojson::value( s.markerNeedsRestart );
+    o["needRestart"] = picojson::value( needRestart );
     o["cornerMarkerAt"] = picojson::value( s.markerAtBrake ? "brake" : "lift" );
     o["cornerSize"] = picojson::value( (double)s.cornerSize );
-    o["sideSize"] = picojson::value( (double)s.sideSize );
     o["cornerFlash"] = picojson::value( (double)s.flashMs );
     o["cornerBell"] = picojson::value( s.cornerBell );
     o["bellVolume"] = picojson::value( (double)s.bellVolume );
     o["teamName"] = picojson::value( s.teamName );
     o["stacks"] = picojson::value( stacks );
-    o["canAddStack"] = picojson::value( s.layout.stacks.size() < MAX_STACKS );
+    o["canAddStack"] = picojson::value( canAddStack( s.layout ) );
     o["layouts"] = picojson::value( layouts );
     o["openLayout"] = picojson::value( (double)s.layouts.open );
     o["canUndo"] = picojson::value( s.canUndo );
+    o["notSaved"] = picojson::value( s.notSaved );
     o["layoutNote"] = picojson::value( s.layoutNote );
     o["mates"] = matesToJson( s.layout );
     o["people"] = picojson::value( people );

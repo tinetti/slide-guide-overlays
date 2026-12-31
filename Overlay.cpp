@@ -289,14 +289,15 @@ void Overlay::configChanged()
 
     // Position/dimensions might have changed
     const OverlayPlacement placement = readPlacement();
-    getStack( m_stackAbove, m_stackBelow );
+    m_stack = getStack();
+    m_leastRow = getLeastRow();
     m_zoomScreen = getZoom( false );
     m_zoomVr = getZoom( true );
     m_textScreen = getTextSize( false );
     m_textVr = getTextSize( true );
     m_savedRow = m_placedRow = placement.row;
-    const RowRect row = zoomRow( placement.row, m_zoomScreen, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
-    RowRect window = stackWindow( row, m_stackAbove, m_stackBelow, minRowHeight() );
+    const RowRect row = zoomRow( placement.row, m_zoomScreen, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ), m_leastRow );
+    RowRect window = stackWindow( row, m_stack( row.w, row.h, m_zoomScreen ) );
     m_box.width = getSideBox();
     const RECT panels = { window.x, window.y, window.x + window.w, window.y + window.h };
     MONITORINFO monitor = { sizeof(monitor) };
@@ -390,11 +391,11 @@ void Overlay::update()
     // VR gets an image of its own, so neither the window's size nor its text matter there
     if( m_vr )
     {
-        // The shape of the saved row, not of the window: the zoom on screen changes that a little by rounding
+        // The shape of the saved row and its strips, not of the window: the zoom on screen changes that by rounding
         VrPlacement vr = m_vrPlacement;
         if( vr.heightM <= 0 )
             vr.heightM = vr.widthM * m_savedRow.h / m_savedRow.w;
-        vr = stackVr( zoomVr( vr, m_zoomVr ), (float)m_savedRow.w, (float)m_savedRow.h, m_stackAbove, m_stackBelow );
+        vr = stackVr( zoomVr( vr, m_zoomVr ), (float)m_savedRow.w, (float)m_savedRow.h, m_stack( m_savedRow.w, m_savedRow.h, 100 ) );
         vr = addBoxVr( vr, (float)( m_width - m_box.width ), m_box );
         if( prepareVrImage( vr ) )
         {
@@ -470,20 +471,9 @@ void Overlay::draw()
     }
 }
 
-void Overlay::drawOutline( IDWriteTextLayout* text, float2 pos, float px )
-{
-    const float by = std::min( MAX_OUTLINE, std::max( 1.0f, px / 16 ) );
-    m_brush->SetColor( float4( 0, 0, 0, 0.6f ) );   // it overlaps itself, so it ends up darker
-    for( int y = -1; y <= 1; ++y )
-        for( int x = -1; x <= 1; ++x )
-            if( x != 0 || y != 0 )
-                m_renderTarget->DrawTextLayout( float2( pos.x + x * by, pos.y + y * by ), text, m_brush.Get() );
-}
-
 bool Overlay::prepareVrImage( const VrPlacement& whole )
 {
-    const int rows = m_stackAbove + 1 + m_stackBelow;
-    const VrImageSize size = m_vrSettle.due( (double)GetTickCount64(), vrImageSize( whole.widthM, whole.heightM, rows ), rows );
+    const VrImageSize size = m_vrSettle.due( (double)GetTickCount64(), vrImageSize( whole.widthM, whole.heightM ), getPartCount() );
     const bool same = size.w == m_vrImage.w && size.h == m_vrImage.h;
     if( !same )
     {
@@ -526,7 +516,7 @@ bool Overlay::prepareVrImage( const VrPlacement& whole )
 void Overlay::setWindowPosAndSize( int x, int y, int w, int h, bool callSetWindowPos )
 {
     const int most = 16384;  // the largest texture, which a zoom can exceed
-    w = std::min( most, std::max( w, minRowHeight() + m_box.width ) );
+    w = std::min( most, std::max( w, minShownRow( m_zoomScreen ) + m_box.width ) );
     h = std::min( most, std::max( h, minRowHeight() ) );
 
     if( callSetWindowPos )
@@ -570,8 +560,9 @@ void Overlay::placedByUser( const RECT& r, bool resized )
         setWindowPosAndSize( r.left, r.top, r.right - r.left, r.bottom - r.top, false );
 
     OverlayPlacement p = readPlacement();  // the VR part stays as it is
-    const RowRect shown = stackRow( removeBox( { m_xpos, m_ypos, m_width, m_height }, m_box ), m_stackAbove, m_stackBelow, minRowHeight() );
-    p.row = m_savedRow = unzoomRow( shown, resized, m_placedRow, m_zoomScreen, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
+    const int rowH = windowRowHeight();     // strips are as high as it makes them, so the anchor row can be elsewhere in the window now
+    const RowRect shown = stackRow( removeBox( { m_xpos, m_ypos, m_width, m_height }, m_box ), rowH, m_stack( m_width - m_box.width, rowH, m_zoomScreen ) );
+    p.row = m_savedRow = unzoomRow( shown, resized, m_placedRow, m_zoomScreen, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ), m_leastRow );
     writePlacement( p );
 
     g_cfg.save();
@@ -686,13 +677,14 @@ void Overlay::onUpdate() {}
 void Overlay::onConfigChanged() {}
 float2 Overlay::getDefaultSize() { return float2(400,300); }
 bool Overlay::hasCustomBackground() { return false; }
-void Overlay::getStack( int& above, int& below ) const { above = below = 0; }
+std::function<StackSpan( int, int, int )> Overlay::getStack() const { return []( int rowW, int rowH, int zoom ) { return StackSpan{ 0, rowH }; }; }
+int Overlay::windowRowHeight() const { return rowHeightFor( m_height, [this]( int h ) { return m_stack( m_width - m_box.width, h, m_zoomScreen ).height; }, minRowHeight() ); }
 int Overlay::getSideBox() const { return 0; }
 int Overlay::rowLeft() const { return m_drawBox.left ? m_drawBox.width : 0; }
 int Overlay::rowWidth() const { return m_drawWidth - m_drawBox.width; }
 int Overlay::getVrSlot() const { return -1; }
 int Overlay::getZoom( bool vr ) const { return 100; }
 int Overlay::getTextSize( bool vr ) const { return 100; }
-int Overlay::minRowHeight() const { return minShownRow( m_zoomScreen ); }
+int Overlay::minRowHeight() const { return minShownRow( m_zoomScreen, m_leastRow ); }
 bool Overlay::canShowInVr() const { return getVrSlot() >= 0; }
 

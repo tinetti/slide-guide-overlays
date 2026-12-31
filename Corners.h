@@ -38,7 +38,7 @@ struct Corner
 // In the order of their lifts after the line. Empty if there is none.
 std::vector<Corner> findCorners( const Lap& lap, const CornerRules& rules );
 
-// What the marker (OverlayCornerMarker.h) shows for a corner
+// What the marker (CornerMarkerPart.h) shows for a corner
 struct CornerMark
 {
     int place;      // bin where its number appears: twice CornerRules::borderM before the lift, but not before its straight

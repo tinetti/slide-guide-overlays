@@ -1,0 +1,39 @@
+{
+  "projectName": "Stack Widgets",
+  "slug": "stack-widgets",
+  "date": "2026-12-30",
+  "branch": "ideation/stack-widgets",
+  "baseBranch": "main",
+  "strict": false,
+  "summary": {
+    "completed": [
+      "Reference Side and corner time"
+    ],
+    "noops": [],
+    "failed": [],
+    "skipped": [],
+    "results": [
+      {
+        "title": "Reference Side and corner time",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "f48d543f0518498f4864f127495b92f906c141ab",
+        "summary": "Phase 3 is built: Reference Side and Corner Time are live widgets with VR slots 7 and 8 of nine, older layouts and the old size setting are converted, panels no longer jump when a widget comes or goes with nothing in the anchor row, and vrstacks tests a stack changing kind. Build, unit tests, page rules and verify.mjs pass (6 of 6 checks), and the full smoke run on the final code passed all 27 cases in 293 s of 360 s (x64/smoke-full-ee871a408ed3018b.txt). Earlier smoke runs failed: side in about one of four runs because of how the test read the picture (test fixed, 10 of 10 after that), widgets twice at its first gear check (the test took the picture at once, and now waits up to 1 s), corners once at a click before a key press (the wait is now 0.3 s; I didn't find the cause for certain), and menu once on an outdated list of metrics. The phase 2 problem of a menu that doesn't open did not come back. Still open: nobody has seen the widgets or their places in a headset, and John's judgment while driving is pending. — The diff matches the spec and its corrections: both widgets, the one-time size conversion, nine VR slots with 12288/8192/4096 mappings, the anchor-row fix from the phase 2 review with unit tests, and the live slot-change test in vrstacks. I read the diff and the saved output but ran no build or tests. The hash in the name of x64/smoke-full-ee871a408ed3018b.txt matches the current tree; that file shows every smoke case passing in 293 s (limit 360 s), with all 16 widgets steps the contract checks. It holds no unit or bun test output, so confirm those two separately. No blocking findings; ready to commit, with the headset and driving checks still John's to do.",
+        "findings": [
+          "low/logic Overlay.cpp:468 — A floating Reference Side is 24 px high by default, less than ResizeBorderWidth (25). In Move & resize the horizontal line of the resize mark is therefore drawn at y = -1.5 and clipped, so only the vertical line shows. Resizing still works, because the hit test covers the right 25 px over the full height. → Limit the mark's height to the window, for example std::min( ResizeBorderWidth, h - 1 ), or accept it and check it during the manual test."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      }
+    ]
+  },
+  "verify": {
+    "line": "VERIFY stack-widgets: commits=3/3 pass=6 fail=0 judgment=1",
+    "exitCode": 0
+  },
+  "notesFiles": [
+    "implementation-notes-phase-1.html",
+    "implementation-notes-phase-2.html",
+    "implementation-notes-phase-3.html"
+  ]
+}

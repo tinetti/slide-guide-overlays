@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 1</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 1</h1>
+      <p class="doc-meta">Stack Widgets · 2026-12-30 · Strips outside the panels</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Model — a stack in which no panel has a curve</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The rules give the strips of a panel without curves to a neighbor, and the only panel of a stack gets my slip angle. They don't say what happens when several panels have only strips.</dd>
+          <dt>Decision</dt>
+          <dd>The first panel gets my slip angle and stays where it is, and the others give it their strips.</dd>
+          <dt>Alternative</dt>
+          <dd>Dropping such a stack, or giving every panel a slip angle. The first loses strips, the second adds graphs that nobody asked for.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Model — the same strip in two merged panels</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>A panel can hold a strip once, but both the panel that goes and its neighbor can have it.</dd>
+          <dt>Decision</dt>
+          <dd>It stays where it was in the panel that stays.</dd>
+          <dt>Alternative</dt>
+          <dd>Keeping it in the place of the one that is given away.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Rules — a strip from another panel that is already on the other side</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The table covers the same side of the same panel only.</dd>
+          <dt>Decision</dt>
+          <dd>AlreadyHere, as for curves between two panels. From the palette or within the same panel it moves to the other side.</dd>
+          <dt>Alternative</dt>
+          <dd>Moving it and removing it from the first panel, so that one drag changes two panels.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Rules — Full can't happen for a strip</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The table says a side with 5 strips is Full. There are only five different strips (four gears and my corner delta), so a sixth would already be there.</dd>
+          <dt>Decision</dt>
+          <dd>The check is in both copies of the rules, for strips that come later. The table tests the fifth strip and AlreadyHere on a full side.</dd>
+          <dt>Alternative</dt>
+          <dd>Leaving out the check, or lowering MAX_STRIPS only for a test.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Geometry — getStack() returns a function</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The height of a stack is needed for other row heights than the current one: for VR, and for the search after resizing.</dd>
+          <dt>Decision</dt>
+          <dd>getStack() reads the layout once and returns StackSpan for any row height. configChanged() keeps it in m_stack, so the window, VR and the mouse always agree.</dd>
+          <dt>Alternative</dt>
+          <dd>Reading the layout again at each call, which parses JSON in every frame.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>VR — when the image gets a new size at once</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The number of rows was the reason to skip the wait of half a second. The size of an image is no longer a number of rows.</dd>
+          <dt>Decision</dt>
+          <dd>The number of panels and strips is that reason now (getPartCount()). The size of the corner delta, a slider, waits like a resize.</dd>
+          <dt>Alternative</dt>
+          <dd>Any change of the height, which would make new textures at each step of the slider.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Drawing — the background behind strips</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>It has to be over the panel's whole width, but the panel has round corners.</dd>
+          <dt>Decision</dt>
+          <dd>A rectangle that reaches as far into the panel as its corners are round, so there are no gaps between a strip and the panel. The outer corners of a strip are square.</dd>
+          <dt>Alternative</dt>
+          <dd>Rounding the outermost strip too, which would cut into its first and last samples.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Title — where the names of strips are</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The specification doesn't say.</dd>
+          <dt>Decision</dt>
+          <dd>After the curves in front and before the background: "Throttle, Gear / Speed". They have the brightness of the foreground, and so do incidents of a teammate of whom only a strip is shown.</dd>
+          <dt>Alternative</dt>
+          <dd>No names. But the title is where the app says why a gear or a corner delta has no data.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke test — VR in the case gear</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>It checked that the height in VR and the distance stay the same when a gear is added.</dd>
+          <dt>Decision</dt>
+          <dd>The panel is now higher by the strip and tilted by 20 degrees, so its middle moves down and toward the driver. The case checks these two numbers, which also says that the panels stay where they are.</dd>
+          <dt>Alternative</dt>
+          <dd>Leaving out both checks.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke test — first halves of menu and convert</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>Their ok: lines must appear only when phase 2 has finished them.</dd>
+          <dt>Decision</dt>
+          <dd>Both halves are checked, with other texts than "widgets menu:" and "widgets convert:".</dd>
+          <dt>Alternative</dt>
+          <dd>None.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke test — corners failed by chance, also before this phase</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>"marker between corners" failed in 3 of 5 runs on the unchanged commit 96425cb. With 2 s between flashes, the first flash of corner 1 is exactly where the last one of corner 3 is, and rounding decides which one counts.</dd>
+          <dt>Decision</dt>
+          <dd>The case still checks that 2 s is the longest time, and then goes on with 1 s, where nothing coincides. The app is unchanged.</dd>
+          <dt>Alternative</dt>
+          <dd>A tolerance in cornerFlashes(), which would change the marker and isn't part of this phase.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

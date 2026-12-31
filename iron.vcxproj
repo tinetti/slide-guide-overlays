@@ -195,8 +195,11 @@
     <ClInclude Include="irsdk\yaml_parser.h" />
     <ClInclude Include="Overlay.h" />
     <ClInclude Include="OverlaySlipAngleFrontRear.h" />
-    <ClInclude Include="OverlayCornerList.h" />
-    <ClInclude Include="OverlayCornerMarker.h" />
+    <ClInclude Include="StackPart.h" />
+    <ClInclude Include="GraphPart.h" />
+    <ClInclude Include="CornerListPart.h" />
+    <ClInclude Include="CornerMarkerPart.h" />
+    <ClInclude Include="CornerTimePart.h" />
     <ClInclude Include="PanelMessages.h" />
     <ClInclude Include="picojson.h" />
     <ClInclude Include="LapTrace.h" />
@@ -215,10 +218,12 @@
     <ClInclude Include="Incidents.h" />
     <ClInclude Include="Bell.h" />
     <ClInclude Include="CornerDisplay.h" />
+    <ClInclude Include="ReferenceSidePart.h" />
     <ClInclude Include="SideDisplay.h" />
     <ClInclude Include="DriverStrip.h" />
     <ClInclude Include="Rows.h" />
     <ClInclude Include="StackLayout.h" />
+    <ClInclude Include="StackShape.h" />
     <ClInclude Include="Zoom.h" />
     <ClInclude Include="TextSize.h" />
     <ClInclude Include="Opacity.h" />

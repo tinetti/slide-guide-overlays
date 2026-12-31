@@ -114,7 +114,6 @@ static const Graph GRAPHS[] =   // in menu order; ui/panel.html has the same lis
     { "yaw",      "Yaw Rate" },
     { "gear",     "Gear" },
     { "cornerDelta", "Corner Delta" },  // only for the user
-    { "referenceSide", "Reference Side" },  // the same
 };
 
 // Null for an unknown id
@@ -124,6 +123,13 @@ inline const char* graphLabel( const std::string& graph )
         if( graph == g.id )
             return g.label;
     return NULL;
+}
+
+// Shown as a strip above or below a panel, lined up with its curves, and never in it. Another one also needs a height in
+// StackShape.h, its drawing in the overlay, and STRIPS and LINES in ui/panel.html.
+inline bool isStrip( const std::string& graph )
+{
+    return graph == "gear" || graph == "cornerDelta";
 }
 
 // Whether it shows data that older versions don't send
@@ -149,7 +155,7 @@ inline float graphScale( float v, float bottom, float top )
 }
 
 // Values 0 (bottom) to 1 (top) of a graph's lines for one sample; NAN where there is no value. Returns how many lines (1 to 3).
-// Not for "slip", "gear" (Gear.h), "cornerDelta" (CornerDisplay.h) and "referenceSide" (SideDisplay.h), which have their own drawing.
+// Not for "slip", "gear" (Gear.h) and "cornerDelta" (CornerDisplay.h), which have their own drawing.
 inline int graphValues( const std::string& graph, const RowData& d, float out[3] )
 {
     const float r2d = 180.0f / 3.14159265f;
@@ -322,7 +328,7 @@ inline int mateSlot( const std::string& who )
 
 inline bool validMetric( const Metric& m )
 {
-    if( m.graph == "cornerDelta" || m.graph == "referenceSide" )    // only known for the user
+    if( m.graph == "cornerDelta" )  // only known for the user
         return m.who == "me";
     return graphLabel( m.graph ) && ( m.who == "me" || m.who == "reference" || mateSlot( m.who ) >= 0 );
 }
