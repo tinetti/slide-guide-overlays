@@ -19,6 +19,8 @@ These win over the rest of this spec.
 - The full smoke run took 292 s before this project, not 284 s.
 - #76 changed what Reference Side shows: no bar, but chevrons or a dash on the side where the car is (`sidePlace()`, `sideChevrons()`). Where this spec says bar, it means those. Without a known position they are in the middle and still count, so that reason must not replace them.
 
+**The smoke limit** of 300 s is John's decision. Don't raise it, don't set `SMOKE_LIMIT` for a full run, and don't remove checks from other cases to save time, except where this spec moves them. Phase 1 took 291 s. If a full run is over the limit, say so in the summary with the time of each case. That is not a pass.
+
 **Runs on the Sim PC** take turns through the lock in `tests/sim-pc.sh`, so a run can wait a long time before it starts. Start each one in the background and wait for it to end; a foreground command is stopped after 10 minutes at most. Waiting isn't a failure. Never go around the lock, never stop another run, and leave `C:\Users\john\slide-guide-check` and `slide-guide-v2` alone. Use the PC only through `tests/sim-pc.sh`, and install nothing there. If a smoke run refuses to start because iRacing or an app is running, don't close it: report that as the reason for the failure. Another project's VR layer (`C:\Program Files\Slide Guide\vr-layer`) can be registered there. Leave it, but consider it if a VR case fails unexpectedly.
 
 ## Rules for every phase
