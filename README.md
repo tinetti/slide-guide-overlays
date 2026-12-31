@@ -170,7 +170,8 @@ Your panels are saved in it under `Layout`: a list of `stacks`, each with its po
 1. Exit the app.
 2. Rename `config.json` to something else, to keep what you changed since.
 3. Copy `config.before-widgets.json` to `config.json`. If there are several, the one with the highest number is the newest.
-4. Install the older version and start it.
+4. Uninstall Slide Guide Overlays in the Windows settings, because Windows doesn't install an older version over a newer one. Your settings and laps stay.
+5. Install the older version, start it, and start iRacing again. The app offers the update again at each start; just don't take it.
 
 The copy also has your team key, so don't give it to others. The app never changes or deletes it.
 
