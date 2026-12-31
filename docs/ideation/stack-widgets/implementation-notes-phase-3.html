@@ -1,0 +1,171 @@
+<!doctype html>
+
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Implementation Notes — Phase 3</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f7f7f3;
+        --fg: #191b1d;
+        --muted: #50555a;
+        --border: #dededf;
+        --accent: #2b46c7;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --fg: #e9e9e4;
+          --muted: #a8aaa6;
+          --border: #2d3036;
+          --accent: #93a7ff;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 46rem;
+        padding: 2rem 1.25rem 4rem;
+        background: var(--bg);
+        color: var(--fg);
+        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .doc-header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 2rem; }
+      .doc-header h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
+      .doc-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+      .note-entry { border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+      .note-entry h3 { margin: 0 0 0.75rem; font-size: 1.05rem; color: var(--accent); }
+      .note-entry dl { margin: 0; }
+      .note-entry dt { font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0.75rem; }
+      .note-entry dt:first-child { margin-top: 0; }
+      .note-entry dd { margin: 0.15rem 0 0; }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.9em;
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="doc-header">
+      <h1>Implementation Notes — Phase 3</h1>
+      <p class="doc-meta">Stack Widgets · 2026-12-30 · Reference Side and corner time</p>
+    </header>
+    <main class="doc-content">
+      <section class="note-entry">
+        <h3>Layout — which item stays when none is in the anchor row</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec wants the item beside the widget to stay put, but the panels on both sides of a widget can&#x27;t both stay when it goes.</dd>
+          <dt>Decision</dt>
+          <dd>When it comes, the item that it is placed next to stays. When it goes, the one above it does, or the one below it if the anchor row is below all items. Only stacks with widgets are affected.</dd>
+          <dt>Alternative</dt>
+          <dd>Always the one above. A widget placed above a panel and removed again then left that panel somewhere else.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Conversion — a panel with only strips besides Reference Side</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec covers a panel with nothing else, and one with curves.</dd>
+          <dt>Decision</dt>
+          <dd>The widget goes above it, and the strips look for a panel as before: they go to a neighbor, or the panel gets a slip angle if there is none.</dd>
+          <dt>Alternative</dt>
+          <dd>Replacing the panel, which would lose the gears.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Conversion — sizes and least height</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>A strip in a very low row was only 4 pixels high, and widgets are at least 30 high.</dd>
+          <dt>Decision</dt>
+          <dd>referenceSide has a least height of 4, so that the converted height survives reading. Files get the height at 100%, because the old size was a setting of the one who exported it and isn&#x27;t in the file.</dd>
+          <dt>Alternative</dt>
+          <dd>Raising it to 30, which makes low stacks much higher.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Size setting — also for users who never had it</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>A missing size meant 150%.</dd>
+          <dt>Decision</dt>
+          <dd>A missing setting counts as 150 and is then set to 100 in memory, and saved with the next save, or at once if a layout has the widget.</dd>
+          <dt>Alternative</dt>
+          <dd>Leaving it missing: a widget added later would grow by half at the next start.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Reference Side — what replaces the arrows</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec wants all three reasons in the widget instead of the bar, and the smoke case, whose steps keep their names, wants arrows in the middle while the position isn&#x27;t known.</dd>
+          <dt>Decision</dt>
+          <dd>Only a missing lap and one without heading replace the arrows. While the position is unknown they stay in the middle with a dimmed line, as before, and only the log says &#x27;finding the position&#x27;.</dd>
+          <dt>Alternative</dt>
+          <dd>Hiding the arrows, whose direction is already right then.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Corner time — not in a corner</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec says what shows without a difference or a reference, but not on pit road or outside of the car, where cornerNote() is empty.</dd>
+          <dt>Decision</dt>
+          <dd>Only the dark gray background. A missing reference, corners or times come first, whatever else is known.</dd>
+          <dt>Alternative</dt>
+          <dd>A new text such as &#x27;no corner&#x27;.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Widgets — places in VR</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>The spec gives widths, and places only on screen.</dd>
+          <dt>Decision</dt>
+          <dd>Reference Side is 0.12 m above the middle and corner time 0.1 m below it, both straight ahead and not tilted, 0.6 m away as everything else.</dd>
+          <dt>Alternative</dt>
+          <dd>The place of the first stack, where they would cover it. Nobody has seen these in a headset yet.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Page — the text about missing slots</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>It said &#x27;the corner list and marker&#x27; for two kinds.</dd>
+          <dt>Decision</dt>
+          <dd>It names every kind that is missing. The sentences for the list and the marker are the same as before.</dd>
+          <dt>Alternative</dt>
+          <dd>One general sentence.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke tests — two checks that depended on luck</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>side failed in about one of four runs, though the picture was right: it compared the average column of tips and arms, which moved when one arm was a column narrower. widgets twice took a picture before a new strip was drawn, and corners once pressed a key before a click arrived.</dd>
+          <dt>Decision</dt>
+          <dd>side compares where tips and arms begin. widgets waits up to a second for the gear, and corners waits 0.3 s instead of 0.1 s. No check is gone.</dd>
+          <dt>Alternative</dt>
+          <dd>Running them again until they pass.</dd>
+        </dl>
+      </section>
+      <section class="note-entry">
+        <h3>Smoke tests — steps of side</h3>
+        <dl>
+          <dt>Context</dt>
+          <dd>&#x27;size&#x27; and &#x27;preview&#x27; tested the slider, which is gone.</dd>
+          <dt>Decision</dt>
+          <dd>&#x27;side size&#x27; now checks the conversion: the widget is 24 pixels high (150% of 16), the setting is 100, and the panel stays. &#x27;preview&#x27; is gone.</dd>
+          <dt>Alternative</dt>
+          <dd>Testing the conversion in a start of its own, which costs time.</dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>
