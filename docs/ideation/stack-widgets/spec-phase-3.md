@@ -19,7 +19,15 @@ These win over the rest of this spec.
 - The full smoke run took 292 s before this project, not 284 s.
 - #76 changed what Reference Side shows: no bar, but chevrons or a dash on the side where the car is (`sidePlace()`, `sideChevrons()`). Where this spec says bar, it means those. Without a known position they are in the middle and still count, so that reason must not replace them.
 
-**The smoke limit** of 300 s is John's decision. Don't raise it, don't set `SMOKE_LIMIT` for a full run, and don't remove checks from other cases to save time, except where this spec moves them. Phase 1 took 291 s. If a full run is over the limit, say so in the summary with the time of each case. That is not a pass.
+## First: what the review of phase 2 found
+
+Do these before the widgets, the tests first.
+
+1. **Panels jump** when a widget comes or goes while no item is in the anchor row (`insertItem()` and `eraseItem()` in `Layout.cpp`): `top` changes by a row, although a widget has a height of its own. Example: with `top` 1 and only panel 2 left, the corner list placed above it moves panel 2 down by 140 (rows of 120, list of 260), also in VR. The item next to which something is added or removed must stay put on screen and in VR, for example by first making a neighbor the anchor (`keepInPlace()`). Unit tests: `top` 1, and `top` equal to minus the number of items; place a widget above and below each panel, remove it again, and compare `itemSpots()` of the panel beside it.
+2. **Slots when a stack changes its kind** have no live test: with a second stack present, remove the only panel beside a widget, and its slot becomes the widget's; place a panel on it, and it gets one from 0 to 3 again. Add this to `vrstacks` or `widgets`.
+3. In the first run of `widgets` in phase 2, a click on a panel's button opened no menu. It never came back in about 15 runs, and the cause is unknown. If it happens again, find the cause instead of repeating the run.
+
+**The smoke limit** is 360 s, John's decision of 2026-12-30, which wins over what is said below about 300 s. Don't raise it further, don't set `SMOKE_LIMIT` for a full run, and don't remove checks from other cases to save time, except where this spec moves them. Phases 1 and 2 took 291 s. If a full run is over the limit, say so in the summary with the time of each case. That is not a pass.
 
 **Runs on the Sim PC** take turns through the lock in `tests/sim-pc.sh`, so a run can wait a long time before it starts. Start each one in the background and wait for it to end; a foreground command is stopped after 10 minutes at most. Waiting isn't a failure. Never go around the lock, never stop another run, and leave `C:\Users\john\slide-guide-check` and `slide-guide-v2` alone. Use the PC only through `tests/sim-pc.sh`, and install nothing there. If a smoke run refuses to start because iRacing or an app is running, don't close it: report that as the reason for the failure. Another project's VR layer (`C:\Program Files\Slide Guide\vr-layer`) can be registered there. Leave it, but consider it if a VR case fails unexpectedly.
 
@@ -126,7 +134,7 @@ f="x64/smoke-full-$(git ls-files -coz --exclude-standard -- . ':!docs' ':!*.md' 
 mkdir -p x64 && tests/sim-pc.sh smoke all | tee "$f"
 ```
 
-If the total is over 300 s, make cases faster. Don't raise the limit.
+If the total is over 360 s, report it. Don't raise the limit and don't drop checks.
 
 ## Testing Requirements
 

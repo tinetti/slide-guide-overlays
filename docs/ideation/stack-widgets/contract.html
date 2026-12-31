@@ -2617,7 +2617,7 @@ body {
           </li>
           <li class="crit">
             <span class="crit-n">06</span>
-            <span class="crit-text">Everything else still works: all smoke cases pass within the limit of 300 s. The run on the final code is saved in x64/ (ignored by git) under a hash of the tested files<code class="crit-check">bash -c 'f=&quot;x64/smoke-full-$(git ls-files -coz --exclude-standard -- . &quot;:!docs&quot; &quot;:!*.md&quot; | LC_ALL=C sort -z | xargs -0 shasum 2&gt;/dev/null | shasum | cut -c1-16).txt&quot;; LC_ALL=C tr -d &quot;\r&quot; &lt; &quot;$f&quot; | LC_ALL=C awk -v want=&quot;$(tests/sim-pc.sh cases | wc -l)&quot; &quot;/^== TOTAL [0-9]+ s, limit 300 s\$/{n++} /^PASS: smoke /{p++} /^== PASS [a-z]+ \(/{c++} /^(== )?FAIL/{bad=1} END{exit !(n==1 &amp;&amp; p==1 &amp;&amp; c==want+0 &amp;&amp; !bad)}&quot;'</code></span>
+            <span class="crit-text">Everything else still works: all smoke cases pass within the limit of 360 s. The run on the final code is saved in x64/ (ignored by git) under a hash of the tested files<code class="crit-check">bash -c 'f=&quot;x64/smoke-full-$(git ls-files -coz --exclude-standard -- . &quot;:!docs&quot; &quot;:!*.md&quot; | LC_ALL=C sort -z | xargs -0 shasum 2&gt;/dev/null | shasum | cut -c1-16).txt&quot;; LC_ALL=C tr -d &quot;\r&quot; &lt; &quot;$f&quot; | LC_ALL=C awk -v want=&quot;$(tests/sim-pc.sh cases | wc -l)&quot; &quot;/^== TOTAL [0-9]+ s, limit 360 s\$/{n++} /^PASS: smoke /{p++} /^== PASS [a-z]+ \(/{c++} /^(== )?FAIL/{bad=1} END{exit !(n==1 &amp;&amp; p==1 &amp;&amp; c==want+0 &amp;&amp; !bad)}&quot;'</code></span>
           </li>
         </ul>
       </div>

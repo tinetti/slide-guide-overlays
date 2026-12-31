@@ -86,9 +86,9 @@
       }
     },
     {
-      "criterion": "Everything else still works: all smoke cases pass within the limit of 300 s. The run on the final code is saved in x64/ (ignored by git) under a hash of the tested files",
+      "criterion": "Everything else still works: all smoke cases pass within the limit of 360 s. The run on the final code is saved in x64/ (ignored by git) under a hash of the tested files",
       "check": {
-        "cmd": "bash -c 'f=\"x64/smoke-full-$(git ls-files -coz --exclude-standard -- . \":!docs\" \":!*.md\" | LC_ALL=C sort -z | xargs -0 shasum 2>/dev/null | shasum | cut -c1-16).txt\"; LC_ALL=C tr -d \"\\r\" < \"$f\" | LC_ALL=C awk -v want=\"$(tests/sim-pc.sh cases | wc -l)\" \"/^== TOTAL [0-9]+ s, limit 300 s\\$/{n++} /^PASS: smoke /{p++} /^== PASS [a-z]+ \\(/{c++} /^(== )?FAIL/{bad=1} END{exit !(n==1 && p==1 && c==want+0 && !bad)}\"'",
+        "cmd": "bash -c 'f=\"x64/smoke-full-$(git ls-files -coz --exclude-standard -- . \":!docs\" \":!*.md\" | LC_ALL=C sort -z | xargs -0 shasum 2>/dev/null | shasum | cut -c1-16).txt\"; LC_ALL=C tr -d \"\\r\" < \"$f\" | LC_ALL=C awk -v want=\"$(tests/sim-pc.sh cases | wc -l)\" \"/^== TOTAL [0-9]+ s, limit 360 s\\$/{n++} /^PASS: smoke /{p++} /^== PASS [a-z]+ \\(/{c++} /^(== )?FAIL/{bad=1} END{exit !(n==1 && p==1 && c==want+0 && !bad)}\"'",
         "expect": "exits 0"
       }
     },

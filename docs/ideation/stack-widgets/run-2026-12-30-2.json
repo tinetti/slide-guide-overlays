@@ -1,0 +1,38 @@
+{
+  "projectName": "Stack Widgets",
+  "slug": "stack-widgets",
+  "date": "2026-12-30",
+  "branch": "ideation/stack-widgets",
+  "baseBranch": "main",
+  "strict": false,
+  "summary": {
+    "completed": [
+      "Live widgets in stacks"
+    ],
+    "noops": [],
+    "failed": [],
+    "skipped": [],
+    "results": [
+      {
+        "title": "Live widgets in stacks",
+        "result": "PASS",
+        "reviewStatus": "passed",
+        "commitHash": "2cbc684675ec0c3a59dacfdb19f568217b3e24ec",
+        "summary": "The corner list and both corner markers are now live widgets in the layout: they sit between panels or float, with their own VR slots, menu entries, palette chips, one bell for both markers, a one-time conversion of old settings, and layout file form 2. Page rules, build and unit tests pass, and the full smoke run passed in 291 s of the 300 s limit; an earlier full run took exactly 300 s, so I replaced many short time skips in the cases `corners` and `widgets` with single long ones. The steps for the removed Settings switches are gone from `corners`. Two things to know: the `widgets` case failed once, in its first run, because a click on a panel's button opened no menu; that never came back in about 15 later runs, and I did not find the cause. VR in a real headset and clicks into iRacing below a floating marker were not tested. Decisions the spec left open are in implementation-notes-phase-2.html. — The implementation follows the spec closely: separate limits for panels and widgets, a one-time conversion into all layouts, layout form 2, fixed VR slots, and one timer for the bell and log. The deviations from the spec's sketches, except the missing split commit, are explained in the implementation notes. A saved full smoke run whose hash matches this exact code passes all cases in 291 s of the 300 s limit; I didn't run anything myself, and I found no saved unit test output. It is ready to commit, but the jump of panels when a widget is added or removed while the anchor row is empty should be fixed soon, with a unit test, because phase 3 adds more widgets on the same code.",
+        "findings": [
+          "medium/logic Layout.cpp:119 (insertItem; also eraseItem at Layout.cpp:128-130) — `follow` is false when the anchor row has no item, and then `top` still changes by one row although a widget has its own height, so the panels jump. That state is ordinary: removing or moving away the first panel of [1 2] leaves `top 1 [2]`, which test_items_operations itself asserts. If the corner list is then placed above panel 2, insertItem() does `top--` to 0: the list starts at the anchor row and panel 2 goes from row.y + 120 to row.y + 260 (rows of 120, list of 260), also in VR. In the same way, removing panel 1 from [1 list 2] and then the list moves panel 2 up by 140. The same happens at the other end: after the anchor panel at the bottom is removed, a widget placed below an upper panel moves the panels. Saved placements aren't damaged, but the rule that the item next to which something is added stays put is broken. Found by reading the code, not by running it → When a widget comes or goes and no item is in the anchor row, first make an existing neighbour the anchor and keep it in place (keepInPlace() does this for screen and VR), or otherwise compensate for the widget's real height.",
+          "medium/testing tests/telemetry_tests.cpp:10686 — test_items_operations covers `top` from -2 to 0 with 3 panels, so an item is always in the anchor row and the jump above isn't noticed → Add cases for `top` 1 and for `top` equal to minus the number of items: place a widget above and below each panel, remove it again, and compare itemSpots() of the panel beside it.",
+          "medium/testing tests/smoke.ps1:4976 (Test-VrStacks) — The spec's failure mode 'two stacks in one slot, when a stack changes its kind' names a test in `vrstacks`, but that case is unchanged. No smoke step removes the last panel of a stack that has a widget, or drops a panel on a floating widget, so the delete-then-make path in syncStacks() (main.cpp:410) for a change between slots 0-3 and 4-6 never runs in a live app. Unit tests cover only widgetSlot() and the geometry → Add a short step to `vrstacks` or `widgets`: with a second stack present, remove the only panel beside a widget and check with Wait-Slots that its slot changes to the widget's, then place a panel on it and check that it gets a slot from 0 to 3 again. The full run took 291 of 300 s, so keep it to one or two seconds.",
+          "low/spec-deviation OverlaySlipAngleFrontRear.h:40 — The Technical Approach asks for the split into parts as a commit of its own that changes nothing visible, with the smoke cases run before going on. The working tree has the split and the widgets in one diff, and the implementation notes don't mention it. Comparing the moved lines with the old class showed only mechanical changes in GraphPart.h, and `graphs`, `gear`, `corners`, `metrics`, `lineup`, `side` and `drivers` pass on the final code → If the history matters, commit the split separately from the move of the list and marker; otherwise add the reason to the implementation notes."
+        ],
+        "warnings": [],
+        "reviewCycles": 1
+      }
+    ]
+  },
+  "verify": null,
+  "notesFiles": [
+    "implementation-notes-phase-1.html",
+    "implementation-notes-phase-2.html"
+  ]
+}
