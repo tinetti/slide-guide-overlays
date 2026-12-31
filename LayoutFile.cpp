@@ -5,7 +5,7 @@
 #include "LayoutFile.h"
 #include "Layouts.h"
 
-static const int LAYOUT_FILE_VERSION = 1, MAX_SCREEN = 100000;
+static const int LAYOUT_FILE_VERSION = 2, MAX_SCREEN = 100000;     // 1 had strips inside the panels and no widgets
 static const char* const VERSION_KEY = "slide_guide_layout";
 
 std::string layoutFileText( const PortableLayout& p )
@@ -67,7 +67,7 @@ bool parseLayoutFile( const std::string& text, PortableLayout& out, std::string&
     const double number = version.is<double>() ? version.get<double>() : 0;
     if( number > LAYOUT_FILE_VERSION && number == floor( number ) )
         return refuse( "This layout was made by a newer version of Slide Guide" );
-    if( number != LAYOUT_FILE_VERSION )
+    if( number != 1 && number != LAYOUT_FILE_VERSION )
         return refuse( damaged );
 
     PortableLayout p;
@@ -76,7 +76,7 @@ bool parseLayoutFile( const std::string& text, PortableLayout& out, std::string&
     if( p.name.empty() )
         return refuse( damaged );
     p.stacks = layoutFromJson( v.get( "stacks" ), picojson::value() ).stacks;
-    if( p.stacks.empty() )
+    if( std::all_of( p.stacks.begin(), p.stacks.end(), []( const Stack& s ) { return panelCount( s ) == 0; } ) )
         return refuse( "This layout has no panels that can be shown" );
     p.screenW = screenSide( v.get( "screen" ), 0 );
     p.screenH = screenSide( v.get( "screen" ), 1 );

@@ -13,7 +13,8 @@ const table = JSON.parse(read("testdata/metric_drops.json"));
 const RESULTS = ["Done", "WentToBack", "Promoted", "AlreadyHere", "Full", "Clash", "NeedsForeground", "TooManyPanels", "TooManyStacks", "LastMetric", "Invalid"];
 const plain = stacks => stacks.map(({ id, panels }) => ({ id, panels }));
 // The app always sends them; the table leaves them out where there are none
-const withStrips = stacks => stacks.map(s => ({ ...s, panels: s.panels.map(p => ({ above: [], below: [], ...p })) }));
+const withStrips = stacks => stacks.map(s => ({ ...s, panels: s.panels.map(p => p.widget ? p : { above: [], below: [], ...p }) }));
+const panelCount = ({ panels }) => panels.filter(p => !p.widget).length;
 
 for (const { name, before, mates, drop, result, after } of table) {
     test(name, () => {
@@ -27,8 +28,9 @@ for (const { name, before, mates, drop, result, after } of table) {
             expect(now.state).toBe(state);
         } else {
             expect(now.state.other).toBe("kept");
-            expect(now.state.stacks.map(s => s.canAdd)).toEqual(after.map(s => s.panels.length < 5));
-            expect(now.state.canAddStack).toBe(after.length < 4);
+            const canAddStack = after.filter(panelCount).length < 4;  // only stacks with panels count
+            expect(now.state.stacks.map(s => s.canAdd)).toEqual(after.map(s => panelCount(s) ? panelCount(s) < 5 : canAddStack));
+            expect(now.state.canAddStack).toBe(canAddStack);
         }
     });
 }

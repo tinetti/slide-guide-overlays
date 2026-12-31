@@ -1,6 +1,6 @@
 #pragma once
 
-// How a history of gears is shown: the sections of the strip at the bottom of a panel, where two drivers are in another
+// How a history of gears is shown: the sections of the strip above or below a panel, where two drivers are in another
 // gear, colors, texts and sizes. No iRacing, overlay or config dependency, so tests/telemetry_tests.cpp can exercise it.
 
 #include <algorithm>

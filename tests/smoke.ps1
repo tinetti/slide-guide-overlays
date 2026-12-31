@@ -136,24 +136,26 @@ public static class Win
     public static string Marker(IntPtr a, IntPtr b)
     {
         int width = Rect(a)[2];
-        return String.Join(" ", CaptureBoth(a, b).Select(px =>
+        return String.Join(" ", CaptureBoth(a, b).Select(px => Marker(px, width)));
+    }
+    // One side
+    public static string Marker(int[] px, int width)
+    {
+        int height = px.Length / width, green = 0, gray = 0;
+        var rows = new List<int>();
+        for (int y = 5; y < height - 5; y++)
         {
-            int height = px.Length / width, green = 0, gray = 0;
-            var rows = new List<int>();
-            for (int y = 5; y < height - 5; y++)
+            bool white = false;
+            for (int x = width / 4; x < width * 3 / 4; x++)
             {
-                bool white = false;
-                for (int x = width / 4; x < width * 3 / 4; x++)
-                {
-                    int p = px[y * width + x], r = p >> 16 & 255, g = p >> 8 & 255, b_ = p & 255;
-                    if (y < height * 3 / 4) white |= Math.Min(r, Math.Min(g, b_)) > 200;
-                    else if (g > 200 && r < 60 && b_ < 100) green++;
-                    else if (Math.Abs(r - 0xaa) < 8 && Math.Abs(g - 0xb2) < 8 && Math.Abs(b_ - 0xbd) < 8) gray++;
-                }
-                if (white) rows.Add(y);
+                int p = px[y * width + x], r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
+                if (y < height * 3 / 4) white |= Math.Min(r, Math.Min(g, b)) > 200;
+                else if (g > 200 && r < 60 && b < 100) green++;
+                else if (Math.Abs(r - 0xaa) < 8 && Math.Abs(g - 0xb2) < 8 && Math.Abs(b - 0xbd) < 8) gray++;
             }
-            return (green > 20 && gray > 20 ? "both" : green > 20 ? "green" : gray > 20 ? "gray" : "none") + " " + (rows.Count == 0 ? 0 : rows[rows.Count - 1] - rows[0] + 1);
-        }));
+            if (white) rows.Add(y);
+        }
+        return (green > 20 && gray > 20 ? "both" : green > 20 ? "green" : gray > 20 ? "gray" : "none") + " " + (rows.Count == 0 ? 0 : rows[rows.Count - 1] - rows[0] + 1);
     }
     // The same as soon as a gear shows on one side. Too short for Wait-Until. Captured again, because it can have begun between
     // the two sides.
@@ -1779,6 +1781,9 @@ function Wait-TextSkipping([string]$id, [string]$text, [double]$seconds, [double
     Wait-Skipping { try { (Get-Text $id) -ceq $text } catch { $false } } $seconds "#$id says '$text'" $by
 }
 
+# Skips to a position in a lap of 11 s of the CornerPlan. One long skip is much faster than looking for it with short ones.
+function Skip-To($sim, [double]$pct) { Skip-Time (11 * (($pct - $sim.Corners().Pct + 1) % 1)) }
+
 function Wait-Page { Wait-Text 'status' "iRacing isn't running" 20 }
 
 function Get-Switch([string]$overlay) { return (Invoke-Page "document.querySelector('[data-overlay=$overlay]').textContent") -ceq 'Hide panels' }
@@ -1836,12 +1841,14 @@ function Switch-Move([string]$label) {
 # ---- The layout --------------------------------------------------------------------------------
 
 # A stack for the settings. rect: "x y width height" of its anchor row. A panel is "slip me + speed mate1 / slip reference":
-# its curves in front, then those behind, and " above gear me below cornerDelta me" for its strips. Their ids are 11, 12... in stack 1, 21, 22... in stack 2.
+# its curves in front, then those behind, and " above gear me below cornerDelta me" for its strips. A live widget is "cornerList 320 260", with its size.
+# Their ids are 11, 12... in stack 1, 21, 22... in stack 2.
 function New-Stack([int]$id, [string]$rect, [string[]]$panels, [int]$top = 0) {
     $x, $y, $w, $h = $rect -split ' ' | ForEach-Object { [int]$_ }
     $next = 10 * $id
     $list = foreach ($text in $panels) {
         $next++
+        if ($text -cmatch '^(corner\w+) (\d+) (\d+)$') { @{ id = $next; widget = $Matches[1]; w = [int]$Matches[2]; h = [int]$Matches[3] }; continue }
         $panel = @{ id = $next; front = @(); back = @() }
         $curves, $below = $text -split ' below ', 2
         $curves, $above = $curves -split ' above ', 2
@@ -1869,13 +1876,13 @@ function Set-Layout([object[]]$stacks, [string[]]$mates = @()) {
     if ($script:started | Where-Object { -not $_.HasExited }) { Load-Settings }
 }
 
-# The saved panels as in New-Stack, "|" between them and "/" between stacks. Null if the file is empty or damaged.
+# The saved panels as in New-Stack, but widgets without their sizes, "|" between them and "/" between stacks. Null if the file is empty or damaged.
 function Get-Layout {
     function Get-Metrics($list, [string]$before = '') { if ($list) { return $before + (@($list | ForEach-Object { "$($_.graph) $($_.who)" }) -join ' + ') } }
     try {
         $c = Get-ConfigJson
         $stacks = foreach ($s in $c.Layout.stacks) {
-            @($s.panels | ForEach-Object { "$(Get-Metrics $_.front)$(Get-Metrics $_.back ' / ')$(Get-Metrics $_.above ' above ')$(Get-Metrics $_.below ' below ')" }) -join '|'
+            @($s.panels | ForEach-Object { "$($_.widget)$(Get-Metrics $_.front)$(Get-Metrics $_.back ' / ')$(Get-Metrics $_.above ' above ')$(Get-Metrics $_.below ' below ')" }) -join '|'
         }
         return @($stacks) -join '/'
     } catch { return $null }
@@ -1940,7 +1947,7 @@ function Get-Choices {
     return Invoke-Page @"
 (() => {
     const row = (p, name, before) => { const all = [...p.querySelectorAll('.lane.' + name + ' .chip .name')]; return all.length ? before + all.map(e => e.textContent).join(' + ') : ''; };
-    const panel = p => row(p, 'front', '') + row(p, 'back', ' / ') + row(p, 'stripAbove', ' above ') + row(p, 'stripBelow', ' below ');
+    const panel = p => p.dataset.widget ?? row(p, 'front', '') + row(p, 'back', ' / ') + row(p, 'stripAbove', ' above ') + row(p, 'stripBelow', ' below ');
     return [...document.querySelectorAll('.stack')].map(s => [...s.querySelectorAll('.panel')].map(panel).join('|')).join('/');
 })()
 "@
@@ -3467,7 +3474,7 @@ function Test-Menu {
         $menu = Open-Menu $p $three 1
         $items = [Win]::MenuItems($menu) -join '|'
         $adds = 'Add to foreground|Add to background|Above the graph|Below the graph|-'
-        Assert ($items -ceq "Slip Angle (Bert)|$adds|Teammate 1 (Bert)|Teammate 2|-|Add above|Add below|Move up|Move down|New panel somewhere else|-|Reference lap|-|Remove") "a teammate's panel has every action ($items)"
+        Assert ($items -ceq "Slip Angle (Bert)|$adds|Teammate 1 (Bert)|Teammate 2|-|Add above|Add below|Move up|Move down|New panel somewhere else|-|Live widgets|-|Reference lap|-|Remove") "a teammate's panel has every action ($items)"
         Assert ([Win]::GetForegroundWindow() -ne (Get-Panel $p)) 'the Slide Guide window stays behind the game'
         $before = $relay.Received
         $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -3549,9 +3556,9 @@ function Test-Menu {
 
         # The ends of a stack, up to five panels
         $items = Get-MenuText $p $three 0
-        Assert ($items -clike '*|Teammate 2|-|Add above|Add below|Move up-|Move down|New panel somewhere else|-|Reference lap|-|Remove') "the first panel can't move up ($items)"
+        Assert ($items -clike '*|Teammate 2|-|Add above|Add below|Move up-|Move down|New panel somewhere else|-|Live widgets|-|Reference lap|-|Remove') "the first panel can't move up ($items)"
         $items = Get-MenuText $p $three 2
-        Assert ($items -clike '*|Teammate 2|-|Add above|Add below|Move up|Move down-|New panel somewhere else|-|Reference lap|-|Remove') "nor the last one down ($items)"
+        Assert ($items -clike '*|Teammate 2|-|Add above|Add below|Move up|Move down-|New panel somewhere else|-|Live widgets|-|Reference lap|-|Remove') "nor the last one down ($items)"
         Select-Path $p (Open-Menu $p $three 2) 'Add below'
         Wait-Layout 'slip me|slip mate1 / slip reference + brake mate2|g reference|slip me/speed me' 'Add below adds a panel below'
         Wait-Rects $p '600 200 200 480', $two 'without moving the others'
@@ -4164,8 +4171,6 @@ function Test-Corners {
             $got.Count -eq 4 -and $got -notcontains '-' -and -not (0..3 | Where-Object { $values[$_] -ne '*' -and [Math]::Abs([double]$got[$_] - [double]$values[$_]) -gt 0.021 })
         } $seconds "the list has $want in row $row"
     }
-    function Get-Slots { return "$([VrSlot]::Showing() | ForEach-Object { $_.Index })" }
-    function Wait-Slots([string]$want, [string]$text) { Wait-Until { (Get-Slots) -ceq $want } 3 "$text ($want)" }
     # The last nine flashes, a lap's worth, by position. Each has the lowest gear of the reference in its corner.
     function Assert-Flashes([double[]]$want, [string]$text) {
         $got = @(Select-String -Path $AppLog -Pattern '^marker: corner (\d+), flash (\d) at ([\d.]+)%, gear (\S+)$' | Select-Object -Last 9 |
@@ -4185,14 +4190,20 @@ function Test-Corners {
     $old = $null; $below = $null
     try {
         $wide = '600 284 400 136'; $low = '600 596 248 38'  # with the strips, and the box for the gear
-        $layout = Get-LayoutJson (New-Stack 1 '600 300 400 120' 'throttle me above cornerDelta me'), (New-Stack 2 '600 600 200 30' 'throttle me above cornerDelta me below gear me')
+        # The live widgets float where a new one goes
+        $middle = [Math]::Floor(([Win]::Screen()[1] - 220) / 2)
+        $list = "0 $([Math]::Max(0, $middle - 270)) 320 260"
+        $markers = "0 $middle 220 220", "$([Win]::Screen()[0] - 220) $middle 220 220"
+        $floating = @((New-Stack 5 $list 'cornerList 320 260'), (New-Stack 6 $markers[0] 'cornerMarkerLeft 220 220'), (New-Stack 7 $markers[1] 'cornerMarkerRight 220 220'))
+        foreach ($i in 0..2) { $floating[$i].vr_pos_x = (-0.35, -0.45, 0.45)[$i] }
+        $stacks = @((New-Stack 1 '600 300 400 120' 'throttle me above cornerDelta me'), (New-Stack 2 '600 600 200 30' 'throttle me above cornerDelta me below gear me'))
+        $layout = Get-LayoutJson ($stacks + $floating)
         Write-Config "{`"General`":{$LapsSetting},`"$Mine`":{`"enabled`":true,`"duration_s`":8,`"only_changing_pedals`":false},`"Layout`":$layout}"
         $sim = New-Object FakeSim
         $p = Start-App
         Wait-Text 'status' 'On track' 20
-        Wait-Rects $p $wide, $low 'both stacks, and no list'
-        Assert ((Invoke-Page "document.getElementById('cornerList').checked") -eq $false -and $null -eq (Get-ConfigJson).CornerList) 'which is off without settings for it'
-        Assert ((Invoke-Page "document.getElementById('cornerMarker').checked") -eq $false -and $null -eq (Get-ConfigJson).CornerMarker) 'and so is the marker'
+        Wait-Rects $p (@($wide, $low, $list) + $markers) 'both stacks, the list and both sides of the marker'
+        Wait-Slots '0 1 4 5 6' 'the live widgets have slots of their own in VR'
         Assert ((Get-Value 'cornerMarkerAt') -ceq 'lift' -and (Get-Value 'cornerFlash') -eq '333') 'it flashes at the lift, 333 ms apart, to begin with'
         Assert ((Invoke-Page "document.getElementById('cornerBell').checked") -eq $true -and $null -eq (Get-ConfigJson).General.corner_bell) 'with a bell'
         $top = Get-Overlay $p $wide; $bottom = Get-Overlay $p $low
@@ -4202,18 +4213,9 @@ function Test-Corners {
         Assert ((Get-Text 'cornerCount') -ceq 'No reference lap') 'without a lap there are no corners'
         foreach ($rule in @('cornerFull', '1000'), @('cornerOff', '300'), @('cornerBorder', '30')) { Assert ((Get-Value $rule[0]) -eq $rule[1]) "$($rule[0]) is $($rule[1]) to begin with" }
         # The marker has no corners yet
-        $middle = [Math]::Floor(([Win]::Screen()[1] - 220) / 2)
-        $markers = "0 $middle 220 220", "$([Win]::Screen()[0] - 220) $middle 220 220"
-        Click-Control 'cornerMarker'
-        Wait-Rects $p (@($wide, $low) + $markers) 'both sides of the marker show when it is switched on'
         $left = Get-Overlay $p $markers[0]; $right = Get-Overlay $p $markers[1]
-        Start-Sleep -Milliseconds 200
         $is = [Win]::Marker($left, $right)
         Assert ($is -ceq 'none 0 none 0') "marker hidden: without a reference there is nothing to see ($is)"
-        Wait-Until { (Invoke-Page 'state.overlays.CornerMarker') -eq $true } 3 'the page knows that it is on'
-        Click-Control 'cornerMarker'
-        Wait-Rects $p $wide, $low 'and it goes when it is switched off'
-        Wait-Until { (Invoke-Page 'state.overlays.CornerMarker') -eq $false } 3 'the page knows that too'
         $sim.SetCornerPlan('12')
         $script:flip = [bool]$ForceFail
         Wait-Skipping { $sim.Corners().Finished -eq 1 } 14 'a lap was driven' 2
@@ -4221,14 +4223,9 @@ function Test-Corners {
         # 30 m at 40 m/s are 0.75 s, of a lap of 11 s
         Wait-Corners '3 corners in the reference lap' 2.3, 34.1, 65.9
 
-        Click-Control 'cornerList'
-        $list = "0 $([Math]::Max(0, [Math]::Floor(([Win]::Screen()[1] - 220) / 2) - 270)) 320 260"  # above the left marker
-        Wait-Rects $p $wide, $low, $list 'the list shows when it is switched on'
-        Assert ((Get-Setting 'CornerList' 'enabled') -eq $true) 'which is saved'
-        Wait-Slots '0 1 4' 'it has a slot in VR beside those for stacks'
-
         # The strip in the first corner of the next lap, which is 0.5 s faster than the reference
-        Wait-Skipping { $sim.Corners().Finished -eq 2 -and $sim.Corners().Pct -gt 0.035 } 14 'another lap was driven' 0.2
+        Wait-Skipping { $sim.Corners().Pct -gt 0.8 } 12 'most of another lap was driven' 1
+        Wait-Skipping { $sim.Corners().Finished -eq 2 -and $sim.Corners().Pct -gt 0.035 } 4 'another lap was driven' 0.2
         Wait-Until { (Get-Strip) -clike '*red gray gray' } 0.4 'a corner begins as fast as the reference'
         $px = [Win]::Capture($top)
         # The strip is 16 pixels high, above a border of 2
@@ -4270,7 +4267,7 @@ function Test-Corners {
         Set-Control 'cornerSize' '300'
         Wait-Until { (Get-Setting 'General' 'corner_delta_size') -eq 300 } 3 'corner size saved: 300%'
         Wait-Until { (Get-CornerStrip) -clike '49, *' } 2 "corner size strip: it is three times as high"
-        Wait-Rects $p '600 251 400 169', '600 589 248 45', $list 'corner size window: the windows get higher, and the panels stay where they are'
+        Wait-Rects $p (@('600 251 400 169', '600 589 248 45', $list) + $markers) 'corner size window: the windows get higher, and the panels stay where they are'
         $px = [Win]::Capture($top)
         $is = [Win]::CornerStrip($px, 400, 120)
         Assert ([int]($is -split ', ')[1] -ge 2 * $usualText) "corner size text: it is larger too ($usual, now $is)"
@@ -4319,11 +4316,6 @@ function Test-Corners {
         Wait-ListRow 'LAP' '11.00 11.00 * 11.10'
 
         # The marker: in a lap of 11 s the lifts are at 1, 4.5 and 8 s, and the first two corners brake 0.4 s later
-        Click-Control 'cornerMarker'
-        Wait-Rects $p (@($wide, $low, $list) + $markers) 'both sides of the marker show again'
-        Assert ((Get-Setting 'CornerMarker' 'enabled') -eq $true) 'which is saved'
-        Wait-Slots '0 1 4 5 6' 'each has a slot in VR'
-        $left = Get-Overlay $p $markers[0]; $right = Get-Overlay $p $markers[1]
         Skip-Time 11.2
         Assert-Flashes 3.0, 6.1, 9.1, 34.9, 37.9, 40.9, 66.7, 69.7, 72.7 'the gear flashes three times, the last time at the lift'
         # 60 m are 1.5 s
@@ -4353,6 +4345,7 @@ function Test-Corners {
         Set-Control 'cornerFlash' '1000'
         Wait-Until { (Get-Setting 'General' 'corner_flash_ms') -eq 1000 } 3 'and 1 s is possible'
         foreach ($turn in @('right', 0.409), @('left', 0.727)) {
+            Skip-To $sim ($turn[1] - 0.04)
             Wait-Skipping { $at = $sim.Corners().Pct; $at -gt $turn[1] - 0.05 -and $at -lt $turn[1] - 0.01 } 14 'the car is before the corner' 0.2
             $want = $(if ($turn[0] -eq 'left') { 'green 0 gray 0' } else { 'gray 0 green 0' })
             $is = [Win]::Marker($left, $right)
@@ -4362,9 +4355,11 @@ function Test-Corners {
             Assert ($high -gt 120 -and $is -ceq ($want -replace '(?<=green )0', $high)) "marker side: the gear flashes only on the side of the turn ($is)"
         }
         # The last flash was at 72.7%, and the next corner's number comes at 90.9% with its first one
+        Skip-To $sim 0.84
         Wait-Skipping { $at = $sim.Corners().Pct; $at -gt 0.83 -and $at -lt 0.87 } 14 'the car is between two corners' 0.2
         Wait-Until { [Win]::Marker($left, $right) -ceq 'none 0 none 0' } 1 'marker between corners: nothing shows after the last flash'
         Assert ($sim.Corners().Pct -lt 0.9) 'before the next number'
+        Skip-To $sim 0.31
         Wait-Skipping { $at = $sim.Corners().Pct; $at -gt 0.3 -and $at -lt 0.34 } 14 'the car is before the next corner' 0.2
         Wait-Until { [Win]::Marker($left, $right) -clike 'g* g*' } 1 'and there its number shows'
         $sim.Set('OnPitRoad', 1)
@@ -4372,7 +4367,7 @@ function Test-Corners {
         Assert ($sim.Corners().Pct -lt 0.5) 'also where a number would show'
         $sim.Set('OnPitRoad', 0)
 
-        # The switches for the panels are for the list and the marker too
+        # The switches for the panels are for live widgets too
         Click-Control 'mine'
         Wait-Rects $p @() 'Hide panels hides them'
         Wait-Slots '' 'also in VR'
@@ -4389,13 +4384,16 @@ function Test-Corners {
 
         # With as many stacks as there can be. The keys reach it after them.
         $four = '700 100 240 60', '700 200 240 60', '700 300 240 60', '700 400 240 60'
-        Set-Layout (New-Stack 1 $four[0] 'speed me'), (New-Stack 2 $four[1] 'g me'), (New-Stack 3 $four[2] 'yaw me'), (New-Stack 4 $four[3] 'brake me')
+        $stacks = @((New-Stack 1 $four[0] 'speed me'), (New-Stack 2 $four[1] 'g me'), (New-Stack 3 $four[2] 'yaw me'), (New-Stack 4 $four[3] 'brake me'))
+        Set-Layout ($stacks + $floating)
         Wait-Rects $p ($four + $list + $markers) 'four stacks, the list and the marker'
         Wait-Slots '0 1 2 3 4 5 6' 'each has a slot'
         Switch-Move 'Done moving'
         $moved = '40 640 400 325'
         Assert ([Win]::Place((Get-Overlay $p $list), 40, 640, 400, 325)) 'the list is moved and resized'
-        Wait-Until { $s = (Get-ConfigJson).CornerList; "$($s.window_pos_x) $($s.window_pos_y) $($s.window_size_x) $($s.window_size_y)" -ceq $moved } 3 'which is saved'
+        Wait-Until { (Get-SavedRect 5) -ceq $moved } 3 'which is saved'
+        $item = (Get-Stack 5).panels[0]
+        Assert ($item.w -eq 400 -and $item.h -eq 325) 'also as the size of the widget'
         function Get-SlotX([int]$slot) { return [Math]::Round(([VrSlot]::Showing() | Where-Object { $_.Index -eq $slot }).X, 3) }
         Assert ((Get-SlotX 4) -eq -0.35) "in VR it is left of the stacks ($(Get-SlotX 4) m)"
         foreach ($key in 5, 5, 5, 5, 101) { [Win]::PostHotkey((Get-Overlay $p $moved), $key) }  # Select four times, then right
@@ -4412,7 +4410,7 @@ function Test-Corners {
         Wait-Until { (Get-SlotX 5) -eq -0.44 } 3 'a click selects one side of it'
         Assert ($below.Clicks -eq 0) 'which takes the mouse now'
         Switch-Move 'Move & resize'
-        Wait-Until { [Math]::Abs((Get-Setting 'CornerList' 'vr_pos_x') + 0.34) -lt 0.001 } 3 'which is saved too'
+        Wait-Until { [Math]::Abs((Get-Stack 5).vr_pos_x + 0.34) -lt 0.001 } 3 'which is saved too'
         [Win]::ClickIn($left, 15, 70)
         Wait-Until { $below.Clicks -eq 1 } 3 'outside of Move & resize clicks go through the marker'
         $below.Dispose(); $below = $null
@@ -4437,8 +4435,8 @@ function Test-Corners {
         Wait-Rects $p ($four + $moved + $markers) 'but in Move & resize it does'
         $is = [Win]::WaitGear((Get-Overlay $p $markers[0]), (Get-Overlay $p $markers[1]), 1000)
         Assert ($is -cmatch '^green (\d+) gray 0$' -and [int]$Matches[1] -gt 120) "marker sample: with a number on both sides and a gear on the left ($is)"
-        Click-Control 'cornerList'
-        Wait-Rects $p ($four + $markers) 'the list is off'
+        Click-Control 'remove-51'
+        Wait-Rects $p ($four + $markers) 'the list is removed'
         Wait-Text 'listNote' 'Restart iRacing to see the corner marker in VR' 3
         Exit-App $p
     }
@@ -4523,7 +4521,8 @@ function Test-Side {
     finally { if ($sim) { $sim.Dispose() }; $relay.Dispose() }
 }
 
-# Strips above and below the panels: what they do to the window, and what they don't do to the curves
+# Strips above and below the panels: what they do to the window, and what they don't do to the curves. Then the live widgets,
+# between panels and floating.
 function Test-Widgets {
     $relay = New-Object FakeRelay
     $sim = $null
@@ -4596,6 +4595,122 @@ function Test-Widgets {
         Set-Layout (New-Stack 1 '600 300 400 120' 'throttle me + gear me / cornerDelta me', 'gear reference')
         Wait-Rects $p '600 284 448 174' 'older strips go out of the panel, and a panel with only a gear gives it to the one above'
         Wait-Until { (Get-Choices) -ceq 'Throttle above Corner Delta below Gear + Gear (Reference)' } 3 'the corner delta is above it and the gears are below'
+
+        # Settings from before the list and the marker were live widgets: two layouts, and only the list has a place
+        $c = Get-ConfigJson
+        $c.General.reference = 'best'
+        $c.General | Add-Member corner_flash_ms 1000
+        $c.PSObject.Properties.Remove('Layout')
+        $one = Get-LayoutJson (New-Stack 1 '600 300 400 120' 'throttle me', 'brake me') | ConvertFrom-Json
+        $two = Get-LayoutJson (New-Stack 1 '700 100 240 120' 'speed me') | ConvertFrom-Json
+        $c | Add-Member Layout @{ stacks = $one.stacks; open = 1; saved = @(@{ id = 1; name = 'One'; stacks = $one.stacks }, @{ id = 2; name = 'Two'; stacks = $two.stacks }) }
+        $c | Add-Member CornerList @{ enabled = $true; window_pos_x = 40; window_pos_y = 600 } -Force
+        $c | Add-Member CornerMarker @{ enabled = $true } -Force
+        Write-Config ($c | ConvertTo-Json -Depth 32)
+        Load-Settings
+        $middle = [Math]::Floor(([Win]::Screen()[1] - 220) / 2)
+        $list = '40 600 320 260'; $left = "0 $middle 220 220"; $right = "$([Win]::Screen()[0] - 220) $middle 220 220"
+        Wait-Rects $p '600 300 400 240', $list, $left, $right 'the list and the marker are where they were'
+        $all = '/cornerList/cornerMarkerLeft/cornerMarkerRight'
+        Wait-Until { (Get-Layout) -ceq "throttle me|brake me$all" } 3 'and in the layout'
+        $c = Get-ConfigJson
+        Assert (-not $c.CornerList.enabled -and -not $c.CornerMarker.enabled) 'their switches are off now'
+        $saved = Get-SavedStacks
+        $c.CornerList.window_pos_x = 90
+        Write-Config ($c | ConvertTo-Json -Depth 32)
+        Load-Settings
+        Start-Sleep -Milliseconds 300
+        Assert ((Get-SavedStacks) -ceq $saved -and "$(Get-Rects $p)".Contains($list) -and
+            @(Select-String -Path $AppLog -SimpleMatch 'layout: converted the corner list and marker').Count -eq 1) 'widgets convert: the old settings are converted once, and change nothing after that'
+        Wait-Slots '0 4 5 6' 'floating widgets have slots of their own in VR'
+
+        # From the palette with the mouse
+        Skip-Time 1.5
+        $before = Get-Part '600 300 400 240' 120 120
+        Show-Elements '#new-cornerList', '#panel-11'
+        Move-To $p '#new-cornerList' 2
+        Move-To $p '#panel-11' 0 0 -4
+        Move-To $p '#panel-11' 4 0 -4
+        $in = '600 300 400 500'
+        Wait-Rects $p $in, $left, $right 'the stack grows by the list, whose own window is gone'
+        Wait-Until { (Get-Layout) -ceq 'throttle me|cornerList|brake me/cornerMarkerLeft/cornerMarkerRight' } 3 'widgets drag: a drop between two panels puts it there'
+        $px = Get-Part $in 0 500
+        $edges = 0..399 | Where-Object { ($px[250 * 400 + $_] -band 255) -gt 200 }
+        Assert ($edges[0] -eq 40 -and $edges[-1] -eq 359 -and [Win]::CountDifferent((Get-Part $in 380 120), $before) -eq 0) "widgets between: the list has its own width, in the middle ($($edges[0]) to $($edges[-1])), and the panel below it looks as before"
+        Wait-Slots '0 5 6' 'its slot is free'
+
+        # The menu, whose marks say where a widget is
+        Select-Path $p (Open-Menu $p $in 0) 'Live widgets', 'Corner Marker Right', 'Below this panel'
+        $in = '600 300 400 720'
+        Wait-Rects $p $in, $left 'the menu puts the marker below the panel'
+        $is = Get-MenuText $p $in 0 'Live widgets', 'Corner Marker Right'
+        Assert ($is -ceq 'Above this panel|Below this panel*-|Floating|Off') "which is marked there, and can't be chosen ($is)"
+        Select-Path $p (Open-Menu $p $in 0) 'Live widgets', 'Corner Marker Left', 'Off'
+        Wait-Rects $p @($in) 'the other one goes'
+        Wait-Until { (Get-Layout) -ceq 'throttle me|cornerMarkerRight|cornerList|brake me' } 3 'widgets menu: it adds and removes live widgets'
+        Wait-Slots '0' 'and one slot is left for all of it'
+
+        # With only the right side of the marker, in the stack. All laps are the same.
+        $dropped = @(Get-DroppedLaps).Count
+        $sim.SetCornerPlan('1')
+        Wait-Until { @(Get-DroppedLaps).Count -gt $dropped } 3 'the lap that it was in ends'
+        Wait-Skipping { $sim.Corners().Finished -eq 1 } 14 'a lap was driven' 2
+        Skip-Time 3
+        Wait-Until { Select-String -Path $AppLog -Pattern '^corners: 3, at 2\.' -Quiet } 3 'it is the reference'
+        $flashes = @(Select-String -Path $AppLog -Pattern '^marker: corner').Count
+        $rings = @(Select-String -Path $AppLog -Pattern '^bell: ').Count
+        Skip-Time 11.5
+        $flashes = @(Select-String -Path $AppLog -Pattern '^marker: corner').Count - $flashes
+        $rung = @(Select-String -Path $AppLog -Pattern '^bell: (low|high)' | Select-Object -Skip $rings | ForEach-Object { $_.Matches[0].Groups[1].Value })
+        Assert ($flashes -ge 9 -and $rung.Count -eq $flashes -and "$rung" -clike '*low low high low low high*') "widgets bell: with only the right marker it rings once with each flash ($rung)"
+        Skip-To $sim 0.36
+        Wait-Skipping { $at = $sim.Corners().Pct; $at -gt 0.35 -and $at -lt 0.4 } 14 'the car is before a corner to the right' 0.2
+        for ($i = 0; $i -lt 20; $i++) {
+            $px = Get-Part $in 0 720
+            $marker = [Win]::Marker([Win]::Crop($px, 400, 90, 120, 220, 220), 220)
+            if ($marker -cmatch '^green [1-9]') { break }
+        }
+        $bars = "$(34, 63, 92 | ForEach-Object { '{0:x6}' -f ($px[(340 + $_) * 400 + 40 + 111] -band 0xFFFFFF) })"
+        $times = (Select-String -Path $AppLog -Pattern '^corner list: 1: ' | Select-Object -Last 1).Line
+        # The best times can be from the laps before, so their bars are gray or green
+        Assert ($bars -cmatch '^((3e444e|14843c) ?){3}$' -and $times -cmatch ': 1: 3\.(4[89]|5[0-2]) [\d.]+ [\d.]+ 3\.(4[89]|5[0-2])$' -and [int]($marker -split ' ')[1] -gt 120) "widgets contents: in a stack the list has its bars and the marker its number and gear ($bars, $times, $marker)"
+
+        # Out again
+        Select-Path $p (Open-Menu $p $in 0) 'Live widgets', 'Corner Marker Right', 'Floating'
+        $in = '600 300 400 500'
+        Wait-Rects $p $in, $right 'the marker has a window of its own again'
+        Wait-Text 'move' 'Done moving' 3
+        Wait-Until { (Get-Layout) -ceq 'throttle me|cornerList|brake me/cornerMarkerRight' } 3 'widgets float: it is where a new one goes, and Move & resize is on'
+        Wait-Slots '0 6' 'it has its slot in VR'
+        $slot = [VrSlot]::Showing()[1]
+        Assert ([Math]::Abs($slot.X - 0.45) -lt 0.001 -and [Math]::Abs($slot.Width - 0.22) -lt 0.001) "widgets vr: to the right of the stacks, as large as it was in the stack ($($slot.X), $($slot.Width) m)"
+        Switch-Move 'Move & resize'
+
+        # Only the stack with panels is zoomed, and nothing of that shows in VR, also with a strip
+        Add-Metrics 11 'stripAbove' 'gear me'
+        Wait-Rects $p '600 284 448 516', $right 'with a strip'
+        function Get-Sizes { return @([VrSlot]::Showing() | ForEach-Object { '{0}:{1:0.0000} {2:0.0000} {3:0.0000} {4:0.0000}' -f $_.Index, $_.X, $_.Y, $_.Width, $_.Height }) -join '; ' }
+        Start-Sleep -Milliseconds 200
+        $sizes = Get-Sizes
+        foreach ($zoom in @('25', 112, 129), @('200', 896, 1020)) {
+            Set-Control 'zoomScreen' $zoom[0]
+            Wait-Until { $all = @(Get-Rects $p); $all.Count -eq 2 -and $all -ccontains $right -and "$($all -join '; ') ".Contains(" $($zoom[1]) $($zoom[2])") } 3 "at $($zoom[0])% the stack has another size, and the floating widget not"
+            Start-Sleep -Milliseconds 200
+            Assert ((Get-Sizes) -ceq $sizes) "widgets zoom: in VR everything stays at $($zoom[0])% ($sizes)"
+        }
+        Set-Control 'zoomScreen' '100'
+
+        # Each layout has its own
+        Click-Control 'layout-2'
+        Wait-Rects $p '700 100 240 120', $list, $left, $right 'widgets layouts: the other one still has them all'
+        $id = (Get-Stack 2).panels[0].id
+        Click-Control "remove-$id"
+        Wait-Rects $p '700 100 240 120', $left, $right 'without the list'
+        Wait-Undo $true 'which can be undone'
+        Click-Control 'undoLayout'
+        Wait-Rects $p '700 100 240 120', $list, $left, $right 'widgets undo: it comes back where it was'
+        Click-Control 'layout-1'
+        Wait-Rects $p '600 284 448 516', $right 'and the first layout is as it was'
         Assert-Relay $relay
         Exit-App $p
     }
@@ -4850,6 +4965,9 @@ function Get-VrPlaces {
 function Wait-VrPlaces([string]$want, [string]$text) {
     Wait-Until { $script:places = Get-VrPlaces; $script:places -ceq $want } 5 "$text ($want)"
 }
+
+# Only which slots show
+function Wait-Slots([string]$want, [string]$text) { Wait-Until { "$([VrSlot]::Showing() | ForEach-Object { $_.Index })" -ceq $want } 3 "$text ($want)" }
 
 # Which picture is in each slot
 function Get-VrTextures { return @([VrSlot]::Showing() | ForEach-Object { "$($_.Index):$($_.Generation) $($_.Texture)" }) }
@@ -5431,7 +5549,7 @@ function Test-LayoutFile {
         Push-Button $question $id
         Wait-Until { -not [Win]::IsWindowVisible($question) } 5 "button $id closes the question"
     }
-    $stack = New-Stack 1 '100 100 240 120' 'slip me + speed mate1 / slip reference', 'brake me'
+    $stack = New-Stack 1 '100 100 240 120' 'slip me + speed mate1 / slip reference above gear me', 'brake me', 'cornerList 320 260'
     Write-Config "{`"$Mine`":{`"enabled`":true,`"vr_enabled`":false},`"Layout`":$(Get-LayoutJson @($stack) 'Bert')}"
     $p = Start-App
     Wait-Page
@@ -5460,7 +5578,7 @@ function Test-LayoutFile {
     Select-File $p $file 'exportLayout'
     Wait-Text 'layoutNote' 'Layout exported' 3
     $made = Get-Content -Raw -Encoding UTF8 $file | ConvertFrom-Json
-    Assert ($made.slide_guide_layout -eq 1 -and $made.name -ceq 'Race <b>v1.2' -and $made.screen.Count -eq 2) "the file has the name and the screen ($($made.screen))"
+    Assert ($made.slide_guide_layout -eq 2 -and $made.name -ceq 'Race <b>v1.2' -and $made.screen.Count -eq 2) "the file has the name and the screen ($($made.screen))"
     Assert (($made.stacks | ConvertTo-Json -Depth 8 -Compress) -ceq (Get-StackText 1)) 'and the panels in use, with the change'
     Assert ((Get-Content -Raw -Encoding UTF8 $file) -notlike '*Bert*') 'but no teammate'
     Assert (@(Get-ChildItem $RunDir -Filter '*.tmp').Count -eq 0) 'no temporary file is left'
@@ -5494,7 +5612,7 @@ function Test-LayoutFile {
     $bar = Get-Bar
     foreach ($bad in @(
         @('{"slide_guide_layout":1,"name":"Ra', 'This layout file is damaged'),
-        @('{"slide_guide_layout":2}', 'This layout was made by a newer version of Slide Guide'),
+        @('{"slide_guide_layout":3}', 'This layout was made by a newer version of Slide Guide'),
         @((Read-Config), "This isn't a Slide Guide layout"),
         @((' ' * 70000), 'This file is too large to be a layout'))) {
         Write-Text $sent $bad[0]
@@ -5505,7 +5623,7 @@ function Test-LayoutFile {
     Assert ((Invoke-Page "document.getElementById('import').hidden") -eq $true) 'and is no lap'
     Click-Control 'undoLayout'
     Wait-Text 'layoutNote' '' 3
-    Wait-Until { (Get-Stack 1).panels.Count -eq 2 } 3 'Undo still works after an import, and clears the message'
+    Wait-Until { (Get-Stack 1).panels.Count -eq 3 } 3 'Undo still works after an import, and clears the message'
     Wait-Bar 'Race <b>v1.2*|Race <b>v1.2 (2)|Wide' 'the layouts stay'
     Click-Control 'layout-3'
     Wait-Until { (Get-SavedRect 1) -ceq '0 50 240 120' } 3 'an imported layout can be opened'

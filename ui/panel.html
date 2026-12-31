@@ -75,7 +75,9 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 #noMates { align-self: center; margin-left: auto; }
 #noMates + .pick, #noMates + .pick + .pick { margin-left: 8px; }
 #noMates:empty + .pick, #noMates:empty + .pick + .pick { margin-left: auto; }
-#metrics { display: flex; flex-wrap: wrap; gap: 6px; }
+#metrics, #widgets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#widgets { margin-top: 8px; }
+#widgets > .secondary { margin-right: 4px; }
 #note { margin-top: 8px; }
 
 .chip {
@@ -93,6 +95,7 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 .lane.back .chip { color: var(--text2); border-style: dashed; }
 .lane.back .chip i { opacity: .45; }
 .chip.source { opacity: .35; }
+.chip.used { color: var(--text2); border-style: dashed; }  /* a widget that is in the layout already */
 #ghost { position: fixed; z-index: 9; max-width: 300px; pointer-events: none; border-color: #fff; box-shadow: 0 8px 20px #000a; }
 
 /* The editor: stacks as they look on the screen. Only this part scrolls, unless the window is very low. */
@@ -103,6 +106,10 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 .panel { position: relative; background: var(--plot); border-radius: 8px; cursor: grab; touch-action: none; }
 .frame { position: relative; border: 2px solid var(--border); border-radius: 8px; overflow: hidden; }
 .panel + .panel { margin-top: 8px; }
+.panel.widget { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 0 8px 0 10px; border: 2px solid var(--border); }
+.panel.widget .secondary { flex: 1; }
+.stack.floating { padding: 8px 0; }
+.stack.floating > .add { display: none; }
 .lane { position: relative; display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 5px 8px 5px 10px; }
 .lane.stripAbove, .lane.stripBelow { padding: 4px 8px 4px 12px; min-height: 40px; }
 .lane.empty.stripAbove, .lane.empty.stripBelow, .lane.stripAbove .spot, .lane.stripBelow .spot { display: none; }
@@ -132,6 +139,7 @@ header > div, .editorHead > div { flex: 1; min-width: 0; overflow-wrap: anywhere
 .metric .spot, .strip .lane.stripAbove .spot, .strip .lane.stripBelow .spot { display: block; color: #fff; border-color: var(--border); }
 .metric .add, .metric #addStack { color: #fff; border-color: var(--border); }
 .zone.no.front ~ .lane.front .spot, .zone.no.back ~ .lane.back .spot, .lane.no .spot, .add.no, #addStack.no { opacity: .6; border-style: solid; }
+.dragging.widget #addStack { opacity: 1; color: #fff; border-color: var(--border); }
 .zone.hit { background: #ffffff2e; box-shadow: inset 0 0 0 2px #fff; }
 .zone.hit.front ~ .lane.front .spot, .zone.hit.back ~ .lane.back .spot, .strip .lane.hit .spot, .add.hit, #addStack.hit { color: var(--ground); background: #fff; border-color: #fff; }
 #palette.hit { box-shadow: inset 0 0 0 2px #fff; }
@@ -196,7 +204,6 @@ input[type=text], input[type=password], input[type=number] {
 #corners .bell [type=range] { flex: 1; min-width: 0; }
 #corners select { padding: 3px 8px; font-size: inherit; }
 #listNote { margin-left: 12px; color: var(--front); }
-#corners label.switch { float: right; margin-left: 20px; color: inherit; font-size: inherit; }
 .last { flex-wrap: wrap; gap: 6px 20px; margin-top: auto; }
 .last > :first-child { flex: none; }
 .update { display: flex; align-items: center; gap: 10px; }
@@ -286,6 +293,7 @@ input[type=text], input[type=password], input[type=number] {
         <label class="pick" id="pick2" hidden>Teammate 2 is <select id="person2"></select></label>
     </div>
     <div id="metrics"></div>
+    <div id="widgets" role="group" aria-label="Live widgets"><span class="secondary">Live widgets</span></div>
     <p class="secondary" id="note" role="status">Drag a metric onto a panel</p>
 </section>
 <div id="editor">
@@ -409,8 +417,6 @@ input[type=text], input[type=password], input[type=number] {
     </div>
     <fieldset id="corners">
         <legend>Corners</legend>
-        <label class="switch">Corner list <input type="checkbox" role="switch" id="cornerList"></label>
-        <label class="switch">Corner marker <input type="checkbox" role="switch" id="cornerMarker"></label>
         <span id="cornerCount" class="secondary" role="status">No reference lap</span>
         <span id="listNote" class="secondary" role="status"></span>
         <div>
@@ -486,14 +492,22 @@ function clash(a, b) {
     return a.graph === b.graph || a.graph === "inputs" && INPUTS.includes(b.graph) || b.graph === "inputs" && INPUTS.includes(a.graph);
 }
 
-function panelsOf(s) {
+// Panels and widgets, all in stack.panels
+function itemsOf(s) {
     return s.stacks.flatMap(stack => stack.panels);
 }
 
-// The state with other stacks, without empty ones
+function panelsOf(s) {
+    return itemsOf(s).filter(p => !p.widget);
+}
+
+const panelCount = stack => stack.panels.filter(p => !p.widget).length;
+
+// The state with other stacks, without empty ones. Only panels count for the limits, as in canAddStack() and canAddPanel().
 function withStacks(s, stacks) {
-    stacks = stacks.filter(stack => stack.panels.length).map(stack => ({ ...stack, canAdd: stack.panels.length < MAX_PANELS }));
-    return { ...s, stacks, canAddStack: stacks.length < MAX_STACKS };
+    const canAddStack = stacks.filter(panelCount).length < MAX_STACKS;
+    stacks = stacks.filter(stack => stack.panels.length).map(stack => ({ ...stack, canAdd: panelCount(stack) ? panelCount(stack) < MAX_PANELS : canAddStack }));
+    return { ...s, stacks, canAddStack };
 }
 
 // { state, result } after dropping a metric, as dropMetric() in Layout.cpp. No DOM.
@@ -501,14 +515,14 @@ function withStacks(s, stacks) {
 // when the drop is refused.
 function dropMetric(state, metric, from, at, panel) {
     const refused = result => ({ state, result });
-    const stacks = state.stacks.map(stack => ({ ...stack, panels: stack.panels.map(p => ({ ...p, front: [...p.front], back: [...p.back], above: [...p.above], below: [...p.below] })) }));
-    const find = id => stacks.flatMap(stack => stack.panels).find(p => p.id === id);
+    const stacks = state.stacks.map(stack => ({ ...stack, panels: stack.panels.map(p => p.widget ? p : ({ ...p, front: [...p.front], back: [...p.back], above: [...p.above], below: [...p.below] })) }));
+    const find = id => panelsOf({ stacks }).find(p => p.id === id);
     const has = (p, row) => p[row].some(m => sameMetric(m, metric));
     const hasAny = p => Object.values(ROWS).some(row => has(p, row));
     const take = p => { for (const row of Object.values(ROWS)) p[row] = p[row].filter(m => !sameMetric(m, metric)); };
     const promote = p => p.front.push(p.back.shift());
     const newId = list => Math.max(0, ...list.map(({ id }) => id)) + 1;
-    const added = () => ({ id: newId(panelsOf(state)), front: [metric], back: [], above: [], below: [] });
+    const added = () => ({ id: newId(itemsOf(state)), front: [metric], back: [], above: [], below: [] });
 
     const source = from ? find(from) : null, target = find(panel);
     if (!validMetric(metric) || from && !(source && hasAny(source))) return refused("Invalid");
@@ -545,13 +559,13 @@ function dropMetric(state, metric, from, at, panel) {
         if (!source) return refused("Invalid");
         take(source);
     } else if (at === "new") {
-        if (stacks.length >= MAX_STACKS) return refused("TooManyStacks");
+        if (stacks.filter(panelCount).length >= MAX_STACKS) return refused("TooManyStacks");
         stacks.push({ id: newId(stacks), panels: [added()] });
         if (source) take(source);
     } else {
         if (!target) return refused("Invalid");
-        const { panels } = stacks.find(stack => stack.panels.includes(target));
-        if (panels.length >= MAX_PANELS) return refused("TooManyPanels");
+        const stack = stacks.find(stack => stack.panels.includes(target)), { panels } = stack;
+        if (panelCount(stack) >= MAX_PANELS) return refused("TooManyPanels");
         panels.splice(panels.indexOf(target) + (at === "below" ? 1 : 0), 0, added());
         if (source) take(source);
         if (source === target && !source.front.length && !source.back.length) return refused("AlreadyHere");  // it would only take the place of its own panel
@@ -565,12 +579,16 @@ function dropMetric(state, metric, from, at, panel) {
         } else {
             const stack = stacks.find(stack => stack.panels.includes(source));
             stack.panels = stack.panels.filter(p => p !== source);
-            if (stacks.every(stack => !stack.panels.length)) return refused("LastMetric");
+            if (!stacks.some(panelCount)) return refused("LastMetric");
         }
     }
     return { state: withStacks(state, stacks), result };
 }
 // ---- End of metric rules ----
+
+// As in Layout.h. Each is in a layout once at most.
+const WIDGETS = [["cornerList", "Corner List"], ["cornerMarkerLeft", "Corner Marker Left"], ["cornerMarkerRight", "Corner Marker Right"]];
+const widgetName = widget => WIDGETS.find(([id]) => id === widget)[1];
 
 const label = graph => GRAPHS.find(([id]) => id === graph)[1];
 const slotOf = who => ["mate1", "mate2"].indexOf(who);  // -1 for me and the reference lap
@@ -901,10 +919,10 @@ function createStack(id) {
     return el;
 }
 
-// The panel that a New panel area is next to
+// The panel that a New panel area is next to. Not a widget, which can be further out.
 function endPanel({ dataset }) {
-    const stack = state.stacks.find(s => s.id === Number(dataset.stack));
-    return stack && stack.panels.at(dataset.at === "above" ? 0 : -1).id;
+    const stacks = state.stacks.filter(s => s.id === Number(dataset.stack));
+    return panelsOf({ stacks }).at(dataset.at === "above" ? 0 : -1)?.id;
 }
 
 function createPlot(parent, className) {
@@ -942,12 +960,35 @@ function createPanel(id) {
     addLane(frame, "back");
     createPlot(row, "strips below");
     addTarget(addLane(row, "stripBelow"), "stripBelow");
+    addIcons(front, id);
+    return row;
+}
 
-    const icons = addElement(front, "span", "icons");
+function createWidget(id, widget) {
+    const row = document.createElement("div");
+    row.id = "panel-" + id;
+    row.className = "panel widget";
+    row.dataset.widget = widget;
+    row.addEventListener("pointerdown", e => startDrag(e, row, id));
+    addElement(row, "span", "", widgetName(widget));
+    addElement(row, "span", "secondary", "Live widget");
+    addIcons(row, id);
+    return row;
+}
+
+// Another layout can have a widget with the id that was a panel's
+function itemRow({ id, widget }) {
+    const old = $("panel-" + id);
+    if (old && old.dataset.widget === widget) return old;
+    if (old) old.remove();
+    return widget ? createWidget(id, widget) : createPanel(id);
+}
+
+function addIcons(parent, id) {
+    const icons = addElement(parent, "span", "icons");
     addButton(icons, "up-" + id, "\u2191", () => send({ cmd: "movePanel", panel: id, up: true }));
     addButton(icons, "down-" + id, "\u2193", () => send({ cmd: "movePanel", panel: id, up: false }));
     addButton(icons, "remove-" + id, "\u00d7", () => send({ cmd: "removePanel", panel: id }));
-    return row;
 }
 
 // Makes these the children, in this order. Moving an element would close a list that is open in it and
@@ -992,7 +1033,7 @@ function renderLane(s, p, at, where) {
     setTextOf(spot, metrics.length || at === "front" ? "Drag a metric here" : "Drag a metric here to show it in the background");
 }
 
-function renderPanel(s, p, at, first, last, only) {
+function renderPanel(s, p, at) {
     for (const row of Object.keys(ROWS)) renderLane(s, p, row, at);
     const plot = $("panel-" + p.id).querySelector(".plot"), key = JSON.stringify([p.front, p.back, p.above, p.below, state.changingPedals, state.gearTint, state.slipFill, state.cornerSize, state.sideSize]);
     if (plot.dataset.key !== key) {
@@ -1000,6 +1041,9 @@ function renderPanel(s, p, at, first, last, only) {
         drawPlot(plot, p, state.changingPedals, state.gearTint, state.slipFill, state.sideSize);
         for (const side of ["above", "below"]) drawStrips($("panel-" + p.id).querySelector(".strips." + side), p, side, state.cornerSize);
     }
+}
+
+function renderIcons(p, at, first, last, only) {
     $("up-" + p.id).disabled = first;
     $("down-" + p.id).disabled = last;
     $("remove-" + p.id).disabled = only;
@@ -1013,13 +1057,20 @@ function renderStacks(s) {
     s.stacks.forEach((stack, n) => {
         const el = $("stack-" + stack.id);
         setLabel(el.id, "Stack " + (n + 1));
-        arrange(el.querySelector(".panels"), stack.panels.map(p => $("panel-" + p.id) || createPanel(p.id)));
-        stack.panels.forEach((p, i) => renderPanel(s, p, "stack " + (n + 1) + ", panel " + (i + 1), i === 0, i === stack.panels.length - 1, panelsOf(s).length === 1));
+        el.classList.toggle("floating", !panelCount(stack));
+        arrange(el.querySelector(".panels"), stack.panels.map(itemRow));
+        let panels = 0;
+        stack.panels.forEach((p, i) => {
+            const at = "stack " + (n + 1) + ", " + (p.widget ? widgetName(p.widget) : "panel " + ++panels);
+            if (!p.widget) renderPanel(s, p, at);
+            renderIcons(p, at, i === 0, i === stack.panels.length - 1, !p.widget && panelsOf(s).length === 1);
+        });
         setLabel("addAbove-" + stack.id, "New panel above, stack " + (n + 1));
         setLabel("addBelow-" + stack.id, "New panel below, stack " + (n + 1));
         $("addAbove-" + stack.id).disabled = $("addBelow-" + stack.id).disabled = !stack.canAdd;
     });
     $("addStack").disabled = !s.canAddStack;
+    setText("addStack", "New panel somewhere else");  // another text while a widget is dragged
 }
 
 // ---- The palette ----
@@ -1043,6 +1094,11 @@ function renderPalette(s) {
         setValue(person, s.mates[slot]);
     }
     for (const [graph] of GRAPHS) $("new-" + graph).hidden = !validMetric({ graph, who: driver });
+    for (const [widget, name] of WIDGETS) {
+        const used = itemsOf(s).some(p => p.widget === widget);
+        $("new-" + widget).classList.toggle("used", used);
+        $("new-" + widget).title = name + (used ? ", in this layout" : "");
+    }
     // The line about teammates above says when sharing isn't set up
     setText("noMates", slotOf(driver) >= 0 && s.teamSetUp && !s.heardFromMate ? "No teammates heard from yet" : "");
 }
@@ -1055,6 +1111,11 @@ for (const who of DRIVERS) {
     $("drivers").insertBefore(button, $("noMates"));
 }
 for (const [graph] of GRAPHS) $("metrics").append(createChip("new-" + graph, graph, () => ({ graph, who: driver }), 0));
+for (const [widget, name] of WIDGETS) {
+    const chip = addElement($("widgets"), "span", "chip", name);
+    chip.id = "new-" + widget;
+    chip.addEventListener("pointerdown", e => { if (!drag && state && e.button === 0) beginDrag(e, chip, { widget }); });
+}
 
 // ---- Dropping a metric ----
 
@@ -1113,9 +1174,9 @@ function showAtOnce(s) {
 
 // ---- Dragging a panel or a metric ----
 
-// The state after the "placePanel" command, as Layout.cpp does it
-function placed(s, id, at, next) {
-    const moved = panelsOf(s).find(p => p.id === id);
+// The state after the "placePanel" command, as Layout.cpp does it. Of a panel or a widget; id 0: a new widget.
+function placed(s, id, at, next, widget) {
+    const moved = itemsOf(s).find(p => p.id === id) || { id: Math.max(...itemsOf(s).map(p => p.id)) + 1, widget };
     const stacks = s.stacks.map(stack => ({ ...stack, panels: stack.panels.filter(p => p.id !== id) }));
     if (at === "new") {
         stacks.push({ id: Math.max(...s.stacks.map(stack => stack.id)) + 1, panels: [moved] });
@@ -1126,14 +1187,16 @@ function placed(s, id, at, next) {
     return withStacks(s, stacks);
 }
 
-// Where a panel dropped at this height goes, with `y` for the line. Null: it stays where it is.
+// Where a panel or widget dropped at this height goes, with `y` for the line. Null: it stays where it is.
+// id 0: a widget that isn't in the layout yet
 function dropTarget(id, y) {
     const from = state.stacks.find(stack => stack.panels.some(p => p.id === id));
-    if (!from) return null;  // removed meanwhile
-    if (state.canAddStack && from.panels.length > 1 && y >= $("addStack").getBoundingClientRect().top) return { at: "new" };
+    if (id && !from) return null;  // removed meanwhile
+    const isWidget = !id || !!from.panels.find(p => p.id === id).widget;  // no limit counts for them
+    if (y >= $("addStack").getBoundingClientRect().top && (isWidget || state.canAddStack) && (!from || from.panels.length > 1)) return { at: "new" };
     let best = null, distance = Infinity;
     for (const stack of state.stacks) {
-        if (stack !== from && !stack.canAdd) continue;
+        if (stack !== from && !stack.canAdd && !isWidget) continue;
         const own = stack.panels.findIndex(p => p.id === id);
         // Where the panels are without the drag, which moves one of them
         const top = $("stack-" + stack.id).querySelector(".panels").getBoundingClientRect().top;
@@ -1171,7 +1234,12 @@ function beginDrag(e, el, more) {
 function pickUp() {
     drag.moving = true;
     document.body.classList.add("dragging");
-    if (!drag.metric) {
+    const { widget } = drag.widget ? drag : itemsOf(state).find(p => p.id === drag.id) || {};
+    if (widget) {
+        document.body.classList.add("widget");
+        setText("addStack", "Floating");
+    }
+    if (!drag.metric && !drag.widget) {
         drag.el.classList.add("dragged");
         return;
     }
@@ -1181,6 +1249,10 @@ function pickUp() {
     for (const button of ghost.querySelectorAll("button")) button.remove();
     document.body.append(ghost);
     drag.el.classList.add("source");
+    if (drag.widget) {
+        setText("note", "Drop it between panels, or below them to let it float");
+        return;
+    }
     document.body.classList.add("metric");
     document.body.classList.toggle("strip", STRIPS.includes(drag.metric.graph));  // shows the areas for it
     showDropAreas();
@@ -1213,8 +1285,8 @@ function metricArea() {
 
 function scrollAtEdges() {
     const editor = $("editor"), box = editor.getBoundingClientRect(), edge = 32;
-    // A metric comes from above the list and can go below it, so only at its edges. A panel belongs in it.
-    const reach = drag.metric ? 10 : Infinity;
+    // What comes from the palette, above the list, can go below it, so only at its edges. A panel belongs in it.
+    const reach = drag.ghost ? 10 : Infinity;
     if (drag.y < box.top + edge && drag.y > box.top - reach) editor.scrollTop -= 6;
     else if (drag.y > box.bottom - edge && drag.y < box.bottom + reach) editor.scrollTop += 6;
     // A low window scrolls as a whole
@@ -1222,19 +1294,34 @@ function scrollAtEdges() {
     else if (drag.y > innerHeight - 16) scrollBy(0, 6);
 }
 
+// Where what is dragged would go. A widget from the palette goes nowhere until it is over the stacks.
+function placeTarget({ id, widget, y }) {
+    if (!widget) return dropTarget(id, y);
+    if (y < $("editor").getBoundingClientRect().top) return null;
+    return dropTarget(itemsOf(state).find(p => p.widget === widget)?.id || 0, y);
+}
+
 function movePanelTo() {
-    const editor = $("editor"), by = drag.y - drag.startY + editor.scrollTop + scrollY - drag.scroll;
-    drag.el.style.transform = "translateY(" + Math.min(drag.down, Math.max(drag.up, by)) + "px)";
-    drag.target = dropTarget(drag.id, drag.y);
+    const editor = $("editor");
+    if (drag.ghost) moveGhost();
+    else {
+        const by = drag.y - drag.startY + editor.scrollTop + scrollY - drag.scroll;
+        drag.el.style.transform = "translateY(" + Math.min(drag.down, Math.max(drag.up, by)) + "px)";
+    }
+    drag.target = placeTarget(drag);
     const line = drag.target && drag.target.y !== undefined;
     $("dropLine").hidden = !line;
     if (line) $("dropLine").style.top = drag.target.y - editor.getBoundingClientRect().top + editor.scrollTop + "px";
     $("addStack").classList.toggle("hit", !!drag.target && drag.target.at === "new");
 }
 
-function moveMetric() {
+function moveGhost() {
     drag.ghost.style.left = drag.x + 8 + "px";
     drag.ghost.style.top = drag.y + 8 + "px";
+}
+
+function moveMetric() {
+    moveGhost();
     const area = metricArea();
     for (const el of document.querySelectorAll(".hit")) if (el !== area) el.classList.remove("hit");
     if (area) area.classList.toggle("hit", !area.classList.contains("no"));
@@ -1250,26 +1337,26 @@ function moveDrag() {
 
 function endDrag(dropped) {
     if (!drag) return;
-    const { id, el, metric, from, moving, pointer, ghost, y } = drag;
+    const { id, el, metric, widget, from, moving, pointer, ghost } = drag;
     const area = dropped && moving && metric ? metricArea() : null;
-    const target = dropped && moving && !metric ? dropTarget(id, y) : null;
+    const target = dropped && moving && !metric ? placeTarget(drag) : null;
     drag = null;
     if (el.hasPointerCapture(pointer)) el.releasePointerCapture(pointer);
     el.style.transform = "";
     el.classList.remove("dragged", "source");
     if (ghost) ghost.remove();
-    document.body.classList.remove("dragging", "metric", "strip");
+    document.body.classList.remove("dragging", "metric", "strip", "widget");
     for (const area of document.querySelectorAll("[data-at]")) area.classList.remove("hit", "no");
     $("dropLine").hidden = true;
-    if (metric && moving && !area) setText("note", HINT);
+    if ((metric && !area || widget) && moving) setText("note", HINT);
     if (area) {
         const { at, panel } = areaTarget(area);
         drop(metric, from, at, panel);
     }
     if (target) {
         const { at, next } = target;
-        send(at === "new" ? { cmd: "placePanel", panel: id, at } : { cmd: "placePanel", panel: id, at, next });
-        showAtOnce(placed(state, id, at, next));
+        send({ ...(widget ? { cmd: "placeWidget", widget } : { cmd: "placePanel", panel: id }), at, ...(next && { next }) });
+        showAtOnce(placed(state, widget ? itemsOf(state).find(p => p.widget === widget)?.id : id, at, next, widget));
     }
     render();
 }
@@ -1578,9 +1665,7 @@ function render() {
     }
     for (const [id, rule] of CORNER_RULES) setValue($(id), String(state.cornerRules[rule]));
     setText("cornerCount", !state.reference ? "No reference lap" : !state.corners ? "No corners found" : state.corners + (state.corners === 1 ? " corner" : " corners") + " in the reference lap");
-    $("cornerList").checked = state.overlays.CornerList;
-    $("cornerMarker").checked = state.overlays.CornerMarker;
-    const noSlot = [state.listNeedsRestart && "list", state.markerNeedsRestart && "marker"].filter(Boolean).join(" and ");
+    const noSlot = [...new Set(state.needRestart.map(widget => widget === "cornerList" ? "list" : "marker"))].join(" and ");
     setText("listNote", noSlot && `Restart iRacing to see the corner ${noSlot} in VR`);
     setValue($("cornerMarkerAt"), state.cornerMarkerAt);
     setValue($("cornerFlash"), String(state.cornerFlash));
@@ -1622,8 +1707,6 @@ $("mine").addEventListener("click", () => {
     send({ cmd: "toggle", overlay: "OverlaySlipAngleFrontRear", on });
     showAtOnce({ ...state, overlays: { ...state.overlays, OverlaySlipAngleFrontRear: on } });  // or a quick second click would send the same
 });
-sendOnChange($("cornerList"), () => ({ cmd: "toggle", overlay: "CornerList", on: $("cornerList").checked }));
-sendOnChange($("cornerMarker"), () => ({ cmd: "toggle", overlay: "CornerMarker", on: $("cornerMarker").checked }));
 sendOnChange($("cornerMarkerAt"), () => ({ cmd: "cornerMarkerAt", at: $("cornerMarkerAt").value }));
 sendOnChange($("cornerBell"), () => ({ cmd: "cornerBell", on: $("cornerBell").checked }));
 sendOnChange($("bellVolume"), () => ({ cmd: "bellVolume", value: Number($("bellVolume").value) }));
@@ -1749,17 +1832,19 @@ if (app) {
     // Opened in a normal browser: sample state for layout work
     state = {
         iracing: "driving", teamSetUp: true, teammate: "Jörg Müller", outdated: ["Austin"],
-        overlays: { OverlaySlipAngleFrontRear: true, CornerList: true, CornerMarker: true },
-        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, zoomScreen: 100, zoomVr: 80, textScreen: 100, textVr: 120, opacity: 100, gearTint: 20, slipFill: 75, border: 90, cornerSize: 150, sideSize: 150, showText: true, cornerRules: { full: 1000, off: 300, border: 30 }, corners: 17, listNeedsRestart: true, markerNeedsRestart: true, cornerMarkerAt: "lift", cornerFlash: 333, cornerBell: true, bellVolume: 80, teamName: "",
+        overlays: { OverlaySlipAngleFrontRear: true },
+        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, zoomScreen: 100, zoomVr: 80, textScreen: 100, textVr: 120, opacity: 100, gearTint: 20, slipFill: 75, border: 90, cornerSize: 150, sideSize: 150, showText: true, cornerRules: { full: 1000, off: 300, border: 30 }, corners: 17, needRestart: ["cornerList", "cornerMarkerLeft"], cornerMarkerAt: "lift", cornerFlash: 333, cornerBell: true, bellVolume: 80, teamName: "",
         stacks: [
             { id: 1, canAdd: true, panels: [
                 { id: 1, front: [{ graph: "slip", who: "me" }], back: [{ graph: "slip", who: "reference" }],
                     above: [{ graph: "cornerDelta", who: "me" }], below: [{ graph: "gear", who: "me" }, { graph: "gear", who: "reference" }] },
                 { id: 2, front: [{ graph: "speed", who: "mate1" }, { graph: "g", who: "mate1" }, { graph: "yaw", who: "mate1" }],
                     back: [{ graph: "delta", who: "mate1" }, { graph: "slip", who: "mate1" }], above: [], below: [] },
+                { id: 5, widget: "cornerList" },
                 { id: 3, front: [{ graph: "throttle", who: "me" }, { graph: "brake", who: "me" }], back: [{ graph: "brake", who: "mate2" }], above: [], below: [] }
             ] },
-            { id: 2, canAdd: true, panels: [{ id: 4, front: [{ graph: "speed", who: "reference" }], back: [], above: [], below: [] }] }
+            { id: 2, canAdd: true, panels: [{ id: 4, front: [{ graph: "speed", who: "reference" }], back: [], above: [], below: [] }] },
+            { id: 3, canAdd: true, panels: [{ id: 6, widget: "cornerMarkerLeft" }] }
         ],
         mates: ["J\u00f6rg M\u00fcller von <b>Hohenstein</b>", ""],
         people: ["Austin", "J\u00f6rg M\u00fcller von <b>Hohenstein</b>"].map(name => ({ name, label: name })).concat({ name: "John", label: "John (relay)" }),

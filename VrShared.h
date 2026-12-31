@@ -18,6 +18,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #define VR_SHARED_MAPPING_NAME   L"Local\\SlideGuideOverlaysVR"
 #define VR_SHARED_MAGIC          0x52565347u   // 'GSVR'
@@ -70,7 +71,7 @@ struct VrSharedHeader
 #define VR_SHARED_SLOT_STRIDE       1024     // never change: other builds look for the slots there
 #define VR_SHARED_STALE_MS          1000
 
-// The other overlays have a slot each
+// A live widget that floats has one of its own
 #define VR_SLOT_CORNER_LIST         4
 #define VR_SLOT_CORNER_MARKER_LEFT  5
 #define VR_SLOT_CORNER_MARKER_RIGHT 6
@@ -117,7 +118,16 @@ template<class Map> void* vrMap( const Map& map, int& slots )
     return nullptr;
 }
 
-// The lowest slot for a stack that isn't in use (bit n = slot n), -1 if there is none
+// The slot of a live widget (its id in Layout.h) while it floats, -1 for an unknown one
+inline int vrSlotOf( const char* widget )
+{
+    return !strcmp( widget, "cornerList" )        ? VR_SLOT_CORNER_LIST
+         : !strcmp( widget, "cornerMarkerLeft" )  ? VR_SLOT_CORNER_MARKER_LEFT
+         : !strcmp( widget, "cornerMarkerRight" ) ? VR_SLOT_CORNER_MARKER_RIGHT
+         : -1;
+}
+
+// The lowest slot for a stack with panels that isn't in use (bit n = slot n), -1 if there is none
 inline int vrFreeSlot( uint32_t used )
 {
     for( int slot = 0; slot < VR_SHARED_STACK_SLOTS; ++slot )

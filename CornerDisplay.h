@@ -1,8 +1,8 @@
 #pragma once
 
-// How the times in corners are shown: colors and texts of the strip at the top of a panel ("cornerDelta"), whose sections are
-// driverSections() of the numbers of the passes, and of the list (OverlayCornerList.h). And when the marker
-// (OverlayCornerMarker.h) flashes. Uses no overlay and not the runtime half of Corners.h, so tests/telemetry_tests.cpp can
+// How the times in corners are shown: colors and texts of the strip above or below a panel ("cornerDelta"), whose sections are
+// driverSections() of the numbers of the passes, and of the list (CornerListPart.h). And when the marker
+// (CornerMarkerPart.h) flashes. Uses no overlay and not the runtime half of Corners.h, so tests/telemetry_tests.cpp can
 // exercise it.
 
 #include <algorithm>
@@ -107,7 +107,7 @@ inline int sampleCornerPass( double seconds )
     return (int)( seconds / 3 );
 }
 
-// ---- The list (OverlayCornerList.h) ----
+// ---- The list (CornerListPart.h) ----
 
 // The columns with times after the reference's. Another one needs its name here and its time in cornerListRows() and
 // sampleCornerListRows(); the bars and the width follow.
@@ -267,7 +267,7 @@ inline CornerListFit cornerListFit( float w, float h, int corners, float leastPx
     return fit;
 }
 
-// ---- The marker (OverlayCornerMarker.h) ----
+// ---- The marker (CornerMarkerPart.h) ----
 
 static const int MIN_FLASH_MS = 100, MAX_FLASH_MS = 2000, DEFAULT_FLASH_MS = 333;     // from one flash to the next
 

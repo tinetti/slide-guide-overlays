@@ -13,10 +13,10 @@ struct PortableLayout
 {
     std::string        name;                    // UTF-8, see layoutName()
     int                screenW = 0, screenH = 0;    // of the main screen, in the units of Stack::row. 0 = not known.
-    std::vector<Stack> stacks;                  // never empty when it was read
+    std::vector<Stack> stacks;                  // never without a panel when it was read
 };
 
-// {"slide_guide_layout":1,"name":"Race","screen":[2560,1440],"stacks":[...]}      stacks: as in Layout.stacks
+// {"slide_guide_layout":2,"name":"Race","screen":[2560,1440],"stacks":[...]}      stacks: as in Layout.stacks
 std::string layoutFileText( const PortableLayout& p );
 
 // False, without a change to `out`, if it can't be used. error: why, for the user. Never throws.

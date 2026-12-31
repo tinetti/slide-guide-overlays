@@ -18,7 +18,7 @@
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, Opacity, CornerSize, SideSize, ShowText, CornerRule, CornerMarkerAt, CornerFlash, CornerBell, BellVolume, TeamName, TeamKey, Reference, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, UndoLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, CheckUpdate, InstallUpdate, WindowSize, RecordSessions, SessionsMaxGb, PickSessionsFolder, SessionsFolderDefault, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, Opacity, CornerSize, SideSize, ShowText, CornerRule, CornerMarkerAt, CornerFlash, CornerBell, BellVolume, TeamName, TeamKey, Reference, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, PlaceWidget, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, UndoLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, CheckUpdate, InstallUpdate, WindowSize, RecordSessions, SessionsMaxGb, PickSessionsFolder, SessionsFolderDefault, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals, ShowText, CornerBell, RecordSessions. VrLayer: install, else remove. MovePanel: up, else down. CornerMarkerAt: the brake point, else the lift
     float       seconds = 0;    // Duration: MIN_DURATION to MAX_DURATION
@@ -38,11 +38,12 @@ struct PanelCommand
     std::string from;       // UseLap: "mine" or "teammate"
     std::string preset;     // Reference: one of PRESETS. The teammate of "mateOptimum" is in `text`.
     Metric      metric;     // DropMetric
-    DropAt      dropAt = DropAt::Front; // DropMetric
-    int         panel = 0;  // MovePanel, PlacePanel, RemovePanel, AddPanel next to one, DropMetric unless `at` is "new" or "remove": Panel::id. Whether it exists isn't checked
+    DropAt      dropAt = DropAt::Front; // DropMetric, PlaceWidget
+    std::string widget;     // PlaceWidget: an id from WIDGETS
+    int         panel = 0;  // MovePanel, PlacePanel, RemovePanel (also a widget's), AddPanel next to one, DropMetric unless `at` is "new" or "remove": Panel::id. Whether it exists isn't checked
     int         source = 0; // DropMetric: the panel it is dragged out of, 0 = a new metric
-    int         next = 0;   // PlacePanel, unless `at` is "new": the Panel::id it goes above or below
-    std::string at;         // AddPanel: "new" (a new stack), or "above" or "below" `panel`. PlacePanel: the same, but `next`. DropMetric: as sent, "new" is a new stack here too
+    int         next = 0;   // PlacePanel and PlaceWidget, unless `at` is "new": the Panel::id it goes above or below
+    std::string at;         // AddPanel: "new" (a new stack), or "above" or "below" `panel`. PlacePanel, PlaceWidget: the same, but `next`. DropMetric: as sent, "new" is a new stack here too
     int         layout = 0; // OpenLayout, RenameLayout, DeleteLayout: SavedLayout::id. Whether it exists isn't checked
     int         slot = 0;   // SetMate: position in Layout::mates
     int         import = 0, lap = 0;    // UseImported: PanelImport::id and position in its laps
@@ -118,8 +119,7 @@ struct PanelState
     bool        showText = true;    // the titles and the readout, on screen and in VR
     CornerRules cornerRules;
     int         corners = 0;        // in the reference lap
-    bool        listNeedsRestart = false;   // the corner list is on, but iRacing's VR layer has no slot for it until iRacing is started again
-    bool        markerNeedsRestart = false;     // the same for the corner marker
+    std::vector<std::string> needRestart;   // floating widgets for which iRacing's VR layer has no slot until iRacing is started again
     bool        markerAtBrake = false;  // its third flash is at the brake point, not at the lift
     int         flashMs = DEFAULT_FLASH_MS;
     bool        cornerBell = true;      // rings with each flash
@@ -142,7 +142,7 @@ struct PanelState
 };
 
 // False on anything but these:
-//   {"cmd":"toggle","overlay":"OverlaySlipAngleFrontRear","on":true}      all panels, "CornerList" or "CornerMarker"
+//   {"cmd":"toggle","overlay":"OverlaySlipAngleFrontRear","on":true}      all panels and widgets, the only one there is
 //   {"cmd":"moveResize","on":true}
 //   {"cmd":"monitors","on":true}
 //   {"cmd":"vr","on":true}
@@ -166,7 +166,9 @@ struct PanelState
 //   {"cmd":"movePanel","panel":3,"up":true}
 //   {"cmd":"placePanel","panel":3,"at":"above","next":4}      or "below"; next: any other panel, also in another stack
 //   {"cmd":"placePanel","panel":3,"at":"new"}       to a stack of its own
-//   {"cmd":"removePanel","panel":3}
+//   {"cmd":"placeWidget","widget":"cornerList","at":"above","next":4}     or "below"; next: any panel or other widget. Adds it, or moves the one that is there
+//   {"cmd":"placeWidget","widget":"cornerList","at":"new"}      lets it float
+//   {"cmd":"removePanel","panel":3}     a panel or a widget, as in movePanel and placePanel
 //   {"cmd":"dropMetric","graph":"slip","who":"mate1","from":3,"at":"front","panel":4}
 //       from: the panel it is dragged out of; without it, a new metric. at: "front", "back", "above", "below", or for a
 //       strip "stripAbove" or "stripBelow" (all with panel), "new" (a new stack) or "remove"
@@ -206,6 +208,7 @@ std::string loggedCommand( const std::string& json );
 std::string addPanelJson( const std::string& at, int panel = 0 );
 std::string movePanelJson( int panel, bool up );
 std::string removePanelJson( int panel );
+std::string placeWidgetJson( const std::string& widget, const std::string& at, int next = 0 );
 bool        getDropAt( const std::string& at, DropAt& out );    // of that command. False: there is no such place
 std::string dropMetricJson( const Metric& m, int from, const std::string& at, int panel = 0 );  // from: 0 = a new metric
 std::string setMateJson( int slot, const std::string& name );   // slot: position in Layout::mates

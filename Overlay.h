@@ -45,8 +45,6 @@ struct OverlayPlacement { RowRect row; VrPlacement vr; };
 // The section with the switches for everything that can show in VR: "enabled" ("Hide panels"), "monitor_enabled" and "vr_enabled"
 static const char* const PANELS_SECTION = "OverlaySlipAngleFrontRear";
 
-static const float MAX_OUTLINE = 6;  // pixels around a text; wider, the copies it is made of show
-
 class Overlay
 {
     public:
@@ -106,8 +104,10 @@ class Overlay
         virtual float2  getDefaultSize();
         virtual OverlayPlacement getDefaultPlacement();
         virtual bool    hasCustomBackground();
-        // From a row's height to the whole stack with rows like that, as g_cfg has it now. Here only the row.
-        virtual std::function<StackSpan( int )> getStack() const;
+        // From a row's width and height, and the zoom in percent that they have already, to the whole stack with rows like that,
+        // as g_cfg has it now. Here only the row.
+        virtual std::function<StackSpan( int, int, int )> getStack() const;
+        virtual int     getLeastRow() const { return MIN_ROW_HEIGHT; }     // height of the anchor row as saved, from g_cfg
         virtual int     getPartCount() const { return 1; }  // how many rows and strips are drawn
         int             windowRowHeight() const;    // of the rows in the window
         virtual int     getSideBox() const;   // width of what is beside the rows, in pixels as shown, from g_cfg. 0 = nothing
@@ -115,14 +115,13 @@ class Overlay
         int             rowWidth() const;
         virtual OverlayPlacement readPlacement();                        // from g_cfg, here from the section m_name
         virtual void    writePlacement( const OverlayPlacement& p );     // to g_cfg, in memory only: callers save
-        virtual bool    isClickThrough() const { return false; }     // outside of Move & resize the window never takes the mouse
+        virtual bool    isClickThrough() const { return false; }     // outside of Move & resize the window never takes the mouse. Never changes, because the window is made for it.
         virtual int     getVrSlot() const;    // its own slot in VrShared.h, mirrored into VR via the OpenXR layer. -1 = not shown in VR.
         virtual int     getZoom( bool vr ) const;    // percent, on screen or in VR
         virtual int     getTextSize( bool vr ) const;    // the same
         int             minRowHeight() const;        // of the rows in the window
         void            draw();               // everything, into m_renderTarget
         bool            prepareVrImage( const VrPlacement& whole );     // false: there is none to draw into
-        void            drawOutline( IDWriteTextLayout* text, float2 pos, float px );   // keeps text legible on top of anything. Before it gets colors of its own.
         void            updateOnMonitors();   // shows or hides the window; in Move & resize it always shows
 
         std::string     m_name;
@@ -154,7 +153,8 @@ class Overlay
         VrImageSettle   m_vrSettle;
         VrImageSize     m_vrImage = { 0, 0 };
         int             m_vrImageText = 0; // m_textVr when the image was last logged
-        std::function<StackSpan( int )> m_stack = Overlay::getStack();   // getStack(), that m_ypos and m_height include
+        int             m_leastRow = MIN_ROW_HEIGHT;    // getLeastRow()
+        std::function<StackSpan( int, int, int )> m_stack = Overlay::getStack();   // getStack(), that m_ypos and m_height include
         SideBox         m_box;             // that m_xpos and m_width include
 
         Microsoft::WRL::ComPtr<ID3D11Device>            m_d3dDevice;

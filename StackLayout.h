@@ -52,8 +52,8 @@ struct FramePace
     }
 };
 
-// Of a whole stack, for one height of its rows: from its top to the anchor row, and all of it. In pixels.
-// `before` can be negative, or more than `height`: then no panel is in the anchor row.
+// Of a whole stack, for one size of its rows: from its top to the anchor row, and all of it. In pixels.
+// `before` can be negative, or more than `height`: then nothing is in the anchor row.
 struct StackSpan { int before, height; };
 
 // The anchor row -> the whole window
@@ -103,6 +103,17 @@ inline bool boxOnLeft( RowRect window, int width, int screenLeft, int screenRigh
     return window.x + window.w + width > screenRight && window.x - width >= screenLeft;
 }
 
+// Moves it along its own up direction, by so many meters (see placementOrientation in xr_layer/layer.cpp)
+inline void moveVrUp( VrPlacement& p, float up )
+{
+    const float d2r = 3.14159265f / 180.0f;
+    const float pitch = p.pitchDeg * d2r;
+    const float yaw = p.yawDeg * d2r;
+    p.posX += up * -sinf( pitch ) * sinf( yaw );
+    p.posY += up * cosf( pitch );
+    p.posZ += up * -sinf( pitch ) * cosf( yaw );
+}
+
 // Placement of the anchor row -> placement of the whole VR panel, so that the anchor row doesn't move.
 // s: for a row of rowPxH
 inline VrPlacement stackVr( const VrPlacement& row, float rowPxW, float rowPxH, StackSpan s )
@@ -114,14 +125,8 @@ inline VrPlacement stackVr( const VrPlacement& row, float rowPxW, float rowPxH, 
     const float rowHeight = row.heightM > 0 ? row.heightM : row.widthM * rowPxH / rowPxW;
     p.heightM = rowHeight * s.height / rowPxH;
 
-    // OpenXR places the panel by its center: move that along the panel's up direction (see placementOrientation in xr_layer/layer.cpp)
-    const float d2r = 3.14159265f / 180.0f;
-    const float pitch = row.pitchDeg * d2r;
-    const float yaw = row.yawDeg * d2r;
-    const float up = rowHeight * ( s.before + rowPxH / 2 - s.height / 2.0f ) / rowPxH;
-    p.posX += up * -sinf( pitch ) * sinf( yaw );
-    p.posY += up * cosf( pitch );
-    p.posZ += up * -sinf( pitch ) * cosf( yaw );
+    // OpenXR places the panel by its center
+    moveVrUp( p, rowHeight * ( s.before + rowPxH / 2 - s.height / 2.0f ) / rowPxH );
     return p;
 }
 

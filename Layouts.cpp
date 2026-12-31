@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <math.h>
 #include "Layouts.h"
 
 // ---- Names ----
@@ -55,6 +56,12 @@ std::string freeLayoutName( const Layouts& l, const std::string& wanted )
 
 // ---- Reading and writing ----
 
+// One with only widgets, which the app never writes, gets the start panel as it does when it is read for use. An empty one stays empty.
+static Layout withPanel( const Layout& l )
+{
+    return l.stacks.empty() ? l : orStartLayout( l );
+}
+
 Layouts layoutsFromJson( const picojson::value& saved, const picojson::value& open, size_t* leftOut, bool* openFound )
 {
     Layouts l;
@@ -72,7 +79,7 @@ Layouts layoutsFromJson( const picojson::value& saved, const picojson::value& op
                 if( name != o.end() && name->second.is<std::string>() )
                     s.name = layoutName( name->second.get<std::string>() );
                 if( stacks != o.end() )
-                    s.stacks = layoutFromJson( stacks->second, picojson::value() ).stacks;
+                    s.stacks = withPanel( layoutFromJson( stacks->second, picojson::value() ) ).stacks;
             }
             if( s.id && !s.name.empty() && !s.stacks.empty() && l.all.size() < MAX_LAYOUTS && !findLayout( l, s.id ) && !nameUsed( l, s.name ) )
                 l.all.push_back( s );
@@ -147,6 +154,7 @@ bool settleLayouts( Layouts& l, bool openFound, Layout& inUse )
     }
     if( inUse.stacks.empty() )
         return openLayout( l, l.open, inUse );
+    inUse = withPanel( inUse );
     if( openFound )
         return saveLayout( l, inUse );
 
@@ -158,6 +166,63 @@ bool settleLayouts( Layouts& l, bool openFound, Layout& inUse )
         return openLayout( l, l.all.back().id, inUse );
     openLayout( l, l.open, inUse );
     return false;
+}
+
+std::vector<OldWidget> oldWidgets( const std::function<picojson::value( const char*, const char* )>& get, int screenW, int screenH )
+{
+    const auto isOn = [&]( const char* section )
+    {
+        const picojson::value v = get( section, "enabled" );
+        return v.is<bool>() && v.get<bool>();
+    };
+    struct Old { const char* widget; const char* section; const char* enabledIn; };
+    static const Old ALL[] =
+    {
+        { "cornerList", "CornerList", "CornerList" },
+        { "cornerMarkerLeft", "CornerMarkerLeft", "CornerMarker" }, { "cornerMarkerRight", "CornerMarkerRight", "CornerMarker" }
+    };
+    std::vector<OldWidget> widgets;
+    for( const Old& old : ALL )
+    {
+        if( !isOn( old.enabledIn ) )
+            continue;
+        const WidgetKind& kind = *widgetKind( old.widget );
+        WidgetPlace p = floatingPlace( kind, kind.w, kind.h, screenW, screenH );
+        const auto number = [&]( const char* key, double usual, double low, double high )     // the limits of layoutFromJson()
+        {
+            const picojson::value v = get( old.section, key );
+            return v.is<double>() && isfinite( v.get<double>() ) ? std::min( high, std::max( low, v.get<double>() ) ) : usual;
+        };
+        p.row.x = (int)number( "window_pos_x", p.row.x, -100000, 100000 );
+        p.row.y = (int)number( "window_pos_y", p.row.y, -100000, 100000 );
+        p.row.w = (int)number( "window_size_x", p.row.w, MIN_ROW_HEIGHT, 16384 );
+        p.row.h = (int)number( "window_size_y", p.row.h, kind.minH, 16384 );
+        p.vr.posX = (float)number( "vr_pos_x", p.vr.posX, -1000, 1000 );
+        p.vr.posY = (float)number( "vr_pos_y", p.vr.posY, -1000, 1000 );
+        p.vr.posZ = (float)number( "vr_pos_z", p.vr.posZ, -1000, 1000 );
+        p.vr.yawDeg = (float)number( "vr_yaw", p.vr.yawDeg, -90, 90 );
+        p.vr.pitchDeg = (float)number( "vr_pitch", p.vr.pitchDeg, -90, 90 );
+        p.vr.widthM = (float)number( "vr_width", p.vr.widthM, 0.02, 1000 );
+        p.vr.heightM = (float)number( "vr_height", p.vr.heightM, 0, 1000 );
+        widgets.push_back( { old.widget, p } );
+    }
+    return widgets;
+}
+
+void convertWidgets( Layouts& l, Layout& inUse, const std::vector<OldWidget>& widgets )
+{
+    const auto add = [&]( std::vector<Stack>& stacks )
+    {
+        Layout one;
+        one.stacks = stacks;
+        for( const OldWidget& w : widgets )
+            if( !findWidget( one, w.widget ) )
+                addFloating( one, w.widget, w.place );
+        stacks = one.stacks;
+    };
+    add( inUse.stacks );
+    for( SavedLayout& s : l.all )
+        add( s.stacks );
 }
 
 bool hasUnsaved( const Layouts& l, const Layout& inUse )

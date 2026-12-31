@@ -4,6 +4,7 @@
 // those goes into the copy of the open layout too, see keepChange(). Pure code like Layout.h, so
 // tests/telemetry_tests.cpp can exercise it. Main thread only.
 
+#include <functional>
 #include <string>
 #include <vector>
 #include "Layout.h"
@@ -14,7 +15,7 @@ struct SavedLayout
 {
     int                id = 0;  // unique, > 0
     std::string        name;    // UTF-8, unique, see layoutName()
-    std::vector<Stack> stacks;  // never empty
+    std::vector<Stack> stacks;  // never without a panel
 };
 
 struct Layouts
@@ -35,6 +36,16 @@ bool ensureLayouts( Layouts& l, const Layout& inUse );
 // layoutsFromJson(). inUse: empty if there were no usable panels. False if the panels in use belonged to no layout and there
 // was no room for another one: they are lost.
 bool settleLayouts( Layouts& l, bool openFound, Layout& inUse );
+
+// The corner list and both sides of the corner marker as they were before they were widgets: windows with a section each in the
+// settings and with switches (CornerList.enabled and CornerMarker.enabled). Only what is on. get: a value from the settings.
+// Missing ones are the usual place on a main screen of this size.
+struct OldWidget { std::string widget; WidgetPlace place; };
+std::vector<OldWidget> oldWidgets( const std::function<picojson::value( const char* section, const char* key )>& get, int screenW, int screenH );
+
+// Adds them, floating where they were, to the panels in use and to every saved layout, unless they are there already. After
+// settleLayouts(), which has to see whether there are panels in use.
+void convertWidgets( Layouts& l, Layout& inUse, const std::vector<OldWidget>& widgets );
 
 const SavedLayout* findLayout( const Layouts& l, int id );      // null for an unknown id
 

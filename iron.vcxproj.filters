@@ -57,8 +57,10 @@
     <ClInclude Include="picojson.h" />
     <ClInclude Include="util.h" />
     <ClInclude Include="OverlaySlipAngleFrontRear.h" />
-    <ClInclude Include="OverlayCornerList.h" />
-    <ClInclude Include="OverlayCornerMarker.h" />
+    <ClInclude Include="StackPart.h" />
+    <ClInclude Include="GraphPart.h" />
+    <ClInclude Include="CornerListPart.h" />
+    <ClInclude Include="CornerMarkerPart.h" />
     <ClInclude Include="TeamTelemetry.h" />
     <ClInclude Include="Update.h" />
     <ClInclude Include="Version.h" />

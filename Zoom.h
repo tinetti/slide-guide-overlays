@@ -27,36 +27,36 @@ inline int zoomLength( int length, int percent )
     return (int)lround( length * (percent / 100.0) );
 }
 
-// A row's smallest height when it shows, and a window's smallest width: 8 pixels at 25%
-inline int minShownRow( int percent )
+// A row's smallest height when it shows, and a window's smallest width: 8 pixels at 25%. least: of the saved one
+inline int minShownRow( int percent, int least = MIN_ROW_HEIGHT )
 {
-    return zoomLength( MIN_ROW_HEIGHT, percent );
+    return zoomLength( least, percent );
 }
 
-// Around the middle of the screen. The row may get lower than MIN_ROW_HEIGHT, which counts for the saved one.
-inline RowRect zoomRow( RowRect saved, int percent, int screenW, int screenH )
+// Around the middle of the screen. The row may get lower than `least`, which counts for the saved one.
+inline RowRect zoomRow( RowRect saved, int percent, int screenW, int screenH, int least = MIN_ROW_HEIGHT )
 {
     const auto place = [percent]( int at, int screen ) { return (int)lround( screen / 2.0 + (at - screen / 2.0) * (percent / 100.0) ); };
     return { place( saved.x, screenW ), place( saved.y, screenH ),
-             zoomLength( std::max( saved.w, MIN_ROW_HEIGHT ), percent ), zoomLength( std::max( saved.h, MIN_ROW_HEIGHT ), percent ) };
+             zoomLength( std::max( saved.w, MIN_ROW_HEIGHT ), percent ), zoomLength( std::max( saved.h, least ), percent ) };
 }
 
 // After a drag. A move changes only x and y of `saved`, a resize also w and h. What still shows as it was stays exactly
 // as saved: at a small zoom a pixel on screen stands for several saved ones. The limits are those of a saved layout.
-inline RowRect unzoomRow( RowRect shown, bool resized, RowRect saved, int percent, int screenW, int screenH )
+inline RowRect unzoomRow( RowRect shown, bool resized, RowRect saved, int percent, int screenW, int screenH, int least = MIN_ROW_HEIGHT )
 {
-    const RowRect was = zoomRow( saved, percent, screenW, screenH );
-    const auto limited = []( double v, int least, int most ) { return (int)lround( std::min( (double)most, std::max( (double)least, v ) ) ); };
+    const RowRect was = zoomRow( saved, percent, screenW, screenH, least );
+    const auto limited = []( double v, int low, int high ) { return (int)lround( std::min( (double)high, std::max( (double)low, v ) ) ); };
     const auto place = [&]( int at, int screen ) { return limited( screen / 2.0 + (at - screen / 2.0) * 100 / percent, -100000, 100000 ); };
-    const auto length = [&]( int v ) { return limited( v * 100.0 / percent, MIN_ROW_HEIGHT, 16384 ); };
+    const auto length = [&]( int v, int low ) { return limited( v * 100.0 / percent, low, 16384 ); };
     if( shown.x != was.x )
         saved.x = place( shown.x, screenW );
     if( shown.y != was.y )
         saved.y = place( shown.y, screenH );
     if( resized && shown.w != was.w )
-        saved.w = length( shown.w );
+        saved.w = length( shown.w, MIN_ROW_HEIGHT );
     if( resized && shown.h != was.h )
-        saved.h = length( shown.h );
+        saved.h = length( shown.h, least );
     return saved;
 }
 
