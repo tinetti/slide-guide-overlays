@@ -27,7 +27,10 @@
       }
     ]
   },
-  "verify": null,
+  "verify": {
+    "line": "VERIFY stack-widgets: commits=3/3 pass=6 fail=0 judgment=1",
+    "exitCode": 0
+  },
   "notesFiles": [
     "implementation-notes-phase-1.html",
     "implementation-notes-phase-2.html",
