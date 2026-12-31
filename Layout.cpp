@@ -85,6 +85,23 @@ static void addOldStrip( Panel& p, const Metric& m )
     addStrip( p, m.graph == "cornerDelta", m );
 }
 
+// In older layouts Reference Side was a metric of a panel, which showed it at its top
+static const char* const OLD_SIDE = "referenceSide";
+
+static bool hasOldSide( const picojson::object& panel )
+{
+    for( const char* list : { "front", "back" } )
+    {
+        const auto it = panel.find( list );
+        if( it == panel.end() || !it->second.is<picojson::array>() )
+            continue;
+        for( const picojson::value& v : it->second.get<picojson::array>() )
+            if( v.is<picojson::object>() && getText( v.get<picojson::object>(), "graph" ) == OLD_SIDE && getText( v.get<picojson::object>(), "who" ) == "me" )
+                return true;
+    }
+    return false;
+}
+
 // Without its id. False if it shows nothing. With only strips it is settleStrips() that decides.
 static bool readPanel( const picojson::object& o, Panel& out )
 {
@@ -111,24 +128,72 @@ static bool hasWidgets( const Stack& s )
     return panelCount( s ) < s.panels.size();
 }
 
+static float vrPerPx( const Stack& s )  // upwards
+{
+    return s.vr.heightM > 0 ? s.vr.heightM / s.row.h : s.vr.widthM / s.row.w;
+}
+
+// From the middle of the anchor row down to the middle of an item's body, in pixels
+static double fromAnchor( const Stack& s, size_t item )
+{
+    const std::vector<ItemShape> items = stackShape( s, s.row.w, s.row.h, 100, DEFAULT_CORNER_SIZE, {} );
+    double y = items[item].above + items[item].body / 2.0 - stackSpan( items, s.top, s.row.h ).before - s.row.h / 2.0;
+    for( size_t i = 0; i < item; ++i )
+        y += items[i].height();
+    return y;
+}
+
+// Another item is in the anchor row of `s` now, and the row can have another size. was: the stack before that. The item that
+// was number `old` in it and is number `now` in this one keeps its middle, on screen and in VR.
+static void keepInPlace( Stack& s, size_t now, const Stack& was, size_t old )
+{
+    const double before = fromAnchor( was, old ), after = fromAnchor( s, now );
+    s.row.x = was.row.x + ( was.row.w - s.row.w ) / 2;
+    s.row.y = (int)lround( was.row.y + was.row.h / 2.0 + before - after - s.row.h / 2.0 );
+    s.vr.posX = was.vr.posX;
+    s.vr.posY = was.vr.posY;
+    s.vr.posZ = was.vr.posZ;
+    moveVrUp( s.vr, (float)( after * vrPerPx( s ) - before * vrPerPx( was ) ) );
+}
+
+// The same if only the row number changed. Without a jump, what is saved stays. Else that item gets into the anchor row.
+static void keepNeighbor( Stack& s, size_t now, const Stack& was, size_t old )
+{
+    if( fromAnchor( s, now ) == fromAnchor( was, old ) )
+        return;
+    s.top = -(int)now;
+    keepInPlace( s, now, was, old );
+}
+
 // Panels are as high as the row, so when one comes or goes, the others can stay where they are if the row number changes by one.
 // A widget has its own height: in a stack with widgets, what is in the anchor row stays in it, and all others move around it.
+// If nothing is there, or that one goes, an item next to the one that comes or goes stays where it is.
 static void insertItem( Stack& s, size_t at, const Panel& item, bool above )
 {
+    const Stack was = s;
     const int anchor = -s.top;
-    const bool follow = ( item.isWidget() || hasWidgets( s ) ) && anchor >= 0 && anchor < (int)s.panels.size();
+    const bool widgets = item.isWidget() || hasWidgets( s ), found = anchor >= 0 && anchor < (int)s.panels.size();
     s.panels.insert( s.panels.begin() + at, item );
-    if( follow ? (int)at <= anchor : above )
+    if( widgets && found ? (int)at <= anchor : above )
         s.top--;
+    if( widgets && !found )
+        keepNeighbor( s, above ? at + 1 : at - 1, was, above ? at : at - 1 );
 }
 
 static void eraseItem( Stack& s, size_t at )
 {
+    const Stack was = s;
     const int anchor = -s.top;
-    const bool follow = hasWidgets( s ) && anchor < (int)s.panels.size();
+    const bool widgets = hasWidgets( s ), found = anchor >= 0 && anchor < (int)s.panels.size();
     s.panels.erase( s.panels.begin() + at );
-    if( at == 0 || follow && (int)at < anchor )
+    if( at == 0 || widgets && found && (int)at < anchor )
         s.top++;
+    if( widgets && !s.panels.empty() && ( !found || (int)at == anchor ) )
+    {
+        // The one above it, or the one below it if the anchor row is there
+        const bool next = at == 0 || anchor >= (int)was.panels.size() && at + 1 < was.panels.size();
+        keepNeighbor( s, next ? at : at - 1, was, next ? at + 1 : at - 1 );
+    }
 }
 
 // Panels with only strips go. The panel above gets them below it, or if there is none, the next one gets them above it.
@@ -170,41 +235,12 @@ static void settleStrips( Stack& s )
     }
 }
 
-static float vrPerPx( const Stack& s )  // upwards
-{
-    return s.vr.heightM > 0 ? s.vr.heightM / s.row.h : s.vr.widthM / s.row.w;
-}
-
-// From the middle of the anchor row down to the middle of an item's body, in pixels
-static double fromAnchor( const Stack& s, size_t item )
-{
-    const std::vector<ItemShape> items = stackShape( s, s.row.w, s.row.h, 100, DEFAULT_CORNER_SIZE, {} );
-    double y = items[item].above + items[item].body / 2.0 - stackSpan( items, s.top, s.row.h ).before - s.row.h / 2.0;
-    for( size_t i = 0; i < item; ++i )
-        y += items[i].height();
-    return y;
-}
-
-// Another item is in the anchor row of `s` now, and the row can have another size. was: the stack before that. The item that
-// was number `old` in it and is number `now` in this one keeps its middle, on screen and in VR.
-static void keepInPlace( Stack& s, size_t now, const Stack& was, size_t old )
-{
-    const double before = fromAnchor( was, old ), after = fromAnchor( s, now );
-    s.row.x = was.row.x + ( was.row.w - s.row.w ) / 2;
-    s.row.y = (int)lround( was.row.y + was.row.h / 2.0 + before - after - s.row.h / 2.0 );
-    s.vr.posX = was.vr.posX;
-    s.vr.posY = was.vr.posY;
-    s.vr.posZ = was.vr.posZ;
-    moveVrUp( s.vr, (float)( after * vrPerPx( s ) - before * vrPerPx( was ) ) );
-}
-
 // Without panels one of the widgets is in the anchor row, which has its height and the width of the widest one. The widgets stay
-// where they are, and as large as they are in VR.
-static void settleRow( Stack& s )
+// where they are, and as large as they are in VR. was: the stack before a widget got another size.
+static void settleRow( Stack& s, const Stack& was )
 {
     if( panelCount( s ) > 0 || s.panels.empty() )
         return;
-    const Stack was = s;
     const size_t anchor = (size_t)std::min( (int)s.panels.size() - 1, std::max( 0, -s.top ) );
     s.top = -(int)anchor;
     s.row.w = 0;
@@ -219,6 +255,11 @@ static void settleRow( Stack& s )
     keepInPlace( s, anchor, was, anchor );
 }
 
+static void settleRow( Stack& s )
+{
+    settleRow( s, Stack( s ) );
+}
+
 // Without its id. False if this version doesn't know the widget.
 static bool readWidget( const picojson::object& o, Panel& out )
 {
@@ -231,8 +272,9 @@ static bool readWidget( const picojson::object& o, Panel& out )
     return true;
 }
 
+// sides: gets the ids of the panels that had Reference Side. They can be empty without it, and settleSides() has to come next.
 template<typename Read>
-static std::vector<Stack> readStacks( const picojson::value& v, const Read& read )
+static std::vector<Stack> readStacks( const picojson::value& v, std::vector<int>& sides, const Read& read )
 {
     Layout l;
     if( !v.is<picojson::array>() )
@@ -248,6 +290,7 @@ static std::vector<Stack> readStacks( const picojson::value& v, const Read& read
         if( !s.id || findStack( l, s.id ) || panels == o.end() || !panels->second.is<picojson::array>() )
             continue;
 
+        std::vector<int> sidesHere;
         for( const picojson::value& p : panels->second.get<picojson::array>() )
         {
             if( !p.is<picojson::object>() )
@@ -258,11 +301,15 @@ static std::vector<Stack> readStacks( const picojson::value& v, const Read& read
                 continue;
             Panel panel;
             panel.id = getLayoutId( item );
-            if( !panel.id || !( isWidget ? readWidget( item, panel ) : read( item, panel ) ) )
+            const bool side = !isWidget && hasOldSide( item );
+            if( !panel.id || !( isWidget ? readWidget( item, panel ) : read( item, panel ) ) && !side )
                 continue;
             const auto same = [&]( const Panel& other ) { return other.id == panel.id || isWidget && other.widget == panel.widget; };
-            if( !findPanel( l, panel.id ) && !( isWidget && findWidget( l, panel.widget ) ) && std::none_of( s.panels.begin(), s.panels.end(), same ) )
-                s.panels.push_back( panel );
+            if( findPanel( l, panel.id ) || isWidget && findWidget( l, panel.widget ) || std::any_of( s.panels.begin(), s.panels.end(), same ) )
+                continue;
+            s.panels.push_back( panel );
+            if( side )
+                sidesHere.push_back( panel.id );
         }
         if( s.panels.empty() || panelCount( s ) > 0 && !canAddStack( l ) )
             continue;
@@ -281,19 +328,58 @@ static std::vector<Stack> readStacks( const picojson::value& v, const Read& read
         s.vr.widthM = (float)getNumber( o, "vr_width", s.vr.widthM, 0.02, 1000 );
         s.vr.heightM = (float)getNumber( o, "vr_height", s.vr.heightM, 0, 1000 );
         l.stacks.push_back( s );
+        sides.insert( sides.end(), sidesHere.begin(), sidesHere.end() );
     }
     return l.stacks;
+}
+
+static bool locate( const Layout& l, int panelId, size_t& stack, size_t& panel );
+static Panel newItem( const Layout& l );
+
+// The first panel that had Reference Side gets it above it as a widget, as wide as the row and as high as it was there at 100%.
+// If the panel has nothing else, the widget takes its place. The others only lose it, because a widget is in a layout once.
+static void settleSides( Layout& l, const std::vector<int>& sides )
+{
+    for( const int id : sides )
+    {
+        size_t s, p;
+        if( !locate( l, id, s, p ) )
+            continue;
+        Stack& stack = l.stacks[s];
+        const bool empty = metricsOf( stack.panels[p] ).empty();
+        if( !findWidget( l, OLD_SIDE ) )
+        {
+            Panel item = newItem( l );
+            if( empty )
+                item.id = id;
+            item.widget = OLD_SIDE;
+            item.w = stack.row.w;
+            item.h = (int)cornerStripHeight( (float)insidePanel( 1, stack.row.h ).h, 100 );
+            if( empty )
+                stack.panels[p] = item;
+            else
+                insertItem( stack, p, item, true );
+        }
+        else if( empty )
+            eraseItem( stack, p );
+        if( stack.panels.empty() )
+            l.stacks.erase( l.stacks.begin() + s );
+    }
 }
 
 Layout layoutFromJson( const picojson::value& stacks, const picojson::value& mates )
 {
     Layout l;
-    l.stacks = readStacks( stacks, readPanel );
+    std::vector<int> sides;
+    l.stacks = readStacks( stacks, sides, readPanel );
+    settleSides( l, sides );
     for( Stack& s : l.stacks )
     {
         settleStrips( s );
         settleRow( s );
     }
+    if( !sides.empty() )
+        l = orStartLayout( l );     // here, so that a layout file is still one with a panel
     if( mates.is<picojson::array>() )
     {
         const picojson::array& names = mates.get<picojson::array>();
@@ -330,7 +416,8 @@ bool convertOldLayout( const picojson::value& stacks, const std::string& myName,
     // Until the slots are known, `who` of a teammate is "=" and the name
     bool old = false;
     Layout l;
-    l.stacks = readStacks( stacks, [&]( const picojson::object& o, Panel& panel )
+    std::vector<int> sides;
+    l.stacks = readStacks( stacks, sides, [&]( const picojson::object& o, Panel& panel )
     {
         if( o.count( "front" ) || o.count( "back" ) )
             return readPanel( o, panel );
@@ -356,6 +443,7 @@ bool convertOldLayout( const picojson::value& stacks, const std::string& myName,
     for( size_t i = 0; i < names.size() && i < 2; ++i )
         l.mates[i] = names[i];
 
+    settleSides( l, sides );
     for( Stack& s : l.stacks )
     {
         std::vector<Panel> panels;
@@ -386,6 +474,8 @@ bool convertOldLayout( const picojson::value& stacks, const std::string& myName,
         settleRow( s );
     }
     l.stacks.erase( std::remove_if( l.stacks.begin(), l.stacks.end(), []( const Stack& s ) { return s.panels.empty(); } ), l.stacks.end() );
+    if( !sides.empty() )
+        l = orStartLayout( l );
     leftOut.assign( names.begin() + std::min<size_t>( 2, names.size() ), names.end() );
     out = l;
     return true;
@@ -717,6 +807,16 @@ WidgetPlace floatingPlace( const WidgetKind& kind, int w, int h, int screenW, in
         p.vr.pitchDeg = 0;
         return p;
     }
+    if( kind.id == std::string( "referenceSide" ) || kind.id == std::string( "cornerTime" ) )
+    {
+        // At the top edge and below the middle, and in VR straight ahead: above the eyes, and between them and the first stack
+        const bool side = kind.id == std::string( "referenceSide" );
+        p.row.x = ( screenW - w ) / 2;
+        p.row.y = side ? 0 : screenH / 2 + h;
+        p.vr.posY = side ? 0.12f : -0.1f;
+        p.vr.pitchDeg = 0;
+        return p;
+    }
     // At the left edge above the left corner marker, and in VR to the left of where the first stack is
     p.row.y = std::max( 0, ( screenH - 220 ) / 2 - 270 );
     p.vr.posX -= ( VrPlacement().widthM + kind.vrWidth ) / 2 + 0.025f;
@@ -809,6 +909,20 @@ void resizeWidgets( Stack& s, const Stack& from, RowRect row )
         s.panels[i].w = scaled( from.panels[i].w, row.w, from.row.w, MIN_ROW_HEIGHT );
         s.panels[i].h = scaled( from.panels[i].h, row.h, from.row.h, widgetKind( s.panels[i].widget )->minH );
     }
+}
+
+bool scaleWidget( Layout& l, const std::string& widget, int percent )
+{
+    size_t s, p;
+    const Panel* const there = findWidget( l, widget );
+    if( !there || !locate( l, there->id, s, p ) )
+        return false;
+    Stack& stack = l.stacks[s];
+    const Stack was = stack;
+    int& h = stack.panels[p].h;
+    h = std::min( 16384, std::max( widgetKind( widget )->minH, (int)lround( h * percent / 100.0 ) ) );
+    settleRow( stack, was );
+    return true;
 }
 
 bool setMate( Layout& l, int slot, const std::string& name )

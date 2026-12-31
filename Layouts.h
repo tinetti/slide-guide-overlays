@@ -47,6 +47,10 @@ std::vector<OldWidget> oldWidgets( const std::function<picojson::value( const ch
 // settleLayouts(), which has to see whether there are panels in use.
 void convertWidgets( Layouts& l, Layout& inUse, const std::vector<OldWidget>& widgets );
 
+// Reference Side had a size in the settings, percent. Its height in every layout and in the panels in use gets multiplied by it.
+// False if no layout has it. After settleLayouts() too.
+bool convertSideSize( Layouts& l, Layout& inUse, int percent );
+
 const SavedLayout* findLayout( const Layouts& l, int id );      // null for an unknown id
 
 // Whether the panels in use differ from the open layout. Compares what would be in the file. The teammates don't count: they

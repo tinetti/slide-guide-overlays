@@ -14,11 +14,10 @@
 #include "Layouts.h"
 #include "Opacity.h"
 #include "ReferenceLap.h"
-#include "SideDisplay.h"
 
 struct PanelCommand
 {
-    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, Opacity, CornerSize, SideSize, ShowText, CornerRule, CornerMarkerAt, CornerFlash, CornerBell, BellVolume, TeamName, TeamKey, Reference, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, PlaceWidget, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, UndoLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, CheckUpdate, InstallUpdate, WindowSize, RecordSessions, SessionsMaxGb, PickSessionsFolder, SessionsFolderDefault, LoadSettings, Exit } type = Toggle;
+    enum Type { Toggle, MoveResize, Monitors, Vr, ChangingPedals, Duration, Zoom, TextSize, Opacity, CornerSize, ShowText, CornerRule, CornerMarkerAt, CornerFlash, CornerBell, BellVolume, TeamName, TeamKey, Reference, UseLap, ImportLap, ImportGarage61, UseImported, CloseImport, VrLayer, AddPanel, MovePanel, PlacePanel, PlaceWidget, RemovePanel, DropMetric, SetMate, OpenLayout, NewLayout, DuplicateLayout, UndoLayout, RenameLayout, DeleteLayout, ExportLayout, ImportLayout, CheckUpdate, InstallUpdate, WindowSize, RecordSessions, SessionsMaxGb, PickSessionsFolder, SessionsFolderDefault, LoadSettings, Exit } type = Toggle;
     std::string overlay;    // Toggle: config section name
     bool        on = false; // Toggle, MoveResize, Monitors, Vr, ChangingPedals, ShowText, CornerBell, RecordSessions. VrLayer: install, else remove. MovePanel: up, else down. CornerMarkerAt: the brake point, else the lift
     float       seconds = 0;    // Duration: MIN_DURATION to MAX_DURATION
@@ -29,7 +28,6 @@ struct PanelCommand
     OpacityOf   opacityOf = OpacityOf::Panels;
     int         opacity = 0;    // Opacity: percent, within the limits in Opacity.h
     int         cornerSize = 0; // CornerSize: percent, within the limits in CornerDisplay.h
-    int         sideSize = 0;   // SideSize: the same
     int         rule = 0;       // CornerRule: position in CORNER_RULES
     int         ruleValue = 0;  // CornerRule: within its limits
     int         bellVolume = 0; // BellVolume: percent, from MIN_BELL_VOLUME
@@ -115,7 +113,6 @@ struct PanelState
     int         textScreen = 100, textVr = 100;     // the same
     int         opacity = 100, gearTint = 20, slipFill = 75, border = 90;       // the same, Opacity.h
     int         cornerSize = DEFAULT_CORNER_SIZE;   // height of the strip for corners, percent
-    int         sideSize = DEFAULT_SIDE_SIZE;       // and of the one for the side of the reference
     bool        showText = true;    // the titles and the readout, on screen and in VR
     CornerRules cornerRules;
     int         corners = 0;        // in the reference lap
@@ -152,7 +149,6 @@ struct PanelState
 //   {"cmd":"textSize","where":"screen","value":120}  or "vr"; percent, whole numbers from 50 to 300
 //   {"cmd":"opacity","where":"panels","value":80}  percent, whole numbers from 10 to 100. Or "gearTint", "slipFill" or "border", from 0
 //   {"cmd":"cornerSize","value":150}        percent, whole numbers from 100 to 300
-//   {"cmd":"sideSize","value":150}          the same
 //   {"cmd":"showText","on":true}
 //   {"cmd":"cornerRule","rule":"full","value":1000}     or "off" or "border"; whole numbers within the limits in Corners.h
 //   {"cmd":"cornerMarkerAt","at":"lift"}    or "brake"

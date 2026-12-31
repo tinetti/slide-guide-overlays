@@ -274,6 +274,22 @@ static void convertOldWidgets( Layouts& l, Layout& inUse )
     printf( "layout: converted the corner list and marker\n" );
 }
 
+// Settings from when Reference Side was a strip in a panel, with a size for all of them. Reading the layouts made it a widget
+// already, with the height that it had at 100%. The setting is 100 from here on, in every config, or a widget that is added later
+// would grow at the next start. It is saved together with the layouts, so that nothing is multiplied twice.
+static void convertOldSideSize( Layouts& l, Layout& inUse )
+{
+    const int percent = OverlaySlipAngleFrontRear::readOldSideSize();
+    OverlaySlipAngleFrontRear::clearOldSideSize();
+    if( percent == 100 || !convertSideSize( l, inUse, percent ) )
+        return;
+    OverlaySlipAngleFrontRear::readDuration();  // it can depend on whether there were stacks
+    setLayouts( l );
+    OverlaySlipAngleFrontRear::writeLayout( inUse );
+    g_cfg.save();
+    printf( "layout: converted the size of Reference Side\n" );
+}
+
 // Makes the panels in use and the open layout the same. Doesn't save that: until something else is saved, the next start
 // does the same. Must run after convertLayout().
 static void loadLayouts()
@@ -294,6 +310,7 @@ static void loadLayouts()
     if( !first && layoutToJson( inUse ).serialize() != before )     // not the start layout: readDuration() checks whether there are stacks
         OverlaySlipAngleFrontRear::writeLayout( inUse );
     convertOldWidgets( l, inUse );
+    convertOldSideSize( l, inUse );
 }
 
 static bool isLayoutsCommand( const PanelCommand& cmd )
@@ -599,7 +616,6 @@ static std::string buildPanelState( ConnectionStatus status, bool uiEdit, const 
     s.slipFill = OverlaySlipAngleFrontRear::readSlipFill();
     s.border = OverlaySlipAngleFrontRear::readBorder();
     s.cornerSize = OverlaySlipAngleFrontRear::readCornerSize();
-    s.sideSize = OverlaySlipAngleFrontRear::readSideSize();
     s.showText = g_cfg.getBool( "OverlaySlipAngleFrontRear", "show_text", true );
     s.cornerRules = corners_readRules();
     s.corners = (int)corners_board().corners().size();
@@ -1081,9 +1097,6 @@ int main()
                     break;
                 case PanelCommand::CornerSize:
                     OverlaySlipAngleFrontRear::writeCornerSize( cmd.cornerSize );
-                    break;
-                case PanelCommand::SideSize:
-                    OverlaySlipAngleFrontRear::writeSideSize( cmd.sideSize );
                     break;
                 case PanelCommand::ShowText:
                     g_cfg.getBool( "OverlaySlipAngleFrontRear", "show_text", true );

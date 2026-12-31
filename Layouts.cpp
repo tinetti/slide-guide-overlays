@@ -225,6 +225,21 @@ void convertWidgets( Layouts& l, Layout& inUse, const std::vector<OldWidget>& wi
         add( s.stacks );
 }
 
+bool convertSideSize( Layouts& l, Layout& inUse, int percent )
+{
+    bool any = scaleWidget( inUse, "referenceSide", percent );
+    for( SavedLayout& s : l.all )
+    {
+        Layout one;
+        one.stacks = s.stacks;
+        if( !scaleWidget( one, "referenceSide", percent ) )
+            continue;
+        s.stacks = one.stacks;
+        any = true;
+    }
+    return any;
+}
+
 bool hasUnsaved( const Layouts& l, const Layout& inUse )
 {
     const SavedLayout* s = findLayout( l, l.open );

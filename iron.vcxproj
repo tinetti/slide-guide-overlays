@@ -199,6 +199,7 @@
     <ClInclude Include="GraphPart.h" />
     <ClInclude Include="CornerListPart.h" />
     <ClInclude Include="CornerMarkerPart.h" />
+    <ClInclude Include="CornerTimePart.h" />
     <ClInclude Include="PanelMessages.h" />
     <ClInclude Include="picojson.h" />
     <ClInclude Include="LapTrace.h" />
@@ -217,6 +218,7 @@
     <ClInclude Include="Incidents.h" />
     <ClInclude Include="Bell.h" />
     <ClInclude Include="CornerDisplay.h" />
+    <ClInclude Include="ReferenceSidePart.h" />
     <ClInclude Include="SideDisplay.h" />
     <ClInclude Include="DriverStrip.h" />
     <ClInclude Include="Rows.h" />

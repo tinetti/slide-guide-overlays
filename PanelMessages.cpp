@@ -175,12 +175,6 @@ bool parsePanelCommand( const std::string& json, PanelCommand& out )
         if( !getIndex( o, "value", c.cornerSize ) || c.cornerSize < MIN_CORNER_SIZE || c.cornerSize > MAX_CORNER_SIZE )
             return false;
     }
-    else if( cmd == "sideSize" )
-    {
-        c.type = PanelCommand::SideSize;
-        if( !getIndex( o, "value", c.sideSize ) || c.sideSize < MIN_CORNER_SIZE || c.sideSize > MAX_CORNER_SIZE )
-            return false;
-    }
     else if( cmd == "showText" )
     {
         c.type = PanelCommand::ShowText;
@@ -670,7 +664,6 @@ std::string panelStateJson( const PanelState& s )
     o["needRestart"] = picojson::value( needRestart );
     o["cornerMarkerAt"] = picojson::value( s.markerAtBrake ? "brake" : "lift" );
     o["cornerSize"] = picojson::value( (double)s.cornerSize );
-    o["sideSize"] = picojson::value( (double)s.sideSize );
     o["cornerFlash"] = picojson::value( (double)s.flashMs );
     o["cornerBell"] = picojson::value( s.cornerBell );
     o["bellVolume"] = picojson::value( (double)s.bellVolume );

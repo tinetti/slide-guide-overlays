@@ -34,7 +34,6 @@ SOFTWARE.
 #include "Opacity.h"
 #include "OptimumLap.h"
 #include "ReferenceLap.h"
-#include "SideDisplay.h"
 #include "StackShape.h"
 #include "TeamTelemetry.h"
 
@@ -99,6 +98,34 @@ inline void drawOutline( const Canvas& c, IDWriteTextLayout* text, float2 pos, f
         for( int x = -1; x <= 1; ++x )
             if( x != 0 || y != 0 )
                 c.target->DrawTextLayout( float2( pos.x + x * by, pos.y + y * by ), text, c.brush );
+}
+
+// Lays out one line of numbers or letters, and returns where they are themselves: a line has room above and below them
+inline D2D1_RECT_F layoutInk( const Canvas& c, const std::wstring& text, float px, Microsoft::WRL::ComPtr<IDWriteTextLayout>& layout )
+{
+    const float size = 10000;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
+    HRCHECK( c.dwrite->CreateTextFormat( L"Consolas", NULL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, px, L"en-us", &format ) );
+    HRCHECK( c.dwrite->CreateTextLayout( text.data(), (UINT32)text.size(), format.Get(), size, size, layout.ReleaseAndGetAddressOf() ) );
+    DWRITE_OVERHANG_METRICS out;
+    HRCHECK( layout->GetOverhangMetrics( &out ) );
+    return { -out.left, -out.top, size + out.right, size + out.bottom };
+}
+
+// Why a widget of this size has nothing else to show: one line in its middle, as large as the least text of the corner list, or
+// smaller if there is less room. Only ASCII.
+inline void drawNote( const Canvas& c, const std::string& note, float w, float h, unsigned color )
+{
+    std::wstring text( note.begin(), note.end() );
+    if( text.empty() )
+        return;
+    text[0] = (wchar_t)toupper( text[0] );
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    D2D1_RECT_F ink = layoutInk( c, text, 100, layout );
+    const float px = std::max( 1.0f, std::min( c.textPx * 12 / TEXT_PX, markerTextPx( w, h, ink.right - ink.left, ink.bottom - ink.top, 8 ) ) );
+    ink = layoutInk( c, text, px, layout );
+    c.brush->SetColor( D2D1::ColorF( color ) );
+    c.target->DrawTextLayout( float2( ( w - ink.left - ink.right ) / 2, ( h - ink.top - ink.bottom ) / 2 ), layout.Get(), c.brush );
 }
 
 // The panel that a graph or a table is on, solid whatever its fourth number says (0.7 in older settings): only the opacity of
@@ -223,17 +250,17 @@ struct StackSettings
         g_cfg.setValue( "General", "corner_delta_size", picojson::value( (double)percent ) );
     }
 
-    // The same for the strip with the side of the reference
-    static int readSideSize()
+    // Reference Side had a size like that when it was a strip in a panel, 150% if it was never changed. Now it is a widget with a
+    // height of its own, and this is 100 since convertOldSideSize().
+    static int readOldSideSize()
     {
         const picojson::value v = g_cfg.getValue( "General", "reference_side_size" );
-        return v.is<double>() ? limitCornerSize( v.get<double>() ) : DEFAULT_SIDE_SIZE;
+        return v.is<double>() ? limitCornerSize( v.get<double>() ) : 150;
     }
 
-    // In memory only: callers save
-    static void writeSideSize( int percent )
+    static void clearOldSideSize()
     {
-        g_cfg.setValue( "General", "reference_side_size", picojson::value( (double)percent ) );
+        g_cfg.setValue( "General", "reference_side_size", picojson::value( 100.0 ) );
     }
 
     // In memory only: callers save

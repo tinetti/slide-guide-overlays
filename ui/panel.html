@@ -374,13 +374,6 @@ input[type=text], input[type=password], input[type=number] {
         </span>
     </div>
     <div class="row">
-        <label for="sideSize">Size of the reference side, %</label>
-        <span class="duration">
-            <input type="range" id="sideSize" min="100" max="300" step="10">
-            <input type="number" id="sideSizeValue" min="100" max="300" step="1" aria-label="Size of the reference side, exact percentage">
-        </span>
-    </div>
-    <div class="row">
         <label for="duration">Seconds shown</label>
         <span class="duration">
             <input type="range" id="duration" min="1" max="60" step="1">
@@ -477,13 +470,13 @@ const STATUS = {
 const MAX_PANELS = 5, MAX_STACKS = 4, MAX_FRONT = 5, MAX_BACK = 5, MAX_STRIPS = 5;  // as in Layout.h
 const DRIVERS = ["me", "reference", "mate1", "mate2"];
 const GRAPHS = [["slip", "Slip Angle"], ["inputs", "Inputs"], ["throttle", "Throttle"], ["brake", "Brake"], ["steering", "Steering"],
-    ["speed", "Speed"], ["g", "G-Forces"], ["delta", "Lap Delta"], ["yaw", "Yaw Rate"], ["gear", "Gear"], ["cornerDelta", "Corner Delta"], ["referenceSide", "Reference Side"]];
+    ["speed", "Speed"], ["g", "G-Forces"], ["delta", "Lap Delta"], ["yaw", "Yaw Rate"], ["gear", "Gear"], ["cornerDelta", "Corner Delta"]];
 const INPUTS = ["throttle", "brake", "steering"];
 const STRIPS = ["gear", "cornerDelta"];  // above or below a panel, never in it: as isStrip() in Rows.h
 const ROWS = { front: "front", back: "back", stripAbove: "above", stripBelow: "below" };  // "at" of a drop: the panel's list
 
 // As validMetric() in Rows.h: some are only known for the user
-const ONLY_MINE = ["cornerDelta", "referenceSide"];
+const ONLY_MINE = ["cornerDelta"];
 const validMetric = ({ graph, who }) => GRAPHS.some(([id]) => id === graph) && DRIVERS.includes(who) && (who === "me" || !ONLY_MINE.includes(graph));
 const sameMetric = (a, b) => a.graph === b.graph && a.who === b.who;
 
@@ -587,7 +580,8 @@ function dropMetric(state, metric, from, at, panel) {
 // ---- End of metric rules ----
 
 // As in Layout.h. Each is in a layout once at most.
-const WIDGETS = [["cornerList", "Corner List"], ["cornerMarkerLeft", "Corner Marker Left"], ["cornerMarkerRight", "Corner Marker Right"]];
+const WIDGETS = [["cornerList", "Corner List"], ["cornerMarkerLeft", "Corner Marker Left"], ["cornerMarkerRight", "Corner Marker Right"],
+    ["referenceSide", "Reference Side"], ["cornerTime", "Corner Time"]];
 const widgetName = widget => WIDGETS.find(([id]) => id === widget)[1];
 
 const label = graph => GRAPHS.find(([id]) => id === graph)[1];
@@ -623,8 +617,7 @@ const LINES = {
     delta: [["delta", "#35dcd5", "#35dcd5"]],
     yaw: [["yaw", "#c49a6c", "#c49a6c"]],
     gear: [["gear", "#769ecb"], ["gear", "#3f6fa6"], ["gear", "#264364"]],  // only for its chip: 1, 3 and 5
-    cornerDelta: [["corner", "#22e04a"], ["corner", "#7d8591"], ["corner", "#ff3030"]],  // faster, equal and slower, as cornerColor() in CornerDisplay.h
-    referenceSide: [["side", "#ffffff"]]  // only for its chip
+    cornerDelta: [["corner", "#22e04a"], ["corner", "#7d8591"], ["corner", "#ff3030"]]  // faster, equal and slower, as cornerColor() in CornerDisplay.h
 };
 const GEARS = { 2: "#5586be", 3: "#3f6fa6", 4: "#325985", 5: "#264364", 6: "#192d43" };  // as gearColor() in Gear.h
 const CENTERED = ["turn", "forward", "delta", "yaw"];  // values
@@ -666,14 +659,11 @@ function pathAdder(svg, paths, down) {
 
 const rectAdder = add => (from, to, top, bottom, attributes) => add(`M${from} ${top}H${to}V${bottom}H${from}Z`, attributes);
 
-// What is inside a panel's border. The side of the reference is at the top, and the curves get the rest: as drawPanel() in the overlay
-function drawPlot(svg, panel, onlyChanging, gearTint, slipFill, sideSize) {
-    const sideOf = ({ graph }) => graph === "referenceSide";
-    const SIDE = [...panel.front, ...panel.back].some(sideOf) ? Math.min(FRONT_STRIP * sideSize / 100, 64 - 8) : 0;  // as limitTopStrips() in SideDisplay.h
-    const HEIGHT = 64 - SIDE;
+// What is inside a panel's border
+function drawPlot(svg, panel, onlyChanging, gearTint, slipFill) {
+    const HEIGHT = 64;
     const paths = [];
-    let down = SIDE;  // where the graphs begin
-    const add = pathAdder(svg, paths, () => down), rect = rectAdder(add);
+    const add = pathAdder(svg, paths, () => 0), rect = rectAdder(add);
     // null where nothing is drawn, as pedalIsChanging() in Rows.h
     const points = (values, who, gaps) => {
         const [shift, strength] = DRIVES[who], middle = CENTERED.includes(values) ? 0.5 : 0, ys = [];
@@ -718,23 +708,12 @@ function drawPlot(svg, panel, onlyChanging, gearTint, slipFill, sideSize) {
         for (const [from, to, way] of stretches(x => Math.sign(other(x) - mine(x))))
             if (way && (from === 0 || to - from >= 4)) rect(from, to, 0, HEIGHT, { fill: way > 0 ? "#ff5fc4" : "#ffffff", opacity: gearTint / 100 });
     }
-    for (const m of [...panel.back].reverse()) if (!sideOf(m)) draw(m, true);
-    for (const m of [...panel.front].reverse()) if (!sideOf(m)) draw(m, false);  // the first ends up on top
-    down = 0;
+    for (const m of [...panel.back].reverse()) draw(m, true);
+    for (const m of [...panel.front].reverse()) draw(m, false);  // the first ends up on top
     if (gears.length) {  // a line at each change of the first one, which fades out away from its strip
         const above = panel.above.some(isGear);
         for (const [from] of stretches(sampleGear(gears[0].who)))
             for (let i = 0; from && i < 5; ++i) rect(from, from + 1, above ? 5 * i : 64 - 5 * (i + 1), above ? 5 * (i + 1) : 64 - 5 * i, { fill: "#ffffff", opacity: 0.41 - 0.09 * i });
-    }
-    if (SIDE) {  // I am 2 m to the right of it and have to turn more to the left
-        rect(0, 512, 0, SIDE, { fill: "#1b1f26" });
-        rect(255, 257, 0, SIDE, { fill: "#8b939e" });
-        const step = 0.62 * SIDE, y = part => (part * SIDE).toFixed(1);
-        for (let i = 0; i < 5; ++i) {
-            const at = part => (341 + (i - 1.5 - part) * step).toFixed(1);
-            add(`M${at(0.1)} ${y(0.15)}H${at(0.46)}L${at(0.9)} ${y(0.5)}L${at(0.46)} ${y(0.85)}H${at(0.1)}L${at(0.54)} ${y(0.5)}Z`,
-                { fill: "#ffffff", stroke: "#1b1f26", "stroke-width": 1, "paint-order": "stroke", "vector-effect": "non-scaling-stroke" });
-        }
     }
     svg.replaceChildren(...paths);
 }
@@ -1035,10 +1014,10 @@ function renderLane(s, p, at, where) {
 
 function renderPanel(s, p, at) {
     for (const row of Object.keys(ROWS)) renderLane(s, p, row, at);
-    const plot = $("panel-" + p.id).querySelector(".plot"), key = JSON.stringify([p.front, p.back, p.above, p.below, state.changingPedals, state.gearTint, state.slipFill, state.cornerSize, state.sideSize]);
+    const plot = $("panel-" + p.id).querySelector(".plot"), key = JSON.stringify([p.front, p.back, p.above, p.below, state.changingPedals, state.gearTint, state.slipFill, state.cornerSize]);
     if (plot.dataset.key !== key) {
         plot.dataset.key = key;
-        drawPlot(plot, p, state.changingPedals, state.gearTint, state.slipFill, state.sideSize);
+        drawPlot(plot, p, state.changingPedals, state.gearTint, state.slipFill);
         for (const side of ["above", "below"]) drawStrips($("panel-" + p.id).querySelector(".strips." + side), p, side, state.cornerSize);
     }
 }
@@ -1659,14 +1638,15 @@ function render() {
     $("duration").max = Math.max(60, state.duration);  // a longer time, typed or from config.json, is shown, not changed
     setValue($("duration"), String(state.duration));
     if (!inUse($("duration"))) setValue($("durationValue"), String(state.duration));  // it follows the slider while that is dragged
-    for (const id of ["zoomScreen", "zoomVr", "textScreen", "textVr", "opacity", "gearTint", "slipFill", "border", "cornerSize", "sideSize"]) {
+    for (const id of ["zoomScreen", "zoomVr", "textScreen", "textVr", "opacity", "gearTint", "slipFill", "border", "cornerSize"]) {
         setValue($(id), String(state[id]));
         if (!inUse($(id))) setValue($(id + "Value"), String(state[id]));
     }
     for (const [id, rule] of CORNER_RULES) setValue($(id), String(state.cornerRules[rule]));
     setText("cornerCount", !state.reference ? "No reference lap" : !state.corners ? "No corners found" : state.corners + (state.corners === 1 ? " corner" : " corners") + " in the reference lap");
-    const noSlot = [...new Set(state.needRestart.map(widget => widget === "cornerList" ? "list" : "marker"))].join(" and ");
-    setText("listNote", noSlot && `Restart iRacing to see the corner ${noSlot} in VR`);
+    const noSlot = [...new Set(state.needRestart.map(widget => ({ cornerList: "corner list", referenceSide: "reference side", cornerTime: "corner time" })[widget] || "corner marker"))]
+        .map((name, i, all) => i && name.startsWith("corner ") && all[i - 1].startsWith("corner ") ? name.slice(7) : name);  // "corner list and marker"
+    setText("listNote", noSlot.length ? `Restart iRacing to see the ${noSlot.slice(0, -1).join(", ")}${noSlot.length > 1 ? " and " : ""}${noSlot.at(-1)} in VR` : "");
     setValue($("cornerMarkerAt"), state.cornerMarkerAt);
     setValue($("cornerFlash"), String(state.cornerFlash));
     $("cornerBell").checked = state.cornerBell;
@@ -1728,7 +1708,7 @@ $("durationValue").addEventListener("change", () => {
     if (app) setTimeout(render, 1000);
 });
 for (const [id, cmd, where] of [["zoomScreen", "zoom", "screen"], ["zoomVr", "zoom", "vr"], ["textScreen", "textSize", "screen"], ["textVr", "textSize", "vr"],
-    ["opacity", "opacity", "panels"], ["gearTint", "opacity", "gearTint"], ["slipFill", "opacity", "slipFill"], ["border", "opacity", "border"], ["cornerSize", "cornerSize"], ["sideSize", "sideSize"]]) {
+    ["opacity", "opacity", "panels"], ["gearTint", "opacity", "gearTint"], ["slipFill", "opacity", "slipFill"], ["border", "opacity", "border"], ["cornerSize", "cornerSize"]]) {
     const slider = $(id), exact = $(id + "Value");
     sendOnChange(slider, () => ({ cmd, where, value: Number(slider.value) }));
     slider.addEventListener("input", () => { exact.value = slider.value; });
@@ -1758,7 +1738,7 @@ function sendNumber(el, saved, command) {
 for (const [id, rule] of CORNER_RULES) sendNumber($(id), () => state.cornerRules[rule], { cmd: "cornerRule", rule });
 sendNumber($("cornerFlash"), () => state.cornerFlash, { cmd: "cornerFlash" });
 // Leaving the field saves the value and lets it follow the hotkeys again
-for (const id of ["durationValue", "zoomScreenValue", "zoomVrValue", "textScreenValue", "textVrValue", "opacityValue", "gearTintValue", "slipFillValue", "borderValue", "cornerSizeValue", "sideSizeValue", "cornerFull", "cornerOff", "cornerBorder", "cornerFlash"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") $(id).blur(); });
+for (const id of ["durationValue", "zoomScreenValue", "zoomVrValue", "textScreenValue", "textVrValue", "opacityValue", "gearTintValue", "slipFillValue", "borderValue", "cornerSizeValue", "cornerFull", "cornerOff", "cornerBorder", "cornerFlash"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") $(id).blur(); });
 sendOnChange($("recordSessions"), () => ({ cmd: "recordSessions", on: $("recordSessions").checked }));
 sendOnChange($("sessionsMaxGb"), () => ({ cmd: "sessionsMaxGb", value: Number($("sessionsMaxGb").value) }));
 $("sessionsPick").addEventListener("click", () => send({ cmd: "pickSessionsFolder" }));
@@ -1780,7 +1760,7 @@ $("key").addEventListener("change", () => {
     render();
 });
 for (const slot of [1, 2]) sendOnChange($("person" + slot), () => ({ cmd: "setMate", slot, name: $("person" + slot).value }));
-for (const id of ["duration", "durationValue", "zoomScreen", "zoomScreenValue", "zoomVr", "zoomVrValue", "textScreen", "textScreenValue", "textVr", "textVrValue", "opacity", "opacityValue", "gearTint", "gearTintValue", "slipFill", "slipFillValue", "border", "borderValue", "cornerSize", "cornerSizeValue", "sideSize", "sideSizeValue", "cornerFull", "cornerOff", "cornerBorder", "cornerMarkerAt", "cornerFlash", "bellVolume", "sessionsMaxGb", "name", "person1", "person2", "preset"]) renderOnBlur($(id));
+for (const id of ["duration", "durationValue", "zoomScreen", "zoomScreenValue", "zoomVr", "zoomVrValue", "textScreen", "textScreenValue", "textVr", "textVrValue", "opacity", "opacityValue", "gearTint", "gearTintValue", "slipFill", "slipFillValue", "border", "borderValue", "cornerSize", "cornerSizeValue", "cornerFull", "cornerOff", "cornerBorder", "cornerMarkerAt", "cornerFlash", "bellVolume", "sessionsMaxGb", "name", "person1", "person2", "preset"]) renderOnBlur($(id));
 sendOnChange($("preset"), () => ({ cmd: "reference", ...JSON.parse($("preset").value) }));
 $("addStack").addEventListener("click", () => send({ cmd: "addPanel", at: "new" }));
 $("move").addEventListener("click", () => { if (state) send({ cmd: "moveResize", on: !state.moveResize }); });
@@ -1833,7 +1813,7 @@ if (app) {
     state = {
         iracing: "driving", teamSetUp: true, teammate: "Jörg Müller", outdated: ["Austin"],
         overlays: { OverlaySlipAngleFrontRear: true },
-        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, zoomScreen: 100, zoomVr: 80, textScreen: 100, textVr: 120, opacity: 100, gearTint: 20, slipFill: 75, border: 90, cornerSize: 150, sideSize: 150, showText: true, cornerRules: { full: 1000, off: 300, border: 30 }, corners: 17, needRestart: ["cornerList", "cornerMarkerLeft"], cornerMarkerAt: "lift", cornerFlash: 333, cornerBell: true, bellVolume: 80, teamName: "",
+        moveResize: false, monitors: true, vr: true, vrLayer: { installed: true, status: "idle" }, changingPedals: true, duration: 40, zoomScreen: 100, zoomVr: 80, textScreen: 100, textVr: 120, opacity: 100, gearTint: 20, slipFill: 75, border: 90, cornerSize: 150, showText: true, cornerRules: { full: 1000, off: 300, border: 30 }, corners: 17, needRestart: ["cornerList", "cornerMarkerLeft"], cornerMarkerAt: "lift", cornerFlash: 333, cornerBell: true, bellVolume: 80, teamName: "",
         stacks: [
             { id: 1, canAdd: true, panels: [
                 { id: 1, front: [{ graph: "slip", who: "me" }], back: [{ graph: "slip", who: "reference" }],

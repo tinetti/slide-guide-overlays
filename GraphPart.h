@@ -48,7 +48,6 @@ public:
         m_slipFill = StackSettings::readSlipFill() / 100.0f;
         m_border = StackSettings::readBorder() / 100.0f;
         m_cornerSize = StackSettings::readCornerSize();
-        m_sideSize = StackSettings::readSideSize();
 
         // Metrics that stay in the panel keep their curves, wherever they are in it now
         const int n = durationSamples(StackSettings::readDuration());
@@ -78,7 +77,6 @@ public:
         own.spot = own.onTrack ? team_myLapPos() : LapPos();
         own.movedFrom = movedFrom(own.spot);
         own.geom = readSlipGeom(PANELS_SECTION);  // can be tuned per car for accuracy
-        m_side = own.onTrack ? side_now() : m_edit ? sampleSide(clock_sec()) : Side();
         driverColors().setUser(team_myName());
 
         const Panel& p = m_item;
@@ -125,42 +123,31 @@ public:
         m_c->target->SetTransform(inside);
         m_c->target->PushLayer(D2D1::LayerParameters(D2D1::RectF(0, 0, (float)in.w, h), insideShape(in)), nullptr);
 
-        // The strip for the side of the reference is at the top. Everything else gets the height below it.
-        const float least = lineThickness() + 1.0f;
-        const float sideH = limitTopStrips(hasReferenceSide(p) ? cornerStripHeight(h, m_sideSize) : 0.0f, 0, h - least).side;
-        const auto belowSide = inside * D2D1::Matrix3x2F::Translation(0, sideH);
         std::vector<const Strip*> gears;
         for (const Strip& s : strips)
             if (s.gears)
                 gears.push_back(&s);
         const std::vector<GearDifference> differences = gearDifferencesOf(gears);
-        const float graphH = std::max(h - sideH, least);
 
         // The first of each row ends up on top
-        m_c->target->SetTransform(belowSide);
-        drawGuides(graphH);
+        drawGuides(h);
         if (!differences.empty())
-            drawGearTint(differences, gears[0]->gears->size(), graphH);
+            drawGearTint(differences, gears[0]->gears->size(), h);
         for (size_t i = p.back.size(); i-- > 0; )
-            drawMetric(p.back[i], m_traces[traceKey(p.back[i])], true, graphH);
+            drawMetric(p.back[i], m_traces[traceKey(p.back[i])], true, h);
         for (size_t i = p.front.size(); i-- > 0; )
-            drawMetric(p.front[i], m_traces[traceKey(p.front[i])], false, graphH);
-        drawIncidents(p, graphH);
-        m_c->target->SetTransform(inside);
+            drawMetric(p.front[i], m_traces[traceKey(p.front[i])], false, h);
+        drawIncidents(p, h);
         if (!gears.empty())
             drawGearChanges(*gears[0], h);
-        if (sideH > 0)
-            drawSideStrip(sideH);
-        m_c->target->SetTransform(belowSide);
         if (m_showText)
-            drawTitle(m_view.front, m_view.back, graphH);
+            drawTitle(m_view.front, m_view.back, h);
 
         // Not the old "show_current_values" key: existing config.json files have its former default (true) saved.
         const auto slip = std::find_if(p.front.begin(), p.front.end(), [](const Metric& m) { return m.graph == "slip"; });
         if (m_showText && slip != p.front.end() && g_cfg.getBool(PANELS_SECTION, "show_readout", false))
-            drawReadout(m_traces[traceKey(*slip)], graphH);
+            drawReadout(m_traces[traceKey(*slip)], h);
 
-        m_c->target->SetTransform(inside);
         m_c->target->PopLayer();
 
         m_c->target->SetTransform(wholePanel);
@@ -215,13 +202,6 @@ public:
 protected:
 
     static bool isCornerDelta( const Metric& m ) { return m.graph == "cornerDelta"; }
-
-    static bool isReferenceSide( const Metric& m ) { return m.graph == "referenceSide"; }
-
-    static bool hasReferenceSide( const Panel& p )
-    {
-        return std::any_of( p.front.begin(), p.front.end(), isReferenceSide ) || std::any_of( p.back.begin(), p.back.end(), isReferenceSide );
-    }
 
     // Color constants
     float4 COLOR_FRONT_SLIP = float4(1.0f, 0.5f, 0.0f, 0.9f);    // Orange
@@ -365,28 +345,6 @@ protected:
         return s.geometry.Get();
     }
 
-    // Why there are no differences in corners
-    static const char* cornerNote()
-    {
-        const CornerBoard& board = corners_board();
-        return !laps_reference()       ? "no reference lap"
-             : board.corners().empty() ? "no corners found"
-             : !board.hasTimes()       ? "import the reference again"
-             : "";
-    }
-
-    // Why the side of the reference isn't shown
-    static const char* sideNote(const LapPos& spot)
-    {
-        const Lap* lap = laps_reference();
-        const std::string shown = laps_shown();
-        const bool team = shown == PRESETS[PRESET_TEAM_BEST] || shown == PRESETS[PRESET_TEAM_OPTIMUM] || shown == PRESETS[PRESET_MATE_OPTIMUM];
-        return !lap                                               ? "no reference lap"
-             : lap->path.empty()                                  ? team ? "needs the new version" : "save or import a newer lap"
-             : !side_now().known && spot.valid && !spot.onPit     ? "finding the position"
-             : "";
-    }
-
     // Adds this frame's sample to the trace. Without live data that is a resting car, or made-up driving while the
     // overlay is being placed. alone: the panel has no other metric, so the title has room for the scale.
     MetricView sampleMetric(const Metric& m, Trace& t, const Own& own, bool alone)
@@ -465,16 +423,7 @@ protected:
         }
 
         if (live && isCornerDelta(m))
-            addNote(cornerNote());
-        if (live && isReferenceSide(m))
-        {
-            const std::string why = sideNote(own.spot);
-            if (why != m_sideNote)
-                printf("reference side: %s\n", why.empty() ? "ok" : why.c_str());
-            m_sideNote = why;
-            addNote(why);
-        }
-
+            addNote(cornerNote(laps_reference() != NULL, corners_board()));
         const bool showSample = !live && m_edit;
         if (!live)
         {
@@ -497,7 +446,7 @@ protected:
             addGears(t.gears, data.gear, m_newSamples);
         else if (isCornerDelta(m))
             addGears(t.passes, showSample ? sampleCornerPass(clock_sec()) : live ? corners_board().pass() : NO_PASS, m_newSamples);
-        else if (!isReferenceSide(m))  // it has no history
+        else
         {
             float sample[3];
             const int lines = graphValues(m.graph, data, sample);
@@ -776,49 +725,6 @@ protected:
         }
     }
 
-    // At the very top of the row, as it is now
-    void drawSideStrip(float height)
-    {
-        const float middle = floorf(m_innerWidth / 2.0f);
-        const auto fill = [&](float left, float right, unsigned color, float opacity) {
-            m_c->brush->SetColor(D2D1::ColorF(color, opacity));
-            m_c->target->FillRectangle(D2D1::RectF(left, 0, right, height), m_c->brush);
-        };
-        fill(0, (float)m_innerWidth, SIDE_BACKGROUND, 1);
-        // Dimmed while it isn't known on which side of it the user is
-        fill(middle - 1, middle + 1, SIDE_MIDDLE, m_side.known ? 1.0f : 0.4f);
-        if (!m_side.headingKnown)
-            return;
-
-        const std::vector<std::vector<IconPoint>> chevrons = sideChevrons(m_side, middle, height);
-        if (chevrons.empty())
-        {
-            const float x = roundf(middle + sidePlace(m_side, middle)), y = roundf(height / 2);
-            const float w = std::max(3.0f, roundf(0.4f * height)), h = std::max(1.0f, roundf(0.08f * height));
-            m_c->brush->SetColor(D2D1::ColorF(SIDE_BACKGROUND));
-            m_c->target->FillRectangle(D2D1::RectF(x - w - 1, y - h - 1, x + w + 1, y + h + 1), m_c->brush);
-            m_c->brush->SetColor(float4(1, 1, 1, 1));
-            m_c->target->FillRectangle(D2D1::RectF(x - w, y - h, x + w, y + h), m_c->brush);
-            return;
-        }
-        Microsoft::WRL::ComPtr<ID2D1PathGeometry1> path;
-        Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
-        HRCHECK(m_c->d2d->CreatePathGeometry(&path));
-        HRCHECK(path->Open(&sink));
-        for (const std::vector<IconPoint>& points : chevrons)
-        {
-            sink->BeginFigure(float2(middle + points[0].x, points[0].y), D2D1_FIGURE_BEGIN_FILLED);
-            for (size_t i = 1; i < points.size(); ++i)
-                sink->AddLine(float2(middle + points[i].x, points[i].y));
-            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-        }
-        HRCHECK(sink->Close());
-        m_c->brush->SetColor(D2D1::ColorF(SIDE_BACKGROUND));
-        m_c->target->DrawGeometry(path.Get(), m_c->brush, 2 * sideOutline(height));
-        m_c->brush->SetColor(float4(1, 1, 1, 1));
-        m_c->target->FillGeometry(path.Get(), m_c->brush);
-    }
-
     // White, from nothing at its start to where the panel's edge is. The caller sets the two points.
     ID2D1LinearGradientBrush* fadeBrush()
     {
@@ -911,8 +817,6 @@ protected:
     // First its area, then its lines
     void drawMetric(const Metric& m, const Trace& t, bool back, float h)
     {
-        if (isReferenceSide(m))
-            return;  // drawSideStrip()
         if (m.graph == "slip")
         {
             drawSlip(t, back, h);
@@ -1185,8 +1089,6 @@ protected:
     bool m_edit = false; // Move & resize
     LapPos m_lastSpot; // Of the user, see movedFrom()
     double m_lastSpotTime = 0; // SessionTime
-    Side m_side; // To draw, as of sample()
-    std::string m_sideNote; // The last one in the log
 
     bool m_onlyChangingPedals = true; // Throttle and brake graphs have a gap where the pedal is released or fully pressed
     bool m_showText = true; // The title and the readout. Gears and drivers' names belong to their strips and always show.
@@ -1194,7 +1096,6 @@ protected:
     float m_slipFill = DEFAULT_SLIP_FILL / 100.0f;
     float m_border = DEFAULT_BORDER / 100.0f;
     int m_cornerSize = DEFAULT_CORNER_SIZE;
-    int m_sideSize = DEFAULT_SIDE_SIZE;
 
     Microsoft::WRL::ComPtr<IDWriteTextFormat> m_gearFormat;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> m_fade; // See fadeBrush()

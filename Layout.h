@@ -38,6 +38,8 @@ static const WidgetKind WIDGETS[] =
     { "cornerList",        "Corner List",         320, 260, MIN_ROW_HEIGHT, 0.25f },
     { "cornerMarkerLeft",  "Corner Marker Left",  220, 220, MIN_ROW_HEIGHT, 0.15f },
     { "cornerMarkerRight", "Corner Marker Right", 220, 220, MIN_ROW_HEIGHT, 0.15f },
+    { "referenceSide",     "Reference Side",      512, 24,  4,              0.4f },     // as low as it could be as a strip in a panel
+    { "cornerTime",        "Corner Time",         200, 56,  MIN_ROW_HEIGHT, 0.12f },
 };
 
 inline const WidgetKind* widgetKind( const std::string& id )     // null for an unknown one
@@ -107,7 +109,8 @@ int leastRowHeight( const Stack& s );
 int widgetSlot( const Stack& s );
 
 // The config values Layout.stacks and Layout.mates. Leaves out whatever is invalid or over the limits, and never throws.
-// In older layouts the strips are among the curves. They are moved: the corner delta above the panel, gears below it.
+// In older layouts the strips are among the curves. They are moved: the corner delta above the panel, gears below it. And there
+// Reference Side is a metric, which becomes the widget above its panel; if no panel is left, there is the one of orStartLayout().
 Layout          layoutFromJson( const picojson::value& stacks, const picojson::value& mates );
 picojson::value layoutToJson( const Layout& l );    // the stacks
 picojson::value matesToJson( const Layout& l );     // ["Austin",""]
@@ -159,6 +162,9 @@ void addFloating( Layout& l, const std::string& widget, const WidgetPlace& place
 
 // The user made a stack without panels this large: all of its widgets grow with it. from: what it was before.
 void resizeWidgets( Stack& s, const Stack& from, RowRect row );
+
+// Makes a widget higher or lower. Where it floats, its middle stays, and it grows in VR too. False if it isn't in the layout.
+bool scaleWidget( Layout& l, const std::string& widget, int percent );
 
 bool setMate( Layout& l, int slot, const std::string& name );                       // slot 0 or 1, name empty = nobody; false if the other slot has them
 bool renameMate( Layout& l, const std::string& name, const std::string& newName );  // the same person under another name. False if no slot has them.

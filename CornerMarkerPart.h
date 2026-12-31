@@ -208,7 +208,7 @@ protected:
     void drawText( const std::string& text, float2 middle, float px, unsigned color )
     {
         Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-        const D2D1_RECT_F ink = digits( std::wstring( text.begin(), text.end() ), px, layout );     // only ASCII
+        const D2D1_RECT_F ink = layoutInk( *m_c, std::wstring( text.begin(), text.end() ), px, layout );     // only ASCII
         const float2 pos( middle.x - ( ink.left + ink.right ) / 2, middle.y - ( ink.top + ink.bottom ) / 2 );
         drawOutline( *m_c, layout.Get(), pos, px );
         m_c->brush->SetColor( D2D1::ColorF( color ) );
@@ -219,19 +219,7 @@ protected:
     D2D1_RECT_F eights( const std::string& text, float px )
     {
         Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
-        return digits( std::wstring( text.size(), L'8' ), px, layout );
-    }
-
-    // Returns where the digits themselves are in the layout: a line has room above and below them
-    D2D1_RECT_F digits( const std::wstring& text, float px, Microsoft::WRL::ComPtr<IDWriteTextLayout>& layout )
-    {
-        const float size = 10000;
-        Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
-        HRCHECK( m_c->dwrite->CreateTextFormat( L"Consolas", NULL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, px, L"en-us", &format ) );
-        HRCHECK( m_c->dwrite->CreateTextLayout( text.data(), (UINT32)text.size(), format.Get(), size, size, layout.ReleaseAndGetAddressOf() ) );
-        DWRITE_OVERHANG_METRICS out;
-        HRCHECK( layout->GetOverhangMetrics( &out ) );
-        return { -out.left, -out.top, size + out.right, size + out.bottom };
+        return layoutInk( *m_c, std::wstring( text.size(), L'8' ), px, layout );
     }
 
     bool        m_left = true;      // whether it is the left one

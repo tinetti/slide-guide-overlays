@@ -472,7 +472,6 @@ static void test_panel_state()
     s.slipFill = 40;
     s.border = 25;
     s.cornerSize = 250;
-    s.sideSize = 175;
     s.showText = false;
     s.cornerRules.offMs = 450;
     s.corners = 17;
@@ -517,7 +516,7 @@ static void test_panel_state()
     CHECK( v.get( "textScreen" ).get<double>() == 150 && v.get( "textVr" ).get<double>() == 50 );
     CHECK( v.get( "opacity" ).get<double>() == 60 && v.get( "gearTint" ).get<double>() == 0 && v.get( "slipFill" ).get<double>() == 40 && v.get( "border" ).get<double>() == 25 );
     CHECK( v.contains( "cornerSize" ) && v.get( "cornerSize" ).get<double>() == 250 );
-    CHECK( v.contains( "sideSize" ) && v.get( "sideSize" ).get<double>() == 175 );
+    CHECK( !v.contains( "sideSize" ) );
     CHECK( v.contains( "showText" ) && !v.get( "showText" ).get<bool>() );
     CHECK( v.contains( "cornerRules" ) && v.get( "cornerRules" ).serialize() == R"({"border":30,"full":1000,"off":450})" );
     CHECK( v.contains( "corners" ) && v.get( "corners" ).serialize() == "17" );
@@ -568,7 +567,7 @@ static void test_panel_state()
     CHECK( v.get( "heardFromMate" ).get<bool>() );
     CHECK( !heardFromMate( {}, "Own" ) && !heardFromMate( { "Own" }, "Own" ) && heardFromMate( { "Own", "Ann" }, "Own" ) );
     CHECK( v.get( "import" ).get( "status" ).get<std::string>().empty() && v.get( "import" ).get( "laps" ).get<picojson::array>().empty() );
-    CHECK( v.get<picojson::object>().size() == 47 );  // nothing else, in particular no team key
+    CHECK( v.get<picojson::object>().size() == 46 );  // nothing else, in particular no team key
 }
 
 // Whether panels and stacks can be added, with no stacks, one, a full one and as many as there can be
@@ -657,7 +656,7 @@ static void test_graph_values()
     d.throttle = 0.25f; d.brake = 0.75f; d.slip.steer = 90 * rad;
     CHECK( graphValues( "inputs", d, v ) == 3 && near1( v[0], 0.25f ) && near1( v[1], 0.75f ) && near1( v[2], 0.75f ) );
 
-    CHECK( graphNeedsExtra( "brake" ) && graphNeedsExtra( "delta" ) && !graphNeedsExtra( "slip" ) && !graphNeedsExtra( "speed" ) && !graphNeedsExtra( "steering" ) && !graphNeedsExtra( "yaw" ) && !graphNeedsExtra( "cornerDelta" ) && !graphNeedsExtra( "referenceSide" ) );
+    CHECK( graphNeedsExtra( "brake" ) && graphNeedsExtra( "delta" ) && !graphNeedsExtra( "slip" ) && !graphNeedsExtra( "speed" ) && !graphNeedsExtra( "steering" ) && !graphNeedsExtra( "yaw" ) && !graphNeedsExtra( "cornerDelta" ) );
 
     for( const float shown : { 0.02f, 0.021f, 0.5f, 0.979f, 0.98f } )
         CHECK( pedalIsChanging( shown ) );
@@ -667,7 +666,7 @@ static void test_graph_values()
     // The made-up driving moves every graph and stays on it
     for( const Graph& g : GRAPHS )
     {
-        if( std::string( g.id ) == "slip" || std::string( g.id ) == "gear" || std::string( g.id ) == "cornerDelta" || std::string( g.id ) == "referenceSide" )
+        if( std::string( g.id ) == "slip" || std::string( g.id ) == "gear" || std::string( g.id ) == "cornerDelta" )
             continue;
         float a[3], b[3];
         const int n = graphValues( g.id, sampleRowData( 1.0 ), a );
@@ -7371,26 +7370,26 @@ static void test_vr_quad_room()
     CHECK( vrQuadRoom( 1, 16, -1 ) == 0 );
 }
 
-static void test_vr_eight_slots()
+static void test_vr_nine_slots()
 {
-    CHECK( VR_SHARED_SLOTS == 8 && VR_SHARED_MAPPING_SIZE == 8192 && VR_SHARED_OLD_MAPPING_SIZE == 4096 );
+    CHECK( VR_SHARED_SLOTS == 9 && VR_SHARED_MAPPING_SIZE == 12288 && VR_SHARED_MAPPING_SIZE_8 == 8192 && VR_SHARED_OLD_MAPPING_SIZE == 4096 );
     CHECK( VR_SHARED_VERSION == 1 && sizeof(VrSharedHeader) == 456 );      // or older builds would show nothing
     static uint64_t mapping[VR_SHARED_MAPPING_SIZE / sizeof(uint64_t)];
     for( int slot = 0; slot < 4; ++slot )
         CHECK( (char*)vrSlot( mapping, slot ) == (char*)mapping + 1024 * slot );
-    CHECK( (char*)(vrSlot( mapping, 7 ) + 1) <= (char*)mapping + VR_SHARED_MAPPING_SIZE );
+    CHECK( (char*)(vrSlot( mapping, 8 ) + 1) <= (char*)mapping + VR_SHARED_MAPPING_SIZE );
 
-    CHECK( vrMappedSlots( 4096 ) == 4 && vrMappedSlots( 8192 ) == 8 );
-    CHECK( vrMappedSlots( 0 ) == 0 && vrMappedSlots( 1023 ) == 0 && vrMappedSlots( 5000 ) == 4 && vrMappedSlots( 1 << 20 ) == 8 );  // a newer build may have more
+    CHECK( vrMappedSlots( 4096 ) == 4 && vrMappedSlots( 8192 ) == 8 && vrMappedSlots( 12288 ) == 9 );
+    CHECK( vrMappedSlots( 0 ) == 0 && vrMappedSlots( 1023 ) == 0 && vrMappedSlots( 5000 ) == 4 && vrMappedSlots( 1 << 20 ) == 9 );  // a newer build may have more
 
     // Stacks have the slots that every mapping has, and never one of another overlay. The others never have one of a stack.
     CHECK( VR_SHARED_STACK_SLOTS == vrMappedSlots( VR_SHARED_OLD_MAPPING_SIZE ) );
     CHECK( vrFreeSlot( 0x0f ) == -1 && vrFreeSlot( 0xf0 ) == 0 && vrFreeSlot( 0xf7 ) == 3 );
-    const std::set<int> others = { VR_SLOT_CORNER_LIST, VR_SLOT_CORNER_MARKER_LEFT, VR_SLOT_CORNER_MARKER_RIGHT };
-    CHECK( others.size() == 3 && *others.begin() >= VR_SHARED_STACK_SLOTS && *others.rbegin() < VR_SHARED_SLOTS );
+    const std::set<int> others = { VR_SLOT_CORNER_LIST, VR_SLOT_CORNER_MARKER_LEFT, VR_SLOT_CORNER_MARKER_RIGHT, VR_SLOT_REFERENCE_SIDE, VR_SLOT_CORNER_TIME };
+    CHECK( others.size() == 5 && *others.begin() >= VR_SHARED_STACK_SLOTS && *others.rbegin() < VR_SHARED_SLOTS );
 
     // With all of them in use the stacks come first when there isn't room for all
-    CHECK( vrQuadRoom( 1, 16, 8 ) == 8 && vrQuadRoom( 12, 16, 8 ) == 4 && vrQuadRoom( 1, 6, 4 ) == 4 );
+    CHECK( vrQuadRoom( 1, 16, 9 ) == 9 && vrQuadRoom( 12, 16, 9 ) == 4 && vrQuadRoom( 1, 6, 4 ) == 4 );
 }
 
 // The memory of an app and a layer, each of which can be older than the other
@@ -7398,9 +7397,9 @@ static void test_vr_mapping()
 {
     const wchar_t* const name = L"Local\\SlideGuideOverlaysTestVR";
     const auto mapped = []( HANDLE mapping, DWORD access, int& slots ) { return vrMap( [&]( size_t bytes ) { return MapViewOfFile( mapping, access, 0, 0, bytes ); }, slots ); };
-    for( const int size : { VR_SHARED_OLD_MAPPING_SIZE, VR_SHARED_MAPPING_SIZE } )
+    for( const int size : { VR_SHARED_OLD_MAPPING_SIZE, VR_SHARED_MAPPING_SIZE_8, VR_SHARED_MAPPING_SIZE } )
     {
-        const int want = size / 1024;
+        const int want = std::min( size / 1024, VR_SHARED_SLOTS );
         const HANDLE first = CreateFileMappingW( INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, size, name );
         CHECK( first && GetLastError() != ERROR_ALREADY_EXISTS );
         // The app gets that one, whatever it asks for
@@ -9428,6 +9427,52 @@ static void test_corner_texts()
     CHECK( cornerDeltaText( 0 ) == "0.00" && cornerDeltaText( -0.004f ) == "0.00" && cornerDeltaText( 0.004f ) == "0.00" && cornerDeltaText( -0.006f ) == "-0.01" );
 }
 
+// "5 +0.21", or the reason, and that the colors are those of the corner delta
+static std::string timeText( const CornerTimeView& v, float delta )
+{
+    CHECK( v.color == cornerColor( delta ) && v.textColor == cornerTextColor( v.color ) );
+    return v.note.empty() ? cornerTimeText( v ) : v.note + ( v.corner.empty() && v.delta.empty() ? "" : "?" );
+}
+
+static void test_corner_time()
+{
+    const Lap lap = sectionLap( threeSections() );
+    CornerBoard b;
+    CHECK( timeText( cornerTimeView( b, false ), NAN ) == "no reference lap" && timeText( cornerTimeView( b, true ), NAN ) == "no corners found" );
+    TestDriver car;
+    car.lap = 16;
+    car.place = 0.9;
+    car.add = [&]( const LapPos& p, double t ) { b.setReference( &lap, 1, CornerRules() ); b.add( p, t ); };
+    car.sample();
+    CHECK( timeText( cornerTimeView( b, true ), NAN ) == "3" );     // its start wasn't driven
+    car.driveTo( 1.1 );
+    CHECK( timeText( cornerTimeView( b, true ), 0 ) == "1   0.00" );
+    car.lap = 20;
+    car.driveTo( 1.3 );
+    const float slower = b.delta( b.pass() );
+    CHECK( slower > 0.3f && timeText( cornerTimeView( b, true ), slower ) == "1  " + cornerDeltaText( slower ) );
+    car.driveTo( 1.4 );
+    car.lap = 12;
+    car.driveTo( 1.6 );
+    const float faster = b.delta( b.pass() );
+    CHECK( faster < -0.3f && timeText( cornerTimeView( b, true ), faster ) == "2  " + cornerDeltaText( faster ) );
+
+    // Not in a pass: neither a number nor a reason. Without a reference there is one, whatever else is known.
+    car.add = [&]( LapPos p, double t ) { p.onPit = true; b.add( p, t ); };
+    car.drive( 0.1 );
+    CHECK( b.pass() == -1 && timeText( cornerTimeView( b, true ), NAN ) == "" && timeText( cornerTimeView( b, false ), NAN ) == "no reference lap" );
+    const Lap old = withoutTimes( lap );
+    CornerBoard untimed;
+    untimed.setReference( &old, 1, CornerRules() );
+    CHECK( timeText( cornerTimeView( untimed, true ), NAN ) == "import the reference again" );
+
+    // The difference is always at the same place, and longer ones make room at the right
+    CHECK( cornerTimeText( cornerTimeView( "5", 0.21f, "" ) ) == "5  +0.21" && cornerTimeText( cornerTimeView( "12", -0.05f, "" ) ) == "12 -0.05" );
+    CHECK( cornerTimeText( cornerTimeView( "12", NAN, "" ) ) == "12" && cornerTimeText( cornerTimeView( "5", 12.3f, "" ) ) == "5  +12.30" && cornerTimeText( cornerTimeView( "123", 0.21f, "" ) ) == "123 +0.21" );
+    CHECK( cornerTimeText( cornerTimeView( "88", 8.88f, "" ) ).size() == CORNER_TIME_CHARS );
+    CHECK( timeText( sampleCornerTimeView(), -0.12f ) == "1  -0.12" );
+}
+
 static void test_corner_sections()
 {
     // Of a history of passes: each one is a section, also two of the same corner, and nothing where there is none
@@ -10241,39 +10286,12 @@ static void test_side_chevrons()
                     }
 }
 
-static void test_side_size()
+static void test_side_sample()
 {
-    CHECK( PanelState().sideSize == DEFAULT_SIDE_SIZE && DEFAULT_SIDE_SIZE == 150 );
+    // It is a widget now, and no metric. Its size isn't a setting any more either.
+    CHECK( !validMetric( { "referenceSide", "me" } ) && !graphLabel( "referenceSide" ) );
     PanelCommand c;
-    for( const int size : { 100, 150, 300 } )
-        CHECK( parsePanelCommand( R"({"cmd":"sideSize","value":)" + std::to_string( size ) + "}", c ) && c.type == PanelCommand::SideSize && c.sideSize == size );
-    for( const char* bad : { R"("value":99)", R"("value":301)", R"("value":150.5)", R"("value":"150")", R"("where":"screen")" } )
-        CHECK( !parsePanelCommand( std::string( R"({"cmd":"sideSize",)" ) + bad + "}", c ) );
-
-    // Both strips at the top as they are, while there is room
-    CHECK( limitTopStrips( 24, 16, 100 ).side == 24 && limitTopStrips( 24, 16, 100 ).corners == 16 );
-    CHECK( limitTopStrips( 49, 0, 49 ).side == 49 && limitTopStrips( 0, 49, 60 ).corners == 49 && limitTopStrips( 0, 0, 60 ).side == 0 );
-    // Then both get lower, in whole pixels
-    CHECK( limitTopStrips( 49, 49, 81 ).side == 40 && limitTopStrips( 49, 49, 81 ).corners == 41 );
-    for( int h = 1; h <= 600; ++h )
-        for( const int percent : { 100, 150, 300 } )
-            for( const int gears : { 0, 1, 2 } )
-            {
-                const float top = cornerStripHeight( (float)h, percent ), room = h - gears * gearStripHeight( (float)h, false ) - 3;
-                const TopStrips s = limitTopStrips( top, top, room );
-                CHECK( s.side >= 4 && s.corners >= 4 && s.side <= top && s.corners <= top && s.side == floorf( s.side ) && s.corners == floorf( s.corners ) );
-                CHECK( s.side + s.corners <= std::max( room, 8.0f ) );
-            }
-}
-
-static void test_side_metric()
-{
-    CHECK( validMetric( { "referenceSide", "me" } ) && std::string( graphLabel( "referenceSide" ) ) == "Reference Side" );
-    for( const char* who : { "reference", "mate1", "mate2", "" } )
-        CHECK( !validMetric( { "referenceSide", who } ) );
-    CHECK( !metricsClash( { "referenceSide", "me" }, { "cornerDelta", "me" } ) );
-    float v[3];
-    CHECK( graphValues( "referenceSide", RowData(), v ) == 1 && std::isnan( v[0] ) );
+    CHECK( !parsePanelCommand( R"({"cmd":"sideSize","value":150})", c ) );
 
     // Made up for Move & resize: on both sides, with chevrons both ways
     int seen = 0;
@@ -10328,9 +10346,6 @@ static void test_strip_convert()
     isRead( { "slip me | cornerDelta me speed me" }, "#1 [1: slip me / speed me above cornerDelta me]" );
     isRead( { "cornerDelta me | speed me gear me" }, "#1 [1: speed me above cornerDelta me below gear me]" );
     isRead( { "slip me | gear reference gear me gear reference cornerDelta mate1" }, "#1 [1: slip me below gear reference, gear me]" );
-    // Reference Side stays
-    isRead( { "slip me referenceSide me" }, "#1 [1: slip me, referenceSide me]" );
-    isRead( { "referenceSide me", "gear me" }, "#1 [1: referenceSide me below gear me]" );
 
     // Panels with only strips: the first, one in the middle, the last, several, and the first two
     isRead( { "gear me", "slip me", "speed me" }, "#1 [2: slip me above gear me] [3: speed me]", 1 );
@@ -10380,7 +10395,7 @@ static void test_strip_convert()
 
 static void test_strip_rules()
 {
-    CHECK( isStrip( "gear" ) && isStrip( "cornerDelta" ) && !isStrip( "referenceSide" ) && !isStrip( "slip" ) && !isStrip( "" ) );
+    CHECK( isStrip( "gear" ) && isStrip( "cornerDelta" ) && !isStrip( "slip" ) && !isStrip( "" ) );
     Layout l = oneStack( 2 );
     const std::string text = layoutText( l );
     CHECK( !addPanel( l, 1, true, { "gear", "me" } ) && !addStack( l, { "cornerDelta", "me" }, 1920, 1080 ) && layoutText( l ) == text );
@@ -10594,6 +10609,7 @@ static bool staysReadable( const Layout& l )
 static void test_items_kinds()
 {
     CHECK( vrSlotOf( "cornerList" ) == VR_SLOT_CORNER_LIST && vrSlotOf( "cornerMarkerLeft" ) == VR_SLOT_CORNER_MARKER_LEFT && vrSlotOf( "cornerMarkerRight" ) == VR_SLOT_CORNER_MARKER_RIGHT );
+    CHECK( vrSlotOf( "referenceSide" ) == VR_SLOT_REFERENCE_SIDE && vrSlotOf( "cornerTime" ) == VR_SLOT_CORNER_TIME );
     CHECK( vrSlotOf( "" ) == -1 && vrSlotOf( "slip" ) == -1 && !widgetKind( "" ) && !widgetKind( "slip" ) );
     for( const WidgetKind& k : WIDGETS )
         CHECK( vrSlotOf( k.id ) >= (int)MAX_STACKS && widgetKind( k.id ) == &k && k.h >= k.minH );
@@ -10655,6 +10671,11 @@ static void test_items_float()
     CHECK( sameRect( l.stacks[1].row, { 0, 160, 320, 260 } ) && fabsf( l.stacks[1].vr.posX + 0.35f ) < 1e-6f && l.stacks[1].vr.widthM == 0.25f && l.stacks[1].vr.posY == VrPlacement().posY );
     CHECK( sameRect( l.stacks[2].row, { 0, 430, 220, 220 } ) && l.stacks[2].vr.posX == -0.45f && l.stacks[2].vr.posY == 0 && l.stacks[2].vr.pitchDeg == 0 && l.stacks[2].vr.widthM == 0.15f );
     CHECK( sameRect( l.stacks[3].row, { 1700, 430, 220, 220 } ) && l.stacks[3].vr.posX == 0.45f );
+    // The new ones are in the middle
+    Layout more = oneStack( 1 );
+    CHECK( place( more, "referenceSide", DropAt::NewStack ) && place( more, "cornerTime", DropAt::NewStack ) );
+    CHECK( sameRect( more.stacks[1].row, { 704, 0, 512, 24 } ) && more.stacks[1].vr.posX == 0 && more.stacks[1].vr.posY == 0.12f && more.stacks[1].vr.widthM == 0.4f );
+    CHECK( sameRect( more.stacks[2].row, { 860, 596, 200, 56 } ) && more.stacks[2].vr.posX == 0 && more.stacks[2].vr.posY == -0.1f && more.stacks[2].vr.widthM == 0.12f );
 
     // It floats already, and every panel is the layout's only one
     const std::string text = layoutText( l );
@@ -10718,13 +10739,50 @@ static void test_items_operations()
     CHECK( layoutText( l ) == text );
 }
 
+// With nothing in the anchor row: what the widget is placed next to stays where it is, and also when the widget goes again
+static void test_items_no_anchor()
+{
+    for( const float height : { 0.0f, 0.12f } )
+        for( const int count : { 1, 3 } )
+            for( const int top : { 1, 2, -count, -count - 1 } )
+                for( int next = 1; next <= count; ++next )
+                    for( const DropAt at : { DropAt::Above, DropAt::Below } )
+                    {
+                        Layout l = oneStack( count, top, height );
+                        const ItemSpot before = itemSpots( l )[next];
+                        CHECK( place( l, "cornerList", at, next ) && sameItemSpot( itemSpots( l )[next], before ) && staysReadable( l ) );
+                        CHECK( removePanel( l, widgetId( l, "cornerList" ) ) && sameItemSpot( itemSpots( l )[next], before ) );
+                    }
+
+    // The example of a list above the only panel, one row below the anchor row
+    Layout l = oneStack( 2, 0 );
+    CHECK( removePanel( l, 1 ) && l.stacks[0].top == 1 );
+    const int y = itemSpots( l )[2].rect.y;
+    CHECK( place( l, "cornerList", DropAt::Above, 2 ) && itemSpots( l )[2].rect.y == y );
+
+    // The one in the anchor row goes: the item above it stays, or else the one below it
+    for( const int first : { 0, 1, 2 } )
+    {
+        l = oneStack( 2 );
+        CHECK( place( l, "cornerList", DropAt::Above, 1 ) );
+        const int list = widgetId( l, "cornerList" );
+        for( int i = 0; i < first; ++i )
+            CHECK( movePanel( l, list, false ) );
+        l.stacks[0].top = -first;
+        CHECK( dropMetric( l, { "gear", "me" }, 0, DropAt::StripAbove, 2, 1920, 1080 ) == DropResult::Done );
+        const int stays = first == 2 ? 2 : 1;
+        const ItemSpot before = itemSpots( l )[stays];
+        CHECK( removePanel( l, list ) && sameItemSpot( itemSpots( l )[stays], before ) );
+    }
+}
+
 static void test_items_limits()
 {
     const Metric me = { "slip", "me" };
     Layout l = oneStack( MAX_PANELS );
     for( const WidgetKind& k : WIDGETS )
         CHECK( place( l, k.id, DropAt::Below, 1 ) );
-    CHECK( l.stacks[0].panels.size() == MAX_PANELS + 3 && !canAddPanel( l, l.stacks[0] ) && canAddStack( l ) && staysReadable( l ) );
+    CHECK( l.stacks[0].panels.size() == MAX_PANELS + 5 && !canAddPanel( l, l.stacks[0] ) && canAddStack( l ) && staysReadable( l ) );
     CHECK( !addPanel( l, 1, true, me ) && dropMetric( l, me, 0, DropAt::Below, 1, 1920, 1080 ) == DropResult::TooManyPanels );
 
     // 4 stacks with panels, and all widgets floating
@@ -10733,7 +10791,7 @@ static void test_items_limits()
         CHECK( addStack( l, me, 1920, 1080 ) );
     for( const WidgetKind& k : WIDGETS )
         CHECK( place( l, k.id, DropAt::NewStack ) );
-    CHECK( l.stacks.size() == MAX_STACKS + 3 && staysReadable( l ) );
+    CHECK( l.stacks.size() == MAX_STACKS + 5 && staysReadable( l ) );
     const std::string text = layoutText( l );
     const int list = widgetId( l, "cornerList" );
     CHECK( !canAddStack( l ) && !canAddPanel( l, *findStack( l, 5 ) ) && canAddPanel( l, l.stacks[0] ) );
@@ -10893,6 +10951,113 @@ static void test_items_commands()
         CHECK( addStack( state.layout, { "slip", "me" }, 1920, 1080 ) );
     const picojson::value full = parsed( panelStateJson( state ) );
     CHECK( full.get( "stacks" ).get( 0 ).get( "canAdd" ).get<bool>() && !full.get( "stacks" ).get( 1 ).get( "canAdd" ).get<bool>() && !full.get( "canAddStack" ).get<bool>() );
+}
+
+// ---- Reference Side from before it was a widget ----
+
+// The metrics of the panels alone: "slip me above gear me | speed me"
+static std::string panelsText( const Layout& l )
+{
+    std::string text;
+    for( const Stack& s : l.stacks )
+        for( const Panel& p : s.panels )
+            if( !p.isWidget() )
+                text += ( text.empty() ? "" : " | " ) + metricsText( p );
+    return text;
+}
+
+static void test_side_convert()
+{
+    const auto isRead = []( const std::vector<std::string>& panels, int top, const std::string& items, const std::string& metrics )
+    {
+        const Layout l = layoutFromText( oldStack( panels, top ) );
+        const Panel* const side = findWidget( l, "referenceSide" );
+        CHECK( itemsText( l ) == items && panelsText( l ) == metrics && staysReadable( l ) && layoutText( reread( l ) ) == layoutText( l ) );
+        CHECK( side && side->w == 800 && side->h == 16 );   // 14% of what is inside the border of a row of 120
+        if( itemsText( l ) != items || panelsText( l ) != metrics )
+            printf( "  %s, %s\n", itemsText( l ).c_str(), panelsText( l ).c_str() );
+        return l;
+    };
+    for( const char* panel : { "slip me referenceSide me", "referenceSide me slip me", "slip me | referenceSide me", "| slip me referenceSide me" } )
+        CHECK( sameRect( itemSpots( isRead( { panel }, 0, "#1 top -1 [referenceSide 1]", "slip me" ) )[1].rect, { 100, 600, 800, 120 } ) );
+    // A layout has it once: at the first panel that had it. No panel moves: also with nothing in the anchor row.
+    for( int top = -3; top <= 1; ++top )
+    {
+        const Layout with = layoutFromText( oldStack( { "slip me", "speed me referenceSide me", "throttle me | referenceSide me" }, top ) );
+        const Layout without = layoutFromText( oldStack( { "slip me", "speed me", "throttle me" }, top ) );
+        CHECK( panelsText( with ) == "slip me | speed me | throttle me" && with.stacks[0].panels[1].widget == "referenceSide" && with.stacks[0].panels.size() == 4 && staysReadable( with ) );
+        CHECK( sameItemSpot( itemSpots( with )[top == 0 ? 1 : 2], itemSpots( without )[top == 0 ? 1 : 2] ) );
+        CHECK( top != -2 || sameItemSpot( itemSpots( with )[3], itemSpots( without )[3] ) );
+    }
+    // Nothing else in the panel: the widget takes its place, and what is in the anchor row stays in it
+    isRead( { "referenceSide me", "slip me" }, 0, "#1 top 0 [referenceSide 2]", "slip me" );
+    isRead( { "referenceSide me", "slip me" }, -1, "#1 top -1 [referenceSide 2]", "slip me" );
+    isRead( { "slip me", "| referenceSide me", "speed me" }, 0, "#1 top 0 [1 referenceSide 3]", "slip me | speed me" );
+    isRead( { "slip me", "speed me", "referenceSide me" }, 0, "#1 top 0 [1 2 referenceSide]", "slip me | speed me" );
+    isRead( { "slip me referenceSide me", "referenceSide me", "speed me" }, -2, "#1 top -2 [referenceSide 1 3]", "slip me | speed me" );
+    // With strips, which need a panel
+    isRead( { "slip me referenceSide me gear me | cornerDelta me" }, 0, "#1 top -1 [referenceSide 1]", "slip me above cornerDelta me below gear me" );
+    isRead( { "referenceSide me gear me" }, 0, "#1 top -1 [referenceSide 1]", "slip me below gear me" );
+    // As many panels as there can be
+    isRead( { "slip me", "speed me", "yaw me", "g me", "throttle me referenceSide me" }, 0, "#1 top 0 [1 2 3 4 referenceSide 5]", "slip me | speed me | yaw me | g me | throttle me" );
+
+    // Alone in the layout: a panel comes too, because there is always one
+    const Layout alone = layoutFromText( oldStack( { "referenceSide me" } ) );
+    CHECK( itemsText( alone ) == "#1 top 0 [referenceSide] #2 top 0 [2]" && panelsText( alone ) == "slip me" && staysReadable( alone ) );
+    CHECK( alone.stacks.at( 0 ).row.h == 16 && alone.stacks[0].row.w == 800 );
+
+    // Two stacks, the second with nothing but that. And it is there as a widget already.
+    const std::string side = R"([{"graph":"referenceSide","who":"me"}])", slip = R"([{"graph":"slip","who":"me"}])";
+    CHECK( itemsText( layoutFromText( R"([{"id":1,"panels":[{"id":1,"front":)" + slip + R"(,"back":)" + side + R"(}]},{"id":2,"panels":[{"id":2,"front":)" + side + "}]}]" ) ) == "#1 top -1 [referenceSide 1]" );
+    CHECK( itemsText( layoutFromText( R"([{"id":1,"panels":[{"id":1,"front":)" + slip + R"(,"back":)" + side + R"(}]},{"id":2,"panels":[{"id":2,"widget":"referenceSide","h":50}]}])" ) ) == "#1 top 0 [1] #2 top 0 [referenceSide]" );
+    CHECK( itemsText( layoutFromText( R"([{"id":1,"panels":[{"id":1,"front":[{"graph":"referenceSide","who":"mate1"}]}]}])" ) ) == "" );   // never possible
+
+    // As low as it was in the lowest row, and it can be read again like that
+    const Layout low = layoutFromText( R"([{"id":1,"w":30,"h":30,"panels":[{"id":1,"front":)" + slip + R"(,"back":)" + side + "}]}]" );
+    CHECK( findWidget( low, "referenceSide" ) && findWidget( low, "referenceSide" )->h == 4 && staysReadable( low ) );
+
+    // Layout files of both older forms
+    for( const char* form : { "1", "2" } )
+    {
+        PortableLayout file;
+        std::string error;
+        CHECK( parseLayoutFile( std::string( R"({"slide_guide_layout":)" ) + form + R"(,"name":"Race","screen":[1920,1080],"stacks":)" + oldStack( { "slip me referenceSide me" } ) + "}", file, error ) );
+        Layout read;
+        read.stacks = file.stacks;
+        CHECK( itemsText( read ) == "#1 top -1 [referenceSide 1]" );
+    }
+}
+
+static void test_side_convert_size()
+{
+    // In every layout: above a panel, on its own, and not at all
+    const Layout inStack = layoutFromText( oldStack( { "slip me referenceSide me" } ) );
+    Layout floating = oneStack( 1 );
+    CHECK( place( floating, "referenceSide", DropAt::NewStack ) && place( floating, "cornerList", DropAt::Below, widgetId( floating, "referenceSide" ) ) );
+    const int id = widgetId( floating, "referenceSide" ), list = widgetId( floating, "cornerList" );
+    Layouts l;
+    CHECK( addLayout( l, "A", inStack.stacks ) && addLayout( l, "B", floating.stacks ) && addLayout( l, "C", oneStack( 1 ).stacks ) );
+    l.open = 1;
+    for( const int percent : { 100, 150, 300 } )
+    {
+        Layouts now = l;
+        Layout inUse = inStack;
+        CHECK( convertSideSize( now, inUse, percent ) && !hasUnsaved( now, inUse ) );
+        CHECK( findWidget( inUse, "referenceSide" )->h == (int)lround( 16 * percent / 100.0 ) );
+        CHECK( sameItemSpot( itemSpots( inUse )[1], itemSpots( inStack )[1] ) && staysReadable( inUse ) );
+        Layout b, c;
+        CHECK( openLayout( now, 2, b ) && openLayout( now, 3, c ) && layoutText( c ) == layoutText( oneStack( 1 ) ) );
+        const ItemSpot before = itemSpots( floating )[id], after = itemSpots( b )[id];
+        CHECK( findWidget( b, "referenceSide" )->h == 24 * percent / 100 && staysReadable( b ) );
+        CHECK( abs( after.rect.y + after.rect.h / 2 - before.rect.y - before.rect.h / 2 ) <= 1 && fabsf( after.y - before.y ) < 0.0015f );
+        CHECK( fabsf( after.w - before.w ) < 1e-5f && fabsf( after.h - before.h * percent / 100 ) < 1e-5f );
+        CHECK( itemSpots( b )[list].rect.h == itemSpots( floating )[list].rect.h );
+    }
+    Layouts none;
+    CHECK( addLayout( none, "C", oneStack( 1 ).stacks ) );
+    Layout c = oneStack( 1 );
+    const std::string text = layoutsToJson( none ).serialize();
+    CHECK( !convertSideSize( none, c, 300 ) && layoutsToJson( none ).serialize() == text && layoutText( c ) == layoutText( oneStack( 1 ) ) );
 }
 
 // ---- Settings from before the corner list and marker were widgets ----
@@ -11138,8 +11303,7 @@ int wmain( int argc, wchar_t** argv )
     const int beforeSideStrip = g_failures;
     test_side_place();
     test_side_chevrons();
-    test_side_size();
-    test_side_metric();
+    test_side_sample();
     if( g_failures == beforeSideStrip )
         printf( "suite side-strip: ok\n" );
 
@@ -11157,6 +11321,7 @@ int wmain( int argc, wchar_t** argv )
     test_items_start();
     test_items_float();
     test_items_operations();
+    test_items_no_anchor();
     test_items_limits();
     test_items_change_kind();
     test_items_settle();
@@ -11169,6 +11334,8 @@ int wmain( int argc, wchar_t** argv )
     const int beforeWidgetConvert = g_failures;
     test_widget_convert_read();
     test_widget_convert();
+    test_side_convert();
+    test_side_convert_size();
     test_widget_convert_only();
     if( g_failures == beforeWidgetConvert )
         printf( "suite widget-convert: ok\n" );
@@ -11198,6 +11365,7 @@ int wmain( int argc, wchar_t** argv )
     const int beforeCornerDisplay = g_failures;
     test_corner_colors();
     test_corner_texts();
+    test_corner_time();
     test_corner_sections();
     test_corner_metric();
     test_corner_list_room();
@@ -11364,11 +11532,11 @@ int wmain( int argc, wchar_t** argv )
     if( g_failures == beforeVrSlots )
         printf( "suite vrslots: ok\n" );
 
-    const int beforeVrEight = g_failures;
-    test_vr_eight_slots();
+    const int beforeVrNine = g_failures;
+    test_vr_nine_slots();
     test_vr_mapping();
-    if( g_failures == beforeVrEight )
-        printf( "suite vrslots-eight: ok\n" );  // the acceptance check looks for this one too
+    if( g_failures == beforeVrNine )
+        printf( "suite vrslots-nine: ok\n" );  // the acceptance check looks for this one too
 
     const int beforeUpdate = g_failures;
     test_versions();

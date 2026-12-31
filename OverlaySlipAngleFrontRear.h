@@ -28,6 +28,8 @@ SOFTWARE.
 #include "GraphPart.h"
 #include "CornerListPart.h"
 #include "CornerMarkerPart.h"
+#include "CornerTimePart.h"
+#include "ReferenceSidePart.h"
 #include "PanelMessages.h"
 #include "ControlPanel.h"
 #include <algorithm>
@@ -418,6 +420,10 @@ protected:
             return std::unique_ptr<StackPart>( new CornerListPart() );
         if( isCornerMarker( widget ) )
             return std::unique_ptr<StackPart>( new CornerMarkerPart() );
+        if( widget == "referenceSide" )
+            return std::unique_ptr<StackPart>( new ReferenceSidePart() );
+        if( widget == "cornerTime" )
+            return std::unique_ptr<StackPart>( new CornerTimePart() );
         return std::unique_ptr<StackPart>( new GraphPart() );
     }
 

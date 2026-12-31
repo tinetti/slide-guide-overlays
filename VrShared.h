@@ -14,7 +14,7 @@
 // layer shows just that one, and an older exe leaves the other slots empty. The first four are where the
 // slots were when there were no more: only stacks use them, so a layer from then shows every stack. The
 // mapping lives as long as anyone holds it, so after an update of the exe, iRacing's layer can still hold
-// one of the old size. Both sides map what there is (vrMap()) and never touch a slot beyond that.
+// one of an old size. Both sides map what there is (vrMap()) and never touch a slot beyond that.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -64,9 +64,10 @@ struct VrSharedHeader
 };
 #pragma pack(pop)
 
-#define VR_SHARED_MAPPING_SIZE      8192
-#define VR_SHARED_OLD_MAPPING_SIZE  4096     // of builds with four slots
-#define VR_SHARED_SLOTS             8
+#define VR_SHARED_MAPPING_SIZE      12288    // whole pages
+#define VR_SHARED_MAPPING_SIZE_8    8192     // of builds with eight slots
+#define VR_SHARED_OLD_MAPPING_SIZE  4096     // of builds with four
+#define VR_SHARED_SLOTS             9
 #define VR_SHARED_STACK_SLOTS       4        // the first ones
 #define VR_SHARED_SLOT_STRIDE       1024     // never change: other builds look for the slots there
 #define VR_SHARED_STALE_MS          1000
@@ -75,6 +76,8 @@ struct VrSharedHeader
 #define VR_SLOT_CORNER_LIST         4
 #define VR_SLOT_CORNER_MARKER_LEFT  5
 #define VR_SLOT_CORNER_MARKER_RIGHT 6
+#define VR_SLOT_REFERENCE_SIDE      7
+#define VR_SLOT_CORNER_TIME         8
 
 static_assert( sizeof(VrSharedHeader) <= VR_SHARED_SLOT_STRIDE, "VrSharedHeader outgrew its slot" );
 static_assert( VR_SHARED_SLOTS * VR_SHARED_SLOT_STRIDE <= VR_SHARED_MAPPING_SIZE, "The slots outgrew the mapping" );
@@ -104,10 +107,10 @@ inline int vrMappedSlots( size_t bytes )
 }
 
 // Maps all slots, or those that an older mapping has. map( bytes ): MapViewOfFile() for so many bytes, which fails if there
-// are fewer. NULL if both fail. slots: how many are mapped.
+// are fewer. NULL if all fail. slots: how many are mapped.
 template<class Map> void* vrMap( const Map& map, int& slots )
 {
-    const size_t sizes[] = { VR_SHARED_MAPPING_SIZE, VR_SHARED_OLD_MAPPING_SIZE };
+    const size_t sizes[] = { VR_SHARED_MAPPING_SIZE, VR_SHARED_MAPPING_SIZE_8, VR_SHARED_OLD_MAPPING_SIZE };
     for( const size_t bytes : sizes )
     {
         slots = vrMappedSlots( bytes );
@@ -124,6 +127,8 @@ inline int vrSlotOf( const char* widget )
     return !strcmp( widget, "cornerList" )        ? VR_SLOT_CORNER_LIST
          : !strcmp( widget, "cornerMarkerLeft" )  ? VR_SLOT_CORNER_MARKER_LEFT
          : !strcmp( widget, "cornerMarkerRight" ) ? VR_SLOT_CORNER_MARKER_RIGHT
+         : !strcmp( widget, "referenceSide" )     ? VR_SLOT_REFERENCE_SIDE
+         : !strcmp( widget, "cornerTime" )        ? VR_SLOT_CORNER_TIME
          : -1;
 }
 
