@@ -43,6 +43,11 @@ bool settleLayouts( Layouts& l, bool openFound, Layout& inUse );
 struct OldWidget { std::string widget; WidgetPlace place; };
 std::vector<OldWidget> oldWidgets( const std::function<picojson::value( const char* section, const char* key )>& get, int screenW, int screenH );
 
+// Whether these settings have something that older versions show and that is saved in another form from now on: a corner list or
+// marker that is on, or a gear, a corner delta or Reference Side inside a panel. Older versions leave out the new form, and drop
+// it from the file at their next save.
+bool needsConversion( const std::function<picojson::value( const char* section, const char* key )>& get );
+
 // Adds them, floating where they were, to the panels in use and to every saved layout, unless they are there already. After
 // settleLayouts(), which has to see whether there are panels in use.
 void convertWidgets( Layouts& l, Layout& inUse, const std::vector<OldWidget>& widgets );

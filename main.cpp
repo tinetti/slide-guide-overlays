@@ -216,10 +216,16 @@ static bool isLayoutCommand( const PanelCommand& cmd )
            cmd.type == PanelCommand::DropMetric || cmd.type == PanelCommand::SetMate;
 }
 
+static picojson::value savedValue( const char* section, const char* key )
+{
+    return g_cfg.getValue( section, key );
+}
+
 // Settings from before a panel could have several metrics. Must run before anything reads the layout, because old panels
 // count as invalid there.
 static void convertLayout()
 {
+    g_cfg.keepOldFile( needsConversion( savedValue ) );     // before anything here saves
     const std::string myName = teamMyName( g_cfg.getString( "General", "team_name", "" ), "", g_cfg.getString( "General", "iracing_name", "" ), 0 );
     Layout layout;
     std::vector<std::string> leftOut;
@@ -260,8 +266,7 @@ static void keepLayout( bool keys = false )
 // Then their switches are off, which is why this happens once.
 static void convertOldWidgets( Layouts& l, Layout& inUse )
 {
-    const std::vector<OldWidget> widgets = oldWidgets( []( const char* section, const char* key ) { return g_cfg.getValue( section, key ); },
-                                                       GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
+    const std::vector<OldWidget> widgets = oldWidgets( savedValue, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
     if( widgets.empty() )
         return;
     OverlaySlipAngleFrontRear::readDuration();  // it can depend on whether there were stacks
@@ -295,6 +300,7 @@ static void convertOldSideSize( Layouts& l, Layout& inUse )
 static void loadLayouts()
 {
     g_undo = LayoutUndo();
+    const bool converted = needsConversion( savedValue );
     size_t leftOut = 0;
     bool openFound = false;
     Layouts l = layoutsFromJson( g_cfg.getValue( "Layout", "saved" ), g_cfg.getValue( "Layout", "open" ), &leftOut, &openFound );
@@ -307,7 +313,9 @@ static void loadLayouts()
     if( !settleLayouts( l, openFound, inUse ) )
         printf( "layouts: left out the panels in use, which belong to no layout: there is no room for another one\n" );
     setLayouts( l );
-    if( !first && layoutToJson( inUse ).serialize() != before )     // not the start layout: readDuration() checks whether there are stacks
+    if( converted )     // also if reading them was the only change, or they would count as old at every start
+        OverlaySlipAngleFrontRear::readDuration();  // it can depend on whether there were stacks
+    if( converted || !first && layoutToJson( inUse ).serialize() != before )    // not the start layout: readDuration() checks whether there are stacks
         OverlaySlipAngleFrontRear::writeLayout( inUse );
     convertOldWidgets( l, inUse );
     convertOldSideSize( l, inUse );

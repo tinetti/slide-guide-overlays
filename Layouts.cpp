@@ -168,6 +168,50 @@ bool settleLayouts( Layouts& l, bool openFound, Layout& inUse )
     return false;
 }
 
+// Calls f with each entry of a list that is an object. True if one of them returned true.
+static bool anyOf( const picojson::value& list, const std::function<bool( const picojson::object& )>& f )
+{
+    if( list.is<picojson::array>() )
+        for( const picojson::value& v : list.get<picojson::array>() )
+            if( v.is<picojson::object>() && f( v.get<picojson::object>() ) )
+                return true;
+    return false;
+}
+
+static picojson::value entry( const picojson::object& o, const char* key )
+{
+    const auto it = o.find( key );
+    return it == o.end() ? picojson::value() : it->second;
+}
+
+static bool hasOldPanels( const picojson::value& stacks )
+{
+    const auto isOld = []( const picojson::object& metric )
+    {
+        const picojson::value graph = entry( metric, "graph" );
+        return graph.is<std::string>() && ( isStrip( graph.get<std::string>() ) || graph.get<std::string>() == "referenceSide" );
+    };
+    return anyOf( stacks, [&]( const picojson::object& stack )
+    {
+        return anyOf( entry( stack, "panels" ), [&]( const picojson::object& panel )
+        {
+            return isOld( panel ) || anyOf( entry( panel, "front" ), isOld ) || anyOf( entry( panel, "back" ), isOld );     // the first: see convertOldLayout()
+        } );
+    } );
+}
+
+bool needsConversion( const std::function<picojson::value( const char*, const char* )>& get )
+{
+    for( const char* section : { "CornerList", "CornerMarker" } )
+    {
+        const picojson::value on = get( section, "enabled" );
+        if( on.is<bool>() && on.get<bool>() )
+            return true;
+    }
+    return hasOldPanels( get( "Layout", "stacks" ) ) ||
+           anyOf( get( "Layout", "saved" ), []( const picojson::object& layout ) { return hasOldPanels( entry( layout, "stacks" ) ); } );
+}
+
 std::vector<OldWidget> oldWidgets( const std::function<picojson::value( const char*, const char* )>& get, int screenW, int screenH )
 {
     const auto isOn = [&]( const char* section )

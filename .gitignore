@@ -7,6 +7,7 @@ sessionYaml.txt
 config.json
 config.json.tmp
 config.damaged.json
+config.before-widgets*.json
 dist/
 
 relay/target/

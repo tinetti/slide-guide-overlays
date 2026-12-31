@@ -4603,7 +4603,8 @@ function Test-Widgets {
         $c | Add-Member Layout @{ stacks = $one.stacks; open = 1; saved = @(@{ id = 1; name = 'One'; stacks = $one.stacks }, @{ id = 2; name = 'Two'; stacks = $two.stacks }) }
         $c | Add-Member CornerList @{ enabled = $true; window_pos_x = 40; window_pos_y = 600 } -Force
         $c | Add-Member CornerMarker @{ enabled = $true } -Force
-        Write-Config ($c | ConvertTo-Json -Depth 32)
+        $old = $c | ConvertTo-Json -Depth 32
+        Write-Config $old
         Load-Settings
         $middle = [Math]::Floor(([Win]::Screen()[1] - 220) / 2)
         $list = '40 600 320 260'; $left = "0 $middle 220 220"; $right = "$([Win]::Screen()[0] - 220) $middle 220 220"
@@ -4612,6 +4613,8 @@ function Test-Widgets {
         Wait-Until { (Get-Layout) -ceq "throttle me|brake me$all" } 3 'and in the layout'
         $c = Get-ConfigJson
         Assert (-not $c.CornerList.enabled -and -not $c.CornerMarker.enabled) 'their switches are off now'
+        $copies = @(Get-ChildItem $Work -Filter 'config.before-widgets*.json')
+        Assert (@($copies | Where-Object { [IO.File]::ReadAllText($_.FullName) -ceq $old }).Count -eq 1) 'and the settings from before are in a copy'
         $saved = Get-SavedStacks
         $c.CornerList.window_pos_x = 90
         Write-Config ($c | ConvertTo-Json -Depth 32)
@@ -4631,6 +4634,7 @@ function Test-Widgets {
         $in = '600 300 400 500'
         Wait-Rects $p $in, $left, $right 'the stack grows by the list, whose own window is gone'
         Wait-Until { (Get-Layout) -ceq 'throttle me|cornerList|brake me/cornerMarkerLeft/cornerMarkerRight' } 3 'widgets drag: a drop between two panels puts it there'
+        Assert (@(Get-ChildItem $Work -Filter 'config.before-widgets*.json').Count -eq $copies.Count) 'saving again makes no other copy'
         $px = Get-Part $in 0 500
         $edges = 0..399 | Where-Object { ($px[250 * 400 + $_] -band 255) -gt 200 }
         Assert ($edges[0] -eq 40 -and $edges[-1] -eq 359 -and [Win]::CountDifferent((Get-Part $in 380 120), $before) -eq 0) "widgets between: the list has its own width, in the middle ($($edges[0]) to $($edges[-1])), and the panel below it looks as before"

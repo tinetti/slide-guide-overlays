@@ -6517,7 +6517,7 @@ static void inScratchFolder( const std::function<void()>& test )
     if( !entered )
         return;
     test();
-    for( const char* name : { "config.json", "config.json.tmp", "config.damaged.json", "link.json" } )
+    for( const char* name : { "config.json", "config.json.tmp", "config.damaged.json", "config.before-widgets.json", "config.before-widgets-2.json", "link.json" } )
         DeleteFileA( name );
     SetCurrentDirectoryA( old );
     CHECK( RemoveDirectoryA( folder.c_str() ) );   // no other files are left
@@ -6618,6 +6618,57 @@ static void test_config_keeps_damaged()
         CHECK( saved.load() );
         CHECK( saved.getInt( "A", "x", 0 ) == 4 );
     }
+}
+
+// Before the first save in a form that older versions can't read
+static void test_config_keeps_old()
+{
+    const std::string first = "{\"A\":{\"x\":1}}", second = "{\"A\":{\"x\":7}}";
+    CHECK( saveFile( L"config.json", first ) );
+    Config c;
+    CHECK( c.load() );
+    c.setInt( "A", "x", 2 );
+    c.keepOldFile( true );
+    CHECK( !fileExists( "config.before-widgets.json" ) );   // only a save changes the file
+    CHECK( c.save() );
+    CHECK( textOf( "config.before-widgets.json" ) == first && textOf( "config.json" ) != first );
+    c.setInt( "A", "x", 3 );
+    CHECK( c.save() );
+    CHECK( textOf( "config.before-widgets.json" ) == first && !fileExists( "config.before-widgets-2.json" ) );
+
+    // Someone went back to an older version, changed something there and updated again: that is worth a copy too
+    CHECK( saveFile( L"config.json", second ) );
+    CHECK( c.load() );
+    c.keepOldFile( true );
+    CHECK( c.save() );
+    CHECK( textOf( "config.before-widgets.json" ) == first && textOf( "config.before-widgets-2.json" ) == second );
+    CHECK( !fileExists( "config.before-widgets.json.tmp" ) && !fileExists( "config.before-widgets-2.json.tmp" ) );
+}
+
+// Without the copy nothing is saved, and it is tried again
+static void test_config_keeps_old_fails()
+{
+    const std::string before = "{\"A\":{\"x\":1}}";
+    CHECK( saveFile( L"config.json", before ) );
+    Config c;
+    CHECK( c.load() );
+    c.setInt( "A", "x", 2 );
+    c.keepOldFile( true );
+    CHECK( CreateDirectoryA( "config.before-widgets.json.tmp", NULL ) );
+    CHECK( !c.save() );
+    CHECK( textOf( "config.json" ) == before && !fileExists( "config.before-widgets.json" ) );
+    CHECK( RemoveDirectoryA( "config.before-widgets.json.tmp" ) );
+    CHECK( c.save() );
+    CHECK( textOf( "config.before-widgets.json" ) == before && textOf( "config.json" ) != before );
+}
+
+static void test_config_keeps_old_without_file()
+{
+    Config c;
+    c.setInt( "A", "x", 2 );
+    c.keepOldFile( true );
+    CHECK( c.save() );
+    CHECK( fileExists( "config.json" ) && !fileExists( "config.before-widgets.json" ) );
 }
 
 // Settings that couldn't be read must not be overwritten with the defaults
@@ -11100,6 +11151,41 @@ static void test_widget_convert_read()
     CHECK( sameRect( right.row, { 1700, 430, MIN_ROW_HEIGHT, 220 } ) && right.vr.yawDeg == 90 && right.vr.widthM == 0.02f );
 }
 
+// Whether the app has to keep a copy of the settings before it saves them for the first time
+static void test_widget_convert_needed()
+{
+    const auto needed = []( const OldSettings& settings )
+    {
+        return needsConversion( [&]( const char* section, const char* key )
+        {
+            const auto it = settings.find( std::string( section ) + "." + key );
+            return it == settings.end() ? picojson::value() : parsed( it->second );
+        } );
+    };
+    const auto stacks = []( const std::string& panel ) { return R"([{"id":1,"panels":[{"id":1,"front":[{"graph":"slip","who":"me"}]},)" + panel + "]}]"; };
+    const auto saved = [&]( const std::string& panel ) { return R"([{"id":1,"name":"A","stacks":[]},{"id":2,"name":"B","stacks":)" + stacks( panel ) + "}]"; };
+
+    CHECK( !needed( {} ) );
+    CHECK( needed( { { "CornerList.enabled", "true" } } ) && needed( { { "CornerMarker.enabled", "true" } } ) );
+    CHECK( !needed( { { "CornerList.enabled", "false" }, { "CornerMarker.enabled", "1" } } ) );
+    for( const std::string graph : { "gear", "cornerDelta", "referenceSide" } )
+    {
+        const std::string metric = R"({"graph":")" + graph + R"(","who":"me"})";
+        for( const std::string panel : { R"({"id":2,"front":[)" + metric + "]}", R"({"id":2,"front":[{"graph":"speed","who":"me"}],"back":[{"graph":"slip","who":"me"},)" + metric + "]}", R"({"id":2,"graph":")" + graph + R"(","who":"me"})" } )
+            CHECK( needed( { { "Layout.stacks", stacks( panel ) } } ) && needed( { { "Layout.saved", saved( panel ) } } ) );
+    }
+    for( const std::string panel : { R"({"id":2,"front":[{"graph":"speed","who":"me"}],"above":[{"graph":"gear","who":"me"}],"below":[{"graph":"cornerDelta","who":"me"}]})",
+                                     R"({"id":2,"widget":"referenceSide","w":512,"h":24})", R"({"id":2,"graph":"slip","who":"me"})" } )
+        CHECK( !needed( { { "Layout.stacks", stacks( panel ) }, { "Layout.saved", saved( panel ) } } ) );
+    for( const std::string odd : { "7", "[]", "[7]", R"([{"panels":7}])", R"([{"panels":[7,{"front":7},{"back":[7,{"graph":7}]}]}])", R"([{"stacks":7}])" } )
+        CHECK( !needed( { { "Layout.stacks", odd }, { "Layout.saved", odd } } ) );
+
+    // Not again once it is saved
+    const std::string old = stacks( R"({"id":2,"front":[{"graph":"gear","who":"me"},{"graph":"referenceSide","who":"me"}]})" );
+    const Layout l = layoutFromJson( parsed( old ), picojson::value() );
+    CHECK( needed( { { "Layout.stacks", old } } ) && !needed( { { "Layout.stacks", layoutToJson( l ).serialize() } } ) );
+}
+
 static void test_widget_convert()
 {
     const OldSettings on = { { "CornerList.enabled", "true" }, { "CornerMarker.enabled", "true" }, { "CornerList.window_pos_x", "77" }, { "CornerList.window_size_x", "400" } };
@@ -11333,6 +11419,7 @@ int wmain( int argc, wchar_t** argv )
 
     const int beforeWidgetConvert = g_failures;
     test_widget_convert_read();
+    test_widget_convert_needed();
     test_widget_convert();
     test_side_convert();
     test_side_convert_size();
@@ -11457,6 +11544,9 @@ int wmain( int argc, wchar_t** argv )
     inScratchFolder( test_config_save_fails );
     inScratchFolder( test_config_save_waits_for_reader );
     inScratchFolder( test_config_keeps_damaged );
+    inScratchFolder( test_config_keeps_old );
+    inScratchFolder( test_config_keeps_old_fails );
+    inScratchFolder( test_config_keeps_old_without_file );
     inScratchFolder( test_config_locked_at_start );
     inScratchFolder( test_config_wrong_types );
     if( g_failures == beforeLayout )

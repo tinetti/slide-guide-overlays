@@ -35,6 +35,10 @@ class Config
         bool                        load();
         bool                        save();
 
+        // The next save() replaces a file that older versions still need: it copies it first, to config.before-widgets.json, or
+        // ...-2.json and so on, never over an older copy. If that fails, nothing is saved.
+        void                        keepOldFile( bool keep ) { m_keepOld = keep; }
+
         // A missing value, or one of the wrong type, is replaced with the default
         bool                        getBool( const std::string& component, const std::string& key, bool defaultVal );
         int                         getInt( const std::string& component, const std::string& key, int defaultVal );
@@ -58,6 +62,7 @@ class Config
 
         picojson::object    m_pj;
         bool                m_unread = false;   // there is a file, but load() couldn't use it
+        bool                m_keepOld = false;  // see keepOldFile()
 };
 
 extern Config        g_cfg;
