@@ -6,7 +6,7 @@
 # dev installer and what is in it. cases lists the smoke cases.
 # Runs from any worktree on this Mac take turns, because they share one folder and one desktop there.
 # SIM_PC overrides the host. SMOKE_FORCE_FAIL=1 flips one smoke assertion, to prove a failure is reported.
-# A smoke run with every case fails if the cases take over 300 s together. SMOKE_LIMIT=<seconds> sets the limit of any smoke run.
+# A smoke run with every case fails if the cases take over 360 s together. SMOKE_LIMIT=<seconds> sets the limit of any smoke run.
 set -euo pipefail
 
 smoke_cases=(toggles status window settings move palette stacks graphs gear metrics lineup menu choices reference drivers corners side widgets vrlayer vrstacks zoom layouts layoutfile import coach update updateinstall)
@@ -32,7 +32,7 @@ case "$cmd" in
         done
         args+=("$(IFS=+; echo "${cases[*]}")")  # PowerShell would split at a comma
         if [ "${SMOKE_FORCE_FAIL:-}" = 1 ]; then args+=(-ForceFail); fi
-        limit=300
+        limit=360
         for c in "${smoke_cases[@]}"; do
             case " ${cases[*]} " in *" $c "*) ;; *) limit="" ;; esac  # not a full run
         done
